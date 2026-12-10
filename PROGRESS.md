@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 10 Aralık 2026 · 01.5 strict JSON ve kaynak sınırı kodlandı; exact CI/PC bekliyor.
+**Güncelleme:** 10 Aralık 2026 · 01 merge edildi; 02.1 aktif, sağlayıcı araştırması.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
@@ -8,24 +8,28 @@
 
 | Alan | Gerçek durum |
 |---|---|
-| Aktif aşama | 01 — Ortak veri sözleşmeleri |
-| Aktif alt görev | 01.5 — JSON ve şema sınırı |
-| Tamamlanan | 10/154 alt görev; 1/31 aşama (01.1–01.4 dalda kabul) |
+| Aktif aşama | 02 — Model ve sağlayıcı |
+| Aktif alt görev | 02.1 — Tek provider adaptör arayüzü |
+| Tamamlanan | 11/154 alt görev; 2/31 aşama |
 | 00 kabul | [PR #2](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/2) merged; exact kabul head `e9a0bc882ed3186ed7673c10755a76c0ab9d0103`, merge/main `4cc0debf1b4d60f033e97fb3b490b296ba5117ae` |
-| CI/PC | 01.4 exact `1db5b8acff3f6119aabf6929484546b2619f33b3`; [CI 48596274859](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48596274859), [iş PC PASS](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3#issuecomment-7593450648); 28 PASS + 1 beklenen skip, exit 0. Yeni head tekrar kabul ister. |
+| 01 kabul | [PR #3](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3) merged; exact kabul head `3a418dccf8cfdfb91a5ef202e150ccb4e55caed9`, merge/main `528c51738e8988a37ebc2254d7c9c80b699cea45`, diff boş. |
+| CI/PC | [CI 48597757093](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48597757093), [iş PC PASS](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3#issuecomment-7593662947); 32 PASS + 1 beklenen skip, exit 0. Yeni head tekrar kabul ister. |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | 01.5 çapraz denetim, exact Windows CI ve iş PC kabulü; sonra PR #3 kapanışı. |
+| Sıradaki | 02.1 tek adaptör ve profil izolasyonu; aday erişimi/ücretsiz koşulu doğrulama. |
 
-## 2. Aktif uygulama kartı — 01.5
+## 2. Aktif uygulama kartı — 02.1
 
-**Amaç:** Tek katı sürümlü JSON sözleşme sınırı ve güvenilir giriş kapsamı; mevcut ortak veri türlerini kullan, ikinci router/otorite yaratma. **Önkoşul:** 01.4 exact CI ve fiziksel PC PASS. **Sahip:** ortak wire codec ve mevcut yerel giriş adaptörü. **Dosyalar:** src/jarvis/wire.py, request.py, __main__.py, tests/test_wire.py, scripts/validate_windows.py. **Kapsam dışı:** gerçek model çağrısı, remote kimlik doğrulama, hesap deposu, Core yetkilendirme, Worker/GoalState/Scheduler.
-1. RequestOrigin: güvenilir adaptörün belirlediği owner/profile/session/source ve seçili referanslar. CLI tek yerel profil ve text kaynağıyla aynı Request'i üretir; JSON request decode aynı kapsamla uyuşmalıdır. JSON kendiliğinden kimlik, yetki veya yeni referans üretemez.
-2. Tek v1 JSON envelope: kind/schema_version/payload, beklenen alanlar tam; duplikat anahtar, bilinmeyen/eksik alan, yanlış sürüm/tip, NaN/Infinity reddi. Açık türler, enumlar, UTC, tuple ve ContextReference dönüşümü. BrainDecision/ExpertProposal wire'da yalnız request_id; decode güvenilir orijinal Request'i bağlar. Referansların kaynağı güvenilir çağıran tarafından verilen mevcut koleksiyon (uydurulmuş file/account dahil reddedilir); katalog bilinmeyen araç/alan/uzman ve yanlış argümanı reddeder. Uzman kimliği beklenen uzmanla eşleşir.
-3. WorkerResult/RuntimeEvent wire: beklenen güvenilir Correlation eşitliği, sonuçta beklenen Capability ve sonuç tipi; evidence referansı kayıtlı olmalı. Teşhis JSONL, wire içeriğini loglamaz. Şema doğrulama gerçek yetki/etki kanıtı değildir. Core gerçek risk, hesap ve effect doğrulaması 05/08/11.
-4. Round-trip ve bozuk/veri sahteciliği testleri; mevcut gerçek CLI davranışı korunur. Düz/ters/çapraz bağımlılık ve tek giriş denetimi; exact Windows CI ve iş PC; PR #3 kullanıcı yetkisiyle kabul sonrası merge. 02 başlamaz.
-**Risk:** Gerçek provider/hesap/worker yok; bilinen referans koleksiyonu güvenilir adaptör/registry girdisi, kimlik doğrulaması veya evidence gerçekliği değil. **Sonraki kesin işlem:** exact head CI/PC ve 01 çapraz denetim; merge yetkisi ve kanıt.
+**Amaç:** Tek asenkron provider adaptör sınırı, geliştirici kontrollü model rota kataloğu, profil bazında anahtar izolasyonu; ilk gerçek ücretsiz/yerel Türkçe yanıt için aday seçimi. **Önkoşul:** 01 main merge ve exact CI/PC kabulü (aşağıda). **Sahip:** model adaptör katmanı. **Dosyalar:** keşif sonrası src/jarvis/provider.py ve gerekli testler; ortak runner. **Kapsam dışı:** Brain/intent/router, araç yürütme, ikinci model seçicisi, otomatik model/servis kurulumu, ücretli yol, gerçek streaming/timeout/429 davranışı (02.2–02.3), ileri model görev sınıfları (02.4).
+1. Aday koşulları (10 Aralık 2026, resmî belgeler): [Ollama Windows](https://docs.ollama.com/windows), [local FAQ](https://docs.ollama.com/faq), [local structured outputs](https://github.com/ollama/ollama/blob/main/docs/capabilities/structured-outputs.mdx): yerel HTTP ve JSON biçimi; cloud kapalı ve gerçekten yerel model doğrulanmadan local-only sayma. Windows 10 22H2+, disk/CPU/RAM ve gerçek model yükü ölçülecek. [Groq model/limit](https://console.groq.com/docs/rate-limits), [data](https://console.groq.com/docs/your-data): ücretsiz plan aday, gerçek hesap kotası ve model desteği doğrulanmalı; ücretli plan kullanılmaz, veri politikası göz önünde. [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing): ücretsiz rota var, ücretsiz içerik ürün iyileştirmesinde kullanılabilir; ücretli faturalama ve özel veri gönderimi varsayılmaz. [OpenRouter free](https://openrouter.ai/collections/free-models/), [limits](https://openrouter.ai/docs/api_reference/limits): yalnız açık ücretsiz varyantlar aday; otomatik ücretli yönlendirme yok; canlı kota/erişim ölçülmedi. Bu liste aday araştırması, üretim kaydı değil.
+2. Donanım: iş PC 15.69 GiB/12 logical CPU, ev PC 61.69 GiB/32 logical CPU; 00.6 gerçek ölçüm referansı, GPU ve Ollama/model kurulu durumu güncel olarak ÖLÇÜLEMEDİ. Yerel CPU-only gecikme/bellek ve uzak ücretsiz kalite/kota gerçek çağrıyla ölçülecek. Bilge yayın kaydı 11 Aralık; beklemek zorunlu değil.
+3. Tek asenkron adaptör arayüzü, model kimliği ve profil scope'u; sağlayıcı anahtarı çağıran profilin OS korumalı kaynağından, global env fallback/başka profil anahtarı yok. Geliştirici kayıtlı ücretsiz/yerel rotalar; aday veya henüz ölçülmemiş erişim canlı destek olarak sunulmaz. API anahtarı/ham prompt depoya, loga, CI çıktısına yazılmaz.
+4. Gerçek sağlayıcıya bağlanmadan önce sözleşme ve izolasyon testleri; canlı ilk provider 02.2. Exact Windows CI/PC gate; gerçek model başarısını test double ile iddia etme.
+**Risk:** Ücretsiz plan koşulu model/hesap/zamanla değişir; gerçek hesap erişimi, ödeme durumu, yerel model ve kalite henüz ölçülmedi. **Sonraki kesin işlem:** adayların cihaz erişimini ve ilk rota koşulunu doğrula, en küçük tek adapter arayüzünü uygula.
 
 ## 3. Checkpoint ve kuruluş kapanışı
+
+- 01 kapanış: [çapraz denetim ve CI](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3#issuecomment-7593581617), [gerçek PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3#issuecomment-7593662947), [kullanıcı merge onayı](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3#issuecomment-7593689613); exact `3a418dccf8cfdfb91a5ef202e150ccb4e55caed9`, merge `528c51738e8988a37ebc2254d7c9c80b699cea45`, main karşılaştırması boş. 01.1–01.5 tamamlandı. Gerçek model/Worker/yetki henüz yok; 11/154, 2/31.
+- 02.1-00: resmî ücretsiz/yerel aday belgeleri okundu ve cihaz ölçüm referansı uzlaştırıldı. Gerçek provider erişimi/kalite, kurulu model ve GPU ölçülmedi; çalışma kodu henüz yok. Bu belge checkpoint'i 02.1 kabulü değildir.
 
 - 01.5-01: tek wire.py v1 codec, açık mesaj türleri, katı alan/sürüm/enum/JSON kontrolü ve duplicate key reddi. RequestOrigin gerçek CLI girişine bağlandı; JSON owner/profile/source/session ve referans scope güvenilir adaptörden kontrol edilir. Brain/uzman yalnız request_id gönderir, orijinal Request bağlanır; capability/domain/expert/argüman/referans kontrolü aynı katalogdan. Worker sonucu beklenen correlation/capability ve tip ile, event beklenen correlation/source ile kontrol edilir. Metadata outbound-only; wire özel içerik loglanmaz. Bilinen referans, kimlik ve execution scope güvenilir çağırandan alınır; gerçek auth/izin/effect Core/registry sonraki aşama. Dört gerekli wire testi eklendi; Windows CI/PC henüz ölçülmedi. 10/154.
 
