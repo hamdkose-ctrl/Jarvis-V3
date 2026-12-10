@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 10 Aralık 2026 · 00.2 teknoloji kararı ve 00.3 başlangıç kartı.
+**Güncelleme:** 10 Aralık 2026 · 00.3 — proje yapısı; manifest ve profil sözleşmesi hazır, gerçek kilit/Windows ortamı bekliyor.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli depo, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek kapsam ve sıra. Bu kayıt canlı durum, aktif iş, kanıt ve devir otoritesidir; runtime hafızası değildir.
 
@@ -9,15 +9,15 @@
 | Alan | Gerçek durum |
 |---|---|
 | Aktif aşama | 00 — Kuruluş (AKTİF) |
-| Aktif alt görev | 00.3 — proje yapısı (00.2 belge PR'ı main'de doğrulanınca başla) |
+| Aktif alt görev | 00.3 — proje yapısı (AKTİF; gerçek uv.lock ve izole Windows kurulum kanıtı eksik) |
 | Tamamlanan üretim aşaması | 0/31 |
-| Tamamlanan alt görev | 2/154, 00.2 PR #1 belge kabulü ve main geri okuması sağlandığında; aksi halde 1/154 |
+| Tamamlanan alt görev | 2/154; 00.3 henüz kabul edilmedi |
 | 00.1 doğrulanmış SHA | `5e96aa5c6ab44f987714061275701c6e9636de05` |
-| 00.2 kanıt | [PR #1](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/1); bu karar commit'inin gerçek head ve merge SHA'sını GitHub'dan al. Kendi SHA'sını dosyaya yazma. |
+| 00.2 kanıt | [PR #1](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/1); head `696c8f2478b480437d5915326bdde7b2182b611c`, merge/main `1fb7dfb6a3a328e8d79effdd16013873423501fb`; beş dosyanın merge sonrası exact içeriği doğrulandı. |
 | Teknoloji | CPython 3.14 x64, SQLite (stdlib), uv, asyncio. Bağlayıcı karar ARCHITECTURE.md'de. |
 | İş PC | Erişim olmadı; kullanıcı bekletmeden ev PC ile devam etmeyi onayladı. ÖLÇÜLEMEDİ; uygun zamanda gerçek uyumluluk denenecek. |
-| Kod/Windows/PC | Üretim kodu yok. Ev PC Python 3.14.7 ve sqlite3 import çalıştı; gerçek proje kurulumu, CI/PC ve bağımsız devir testi yapılmadı. |
-| Kesin sonraki işlem | PR #1 merged ve main içerik/diff doğrulaması; başka açık iş yoksa tek kuruluş PR'ında 00.3 kartını uygula. |
+| Kod/Windows/PC | İlk profil yolu kodu çalışma dalında; 00.4 giriş/çalıştırma henüz yok. Ev PC Python 3.14.7 ve sqlite3 import çalıştı; gerçek proje kurulumu, CI/PC ve bağımsız devir testi yapılmadı. |
+| Kesin sonraki işlem | `build/00-kurulus` kuruluş dalı/PR'ı ve gerçek HEAD'i doğrula; ev PC'de uv ve Git erişimini kontrol et, sabit uv 0.13.13 ve CPython 3.14 x64 ile gerçek uv.lock üret/geri oku; kilitli kurulum ve profil testi. 00.4'e geçme. |
 
 00.1: [başlangıç commit'i](https://github.com/hamdkose-ctrl/Jarvis-V3/commit/5e96aa5c6ab44f987714061275701c6e9636de05), dört belge eklendi, README korundu; exact SHA geri okuması PASS.
 
@@ -25,7 +25,7 @@
 
 ## 2. Aktif uygulama kartı — 00.3
 
-**Amaç:** Temiz, tek Python projesi; izole çalışma ortamı, tekrarlanabilir bağımlılıklar ve profil yapılandırması. **Önkoşul:** 00.2 karar PR'ının gerçek main kabulü. **Sahip:** Geliştirme ajanı. **Kapsam:** ROADMAP 00.3. **Kapsam dışı:** Brain/Core/Scheduler uygulaması, model/arayüz kurulumları, sahte yetenek, V2 kodu, ücretli servis.
+**Amaç:** Temiz, tek Python projesi; izole çalışma ortamı, tekrarlanabilir bağımlılıklar ve profil yapılandırması. **Önkoşul:** 00.2 PASS; PR #1 merge ve main geri okuma doğrulandı. **Sahip:** Geliştirme ajanı. **Kapsam:** ROADMAP 00.3. **Kapsam dışı:** Brain/Core/Scheduler uygulaması, model/arayüz kurulumları, sahte yetenek, V2 kodu, ücretli servis.
 
 1. Main, PR, AGENTS, ARCHITECTURE, ROADMAP 00.3 ve bu kartı doğrula; tek kuruluş PR'ını aç, 00.3–00.5 zorunlu sırasını aynı PR'da koru (ilk üretim merge'i için 00.5 CI/PC koşucusu gerekli). Daha önce hazırlanmış başka ajan işi varsa koru.
 2. Kök proje manifesti ve kaynak paketi için sade `pyproject.toml`, `src/jarvis/` düzeni, tek uygulama başlangıç noktası sözleşmesi, gerekli Git ignore kuralları ve geliştirici kurulum talimatı planla. İşlevsiz Brain/Core/uzman klasörleri veya üretim kodu oluşturma; girişin gerçek çalışması 00.4'te. Başlangıçta yalnız fiilen gerekli bağımlılıkları ekle; yükleme/başlatma ayrı.
@@ -35,7 +35,17 @@
 
 **Doğrulama:** manifest/kilit gerçek uv komutu, izole Python 3.14 x64 kimliği, gerçek SQLite sürümü, import ve profil izolasyonu; Git diff ve temiz kurulum kontrolü. 00.3 başlamadan önceki bu belge PR'ı için Windows CI/PC UYGULANMAZ; kurulum ve çalıştırma henüz yapılmadı. Kullanıcıya bir sonraki turda gerekirse tek net PowerShell komutu ver. Bu kart tamamlanma iddiası değil.
 
-**Açık risk:** İş PC erişimi yok; minimum donanım/driver/Windows uyumluluğu uydurulmayacak. Ev GPU'su zorunlu değil. SQLite sürümünün WAL düzeltmesi kanıtlanmadı; WAL kapalı. Exact runtime patch ve uv sürümü henüz seçilmedi. Paketleyici/UI/model kararları sonraki ilgili aşamalarda. **Sonraki kesin işlem:** PR #1'i main'den doğrula, 00.3 adım 1–2.
+**Açık risk:** İş PC erişimi yok; minimum donanım/driver/Windows uyumluluğu uydurulmayacak. Ev GPU'su zorunlu değil. SQLite sürümünün WAL düzeltmesi kanıtlanmadı; WAL kapalı. Exact runtime patch ve uv sürümü henüz seçilmedi. Paketleyici/UI/model kararları sonraki ilgili aşamalarda. **Sonraki kesin işlem:** 00.3 adım 3: ev PC'de `git --version` ve `uv --version` çıktısı; gerekirse kullanıcı kontrollü araç kurulumu; aşağıdaki gerçek kilit üretimi.
+
+### 00.3 checkpoint — manifest ve profil yolu
+
+- Kapsam: `pyproject.toml`, `.python-version`, `.gitignore`, `src/jarvis/__init__.py`, `src/jarvis/paths.py`, `tests/test_paths.py`, README ve bu kayıt. Runtime bağımlılığı 0; tek paket. Henüz `__main__.py`, Brain/Core/Scheduler, model, UI, DB şeması veya sahte araç yok.
+- Uygulama kararı: standart uv_build backend, uv/uv_build 0.13.13 sabit; [uv resmi backend](https://docs.astral.sh/uv/concepts/build-backend/), [uv 0.13.13](https://pypi.org/project/uv/0.13.13/), [uv-build 0.13.13](https://pypi.org/project/uv-build/0.13.13/). Python 3.14.11 güncel bakım adayı ([Python resmi sürümler](https://www.python.org/doc/versions/)); kesin patch ve SQLite sürümü gerçek Windows kurulumuyla doğrulanacak. Kurulu Python 3.14.7 mevcut; sistem Python'ları değiştirilmedi. Otomatik Python indirme yasak.
+- Tek profil yolu sahibi `jarvis.paths`: LocalAppData/Jarvis-V3/development/profiles/default, mutlak kök, config.toml/data/logs türetilir. Yol çözümleme yan etkisiz; eksik veya göreli LocalAppData açık hata. Test kökü geçici ve ayrı; sır saklama bu aşamada uygulanmadı. Dinamik kullanıcı profili ihtiyacında aynı sahibi genişlet.
+- Yerel kaynak testi (Linux CPython 3.13.5; Windows veya hedef runtime kabulü DEĞİL): `PYTHONPATH=src python -m unittest discover -s tests -v` — 3 davranış testi OK (yol/yan etki, eksik env, göreli kök). Test edilen `paths.py` SHA256 09ced12e315b13d5eb278521e64d1818afb88cc7d0d13f0f14260b5d20de9ab8; test dosyası SHA256 853d62163d834dea6000acfb68def1d01183e608e8ac1284edcaa19e5f8060f0. Kaynak testi kurulum kabulü veya hedef interpreter testi değildir.
+- Gerçek uv denemesi: mevcut araç uv 0.10.0, Linux CPython 3.13.5; ilk manifest taslağında `uv lock --offline --no-python-downloads` exit 2, “No interpreter found for Python 3.14”. Nihai manifest 0.13.13 gerektirir. `uv.lock` yok; elle üretilmedi. Bu ortamdan Windows erişimi yok. 00.3 kilit/kurulum ENGELLİ, üretim merge yok.
+- Kullanıcıdan gereken ilk salt okunur kontrol: ev PC PowerShell'de `git --version` ve `uv --version`. Eksik/uyumsuz araç için resmi kaynaktan açık kurulum (kullanıcı kontrolünde). Ardından yeni veya mevcut temiz Jarvis-V3 checkout'unu ve doğru dal/HEAD'i doğrula; eski Jarvis-v2'ye dokunma. Gerçek `uv lock --offline --no-python-downloads` üret, `uv lock --check --offline --no-python-downloads` doğrula, gerçek lock içeriğini ajan/PR'a ilet; kilitli `uv sync --locked --offline --no-python-downloads`, doğrudan .venv Python kimliği/SQLite ve `-m unittest discover -s tests -v`. README komutları. İş PC henüz ölçülmedi.
+- Çalışma dalı `build/00-kurulus`; PR #1 kapanmış, yeni tek kuruluş PR'ı 00.3–00.5 sırayla ilerleyecek. Bu checkpoint yalnız dalda; main üretim kabulü değil. 00.4/00.5 başlamadı.
 
 ### 00.2 kaynak ve cihaz kanıtı (tarihsel)
 
@@ -86,7 +96,8 @@ Ev bilgisayarı olarak etiketlendi; diğer kullanım cihazının donanımı bu �
 | Ev PC Python/SQLite/VRAM | PASS (envanter) | 3.14.7 x64, SQLite 3.50.4, 12227 MiB |
 | SQLite WAL düzeltmesi | FAIL (mevcut sürüm) | WAL kapalı; ihtiyaç ve düzeltilmiş sürüm doğrulanmalı |
 | İş PC | ÖLÇÜLEMEDİ — ertelendi | Erişim yok, kullanıcı ev PC ile ilerlemeyi kabul etti |
-| 00.3 kurulum/manifest/kilit | BAŞLANMADI | Sıradaki aktif iş |
+| 00.3 manifest/profil yolu | Hazır (dal) | Kaynak düzeni ve 3 kaynak testi; hedef Windows testi değil |
+| 00.3 gerçek kilit/kurulum | ENGELLİ / ÖLÇÜLEMEDİ | Yerel Python 3.14 yok, uv eski; ev PC'de gerçek üretim/kurulum bekleniyor |
 | Windows CI/PC | UYGULANMAZ (bu belge PR'ı) | 00.5'te kurulacak; üretim merge kapısı korunur |
 | Bağımsız ajan devir deneyi | ÖLÇÜLEMEDİ | 00.5 kapsamı |
 | 288 özgün eski bulgu | KOŞULLU ERTELENDİ | 29. aşama; eski kod yok |
