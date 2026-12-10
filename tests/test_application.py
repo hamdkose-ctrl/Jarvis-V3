@@ -1,0 +1,102 @@
+"""Exercise the real module entry and Windows profile ownership."""
+
+import json
+import os
+import queue
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+
+@unittest.skipUnless(sys.platform == "win32", "Real Windows application tests")
+class ApplicationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.env = dict(os.environ, LOCALAPPDATA=self.temp.name, PYTHONIOENCODING="utf-8")
+        self.root = Path(self.temp.name) / "Jarvis-V3" / "development" / "profiles" / "default"
+        self.command = [sys.executable, "-m", "jarvis"]
+
+    def run_app(self, text="", env=None):
+        return subprocess.run(self.command, input=text, capture_output=True,
+                              text=True, encoding="utf-8", timeout=20,
+                              env=self.env if env is None else env)
+
+    def records(self):
+        return [json.loads(line) for line in
+                (self.root / "logs" / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+
+    def test_empty_input_closes_cleanly(self):
+        result = self.run_app()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Yazılı giriş açık", result.stdout)
+        self.assertIn("Kapatıldı", result.stdout)
+        self.assertEqual([item["event"] for item in self.records()],
+                         ["application.started", "application.stopped"])
+
+    def test_real_input_is_correlated_but_never_logged_or_echoed(self):
+        secret = "özel kullanıcı içeriği 7f83a1"
+        result = self.run_app(secret + "\n\nikinci istek\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        events = self.records()
+        requests = [event for event in events if event["event"] == "request.received"]
+        self.assertEqual(len(requests), 2)
+        self.assertEqual(len({event["request_id"] for event in requests}), 2)
+        self.assertEqual(len({event["session_id"] for event in events}), 1)
+        for event in requests:
+            self.assertEqual(event["status"], "not_processed")
+            self.assertGreaterEqual(event["duration_ms"], 0)
+            self.assertIn(event["request_id"], result.stdout)
+        self.assertNotIn(secret, result.stdout + result.stderr + json.dumps(events, ensure_ascii=False))
+        self.assertNotIn("ikinci istek", json.dumps(events, ensure_ascii=False))
+
+    def test_profile_lock_rejects_second_process_and_releases_on_termination(self):
+        first = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, text=True, encoding="utf-8", env=self.env)
+        try:
+            ready = queue.Queue()
+            reader = threading.Thread(target=lambda: ready.put(first.stdout.readline()), daemon=True)
+            reader.start()
+            self.assertIn("Yazılı giriş açık", ready.get(timeout=20))
+            second = self.run_app()
+            self.assertEqual(second.returncode, 2, second.stderr)
+            self.assertIn("zaten açık", second.stderr)
+            self.assertEqual(len(self.records()), 1)
+            first.kill()
+            first.wait(timeout=20)
+            result = self.run_app()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual([e["event"] for e in self.records()],
+                             ["application.started", "application.started", "application.stopped"])
+        finally:
+            if first.poll() is None:
+                first.kill()
+            first.communicate(timeout=20)
+
+    def test_invalid_profile_fails_without_creating_profile(self):
+        env = dict(self.env, LOCALAPPDATA="")
+        result = self.run_app(env=env)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("profil yolu geçersiz", result.stderr)
+        self.assertFalse(self.root.exists())
+
+    def test_log_failure_does_not_claim_startup(self):
+        self.root.mkdir(parents=True)
+        (self.root / "logs").write_text("not a directory", encoding="utf-8")
+        result = self.run_app()
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("Yazılı giriş açık", result.stdout)
+        self.assertIn("erişimi başarısız", result.stderr)
+
+
+@unittest.skipIf(sys.platform == "win32", "Non-Windows rejection")
+class UnsupportedPlatformTests(unittest.TestCase):
+    def test_non_windows_fails_explicitly(self):
+        result = subprocess.run([sys.executable, "-m", "jarvis"], capture_output=True,
+                                text=True, encoding="utf-8", timeout=20,
+                                env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Windows gerektiriyor", result.stderr)

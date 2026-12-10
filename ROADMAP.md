@@ -2,7 +2,7 @@
 
 **Revizyon 5 · 10 Aralık 2026 — depo başlangıç kaydı**  
 **Depo:** `hamdkose-ctrl/Jarvis-V3`  
-**Durum:** Üretim kodu başlamadı. Aktif sıra 00 — kuruluş. 00.1 başlangıç belgeleri doğrulandı, 00.2 teknoloji kararı kaydedildi; bu PR'ın belge kabulü main'de doğrulandıktan sonra 00.3. Kesin devam noktası PROGRESS.md içindedir.
+**Durum:** Aktif sıra 00 — kuruluş. 00.1–00.2 main'de; 00.3–00.4 geliştirme kabulü PR #2 dalında; 00.5 aktif. Üretim merge ve aşama 00 kabulü henüz yok. Kesin devam noktası PROGRESS.md içindedir.
 
 Bu dosya Brain (BRAIN-00–11), OTONOM (OTO-1–9), SERBEST (SER-1–4), genel ürün yol haritası ve araştırma defterindeki 15 araştırma ile Harness² deneyini **tek uygulama sırasına** bağlar. `ARCHITECTURE.md` mimari sözleşmedir, `AGENTS.md` geliştirme usulüdür, `PROGRESS.md` canlı iş ve devir kaydının tek kaynağıdır. Bunlar ikinci iş kuyruğu değildir. V2 kodu, eski PR durumları, legacy/uyumluluk/göç adımları ve eski başarı etiketleri alınmaz.
 
@@ -48,11 +48,11 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ## 3. Tek sıra ve ilerleme
 
-**Tamamlanan üretim aşaması: 0/31.** Kuruluş belgeleri hazırlanmıştır; ilk depo kaydının kabulü PROGRESS.md üzerinden gerçek git kanıtıyla doğrulanır. Üretim altyapısı henüz yok. Her aşamanın altında ayrıntılı iş sırası ve kabul vardır.
+**Tamamlanan üretim aşaması: 0/31.** 00.1–00.4 alt görevleri doğrulandı; 00.5 aktif. İlk üretim PR'ı henüz merge edilmedi. Güncel kanıt ve açık engeller PROGRESS.md'dedir. Her aşamanın altında ayrıntılı iş sırası ve kabul vardır.
 
 | Aşama | Konu | Durum | Önceki bağımlılık | Somut kazanım |
 |---|---|---|---|---|
-| 00 | Kuruluş | AKTİF — teknoloji kararı / proje yapısı | Yok; yeni bağımsız depo, README başlangıcı. | Çalıştırılabilir temiz temel. |
+| 00 | Kuruluş | AKTİF — CI / iş PC Watcher / devir | Yok; yeni bağımsız depo, README başlangıcı. | Çalıştırılabilir temiz temel. |
 | 01 | Ortak veri sözleşmeleri | BAŞLANMADI | 00 | Ortak, test edilebilir dil. |
 | 02 | Model ve sağlayıcı | BAŞLANMADI | 01 | İlk gerçek model yanıtı. |
 | 03 | Bağlam ve referanslar | BAŞLANMADI | 01–02; temel kalıcı geçmiş/tercihler, 08 ve 12'de genişleyecek. | Bağlamlı konuşma ve gerçek referans. |
@@ -90,7 +90,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ### 00 — Kuruluş
 
-**Durum:** AKTİF (00.1–00.2 belge kabulü sonrası 00.3; üretim henüz yok)  
+**Durum:** AKTİF (00.1–00.2 main kabulü; 00.3–00.4 dalda geliştirme kabulü, 00.5 aktif; üretim merge yok)  
 **Bağımlılık:** Yok; yeni bağımsız depo, README başlangıcı.  
 **Kazanım:** Çalıştırılabilir temiz temel.
 
@@ -100,15 +100,15 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 - 00.2 Windows hedef ortamını, Python/alternatif runtime sürümlerini, lisansları, paketleme ve ses/Windows API desteğini karşılaştır; dil ve temel depolama seçimini kullanıcıya gerekçeli sun. Şimdiden mikroservis, Docker veya veritabanı sunucusu zorunlu kılma.
 - 00.3 Tek uygulama başlangıç noktası, sade dizin, bağımlılık manifesti/lock, profil dizini ve yapılandırma; izole geliştirme/test çalışma alanları (tek kod tabanı, erken günlük kullanım dağıtım kanalı yok); sırları işletim sisteminin güvenli yerel deposunda veya uygun korumalı ortamda tut. Kullanıcı verisi Git'e girmez.
 - 00.4 Minimal çalıştırılabilir uygulama, doğru hata/çıkış kodu, tek süreç sahipliği; ilk yazılı kullanıcı girişi ve durum çıktısı. İlk Request korelasyon kimliği, yapılandırılmış olay/hata ve süre kaydı; özel içerik/sır maskeleme. Henüz sahte Brain/Core üretme.
-- 00.5 Bağımsız Windows CI ve gerçek PC kabul koşucusu; exact SHA, test türü, gerçek sonuç, log ve ölçüm. Kurulumu kullanıcının açık kontrolünde yap; otomatik ücretli servis/indirme yok. AGENTS.md doğrulama ve SHA dondurma kuralını uygula. Bağımsız ajan devir deneyi: ayrı oturum/ajan yalnız dört belge + gerçek git/kanıt ile kesilen 00 işinden doğru devam eder; yanlış kayıt/HEAD ve engel davranışı da sınanır.
-- 00.6 İlk başlangıç/boşta kaynak ölçümü; ilerleyen her aşama kendi gerçek iş yükünü raporlasın.
+- 00.5 Bağımsız Windows CI ve kullanıcının sürekli açık iş PC'sinde gerçek PC kabul koşucusu; exact SHA, test türü, gerçek sonuç, log ve ölçüm. İş PC erişim/envanterini doğrula; yeni watcher'ı eski V2 kodu taşımadan kur. Ev PC geliştirme doğrulaması iş PC kabulü değildir. Kurulumu kullanıcının açık kontrolünde yap; otomatik ücretli servis/indirme yok. AGENTS.md doğrulama, bağımsız kanıt ve SHA dondurma kuralını uygula; boş/atlanmış zorunlu test, kirli checkout, yanlış/eskimiş SHA, kesinti ve bozuk rapor kabul edilmez. Hedef patch/runtime ve SQLite sürümünü temiz Windows ortamında doğrula. Bağımsız ajan devir deneyi: ayrı oturum/ajan yalnız dört belge + gerçek git/kanıt ile kesilen 00 işinden doğru devam eder; yanlış kayıt/HEAD ve engel davranışı da sınanır.
+- 00.6 İlk başlangıç/boşta kaynak ölçümü; ev PC ve iş PC sonuçları ayrı. İlerleyen her aşama kendi gerçek iş yükünü, standart PC tepkisini ve kaynak kullanımını raporlasın.
 
 **Bu aşamadaki araştırma ve koşullu deneyler**
 
-- Defterde eğitim donanımı RTX 5070 Ti ve 64 GB RAM; kullanım donanımı MX550 2 GB VRAM ve 16 GB RAM olarak aktarılıyor. Gerçek VRAM/cihazı ölç; yeni projenin dil/runtime seçimini bunlara göre değerlendir. Eğitim sistemi günlük runtime'ın zorunlu parçası değildir.
+- Defterde eğitim donanımı RTX 5070 Ti ve 64 GB RAM; kullanım donanımı MX550 2 GB VRAM ve 16 GB RAM olarak aktarılıyor. Bu defterdeki değerler aday bilgisi; gerçek iş PC envanteri henüz ölçülmedi. Ev PC geliştirme/model deney ortamı, sürekli açık iş PC gerçek kabul ortamıdır. Teknoloji seçimini evde kurulu araçlara değil ürün gereksinimine göre yap; normal PC'yi öncele, eğitim sistemi günlük runtime'ın zorunlu parçası değildir.
 - İlk çalıştırmadan itibaren kaynak, başlangıç süresi ve model çağrısı ölçümünü ekle; 29'da topluca değerlendir. Tek açık PR (gerekçeli kullanıcı istisnası hariç), force push yok, kuruluş belgelerinden sonraki değişiklikler normal PR akışı. Eski V2 SHA/başarıları yeni kabul değildir.
 
-**Gerçek kabul:** Dört belge depoda tutarlı ve erişilebilir; geçmiş sohbeti bilmeyen bağımsız ajan doğru checkpoint'ten devam edebiliyor (ayrı ajan yoksa ÖLÇÜLEMEDİ, kabul değil). Temiz Windows ortamında ilk kurulum/başlatma/kapatma ve hata senaryosu; korelasyonlu gerçek teşhis; CI ve PC aynı SHA; hiçbir gerçek işlev yokken asistan hazır denmez. Dil ve paketleme kararı kaydedilir.
+**Gerçek kabul:** Dört belge depoda tutarlı ve erişilebilir; geçmiş sohbeti bilmeyen bağımsız ajan doğru checkpoint'ten devam edebiliyor (ayrı ajan yoksa ÖLÇÜLEMEDİ, kabul değil). Temiz Windows ortamında ilk kurulum/başlatma/kapatma ve hata senaryosu; korelasyonlu gerçek teşhis; CI ve PC aynı SHA; hiçbir gerçek işlev yokken asistan hazır denmez. Dil/runtime ve geliştirme kurulum kararı kaydedilir; dağıtım paketleyicisi aday olarak belirtilir, nihai kurulum/güncelleme/geri alma seçimi 29'da gerçek ihtiyaç ve kabul ile kesinleşir.
 
 **Kanıt / SHA:** Henüz yok.
 
@@ -686,14 +686,14 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. Hedef: konuşma bitişinden kesin 
 
 - 29.1 02 ve ilgili araç aşamalarından itibaren gelişen ortak yetenek/sağlık görünümünün bütünleşik denetimi: gerçekten bağlı/eksik/bozuk model, araç, cihaz ve hesap; gerçek destek ve son doğrulama zamanı. Hata durumunu gizleme.
 - 29.2 Temiz Windows kurulum, açılış, güncelleme kontrolü ve açık kullanıcıyla kurulum, doğrulanmış paket, yedek/geri alma, profil/veri bütünlüğü, restart; izinsiz indirme yok.
-- 29.3 Boşta, basit komut, uzun araştırma, belge, yerel model, görsel, medya ve paralel işte RAM/VRAM/CPU/GPU, p50/p95, token, başlangıç/yanıt ve kaynak geri kazanımı. Hiçbir bileşene veya toplama sabit RAM hedefi/üst sınırı yok. Donanım kapasitesi yetersizse iş/model yönetimi ile beklet, daha uygun rota öner; görevi sessizce basitleştirme.
+- 29.3 Standart/düşük kapasiteli Windows cihaz ve güçlü geliştirme cihazında ayrı sonuçlar; uygulanabilir CPU-only rotası, uzun süreli iş PC testleri. Boşta, basit komut, uzun araştırma, belge, yerel model, görsel, medya ve paralel işte RAM/VRAM/CPU/GPU, p50/p95, token, başlangıç/yanıt ve kaynak geri kazanımı. Hiçbir bileşene veya toplama sabit RAM hedefi/üst sınırı yok. Donanım kapasitesi yetersizse iş/model yönetimi ile beklet, daha uygun rota öner; görevi sessizce basitleştirme.
 - 29.4 Gereksiz model çağrıları, thread, tarama, çift cache/yük, leak ve I/O; gerçek kök neden, kalite ve kullanıcı deneyimini bozma. Özellikle ses uzun işte öncelikli.
 - 29.5 Bu aşamanın başında kullanıcıya ertelenmiş 288 eski araştırma bulgusunun (özgün üç rapor) ayrıntılı ortak denetimini hatırlat. Belgeler sağlanırsa yeni JARVIS ile karşılaştır; sağlanmazsa eksik kanıtı açık kaydet. Bu, eski kodu geri getirme işi değildir. Önceki araştırma deneyleri gerçek ihtiyaç halinde yeniden değerlendirilir: yeni model, kompakt istem, retrieval, Harness² veya koşullu SFT. Yeterli sistem varsa ekstra deney zorunlu değil.
 - 29.6 Gerçek hatalar davranış regresyonuna dönüşür; bağımsız çapraz denetim, kaldırılmış/ölü/mükerrer kod, dinamik kayıtlar ve çağrı zinciri; test sayısı hedef değil.
 
 **Ölçüm hedefleri:** Spinal karar <5 ms ve 0 LLM; basit Brain 1–2 s; STT, TTS ve barge-in gecikmeleri 07'deki hedeflerle karşılaştırılır. Boşta CPU yaklaşık %1–2 altı araştırma hedefidir, iş yükü altında zorunlu sınır değildir. Modelin ve tüm süreçlerin RAM/VRAM değerleri ölçüm olarak ayrı raporlanır; RAM için hedef, kota veya üst sınır konulmaz.
 
-**Gerçek kabul:** Aynı donanımda iş yükleri ayrı ölçülür; gereksiz kaynak tüketimi ve sızıntı giderilmiş; gerçek yoğun iş kalitesi korunur. Kurulum/güncelleme/geri alma ve kritik regresyonlar.
+**Gerçek kabul:** Standart PC/iş PC ile güçlü ev PC kanıtı ayrı tutulur; standart cihazda temel işlev ve tepkisellik, uygulanabilir CPU-only rota gerçek ölçülür. Aynı donanımda iş yükleri ayrı ölçülür; gereksiz kaynak tüketimi ve sızıntı giderilmiş; gerçek yoğun iş kalitesi korunur. Kurulum/güncelleme/geri alma ve kritik regresyonlar.
 
 **Kanıt / SHA:** Henüz yok.
 
@@ -781,4 +781,4 @@ Kaynaklar:
 
 ## 6. Şu an yapılacak tek iş
 
-**00.3:** 00.2 karar PR'ının main'de kabul edildiğini doğrula. ARCHITECTURE.md teknoloji temelini kullanarak sade proje yapısını, izole ortamı, gerçek manifest/kilidi ve profil yapılandırmasını oluştur. 00.4 ve 00.5'i sırasıyla tamamla; ilk üretim PR'ı, aynı HEAD için CI ve PC kabul koşulu kurulup sağlanmadan merge edilmez. 00.6 ölçümü ve aşama 00 gerçek kabulü olmadan 01'e geçilmez. İş PC uyumluluğu henüz ölçülmedi.
+**00.5:** 00.4 geliştirme kabulü PR #2 dalında exact ac62a494 ile ev PC'de doğrulandı. PROGRESS.md aktif kartına göre tek ortak gerçek doğrulama, bağımsız Windows CI, sürekli açık iş PC Watcher ve ayrı ajan devir deneyi kur; ilk üretim PR'ı, aynı HEAD için CI ve PC kabul koşulu kurulup sağlanmadan merge edilmez. 00.6 ölçümü ve aşama 00 gerçek kabulü olmadan 01'e geçilmez. İş PC uyumluluğu henüz ölçülmedi.

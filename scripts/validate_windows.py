@@ -1,0 +1,257 @@
+"""Shared Windows acceptance command. No user profile, raw log, or PC PASS authority."""
+
+import argparse
+import contextlib
+import io
+import json
+import os
+import platform
+import re
+import sqlite3
+import struct
+import subprocess
+import sys
+import sysconfig
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+PYTHON_VERSION = (3, 14, 11)
+UV_VERSION = "0.13.13"
+REQUIRED_TESTS = frozenset({
+    "test_application.ApplicationTests.test_empty_input_closes_cleanly",
+    "test_application.ApplicationTests.test_invalid_profile_fails_without_creating_profile",
+    "test_application.ApplicationTests.test_log_failure_does_not_claim_startup",
+    "test_application.ApplicationTests.test_profile_lock_rejects_second_process_and_releases_on_termination",
+    "test_application.ApplicationTests.test_real_input_is_correlated_but_never_logged_or_echoed",
+    "test_paths.ProfilePathsTests.test_development_and_test_roots_are_separate_without_side_effects",
+    "test_paths.ProfilePathsTests.test_missing_local_app_data_fails_explicitly",
+    "test_paths.ProfilePathsTests.test_relative_profile_root_is_rejected",
+    "test_validation_policy.AcceptancePolicyTests.test_expected_platform_skip_only",
+    "test_validation_policy.AcceptancePolicyTests.test_empty_missing_or_unrun_suite_cannot_pass",
+    "test_validation_policy.AcceptancePolicyTests.test_failed_and_expected_failure_cannot_pass",
+    "test_validation_policy.AcceptancePolicyTests.test_malformed_report_cannot_pass",
+    "test_pc_watcher.WatcherPolicyTests.test_wrong_sha_exit_or_incomplete_report_cannot_pass",
+    "test_pc_watcher.WatcherPolicyTests.test_request_is_strict_and_atomic",
+    "test_pc_watcher.WatcherPolicyTests.test_windows_job_timeout_stops_descendant",
+    "test_pc_watcher.WatcherPolicyTests.test_previous_terminal_record_requires_complete_matching_evidence",
+})
+EXPECTED_SKIP = "test_application.UnsupportedPlatformTests.test_non_windows_fails_explicitly"
+
+
+class ValidationError(Exception):
+    def __init__(self, code, exit_code=1):
+        super().__init__(code)
+        self.code = code
+        self.exit_code = exit_code
+
+
+def runtime():
+    return {
+        "platform": sys.platform,
+        "implementation": sys.implementation.name,
+        "version": list(sys.version_info[:3]),
+        "bits": struct.calcsize("P") * 8,
+        "architecture": platform.machine(),
+        "free_threaded": bool(sysconfig.get_config_var("Py_GIL_DISABLED")),
+        "sqlite": sqlite3.sqlite_version,
+    }
+
+
+def require_runtime(info):
+    if (info["platform"] != "win32" or info["implementation"] != "cpython"
+            or tuple(info["version"]) != PYTHON_VERSION or info["bits"] != 64
+            or info["architecture"].lower() not in {"amd64", "x86_64"}
+            or info["free_threaded"]):
+        raise ValidationError("unsupported_acceptance_runtime")
+
+
+def command(args, repo, env, timeout, code):
+    try:
+        return subprocess.run(args, cwd=repo, env=env, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              text=True, encoding="utf-8", errors="replace",
+                              timeout=timeout, check=False)
+    except subprocess.TimeoutExpired:
+        raise ValidationError(code + "_timeout", 124) from None
+    except OSError:
+        raise ValidationError(code + "_launch_failed") from None
+
+
+def checked(args, repo, env, timeout, code):
+    result = command(args, repo, env, timeout, code)
+    if result.returncode != 0:
+        raise ValidationError(code + "_failed")
+    return result.stdout.strip()
+
+
+def check_checkout(repo, sha, env):
+    root = checked(["git", "rev-parse", "--show-toplevel"], repo, env, 20, "git_root")
+    if Path(root).resolve() != repo.resolve():
+        raise ValidationError("wrong_checkout_root")
+    actual = checked(["git", "rev-parse", "HEAD"], repo, env, 20, "git_head")
+    if actual != sha:
+        raise ValidationError("wrong_sha")
+    dirty = checked(["git", "status", "--porcelain=v1", "--untracked-files=all",
+                     "--ignore-submodules=none"], repo, env, 20, "git_status")
+    if dirty:
+        raise ValidationError("dirty_checkout")
+
+
+def test_ids(suite):
+    for item in suite:
+        if isinstance(item, unittest.TestSuite):
+            yield from test_ids(item)
+        else:
+            yield item.id()
+
+
+def suite_policy(summary):
+    if not isinstance(summary, dict):
+        return "invalid_test_report"
+    counts = ("ran", "failures", "errors", "expected_failures", "unexpected_successes")
+    if (any(type(summary.get(key)) is not int or summary[key] < 0 for key in counts)
+            or type(summary.get("successful")) is not bool
+            or any(not isinstance(summary.get(key), list)
+                   or any(not isinstance(item, str) for item in summary[key])
+                   for key in ("discovered", "skipped"))):
+        return "invalid_test_report"
+    discovered = summary["discovered"]
+    skipped = summary["skipped"]
+    if (not discovered or len(discovered) != len(set(discovered))
+            or not REQUIRED_TESTS.issubset(discovered)
+            or EXPECTED_SKIP not in discovered
+            or summary["ran"] != len(discovered)):
+        return "missing_or_unrun_tests"
+    if skipped != [EXPECTED_SKIP]:
+        return "unexpected_skip"
+    if (summary["failures"] or summary["errors"] or summary["expected_failures"]
+            or summary["unexpected_successes"] or not summary["successful"]):
+        return "test_failure"
+    return None
+
+
+def run_suite(repo):
+    """Child runs in the newly installed venv, not the caller's interpreter."""
+    info = runtime()
+    require_runtime(info)
+    if sys.prefix == sys.base_prefix:
+        raise ValidationError("not_isolated")
+    import jarvis
+    if Path(jarvis.__file__).resolve() != (repo / "src/jarvis/__init__.py").resolve():
+        raise ValidationError("wrong_package_source")
+    # Test output may contain host paths or test inputs; only emit safe counts/IDs.
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        suite = unittest.defaultTestLoader.discover(str(repo / "tests"))
+        discovered = list(test_ids(suite))
+        result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
+    summary = {
+        "discovered": discovered,
+        "ran": result.testsRun,
+        "skipped": sorted(test.id() for test, _ in result.skipped),
+        "failures": len(result.failures),
+        "errors": len(result.errors),
+        "expected_failures": len(result.expectedFailures),
+        "unexpected_successes": len(result.unexpectedSuccesses),
+        "successful": result.wasSuccessful(),
+    }
+    summary["policy_error"] = suite_policy(summary)
+    print(json.dumps({"runtime": info, "tests": summary}, ensure_ascii=True))
+    return 0 if summary["policy_error"] is None else 1
+
+
+def validate(repo, sha, uv, offline):
+    started = time.monotonic()
+    report = {"schema_version": 1, "sha": sha, "validation": {"exit_code": 1},
+              "runtime": runtime(), "stages": []}
+    stage = "runtime"
+    exit_code = 1
+    env = {k: v for k, v in os.environ.items()
+           if not k.upper().startswith(("UV_", "PYTHON", "GIT_"))
+           and k.upper() != "VIRTUAL_ENV"}
+    try:
+        if not re.fullmatch(r"[0-9a-f]{40}", sha):
+            raise ValidationError("invalid_expected_sha")
+        require_runtime(report["runtime"])
+        report["stages"].append({"name": stage, "status": "ok"})
+        stage = "checkout"
+        check_checkout(repo, sha, env)
+        report["stages"].append({"name": stage, "status": "ok"})
+        stage = "uv_version"
+        version = checked([uv, "--version"], repo, env, 20, stage)
+        if not re.match(r"^uv " + re.escape(UV_VERSION) + r"(?:\s|$)", version):
+            raise ValidationError("wrong_uv_version")
+        report["uv_version"] = UV_VERSION
+        report["stages"].append({"name": stage, "status": "ok"})
+        # Per-run venv and synthetic profile are outside the checkout.
+        with tempfile.TemporaryDirectory(prefix="jarvis-acceptance-") as directory:
+            workspace = Path(directory).resolve()
+            if workspace.is_relative_to(repo.resolve()):
+                raise ValidationError("validation_workspace_inside_checkout")
+            env["UV_PROJECT_ENVIRONMENT"] = str(workspace / "venv")
+            env["LOCALAPPDATA"] = str(workspace / "profile")
+            env["PYTHONIOENCODING"] = "utf-8"
+            flags = ["--no-python-downloads", "--python", sys.executable]
+            stage = "lock_check"
+            checked([uv, "lock", "--check", "--offline", *flags], repo, env, 60, stage)
+            report["stages"].append({"name": stage, "status": "ok"})
+            stage = "locked_sync"
+            checked([uv, "sync", "--locked", *flags, *(["--offline"] if offline else [])],
+                    repo, env, 180, stage)
+            report["stages"].append({"name": stage, "status": "ok"})
+            stage = "tests"
+            python = workspace / "venv" / "Scripts" / "python.exe"
+            result = command([str(python), "-I", "-B", str(Path(__file__).resolve()),
+                              "--suite", str(repo)], repo, env, 180, stage)
+            report["validation"]["test_exit_code"] = result.returncode
+            try:
+                child = json.loads(result.stdout)
+                report["installed_runtime"] = child["runtime"]
+                require_runtime(child["runtime"])
+                report["tests"] = child["tests"]
+                policy_error = suite_policy(child["tests"])
+            except (ValueError, KeyError, TypeError, AttributeError):
+                raise ValidationError("invalid_test_report") from None
+            if result.returncode != 0 or policy_error:
+                raise ValidationError(policy_error or "test_process_failed")
+            report["stages"].append({"name": stage, "status": "ok"})
+            stage = "final_checkout"
+            check_checkout(repo, sha, env)
+            report["stages"].append({"name": stage, "status": "ok"})
+            stage = "cleanup"
+        report["stages"].append({"name": stage, "status": "ok"})
+        exit_code = 0
+    except ValidationError as error:
+        report["stages"].append({"name": stage, "status": "error", "code": error.code})
+        exit_code = error.exit_code
+    except KeyboardInterrupt:
+        report["stages"].append({"name": stage, "status": "error", "code": "interrupted"})
+        exit_code = 130
+    except Exception as error:
+        report["stages"].append({"name": stage, "status": "error",
+                                 "code": "validation_internal_error",
+                                 "error_type": type(error).__name__})
+    report["validation"]["exit_code"] = exit_code
+    report["duration_ms"] = round((time.monotonic() - started) * 1000)
+    print(json.dumps(report, ensure_ascii=True), flush=True)
+    return exit_code
+
+
+def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--suite":
+        try:
+            return run_suite(Path(sys.argv[2]).resolve())
+        except ValidationError:
+            return 1
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repo", type=Path, required=True)
+    parser.add_argument("--sha", required=True)
+    parser.add_argument("--uv", required=True, help="Path to approved uv 0.13.13 executable")
+    parser.add_argument("--offline", action="store_true", help="Require cached build dependencies")
+    args = parser.parse_args()
+    return validate(args.repo.resolve(), args.sha, args.uv, args.offline)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
