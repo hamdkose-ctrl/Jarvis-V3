@@ -127,6 +127,8 @@ def configure_free(profile: ProfilePaths, provider_id: str) -> int:
         print("JARVIS: Anahtar kurulumu yerel etkileşimli konsol gerektiriyor.", file=sys.stderr)
         return 1
     print(f"{provider_id}: Yalnız Free hesap anahtarını kullan. Hesap ücretli plana geçerse bu anahtarı kullanma.")
+    if provider_id == "gemini":
+        print("Gemini: Free Tier, faturalandırma bağlanmamış proje kullan. Ücretsiz içerik ürün geliştirmede kullanılabilir; özel veri gönderme.")
     if input("Hesabın Free ve ödeme yöntemi olmayan hesap olduğunu doğruluyor musun? (EVET): ").strip().casefold() != "evet":
         print("JARVIS: Anahtar kaydedilmedi.")
         return 1

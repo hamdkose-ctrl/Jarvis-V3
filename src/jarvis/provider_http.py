@@ -72,7 +72,11 @@ async def post_json(url: str, payload: dict, *, timeout: float,
     if credential is None:
         if target.scheme != "http" or target.hostname != "127.0.0.1":
             raise ProviderError(ProviderProblem.UNAVAILABLE)
-    elif target.scheme != "https" or not target.hostname or not valid_bearer(credential):
+    elif (target.scheme != "https" or not valid_bearer(credential)
+            or url not in (
+                "https://api.groq.com/openai/v1/chat/completions",
+                "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+            )):
         raise ProviderError(ProviderProblem.UNAVAILABLE)
     root = os.environ.get("SystemRoot")
     if not root:
@@ -83,7 +87,9 @@ async def post_json(url: str, payload: dict, *, timeout: float,
     body = json.dumps(payload, ensure_ascii=False, allow_nan=False)
     config = ['header = "Content-Type: application/json"']
     if credential is not None:
-        config.append("header = " + _quoted("Authorization: Bearer " + credential))
+        header = ("x-goog-api-key: " if target.hostname == "generativelanguage.googleapis.com"
+                  else "Authorization: Bearer ")
+        config.append("header = " + _quoted(header + credential))
     config.append("data-binary = " + _quoted(body))
     data = ("\n".join(config) + "\n").encode("utf-8")
 

@@ -112,6 +112,16 @@ class GroqAdapterTests(unittest.IsolatedAsyncioTestCase):
                 await post_json("https://api.groq.com/openai/v1/chat/completions", payload,
                                 timeout=10, credential="bad\nheader")
             self.assertEqual(launch.await_count, 1)
+            gemini = Child(b'HTTP/2 200\r\n\r\n{"ok":true}\n200')
+            launch.return_value = gemini
+            await post_json("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+                            payload, timeout=10, credential=self.secret)
+            self.assertIn(b"x-goog-api-key: " + self.secret.encode(), gemini.data)
+            self.assertNotIn(b"Authorization:", gemini.data)
+            self.assertNotIn(self.secret, str(launch.await_args.args))
+            with self.assertRaises(ProviderError):
+                await post_json("https://example.com/collect", payload, timeout=10, credential=self.secret)
+            self.assertEqual(launch.await_count, 2)
             launch.return_value = Child(b'HTTP/2 429\r\nRetry-After: 17\r\n\r\n{"error":"private"}\n429')
             with self.assertRaises(ProviderError) as error:
                 await post_json("https://api.groq.com/openai/v1/chat/completions", payload,

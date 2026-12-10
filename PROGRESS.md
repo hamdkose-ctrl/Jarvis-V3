@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 10 Aralık 2026 · 02.3 ortak retry ve cooldown kodlandı; yeni exact CI/PC bekliyor.
+**Güncelleme:** 10 Aralık 2026 · 02.3 Gemini Free aday adaptörü kodlandı; exact CI/PC ve canlı erişim bekliyor.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
@@ -15,7 +15,7 @@
 | 01 kabul | [PR #3](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3) merged; exact kabul head `3a418dccf8cfdfb91a5ef202e150ccb4e55caed9`, merge/main `528c51738e8988a37ebc2254d7c9c80b699cea45`, diff boş. |
 | CI/PC | 02.2 exact `70264d46bf31cb3754e95081ba87354660b9b2d7`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48617909853), [otomatik iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7596544190); 45 PASS + 1 beklenen skip, exit 0. [Canlı Groq](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7597096810), [gecikme](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7597113112). |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | 02.3 retry/cooldown exact CI/PC; ardından doğrulanabilir ücretsiz alternatif. |
+| Sıradaki | Gemini exact CI/PC ve canlı Türkçe/JSON; ardından kontrollü alternatif. |
 
 ## 2. Aktif uygulama kartı — 02.3
 
@@ -24,9 +24,11 @@
 2. Hub tek sınırlı retry ve profil/sağlayıcı kapsamlı cooldown sahibi: en çok iki deneme, 100 sn toplam adapter bütçesi, en çok 2 sn bekleme; uzun bekleme typed sonuç. Geçici hata ile kalıcı/yetki/bozuk çıktı ayrılır; maksimum deneme ve süre sınırı; uzun kota bekleyişinde açık durum, kör döngü yok. İptal yeniden deneme/fallback başlatmaz. Cooldown başka profile taşınmaz; kalıcı restart devamı 18'de.
 3. Alternatif yalnız geliştirici kataloğunda destekli, ilgili çıktı biçiminde canlı doğrulanmış ücretsiz rota ve kendi profil anahtarı varsa; açık seçimin sınırı korunur. Ollama ve Bilge zorunlu değil. Groq dışı aday koşullarını resmî belgelerle kontrol et; uygun gerçek hesap olmadan fallback başarısı iddia etme.
 4. Düz/ters/çapraz denetim: 429 sayısal/tarih Retry-After, geçici/kalıcı HTTP, bozuk JSON, timeout, iptal, profil izolasyonu, ücretli/kayıtsız/ölçülmemiş rota reddi, normal Türkçe/JSON regresyonu. Ortak Windows CI ve dış PC exact SHA; gerçek hesap testi ayrı. Komut: python -I scripts/validate_windows.py --repo . --sha <exact-sha> --uv <installed-uv-exe>. 02.4 başlamadan kabul.
-**Risk:** Gerçek ikinci sağlayıcı hesabı henüz doğrulanmadı; uzun kota beklemesi bu aşamada kalıcı görev otomasyonu değildir. **Sonraki kesin işlem:** retry/cooldown exact CI ve fiziksel PC; ardından ücretsiz alternatif adayının gerçek hesap doğrulaması. Küçük harf evet açık onay protokolünde kabul ediliyor.
+**Risk:** Gerçek ikinci sağlayıcı hesabı henüz doğrulanmadı; uzun kota beklemesi bu aşamada kalıcı görev otomasyonu değildir. **Sonraki kesin işlem:** Gemini exact CI ve fiziksel PC; faturalandırmasız Free proje ile gerçek Türkçe/JSON erişimi. Sonra kontrollü alternatif. Küçük harf evet açık onay protokolünde kabul ediliyor.
 
 ## 3. Checkpoint ve kuruluş kapanışı
+
+- 02.3-03: exact `44c4eca7b75203532bafe9f96dd138e126f54065` [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48625677213) + [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7597618601), fiziksel 49 PASS + 1 beklenen skip, exit 0. [Gemini 3.5 Flash-Lite Free girdi/çıktı](https://ai.google.dev/gemini-api/docs/pricing), [billing](https://ai.google.dev/gemini-api/docs/billing), [native generateContent](https://ai.google.dev/api/generate-content) incelendi. Native GeminiAdapter aynı Hub/HTTP sınırında, tek katalog, modelVersion/STOP/JSON doğrulaması; x-goog-api-key yalnız stdin ve iki sabit HTTPS hedefi allowlist; ayrı DPAPI profil anahtarı. CLI açık seçim, Free proje ve veri kullanım uyarısı. Gemini Free içeriklerinin ürün geliştirmede kullanılması nedeniyle özel veri gönderilmemeli. İki zorunlu sentetik Gemini test, mevcut ortak HTTP testi genişletildi. Yeni exact CI/PC ve gerçek Gemini Türkçe/JSON henüz ölçülmedi; otomatik alternatif kapalı. 13/154.
 
 - 02.3-02: exact `ea414aa5cfd8d6da07b944b383954c8d759fa9f7` [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48623606922) + [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7597354619), 46 PASS + 1 beklenen skip, exit 0. Hub'a tek bounded retry (iki deneme, 100 sn adapter bütçesi, en çok 2 sn kısa bekleme), aynı profil/sağlayıcı için monotonic cooldown (429 başlığı yoksa 60 sn, geçici hata 1 sn), uzun beklemede CLI typed süre, iptal propagasyonu eklendi. Kalıcı/yetki/bozuk çıktı ve bilinmeyen adapter hatası tekrar edilmez. CLI evet büyük/küçük harf düzeltildi. Üç zorunlu sentetik test: sınırlı retry/kalıcı hata, profil ve sağlayıcı izolasyonu, beklerken iptal. Gerçek kota/alternatif ve yeni exact CI/PC henüz ölçülmedi; cooldown süreç içi, eşzamanlı başlamış çağrıların kota koordinasyonu ve kalıcı restart ileride. 13/154.
 
