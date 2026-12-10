@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 10 Aralık 2026 · 01.1 Request uygulanmış; exact Windows CI ve PC kabulü bekliyor.
+**Güncelleme:** 10 Aralık 2026 · 01.1 CI/PC kabulü tamam; 01.2 uygulama kartı.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
@@ -9,24 +9,26 @@
 | Alan | Gerçek durum |
 |---|---|
 | Aktif aşama | 01 — Ortak veri sözleşmeleri |
-| Aktif alt görev | 01.1 — Tek Request zarfı |
-| Tamamlanan | 6/154 alt görev; 1/31 aşama |
+| Aktif alt görev | 01.2 — BrainDecision ve uzman teklifi |
+| Tamamlanan | 7/154 alt görev; 1/31 aşama (01.1 dalda kabul) |
 | 00 kabul | [PR #2](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/2) merged; exact kabul head `e9a0bc882ed3186ed7673c10755a76c0ab9d0103`, merge/main `4cc0debf1b4d60f033e97fb3b490b296ba5117ae` |
-| CI/PC | [CI 48546099032](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48546099032), [gerçek PC zamanlı PASS](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/2#issuecomment-7587630347); 16 PASS + 1 beklenen skip, exit 0. Yeni head tekrar kabul ister. |
+| CI/PC | 01.1 exact `0ac5482136f23bdf028e6c03e0ff7d2a92212d25`; [CI 48589828561](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48589828561), [iş PC PASS](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3#issuecomment-7592731023); 19 PASS + 1 beklenen skip, exit 0. Yeni head tekrar kabul ister. |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | 01.1 exact Windows CI ve gerçek iş PC kabulü; sonra 01.2. |
+| Sıradaki | 01.2 sözleşmeleri uygula, yeni exact CI/PC. |
 
-## 2. Aktif uygulama kartı — 01.1
+## 2. Aktif uygulama kartı — 01.2
 
-**Amaç:** Tek değişmez Request zarfı, üretim CLI yazılı girdisinin aynı korelasyon kimliğini log ve kullanıcı çıktısına taşıması. Ayrı ContextReference ve tipli UI giriş biçimi; metne yol ekleme yok. **Önkoşul:** 00 merge/main yukarıda. **Sahip:** ortak sözleşme modülü ve mevcut giriş adaptörü.
-**Dosyalar:** yeni src/jarvis/request.py; mevcut src/jarvis/__main__.py ve ilgili testler; ortak doğrulama zorunlu test kümesi. **Kapsam dışı:** Brain, Core, UI/Voice/Phone uygulaması, araç kataloğu, yetki kararları, yeni profil/hesap motoru, JSON sınırı (01.5).
-1. Request kimliği ve mevcut session korelasyonu, owner/profile, kaynak, UTC zamanı, metin XOR tipli UI, değişmez ContextReference koleksiyonu. Yalnız mevcut tek OS kullanıcı profili yerel kapsamı; local owner etiketi gerçek uzaktan kimlik doğrulaması değildir, 01.5/Core'da doğrulama. Tipli UI yalnız eylem kimliği ve ayrı referansları temsil eder; gerçek UI/argüman şeması sonraki işte.
-2. CLI -> Request -> aynı request_id ile mevcut güvenli olay/yanıt. Ham metin veya referans loglanmaz; niyet yorumlama veya sahte yürütme yok.
-3. Geçerli metin ve tipli UI, yanlış tip/çift payload/eksik kimlik/yanlış kaynak ve değişmez referans davranışlarını gerekli testlerle doğrula; var olan gerçek subprocess CLI testi korelasyon ve gizliliği korur. Yeni zorunlu test kimlikleri ortak runner'a.
-4. Exact head Windows CI ve iş PC Watcher; yeni onay gerekir. Değişiklik yokken yeniden test/commit yok.
-**Risk:** ContextReference yalnız zarf verisi, yetki/gerçek kaynak iddiası değil; kaynak ve owner güveni Core/01.5 sorumluluğu. Test edilen giriş mevcut yazılı CLI; UI/voice henüz bağlı değil. **Sonraki kesin işlem:** yeni exact head Windows CI, ardından açık onaylı iş PC Watcher.
+**Amaç:** BrainDecision ve uzman teklifi için ortak, değişmez veri sözleşmesi; öneri ve yürütme/yetki ayrımı. **Önkoşul:** 01.1 exact CI ve iş PC kabulü (aşağıdaki kayıt). **Sahip:** ortak sözleşme katmanı; Brain ve uzman gelecekte tüketir, Core doğrular.
+**Dosyalar:** src/jarvis/decision.py, src/jarvis/request.py (ortak şekil doğrulayıcıları), tests/test_decision.py, scripts/validate_windows.py. **Kapsam dışı:** model çağrısı, niyet çıkarma, router, gerçek araç/hesap/izin doğrulaması, DAG/GoalState, JSON sınırı (01.5), sahte Brain/Core/Worker.
+1. BrainDecision, aynı güvenilir Request nesnesini referans alır (özgün metin ve korelasyon korunur); tür/intent, hedef ilişkisi, alan/uzman, görev şekli, referanslar ve eksik alanlar. Tipli UI doğrudan Core'a gideceğinden BrainDecision için metin girişi gerekli.
+2. Tek ActionProposal(capability, değişmez ad/değer argümanları); hem Brain'in doğrudan önerisi hem uzman teklifi bunu taşır. JSON uyumlu skaler veya ayrı ContextReference değerleri, benzersiz argüman adları; alan şeması doğrulaması 01.3/05.1, yapılandırılmış daha karmaşık argümanlar gerçek ihtiyaçla. ExpertProposal aynı Request, uzman, action, kaynak/evidence referansları ve opsiyonel adım önerisi taşır; proof/effect/permission değildir.
+3. Sözleşme şekli: geçerli sohbet/iş/uzman, yanlış tür, eksik kimlik, çift argüman, geçersiz/sonsuz sayı, çözülmemiş alanlı veya direct olmayan Brain eylem önerisi reddi; özgün Request korunur. Gerçek referans/owner/capability eşleşmesi sonraki yetkili sınır; burada sahte doğrulama yok. Testler gerçek sözleşme davranışı, model başarısı değil.
+4. Tek ortak runner'a gerekli testler; exact yeni CI ve fiziksel PC kabulü, sonra 01.3.
+**Risk/engel:** Şimdilik model/uzman üretim tüketicisi yok; sözleşme kabulü, semantik doğruluk veya effect kabulü değildir. Gereksiz argüman genellemesi ve ikinci otorite yok. **Sonraki kesin işlem:** sözleşmeleri ve testleri uygula, yeni HEAD'i dondur.
 
-## 3. 01.1 checkpoint ve kuruluş kapanışı
+## 3. Checkpoint ve kuruluş kapanışı
+
+- 01.1-03: [exact CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48589828561) ve [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3#issuecomment-7592731023) aynı `0ac5482136f23bdf028e6c03e0ff7d2a92212d25`, 19 PASS + 1 skip, exit 0. 01.1 dalda kabul; 01.2 aktif. 7/154.
 
 - 01.1-01: ortak frozen Request, RequestSource, ContextReference, UIInput eklendi; gerçek CLI her dolu satırda tek Request üretir, aynı kimliği olay ve kullanıcı yanıtına taşır. Ham metin/bağlam loglanmaz. Yerel owner etiketi yalnız mevcut OS kullanıcı kapsamı, izin kararı değil. Henüz tipli UI çalıştırma veya JSON sınırı yok. 3 sözleşme testi ve mevcut CLI kaynağı kontrolü zorunlu suite içinde; eski testler korunuyor. Windows CI ve iş PC henüz yeni head için ölçülmedi. Ayrı runtime bağımlılığı veya ikinci giriş yok. 6/154 kabul sayısı korunur.
 

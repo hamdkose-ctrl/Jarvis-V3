@@ -2,7 +2,7 @@
 
 **Revizyon 5 · 10 Aralık 2026 — depo başlangıç kaydı**  
 **Depo:** `hamdkose-ctrl/Jarvis-V3`  
-**Durum:** 00 kuruluş tamamlandı (PR #2); aktif sıra 01 — ortak veri sözleşmeleri, 01.1. Kesin devam noktası PROGRESS.md içindedir.
+**Durum:** 00 kuruluş tamamlandı (PR #2); aktif sıra 01 — ortak veri sözleşmeleri, 01.2. Kesin devam noktası PROGRESS.md içindedir.
 
 Bu dosya Brain (BRAIN-00–11), OTONOM (OTO-1–9), SERBEST (SER-1–4), genel ürün yol haritası ve araştırma defterindeki 15 araştırma ile Harness² deneyini **tek uygulama sırasına** bağlar. `ARCHITECTURE.md` mimari sözleşmedir, `AGENTS.md` geliştirme usulüdür, `PROGRESS.md` canlı iş ve devir kaydının tek kaynağıdır. Bunlar ikinci iş kuyruğu değildir. V2 kodu, eski PR durumları, legacy/uyumluluk/göç adımları ve eski başarı etiketleri alınmaz.
 
@@ -53,7 +53,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 | Aşama | Konu | Durum | Önceki bağımlılık | Somut kazanım |
 |---|---|---|---|---|
 | 00 | Kuruluş | TAMAMLANDI | Yok; yeni bağımsız depo, README başlangıcı. | Çalıştırılabilir temiz temel. |
-| 01 | Ortak veri sözleşmeleri | AKTİF — 01.1 | 00 | Ortak, test edilebilir dil. |
+| 01 | Ortak veri sözleşmeleri | AKTİF — 01.2 | 00 | Ortak, test edilebilir dil. |
 | 02 | Model ve sağlayıcı | BAŞLANMADI | 01 | İlk gerçek model yanıtı. |
 | 03 | Bağlam ve referanslar | BAŞLANMADI | 01–02; temel kalıcı geçmiş/tercihler, 08 ve 12'de genişleyecek. | Bağlamlı konuşma ve gerçek referans. |
 | 04 | Tek Brain | BAŞLANMADI | 01–03 | Doğal Türkçe anlayan ilk Brain. |
@@ -114,7 +114,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ### 01 — Ortak veri sözleşmeleri
 
-**Durum:** AKTİF — 01.1  
+**Durum:** AKTİF — 01.2 (01.1 dalda kabul)  
 **Bağımlılık:** 00  
 **Kazanım:** Ortak, test edilebilir dil.
 
@@ -128,7 +128,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 **Gerçek kabul:** Geçerli ve bozuk zarflar; uydurma araç/hesap/owner, eksik tip, yanlış sürüm; sözleşme düzeyinde reddedilir. Üretim aracı yoksa effect kabulü iddia edilmez.
 
-**Kanıt / SHA:** Henüz yok.
+**Kanıt / SHA:** 01.1 `0ac5482136f23bdf028e6c03e0ff7d2a92212d25`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48589828561), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3#issuecomment-7592731023); 01 aşaması henüz kapanmadı.
 
 ### 02 — Model ve sağlayıcı
 
