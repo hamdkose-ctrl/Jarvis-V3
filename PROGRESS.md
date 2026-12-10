@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 10 Aralık 2026 · 02.4 üç Free rota canlı erişimi doğrulandı; sıralı kontrollü alternatif kodlandı.
+**Güncelleme:** 10 Aralık 2026 · 02.4 üç rota alternatif exact kabul; canlı görev sınıfı ön ölçümü hazır.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
@@ -13,9 +13,9 @@
 | Tamamlanan | 14/154 alt görev; 2/31 aşama |
 | 00 kabul | [PR #2](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/2) merged; exact kabul head `e9a0bc882ed3186ed7673c10755a76c0ab9d0103`, merge/main `4cc0debf1b4d60f033e97fb3b490b296ba5117ae` |
 | 01 kabul | [PR #3](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3) merged; exact kabul head `3a418dccf8cfdfb91a5ef202e150ccb4e55caed9`, merge/main `528c51738e8988a37ebc2254d7c9c80b699cea45`, diff boş. |
-| CI/PC | 02.4-02 exact `e1516332d195717e3fee7cee18fb2a5e363a0822`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48637107566), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7599102801); 59 PASS + 1 beklenen skip, exit 0. [Cloudflare canlı](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7599450863); Groq/Gemini önceki kanıtlar. |
+| CI/PC | 02.4-03 exact `5b3a85b63f92b16730d0e49f4daa9348bc41b3b1`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48640638665), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7599633227); 60 PASS + 1 beklenen skip, exit 0. |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | Üç rota sıralı alternatif exact CI/PC; görev sınıfı ölçümleri. |
+| Sıradaki | scripts/measure_models.py --run-free ile üç sağlayıcı × beş sentetik görev; sonuçlar ve süreler. |
 
 ## 2. Aktif uygulama kartı — 02.4
 
@@ -23,9 +23,11 @@
 1. Tipli görev sınıfı sadece güvenilir çağırandan alınır; serbest metinden görev sınıfı çıkarılmaz. Tek ProviderBinding uygunluk listesi ve geliştirici tercih sırası. Brain JSON zorunlu; görsel/embedding gerçek adaptör olmadan açık desteklenmiyor. Groq ilk geçici metin/JSON deney rotası, Gemini ve Cloudflare açık seçim veya sıralı izinli uygun alternatif; sınıf kalitesi ölçülmeden uzman yeterliliği iddia edilmez. Ollama ilk sabit deney açık seçimde kalır; kullanıcının 10 Aralık kararıyla uygun küçük model bulunmadığından yerel deney/dinamik seçim 04 araştırması ve gerekirse 29'a ertelendi; mevcut opsiyonel adapter korunur.
 2. Mevcut Hub.generate üzerinden açık model veya tipli sınıf seçimi; alternatif aynı sınıfa uygun değilse çağrılmaz. Anahtar/profil/kota/iptal sınırları değişmez. CLI yalnız geliştirme denemesi için --task-class; varsayılan ağsız, model açık seçimi korunur. Modelin söylediği rota veya serbest metin teknik karar değildir.
 3. Düz/ters/çapraz: her sınıfın uygunluğu; Brain JSON, belirsiz/uyumsuz seçim ve görsel/embedding engeli, izinli/izinsiz alternatif, gerçek profil anahtarı. Exact Windows CI ve otomatik PC. Canlı görülmemiş Türkçe/JSON, araştırma, açıklama, matematik ve kod örnekleri ayrı ölçüm; mevcut kısa testler kalite genellemesi değil. Bilge yayımlanması/yerel kapasite olmadan ana model yapılmaz.
-**Risk:** Yerel cihaz ölçümü ve dinamik kurulu model listesi henüz yok; görsel/embedding işlevi yok; görev sınıfı aday listesi geçici. **Sonraki kesin işlem:** üç rota alternatif exact CI/PC; ardından görev sınıfı ölçümleri. 02.5 ayrı aşama.
+**Risk:** Yerel cihaz ölçümü ve dinamik kurulu model listesi henüz yok; görsel/embedding işlevi yok; görev sınıfı aday listesi geçici. **Sonraki kesin işlem:** gerçek hesapla sabit sentetik sınıf karşılaştırması; model seçimi geçici. 02.5 ayrı aşama.
 
 ## 3. Checkpoint ve kuruluş kapanışı
+
+- 02.4-04: exact `5b3a85b63f92b16730d0e49f4daa9348bc41b3b1` CI + iş PC PASS, 60 PASS + 1 beklenen skip. `scripts/measure_models.py` açık --run-free ile aynı ProviderHub, profil kilidi, üç uzak rota, beş sabit sentetik JSON vaka (Brain benzeri hedef, verilen kaynak verisi sentezi, öğrenci hata tespiti, matematik, Python kod izi); fallback kapalı, doğru/yanlış/ölçülemedi ayrı, süre ve gerçek rota, ham metin/anahtar yok. Bu küçük ön ölçüm, gerçek BrainDecision/araştırma/Hoca/kod yürütme kalite kabulü değildir; bunlar ilgili aşamalar. Kullanıcı canlı sonuçları bekleniyor. 14/154.
 
 - 02.4-03: Cloudflare exact `e1516332d195717e3fee7cee18fb2a5e363a0822` CI/iş PC 59 PASS + 1 skip, [canlı Türkçe/matematik/JSON](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7599450863). Tek katalogda Groq → Gemini → Cloudflare sıralı açık izinli alternatif; en çok 3 farklı sağlayıcı, her rota en çok 2 deneme, genel 120 sn sınırı korunur. Yalnız kota/geçici/timeout ile geçiş; eksik alternatif profil anahtarı atlanır, kalıcı/yetki/bozuk çıktı/iptalde durulur; açık Gemini/Cloudflare seçimleri alternatif olmadan çalışır. Eski tek alternatif erişimci tamamen yeni tuple sözleşmesine geçirildi. Gerçek kota geçişi değil, kontrollü test; yeni exact CI/PC bekliyor. 14/154.
 
