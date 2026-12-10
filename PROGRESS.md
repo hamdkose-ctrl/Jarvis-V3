@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 10 Aralık 2026 · 00.2 teknoloji seçimi; ev PC envanteri alındı, SQLite ve kullanıcı kararı bekliyor.
+**Güncelleme:** 10 Aralık 2026 · 00.2 teknoloji seçimi; ev PC envanteri ve Python/SQLite/VRAM ölçümü alındı; diğer hedef cihaz ve kullanıcı kararı bekliyor.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli depo, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek kapsam ve sıra. Bu kayıt canlı durum, aktif iş, kanıt ve devir otoritesidir; runtime hafızası değildir.
 
@@ -9,19 +9,19 @@
 | Alan | Gerçek durum |
 |---|---|
 | Aktif aşama | 00 — Kuruluş (AKTİF) |
-| Aktif alt görev | 00.2 — teknoloji kararı (öneri hazır; ev PC envanteri alındı, SQLite ve kullanıcı kararı bekliyor) |
+| Aktif alt görev | 00.2 — teknoloji kararı (öneri hazır; ev PC envanteri ve Python/SQLite/VRAM ölçümü alındı; diğer hedef cihaz ve kullanıcı kararı bekliyor) |
 | Tamamlanan üretim aşaması | 0/31 |
 | Tamamlanan alt görev | 1/154 |
 | Son doğrulanmış main | `5e96aa5c6ab44f987714061275701c6e9636de05` — dört başlangıç belgesi |
 | Açık çalışma | `docs/00-02-teknoloji-karari`; bu 00.2 belge PR'ı. Yeni ajan güncel PR/HEAD'i doğrular, aynı işe ikinci PR açmaz. |
 | Kod/Windows/PC | Üretim kodu yok; ev PC Windows ve kurulu Python envanteri kullanıcı çıktısıyla doğrulandı. Diğer hedef cihaz ve kütüphane çalışması ölçülmedi. 00.5 CI/PC koşucusu/devir testi henüz yapılmadı. |
-| Kesin sonraki işlem | Ev PC'de py -3.14 ile tam Python ve SQLite sürümünü, varsa nvidia-smi ile VRAM'i öğren; diğer hedef cihaz varsa aynı envanteri al. Teknoloji önerisi için kullanıcı kararını al, kanıtı değerlendir ve bu PR'da kesinleştir. 00.3'e henüz geçme. |
+| Kesin sonraki işlem | Diğer hedef cihaz (iş PC) envanterini uygun zamanda al; Python 3.14 + SQLite + uv önerisine kullanıcı kararını al. SQLite 3.50.4 ile WAL açma; gerçek runtime seçimini 00.3'te doğrula. 00.2 kararını bu PR'da kesinleştir. 00.3'e henüz geçme. |
 
 00.1 kapanışı: [başlangıç commit'i](https://github.com/hamdkose-ctrl/Jarvis-V3/commit/5e96aa5c6ab44f987714061275701c6e9636de05) main'de doğrulandı. [Parent ile karşılaştırma](https://github.com/hamdkose-ctrl/Jarvis-V3/compare/de38a1583da1af66007c4a3a8260f67bd3894bb3...5e96aa5c6ab44f987714061275701c6e9636de05) yalnız dört Markdown dosyası ekliyor, README değişmedi. Dört dosya exact SHA'dan okundu. 00.1 PASS (belge kabulü); 00 aşamasının tamamı veya üretim kabulü değil.
 
 ## 2. Aktif uygulama kartı — 00.2
 
-**Amaç:** Tek Windows uygulaması için doğru, ücretsiz ve sürdürülebilir dil/runtime, depolama ve geliştirme/paketleme yaklaşımı. **Önkoşul:** 00.1 PASS. **Sahip:** Geliştirme ajanı. **Kapsam:** ROADMAP 00.2; dosya yalnız PROGRESS.md (öneri ve kanıt). **Kapsam dışı:** 00.3 iskeleti, kurulum, yeni motor, ücretli hizmet, UI teknolojisini erkenden kilitlemek, V2 kodu. **Durum:** Kaynak incelemesi tamamlandı; ev PC envanteri alındı. SQLite sürümü, varsa diğer hedef PC bilgisi ve kullanıcı kararı bekliyor.
+**Amaç:** Tek Windows uygulaması için doğru, ücretsiz ve sürdürülebilir dil/runtime, depolama ve geliştirme/paketleme yaklaşımı. **Önkoşul:** 00.1 PASS. **Sahip:** Geliştirme ajanı. **Kapsam:** ROADMAP 00.2; dosya yalnız PROGRESS.md (öneri ve kanıt). **Kapsam dışı:** 00.3 iskeleti, kurulum, yeni motor, ücretli hizmet, UI teknolojisini erkenden kilitlemek, V2 kodu. **Durum:** Kaynak incelemesi tamamlandı; ev PC envanteri alındı. Python 3.14.7, SQLite 3.50.4 ve VRAM doğrulandı; diğer hedef PC bilgisi ve kullanıcı kararı bekliyor.
 
 ### Gerekçeli teknoloji önerisi (henüz kesin karar değil)
 
@@ -56,18 +56,19 @@
 | CPU | AMD Ryzen 9 9955HX3D, 16 çekirdek / 32 mantıksal işlemci |
 | GPU | AMD Radeon 610M (sürücü 32.0.21045.29003), NVIDIA GeForce RTX 5070 Ti Laptop GPU (32.0.16.2140) |
 | Python | py -0: 3.15 x64 varsayılan, 3.14 x64 kurulu |
-| SQLite / VRAM | Henüz ölçülmedi |
+| Python 3.14 tam sürüm | 3.14.7, MSC v.1944, AMD64 64 bit; sqlite3 import başarılı |
+| SQLite | 3.50.4 — WAL-reset düzeltmesi olmayan sürüm ailesi |
+| VRAM | nvidia-smi: 12227 MiB (yaklaşık 11,94 GiB) |
 
-Ev bilgisayarı olarak etiketlendi; diğer kullanım cihazının donanımı bu çıktıdan çıkarılamaz. Bu güçlü cihaz geliştirme ve model deneylerine uygun adaydır; gerçek hız, GPU backend, VRAM ve model uyumu ölçülmedi. Windows build 26300 bilgisi mevcut; servis kanalı/kararlılık durumu ayrıca doğrulanmadı. Ürün güçlü ev GPU'sunu zorunlu bağımlılık yapmayacak; farklı gerçek kapasitelere uyum korunur. Python 3.15 varsayılan kalabilir, proje açıkça 3.14 x64 kullanacak (öneri); sistemdeki Python kurulumlarını kaldırma/değiştirme.
+Ev bilgisayarı olarak etiketlendi; diğer kullanım cihazının donanımı bu çıktıdan çıkarılamaz. Bu güçlü cihaz geliştirme ve model deneylerine uygun adaydır; gerçek hız, GPU backend ve model uyumu ölçülmedi. Windows build 26300 bilgisi mevcut; servis kanalı/kararlılık durumu ayrıca doğrulanmadı. Ürün güçlü ev GPU'sunu zorunlu bağımlılık yapmayacak; farklı gerçek kapasitelere uyum korunur. Python 3.15 varsayılan kalabilir, proje açıkça 3.14 x64 kullanacak (öneri); sistemdeki Python kurulumlarını kaldırma/değiştirme.
 
-### Kalan salt okunur kontrol (ev PC)
+### Ev PC ek ölçümü ve teknik karar adayı (10 Aralık 2026)
 
-```powershell
-py -3.14 -c "import sys,sqlite3,struct; print('Python:',sys.version); print('Bits:',struct.calcsize('P')*8); print('SQLite:',sqlite3.sqlite_version)"
-if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) { nvidia-smi --query-gpu=name,memory.total --format=csv,noheader }
-```
+Kullanıcının `py -3.14 -c ...` ve `nvidia-smi --query-gpu=name,memory.total --format=csv,noheader` çıktıları: CPython 3.14.7 x64; sqlite3 3.50.4; RTX 5070 Ti Laptop GPU 12227 MiB. Python çalışması ve sqlite3 import doğrulandı; DB işlemi, CUDA/ONNX çalışması, gerçek model hızı henüz test edilmedi.
 
-İlk komut mevcut Python yorumlayıcısını çalıştırır, kurulum veya ayar değişikliği yapmaz. İkinci komut varsa GPU belleğini okur; yoksa VRAM ÖLÇÜLEMEDİ kalır. SQLite düzeltme sürümünü doğrula; uygun değilse WAL kullanımı için güvenli sürüm seçimini ilgili aşamada çöz. Diğer gerçek hedef cihaz varsa önceki Windows/CPU/RAM/GPU/Python envanterini ayrıca al; ev PC değerlerini ona kopyalama.
+SQLite resmi [WAL-reset açıklaması, §11](https://sqlite.org/wal.html#the_wal_reset_bug) ve [3.51.3 sürüm notu](https://sqlite.org/releaselog/3_51_3.html): çok nadir eşzamanlı WAL yazma/checkpoint yarışında veri bozulması olasılığı; düzeltme 3.51.3 ve sonraki sürümlerde, ayrıca 3.50.7 ve 3.44.6 backportlarında. Gözlenen 3.50.4 bu düzeltme listesinde yok. Bu, SQLite mimarisini reddetme nedeni değildir; ilk kurulumda gerçek sqlite3 sürümünü ölç, desteklenen güncel Python 3.14.x paketini tercih et ve düzeltme kanıtı olmadan WAL etkinleştirme. Gerekli aşamaya kadar standart rollback journal (DELETE) yeterlidir; WAL gerekip gerekmediğini gerçek iş yüküyle belirle. Sistem DLL'lerini elle değiştirme, paralel DB motoru/yama kurma. Kullanıcının mevcut Python kurulumlarına dokunma; 00.3'te izole proje runtime'ı ve kilitli bağımlılıklar. Bugün kurulum yok.
+
+Diğer hedef cihaz: iş PC envanteri henüz alınmadı; ev PC'nin 61,7 GiB RAM ve 12227 MiB VRAM değerlerini ona atfetme. Aynı salt okunur Windows/CPU/RAM/GPU/Python kontrolünü, mümkünse Python SQLite sürümünü diğer cihazda al. Kullanıcıya uygun zamanda sor; varsayım ile PASS verme. 00.2 seçimi ve kullanıcı kararı henüz kapanmadı.
 
 **Kabul:** Hedef Windows/kurulu runtime bilgisi + resmi kaynaklar ile uygunluk; kullanıcı gerekçeli teknoloji önerisini değerlendirir; seçilen sürüm/varsayım/henüz ölçülmeyen noktalar kaydedilir. 00.2 kabulü olmadan 00.3 açma. Gerçek PC testi ve bağımsız devir 00.5'te; bu belge-only PR için üretim CI/PC UYGULANMAZ. Kaynak incelemesi, gerçek PC uyumluluk PASS'i değildir.
 
@@ -82,7 +83,8 @@ if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) { nvidia-smi --query-g
 | 10 Aralık / V5-04 | GitHub uygulaması yeni depoya yetkilendirildi; kullanıcı depoyu Jarvis-V3 olarak yeniden adlandırdı ve gizliye aldı. Son kontrol: repo ID 1490690572, main parent de38a158, README korunuyor, açık PR yok. | Yazma tree denemesi başarıyla doğrulandı; eski erişim engeli kapandı. İlk dört belge kaydının kabulü 00.1-f gerçek git koşuluna bağlı. |
 | 10 Aralık / 00.1 | Dört başlangıç belgesi main'de tek commit ile doğrulandı; README değişmedi. | 5e96aa5c6ab44f987714061275701c6e9636de05 — 00.1 PASS |
 | 10 Aralık / 00.2-01 | Resmi destek, paket, lisans ve yerel depolama kaynakları karşılaştırıldı; CPython 3.14 + SQLite + uv önerisi. | Bu PR; kullanıcı kararı bekliyor. |
-| 10 Aralık / 00.2-02 | Kullanıcı ev PC envanterini verdi. Windows 11 x64, 61,7 GiB, Ryzen 9 9955HX3D, RTX 5070 Ti Laptop; Python 3.14 ve 3.15 x64 mevcut. | Yukarıdaki kullanıcı çıktısı; SQLite/VRAM ve diğer hedef cihaz henüz ölçülmedi. |
+| 10 Aralık / 00.2-02 | Kullanıcı ev PC envanterini verdi. Windows 11 x64, 61,7 GiB, Ryzen 9 9955HX3D, RTX 5070 Ti Laptop; Python 3.14 ve 3.15 x64 mevcut. | Yukarıdaki kullanıcı çıktısı; bu kayıt ilk envanter anına ait. |
+| 10 Aralık / 00.2-03 | Ev PC'de CPython 3.14.7 x64, sqlite3 3.50.4 ve RTX 5070 Ti 12227 MiB VRAM ölçüldü; resmi SQLite WAL-reset düzeltmesi kontrol edildi. | Python çalıştı; sqlite3 import başarılı. WAL için düzeltilmiş sürüm şartı; diğer cihaz ve kullanıcı kararı bekliyor. |
 
 ## 4. Kanıt ve engeller
 
@@ -91,7 +93,9 @@ if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) { nvidia-smi --query-g
 | 00.1 depo kaydı | PASS | 5e96aa5c6ab44f987714061275701c6e9636de05; dört dosya geri okundu, diff yalnız dört ekleme |
 | 00.2 resmi kaynak incelemesi | PASS (statik) | Yukarıdaki bağlantılar; paket varlığı gerçek yürütme testi değil |
 | Ev PC Windows/runtime envanteri | PASS (envanter) | Kullanıcının PowerShell çıktısı; 3.14 x64 kurulu, varsayılan 3.15 |
-| SQLite / VRAM / diğer hedef cihaz | ÖLÇÜLEMEDİ | Kalan salt okunur kontrol ve varsa diğer cihaz bilgisi bekleniyor |
+| Ev PC Python/SQLite/VRAM | PASS (envanter) | 3.14.7 x64, SQLite 3.50.4, 12227 MiB; sqlite3 import başarılı |
+| SQLite WAL düzeltmesi | FAIL (mevcut sürüm) | 3.50.4 düzeltme listesinde yok; WAL kapalı kalacak, güncel runtime seçimi 00.3'te doğrulanacak |
+| Diğer hedef cihaz | ÖLÇÜLEMEDİ | İş PC envanteri bekleniyor |
 | 00.2 kullanıcı kararı | BEKLİYOR | Gerekçeli öneri sunuldu; 00.3'e geçilmedi |
 | Windows CI/PC | UYGULANMAZ (belge-only) | 00.5 koşucusu henüz yok |
 | Bağımsız ajan devir deneyi | ÖLÇÜLEMEDİ | 00.5 kapsamı |
