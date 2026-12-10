@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 10 Aralık 2026 · 02.3 kontrollü Groq → Gemini Free alternatif kodlandı; exact CI/PC bekliyor.
+**Güncelleme:** 10 Aralık 2026 · 02.3 exact CI/PC kabul; 02.4 tipli görev sınıfına göre model seçimi aktif.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
@@ -9,24 +9,25 @@
 | Alan | Gerçek durum |
 |---|---|
 | Aktif aşama | 02 — Model ve sağlayıcı |
-| Aktif alt görev | 02.3 — Kota, hata ve ücretsiz alternatif |
-| Tamamlanan | 13/154 alt görev; 2/31 aşama |
+| Aktif alt görev | 02.4 — Görev sınıfına göre model seçimi |
+| Tamamlanan | 14/154 alt görev; 2/31 aşama |
 | 00 kabul | [PR #2](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/2) merged; exact kabul head `e9a0bc882ed3186ed7673c10755a76c0ab9d0103`, merge/main `4cc0debf1b4d60f033e97fb3b490b296ba5117ae` |
 | 01 kabul | [PR #3](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3) merged; exact kabul head `3a418dccf8cfdfb91a5ef202e150ccb4e55caed9`, merge/main `528c51738e8988a37ebc2254d7c9c80b699cea45`, diff boş. |
-| CI/PC | 02.2 exact `70264d46bf31cb3754e95081ba87354660b9b2d7`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48617909853), [otomatik iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7596544190); 45 PASS + 1 beklenen skip, exit 0. [Canlı Groq](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7597096810), [gecikme](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7597113112). |
+| CI/PC | 02.3 exact `8d858adeb28f697c4ba80604b88b6342879581b8`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48632435009), [otomatik iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7598565694); 54 PASS + 1 beklenen skip, exit 0. Canlı [Groq](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7597113112), [Gemini](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7598333441); gerçek kota geçişi ölçülmedi. |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | 02.3 kontrollü alternatif exact CI/PC; ardından kabul ve 02.4. |
+| Sıradaki | 02.4 tipli görev sınıfı, katalog uygunluğu ve ölçüm; Ollama opsiyonel. |
 
-## 2. Aktif uygulama kartı — 02.3
+## 2. Aktif uygulama kartı — 02.4
 
-**Amaç:** Tek sağlayıcı sınırında kota, geçici bağlantı hatası, bozuk çıktı ve sınırlı yeniden deneme; uygun, doğrulanmış ücretsiz alternatif. **Önkoşul:** 02.2 exact CI/iş PC ve kullanıcı canlı Groq Türkçe/JSON ölçümü. **Sahip:** provider_http transport; ProviderHub ortak hata/kota politikası; adaptör yalnız protokol. **Dosyalar:** src/jarvis/provider.py, provider_http.py, groq_adapter.py, ollama_adapter.py, provider_catalog.py, __main__.py (yalnız mevcut sonuç gösterimi gerekirse), tests/test_provider.py, tests/test_groq_adapter.py, tests/test_ollama_adapter.py, scripts/validate_windows.py. İkinci ücretsiz adaptör dosyası ancak aday koşulları doğrulandıktan sonra. **Kapsam dışı:** Brain niyet/uzman seçimi, kalıcı Scheduler/OTO, ücretli servis, yeni framework, otomatik Ollama kurulumu, 02.4 model sınıfı seçimi.
-1. Mevcut zincir: CLI → ProviderHub.generate → profil anahtarı → kayıtlı adapter → provider_http.post_json → validated_reply. Transport 429/Retry-After, geçici ve kalıcı hataları ayırıyor; exact CI/PC 46 PASS + 1 skip. anahtar/ham header/body loglama yok, timeout/iptal davranışı korunur.
-2. Hub tek sınırlı retry ve profil/sağlayıcı kapsamlı cooldown sahibi: en çok iki deneme, 100 sn toplam adapter bütçesi, en çok 2 sn bekleme; uzun bekleme typed sonuç. Geçici hata ile kalıcı/yetki/bozuk çıktı ayrılır; maksimum deneme ve süre sınırı; uzun kota bekleyişinde açık durum, kör döngü yok. İptal yeniden deneme/fallback başlatmaz. Cooldown başka profile taşınmaz; kalıcı restart devamı 18'de.
-3. Alternatif yalnız geliştirici kataloğunda destekli, ilgili çıktı biçiminde canlı doğrulanmış ücretsiz rota ve kendi profil anahtarı varsa; açık oturum seçimi --allow-free-alternative zorunlu, Groq → Gemini tek yön, varsayılan kapalı; açık seçimin sınırı korunur. Ollama ve Bilge zorunlu değil. Groq dışı aday koşullarını resmî belgelerle kontrol et; uygun gerçek hesap olmadan fallback başarısı iddia etme.
-4. Düz/ters/çapraz denetim: 429 sayısal/tarih Retry-After, geçici/kalıcı HTTP, bozuk JSON, timeout, iptal, profil izolasyonu, ücretli/kayıtsız/ölçülmemiş rota reddi, normal Türkçe/JSON regresyonu. Ortak Windows CI ve dış PC exact SHA; gerçek hesap testi ayrı. Komut: python -I scripts/validate_windows.py --repo . --sha <exact-sha> --uv <installed-uv-exe>. 02.4 başlamadan kabul.
-**Risk:** İkinci sağlayıcı canlı Türkçe/JSON doğrulandı; kota nedeniyle gerçek geçiş henüz ölçülmedi; uzun kota beklemesi bu aşamada kalıcı görev otomasyonu değildir. **Sonraki kesin işlem:** kontrollü alternatif exact CI ve fiziksel PC; gerçek kota varsa geçişi ölç, yapay kota tüketme. Küçük harf evet açık onay protokolünde kabul ediliyor.
+**Amaç:** Brain, araştırma, Hoca, matematik, kod, görsel ve embedding için tipli model sınıfı. Mevcut ProviderHub ve tek geliştirici kataloğu seçimin sahibi; uzman/Brain görev sınıfını daha sonra verir. **Önkoşul:** 02.3 exact CI ve iş PC PASS; iki gerçek Free uzak model. **Sahip:** ProviderHub, provider_catalog. **Dosyalar:** src/jarvis/provider.py, provider_catalog.py, __main__.py, tests/test_provider.py, tests/test_application.py, scripts/validate_windows.py; yerel katalog/kapasite için ayrı ölçüm checkpoint'i. **Kapsam dışı:** doğal dil niyet router'ı, Brain domain şeması, araç yürütme, uzman implementasyonu, otomatik model kurulum/yükleme, ücretli sağlayıcı.
+1. Tipli görev sınıfı sadece güvenilir çağırandan alınır; serbest metinden görev sınıfı çıkarılmaz. Tek ProviderBinding uygunluk listesi ve geliştirici tercih sırası. Brain JSON zorunlu; görsel/embedding gerçek adaptör olmadan açık desteklenmiyor. Groq ilk geçici metin/JSON deney rotası, Gemini açık seçim veya izinli uygun alternatif; sınıf kalitesi ölçülmeden uzman yeterliliği iddia edilmez. Ollama ilk sabit deney açık seçimde kalır; uygun kurulu modellerin seçimi ve cihaz ölçümü ayrı adım.
+2. Mevcut Hub.generate üzerinden açık model veya tipli sınıf seçimi; alternatif aynı sınıfa uygun değilse çağrılmaz. Anahtar/profil/kota/iptal sınırları değişmez. CLI yalnız geliştirme denemesi için --task-class; varsayılan ağsız, model açık seçimi korunur. Modelin söylediği rota veya serbest metin teknik karar değildir.
+3. Düz/ters/çapraz: her sınıfın uygunluğu; Brain JSON, belirsiz/uyumsuz seçim ve görsel/embedding engeli, izinli/izinsiz alternatif, gerçek profil anahtarı. Exact Windows CI ve otomatik PC. Canlı görülmemiş Türkçe/JSON, araştırma, açıklama, matematik ve kod örnekleri ayrı ölçüm; mevcut kısa testler kalite genellemesi değil. Bilge yayımlanması/yerel kapasite olmadan ana model yapılmaz.
+**Risk:** Yerel cihaz ölçümü ve dinamik kurulu model listesi henüz yok; görsel/embedding işlevi yok; görev sınıfı aday listesi geçici. **Sonraki kesin işlem:** tek Hub tipli sınıf sözleşmesi ve testleri, ardından uygun yerel model seçimi/gerçek ölçümler. 02.5 ayrı aşama.
 
 ## 3. Checkpoint ve kuruluş kapanışı
+
+- 02.4-00: 02.3 exact `8d858adeb28f697c4ba80604b88b6342879581b8` [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48632435009) + [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7598565694), 54 PASS + 1 beklenen skip, exit 0. Canlı Groq/Gemini bağımsız erişim kanıtı var; kontrollü alternatif davranışı sentetik, gerçek kota altında ölçülmedi. 14/154. 02.4 kartı açıldı; üretim değişikliği yok.
 
 - 02.3-04: Gemini exact `17cecbd9600c50eb47c40ff61d52ffc260db5a8a` [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48629591640) + [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7598150326), 51 PASS + 1 beklenen skip, exit 0; [canlı Türkçe/JSON ve süre](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7598333441), 1347.520/17628.068 ms. JSON değerleri birimli metin, katı domain tipi 04'e ait. Hub tek açık izinli, geliştirici tarafından canlı denenmiş Groq→Gemini Free alternatif çifti; varsayılan kapalı, --allow-free-alternative ile oturumda izin ve içerik aktarım uyarısı. Yalnız kota/geçici/timeout; kalıcı/yetki/bozuk çıktı/iptal fallback yok. Aynı profil ayrı anahtar; iki route maksimum, her biri en çok iki deneme, tüm çağrı 120 sn üst sınır; gerçek provider/model kimliği ModelReply'de, CLI alternatif kullanımı görünür. Üç zorunlu davranış testi. Canlı model erişimleri doğrulanmış, gerçek 429 geçişi henüz ölçülmedi (sentetik kota testleri ayrı); yeni exact CI/PC bekliyor. 13/154.
 
