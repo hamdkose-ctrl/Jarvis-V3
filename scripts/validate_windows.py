@@ -20,6 +20,9 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_provider.ProviderTests.test_one_catalog_and_local_route_needs_no_secret",
+    "test_provider.ProviderTests.test_windows_protected_credentials_and_profile_isolation",
+    "test_provider.ProviderTests.test_missing_secret_and_adapter_failure_do_not_fallback",
     "test_wire.WireTests.test_request_roundtrip_and_trusted_origin",
     "test_wire.WireTests.test_strict_version_fields_duplicate_keys_and_nonfinite_values",
     "test_wire.WireTests.test_brain_expert_bind_original_request_and_validate_known_capability",

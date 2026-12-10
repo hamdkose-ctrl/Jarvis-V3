@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 10 Aralık 2026 · 01 merge edildi; 02.1 aktif, sağlayıcı araştırması.
+**Güncelleme:** 10 Aralık 2026 · 02.1 tek adaptör ve DPAPI profil deposu kodlandı; exact CI/PC bekliyor.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
@@ -15,7 +15,7 @@
 | 01 kabul | [PR #3](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3) merged; exact kabul head `3a418dccf8cfdfb91a5ef202e150ccb4e55caed9`, merge/main `528c51738e8988a37ebc2254d7c9c80b699cea45`, diff boş. |
 | CI/PC | [CI 48597757093](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48597757093), [iş PC PASS](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3#issuecomment-7593662947); 32 PASS + 1 beklenen skip, exit 0. Yeni head tekrar kabul ister. |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | 02.1 tek adaptör ve profil izolasyonu; aday erişimi/ücretsiz koşulu doğrulama. |
+| Sıradaki | 02.1 exact Windows CI ve iş PC; ardından 02.2 canlı ücretsiz/yerel model. |
 
 ## 2. Aktif uygulama kartı — 02.1
 
@@ -24,9 +24,11 @@
 2. Donanım: iş PC 15.69 GiB/12 logical CPU, ev PC 61.69 GiB/32 logical CPU; 00.6 gerçek ölçüm referansı, GPU ve Ollama/model kurulu durumu güncel olarak ÖLÇÜLEMEDİ. Yerel CPU-only gecikme/bellek ve uzak ücretsiz kalite/kota gerçek çağrıyla ölçülecek. Bilge yayın kaydı 11 Aralık; beklemek zorunlu değil.
 3. Tek asenkron adaptör arayüzü, model kimliği ve profil scope'u; sağlayıcı anahtarı çağıran profilin OS korumalı kaynağından, global env fallback/başka profil anahtarı yok. Geliştirici kayıtlı ücretsiz/yerel rotalar; aday veya henüz ölçülmemiş erişim canlı destek olarak sunulmaz. API anahtarı/ham prompt depoya, loga, CI çıktısına yazılmaz.
 4. Gerçek sağlayıcıya bağlanmadan önce sözleşme ve izolasyon testleri; canlı ilk provider 02.2. Exact Windows CI/PC gate; gerçek model başarısını test double ile iddia etme.
-**Risk:** Ücretsiz plan koşulu model/hesap/zamanla değişir; gerçek hesap erişimi, ödeme durumu, yerel model ve kalite henüz ölçülmedi. **Sonraki kesin işlem:** tek async adaptör sözleşmesi ve gerçek Windows DPAPI profil deposu; aday canlı erişimi 02.2 öncesinde ölçülecek.
+**Risk:** Ücretsiz plan koşulu model/hesap/zamanla değişir; gerçek hesap erişimi, ödeme durumu, yerel model ve kalite henüz ölçülmedi. **Sonraki kesin işlem:** yeni exact Windows CI ve iş PC kabulü; ardından 02.2 canlı aday erişimi.
 
 ## 3. Checkpoint ve kuruluş kapanışı
+
+- 02.1-03: provider.py tek ModelAdapter async generate, ModelCall/Reply, developer-owned ProviderHub bindings, local/free_remote access ve tek route lookup, hata kodu; Request korunur, profile mismatch/eksik anahtar/uydurma rota reddedilir, fallback yok. credentials.py gerçek Windows kullanıcı DPAPI ve profile/provider entropy, atomik şifreli depo; global env yok. Yeni paket yok, CLI henüz model çağırmaz, kayıt boş. Ücretsiz/yerel tanımı geliştirici seçimi, gerçek servis koşulu/hesap/sağlık 02.2 doğrulaması gerektirir. Windows testlerinde sentetik sır, ayrı geçici profil, DPAPI roundtrip ve çapraz dosya kopyasının reddi, test-only adapter. Üç zorunlu test, henüz exact CI/PC sonucu yok. Aynı OS kullanıcısı içinde güvenilir adapter profil seçimi varsayılır; kötü amaçlı aynı kullanıcı koduna karşı sandbox veya remote authentication değildir. 11/154.
 
 - 02.1-02 uygulama ayrıntısı: [Windows CryptProtectData](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) ve [CryptUnprotectData](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptunprotectdata) kullanıcı kapsamı ve optional entropy ile profil/provider bağlama. UI forbidden, machine-wide flag yok, atomik şifreli dosya; gerçek Windows testinde yalnız sentetik anahtar ve geçici profil. Tek async generate arayüzü, explicit developer bindings ve ücretsiz/yerel erişim türü; boş üretim kaydı, gerçek sağlayıcı/health iddiası yok. Yeni paket yok.
 

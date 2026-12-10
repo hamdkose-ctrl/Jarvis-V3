@@ -1,0 +1,163 @@
+"""Single asynchronous model boundary; no intent routing or execution."""
+
+import asyncio
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Protocol
+
+from .credentials import CredentialError, ProfileSecrets
+from .paths import ProfilePaths
+from .request import Request, require_text
+
+
+class ModelAccess(StrEnum):
+    LOCAL = "local"
+    FREE_REMOTE = "free_remote"
+
+
+class MessageRole(StrEnum):
+    SYSTEM = "system"
+    USER = "user"
+    ASSISTANT = "assistant"
+
+
+class OutputMode(StrEnum):
+    TEXT = "text"
+    JSON = "json"
+
+
+@dataclass(frozen=True, slots=True)
+class ModelMessage:
+    role: MessageRole
+    text: str = field(repr=False)
+
+    def __post_init__(self):
+        if not isinstance(self.role, MessageRole):
+            raise ValueError("invalid model message role")
+        require_text(self.text, "model message text")
+
+
+@dataclass(frozen=True, slots=True)
+class ModelCall:
+    request: Request = field(repr=False)
+    messages: tuple[ModelMessage, ...] = field(repr=False)
+    output: OutputMode = OutputMode.TEXT
+
+    def __post_init__(self):
+        if not isinstance(self.request, Request):
+            raise ValueError("invalid model request")
+        if (type(self.messages) is not tuple or not self.messages or
+                not all(isinstance(message, ModelMessage) for message in self.messages)):
+            raise ValueError("invalid model messages")
+        if not isinstance(self.output, OutputMode):
+            raise ValueError("invalid output mode")
+
+
+@dataclass(frozen=True, slots=True)
+class ModelRoute:
+    provider_id: str
+    model_id: str
+    access: ModelAccess
+
+    def __post_init__(self):
+        require_text(self.provider_id, "provider id")
+        require_text(self.model_id, "model id")
+        if not isinstance(self.access, ModelAccess):
+            raise ValueError("only local or approved free remote access is permitted")
+
+
+@dataclass(frozen=True, slots=True)
+class ModelReply:
+    model_id: str
+    text: str = field(repr=False)
+
+    def __post_init__(self):
+        require_text(self.model_id, "reported model id")
+        require_text(self.text, "model reply")
+
+
+class ProviderProblem(StrEnum):
+    UNAVAILABLE = "provider_unavailable"
+    PROFILE_MISMATCH = "profile_mismatch"
+    CREDENTIAL_MISSING = "credential_missing"
+    CREDENTIAL_STORE = "credential_store_failed"
+    ADAPTER_FAILED = "adapter_failed"
+    INVALID_RESPONSE = "invalid_model_response"
+
+
+class ProviderError(Exception):
+    def __init__(self, problem: ProviderProblem):
+        if not isinstance(problem, ProviderProblem):
+            raise ValueError("invalid provider problem")
+        self.problem = problem
+        super().__init__(problem.value)
+
+
+class ModelAdapter(Protocol):
+    async def generate(self, route: ModelRoute, call: ModelCall,
+                       *, credential: str | None) -> ModelReply:
+        """Return model output, not a Brain decision or executed action."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderBinding:
+    route: ModelRoute
+    adapter: ModelAdapter = field(repr=False)
+
+    def __post_init__(self):
+        if not isinstance(self.route, ModelRoute) or not callable(
+                getattr(self.adapter, "generate", None)):
+            raise ValueError("invalid developer provider binding")
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderHub:
+    """Developer-owned bindings are the only catalog, not proof of live health.
+
+    Empty until real adapters exist and their free/local terms are verified.
+    The trusted local caller supplies the actual profile, not a model-chosen path.
+    """
+
+    bindings: tuple[ProviderBinding, ...] = ()
+
+    def __post_init__(self):
+        if type(self.bindings) is not tuple or not all(
+                isinstance(binding, ProviderBinding) for binding in self.bindings):
+            raise ValueError("invalid provider catalog")
+        identities = {(b.route.provider_id, b.route.model_id) for b in self.bindings}
+        if len(identities) != len(self.bindings):
+            raise ValueError("duplicate provider route")
+
+    def routes(self) -> tuple[ModelRoute, ...]:
+        return tuple(binding.route for binding in self.bindings)
+
+    async def generate(self, call: ModelCall, *, profile: ProfilePaths,
+                       provider_id: str, model_id: str) -> ModelReply:
+        if (not isinstance(call, ModelCall) or not isinstance(profile, ProfilePaths)
+                or call.request.owner_id != "local"
+                or call.request.profile_id != profile.root.name):
+            raise ProviderError(ProviderProblem.PROFILE_MISMATCH)
+        binding = next((item for item in self.bindings
+                        if (item.route.provider_id, item.route.model_id) ==
+                           (provider_id, model_id)), None)
+        if binding is None:
+            raise ProviderError(ProviderProblem.UNAVAILABLE)
+        credential = None
+        if binding.route.access is ModelAccess.FREE_REMOTE:
+            try:
+                credential = await asyncio.to_thread(
+                    ProfileSecrets(profile).read, binding.route.provider_id)
+            except (CredentialError, OSError, ValueError):
+                raise ProviderError(ProviderProblem.CREDENTIAL_STORE) from None
+            if credential is None:
+                raise ProviderError(ProviderProblem.CREDENTIAL_MISSING)
+        try:
+            result = await binding.adapter.generate(binding.route, call, credential=credential)
+        except ProviderError:
+            raise
+        except Exception:
+            raise ProviderError(ProviderProblem.ADAPTER_FAILED) from None
+        if not isinstance(result, ModelReply):
+            raise ProviderError(ProviderProblem.INVALID_RESPONSE)
+        return result
