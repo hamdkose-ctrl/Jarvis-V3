@@ -49,6 +49,7 @@ REQUIRED_TESTS = frozenset({
     "test_provider.ProviderTests.test_three_free_routes_are_ordered_bounded_and_profile_scoped",
     "test_provider.ProviderTests.test_reported_usage_survives_hub_and_missing_is_unknown",
     "test_provider.ProviderTests.test_attempt_diagnostics_preserve_primary_error_and_blocked_cooldown",
+    "test_provider.ProviderTests.test_attempt_timeout_and_user_cancel_have_distinct_diagnostics",
     "test_wire.WireTests.test_model_diagnostic_wire_roundtrip_and_validation",
     "test_groq_adapter.GroqAdapterTests.test_openai_reported_token_counts",
     "test_gemini_adapter.GeminiAdapterTests.test_gemini_reported_usage_keeps_thoughts_separate",

@@ -67,7 +67,8 @@ class OllamaTransportTests(unittest.IsolatedAsyncioTestCase):
                             self.disconnected.set()
                     return
                 response = {"model": self.route.model_id, "done": True, "done_reason": "stop",
-                            "message": {"role": "assistant", "content": self.reply}}
+                            "message": {"role": "assistant", "content": self.reply},
+                            "prompt_eval_count": 8, "eval_count": 13}
                 if self.bad_reply:
                     response["done"] = False
             else:
@@ -92,6 +93,9 @@ class OllamaTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("messages", self.requests[0][1])
         self.assertEqual(self.requests[1][1]["messages"][0]["content"], "Türkçe deneme")
         self.assertIs(self.requests[1][1]["stream"], False)
+        self.assertEqual(self.requests[1][1]["keep_alive"], 0)
+        self.assertEqual(reply.usage.fields(), {"input_tokens": 8, "output_tokens": 13,
+            "total_tokens": None, "reasoning_tokens": None})
         self.reply = '{"yanit":"merhaba"}'
         call = ModelCall(self.call.request, self.call.messages, OutputMode.JSON)
         await adapter.generate(self.route, call, credential=None)

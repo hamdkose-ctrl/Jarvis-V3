@@ -421,3 +421,45 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("primary-key", repr(fields))
             self.assertNotIn("test response", repr(fields))
             self.assertGreaterEqual(event.duration_ms, 0)
+
+    async def test_attempt_timeout_and_user_cancel_have_distinct_diagnostics(self):
+        local = replace(self.route, access=ModelAccess.LOCAL)
+        hub = ProviderHub((ProviderBinding(local, self.adapter),))
+        entered = asyncio.Event()
+        events = []
+
+        async def pending(*args, **kwargs):
+            entered.set()
+            await asyncio.Event().wait()
+
+        kwargs = dict(profile=self.profile, provider_id=local.provider_id,
+                      model_id=local.model_id, on_event=events.append)
+        real_timeout = asyncio.timeout
+        def short_timeout(seconds):
+            return real_timeout(0.05 if seconds == 100 else seconds)
+
+        with patch.object(self.adapter, "generate", side_effect=pending), \
+                patch("jarvis.provider.asyncio.timeout", side_effect=short_timeout):
+            with self.assertRaises(ProviderError) as error:
+                await hub.generate(self.call, **kwargs)
+            self.assertIs(error.exception.problem, ProviderProblem.TIMEOUT)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].status.value, "error")
+        self.assertEqual(events[0].problem.code, "provider_timeout")
+
+        entered.clear()
+        events.clear()
+        with patch.object(self.adapter, "generate", side_effect=pending):
+            task = asyncio.create_task(hub.generate(self.call, **kwargs))
+            try:
+                await asyncio.wait_for(entered.wait(), 2)
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+            finally:
+                if not task.done():
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].status.value, "cancelled")
+        self.assertIsNone(events[0].problem)

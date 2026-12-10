@@ -41,6 +41,9 @@ class OllamaAdapter:
                     "messages": [{"role": message.role.value, "content": message.text}
                                  for message in call.messages],
                     "stream": False,
+                    # Only on-demand local use for this initial slice; ask the server
+                    # to release its model after the request. No background preloading.
+                    "keep_alive": 0,
                 }
                 if call.output is OutputMode.JSON:
                     payload["format"] = "json"

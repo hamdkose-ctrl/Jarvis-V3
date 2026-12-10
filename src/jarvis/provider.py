@@ -263,9 +263,9 @@ class ProviderHub:
         # A flat, bounded sequence; never recurse through an alternative's policy.
         retryable = (ProviderProblem.RATE_LIMITED, ProviderProblem.TRANSIENT, ProviderProblem.TIMEOUT)
         try:
-            async with asyncio.timeout(120):
+            async with asyncio.timeout(120) as overall:
                 try:
-                    return await self._generate_route(binding, call, profile, on_event)
+                    return await self._generate_route(binding, call, profile, on_event, overall)
                 except ProviderError as primary_error:
                     if not alternatives or primary_error.problem not in retryable:
                         raise
@@ -273,7 +273,7 @@ class ProviderHub:
                     for route in alternatives:
                         candidate = next(item for item in self.bindings if item.route == route)
                         try:
-                            return await self._generate_route(candidate, call, profile, on_event)
+                            return await self._generate_route(candidate, call, profile, on_event, overall)
                         except ProviderError as error:
                             if error.problem in (ProviderProblem.CREDENTIAL_MISSING, ProviderProblem.CREDENTIAL_STORE):
                                 continue
@@ -286,7 +286,8 @@ class ProviderHub:
 
     async def _generate_route(self, binding: ProviderBinding, call: ModelCall,
                               profile: ProfilePaths,
-                              on_event: Callable[[RuntimeEvent], None] | None) -> ModelReply:
+                              on_event: Callable[[RuntimeEvent], None] | None,
+                              overall: asyncio.Timeout) -> ModelReply:
         route = binding.route
         def emit(started, *, attempt_id=None, error=None, usage=None, cancelled=False):
             if on_event is None:
@@ -318,7 +319,7 @@ class ProviderHub:
         key = (profile.root.resolve(), route.provider_id)
         deadline = monotonic() + 100
         try:
-            async with asyncio.timeout(100):
+            async with asyncio.timeout(100) as route_timeout:
                 for attempt in range(2):
                     pending = self._cooldowns.get(key)
                     now = monotonic()
@@ -342,7 +343,10 @@ class ProviderHub:
                             raise ProviderError(ProviderProblem.INVALID_RESPONSE)
                         result = validated_reply(route, call, result.model_id, result.text, usage=result.usage)
                     except asyncio.CancelledError:
-                        emit(started, attempt_id=attempt_id, cancelled=True)
+                        if overall.expired() or route_timeout.expired():
+                            emit(started, attempt_id=attempt_id, error=ProviderError(ProviderProblem.TIMEOUT))
+                        else:
+                            emit(started, attempt_id=attempt_id, cancelled=True)
                         raise
                     except ProviderError as error:
                         if error.problem in (ProviderProblem.RATE_LIMITED, ProviderProblem.TRANSIENT):
