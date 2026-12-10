@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 10 Aralık 2026 · 00.5 — kuruluş son çapraz denetimi; kabul kuralları netleştirildi, ortak koşucu/CI/Watcher uygulaması sırada.
+**Güncelleme:** 10 Aralık 2026 · 00.5 — ortak Windows doğrulama koşucusu adayı hazır; CI ve iş PC dış Watcher sırada.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli depo, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek kapsam ve sıra. Bu kayıt canlı durum, aktif iş, kanıt ve devir otoritesidir; runtime hafızası değildir.
 
@@ -17,7 +17,7 @@
 | Teknoloji | CPython 3.14 x64, SQLite (stdlib), uv, asyncio. Bağlayıcı karar ARCHITECTURE.md'de. |
 | Cihaz rolleri | Ev PC geliştirme/model deneyleri. Sürekli açık iş PC gerçek Windows kabul ve dayanıklılık ortamı; envanter/erişim/Watcher henüz doğrulanmadı. |
 | Kod/Windows/PC | Ev PC d020aa2c locked sync/3 profil testi; ac62a494 Windows 8 PASS, 1 platform skip, 0.525 s, manuel gerçek giriş ve Ctrl+C 130. Windows CI, iş PC Watcher ve bağımsız devir henüz yok. |
-| Kesin sonraki işlem | 00.5 kartı: ortak gerçek kabul komutu, exact PR HEAD Windows CI, iş PC bağımsız Watcher/kanıt, ayrı ajan devri. İş PC erişimini ve envanterini doğrula; aynı SHA geçmeden merge yok. |
+| Kesin sonraki işlem | 00.5 ortak koşucunun kaynak/olumsuz testlerini doğrula, exact HEAD Windows CI kur; dış iş PC Watcher kurulumunu ve gerçek kanıtı bağımsız doğrula. Aynı SHA geçmeden merge yok. |
 
 00.1: [başlangıç commit'i](https://github.com/hamdkose-ctrl/Jarvis-V3/commit/5e96aa5c6ab44f987714061275701c6e9636de05), dört belge eklendi, README korundu; exact SHA geri okuması PASS.
 
@@ -35,6 +35,15 @@
 6. Üretim head'i dondur; Windows CI PASS ve iş PC exact SHA passed/exit_code=0 kanıtı, bağımsız devir kabulü ve gerçek diff denetimi. PR'a kanıtı yaz (salt rapor için test edilmiş SHA'yı değiştirme). Sonraki 00.6 gerçek kaynak ölçümü; 00 tam kabul olmadan 01 yok. Kullanıcının PR yetkisi ve kabul koşulları korunur.
 
 **Risk/engel:** İş PC sürekli açık ama erişim, gerçek envanter ve yeni watcher kurulumu ölçülmedi. Ev PC PASS iş PC yerine geçmez. Bağımsız ajan deneyi yapılmadı. Mevcut 3.50.4 SQLite WAL düzeltmesi yok, DB açılmıyor; güncel patch/SQLite ölçümü gerekir. **Kesin sonraki işlem:** 00.5 adım 2; ortak kabul koşucusunu tasarla ve uygula, Windows hedef runtime patch ve CI action sürümlerini resmi kaynaklarla doğrula, sonra CI ve iş PC Watcher. Bu checkpoint tamamlanma iddiası değildir.
+
+### 00.5-02 checkpoint — ortak Windows doğrulama koşucusu adayı (10 Aralık 2026)
+
+- Resmi [Python 3.14.11](https://www.python.org/downloads/release/python-31411/) (8 Aralık 2026 bakım sürümü) ve [uv komutları](https://docs.astral.sh/uv/reference/cli/) doğrulandı. Hedef kabul runtime'ı CPython 3.14.11 x64 normal GIL, uv 0.13.13; bu bir aday seçim, gerçek temiz Windows/SQLite/bağımlılık testi henüz yok. Ev PC 3.14.7 kurulum kanıtı korunur ama hedef kabul değildir. Manifest 3.14 ailesi, lock değişmedi.
+- Tek geliştirme doğrulama kaynağı: `scripts/validate_windows.py`. Girdi olarak ayrı yetkili checkout kökü, exact SHA ve önceden sağlanmış sabit uv executable; dış koşucu bunu çağırır. Runtime ve SHA/temiz checkout ön/son kontrol, pinned uv, offline lock check, locked sync ve ayrı geçici venv/profil; doğrudan gerçek unittest subprocess, beklenen tek platform skip harici skip/boş/eksik suite/başarısız test reddi. Gerçek paket import kaynağı doğrulanır. Runtime/SQLite, test sayısı/IDs, exit code, aşamalar/süre makine okunur JSON; ham stdout/stderr, kişisel yol/özel girdi yok. Timeout/interrupt hata kodu. Dış Watcher kendi gözlenen child exit ve rapor doğrulamasına sahip olacak; bu script PC PASS yetkisi veya PR merge değildir.
+- `tests/test_validation_policy.py` üç bağımsız fail-closed davranış testi: beklenmeyen skip, boş/eksik/çalıştırılmamış keşif, hata/expected failure. Mevcut sekiz zorunlu davranış kimliği korunur, toplam sayıyı sabitleme yok. Yeni zorunlu davranışlar ilgili kabul politikası ile gelişir.
+- Komut (yetkili Windows checkout ve 3.14.11 + pinned uv executable sağlandıktan sonra): `python -I scripts/validate_windows.py --repo . --sha <exact-head-sha> --uv <absolute-uv-exe>`. `--offline` yalnız backend önbellekteyse; normal uygulama başlatması değil, açık test kurulumu. `--suite` iç child modu test edilen venv'de gerçek keşif; ayrı kabul otoritesi değil.
+- Kaynak kodu statik incelendi; hedef Windows üzerinde çalıştırılmadı. Yeni kaynak testleri, yanlış SHA/kirli checkout, gerçek runtime/SQLite ve timeout/bozuk rapor olumsuz deneyi ÖLÇÜLEMEDİ. GitHub CI ve dış Watcher henüz yok. Dış koşucu, yetkili commit seçimi, işlem ağacı zaman aşımı/sonlandırma, gerçek bağımsız kanıt ve atomik rapor kalan kapsamdır. 4/154, üretim merge yok.
+- Sonraki kesin işlem: kaynak doğrulaması ve gerçek negatif testler; resmi pinlenmiş GitHub Actions sürümleriyle exact SHA Windows CI, ardından ayrı yetkili iş PC Watcher.
 
 ### 00.5-01 checkpoint — kuruluş son denetimi (10 Aralık 2026)
 

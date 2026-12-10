@@ -39,3 +39,13 @@ $LASTEXITCODE
 ```
 
 Bir serbest yazılı girdi gönder; uygulama benzersiz Request ID ile alındığını ama henüz işlenmediğini bildirir. Ctrl+C ile çık (130); stdin EOF normal çıkış (0). Aynı profil açıkken ikinci süreç 2 döndürür; hata 1. Yerel profilin `logs/events.jsonl` dosyası yalnız yapılandırılmış olayları içerir, ham metni içermez. Otomatik kurulum, model çağrısı ve sahte görev başarısı yok. Üretim kabulü değildir.
+
+## 00.5 ortak Windows kabul koşucusu (aday)
+
+Yetkili, temiz checkout'ta CPython 3.14.11 x64 normal GIL ve uv 0.13.13 executable ayrı olarak sağlanır. Uygulamanın açılması kurulum başlatmaz. Ortak kabul komutu:
+
+```powershell
+python -I scripts/validate_windows.py --repo . --sha <exact-sha> --uv <absolute-uv-exe>
+```
+
+Gerçek Windows ortamı, SHA, lock, yeni geçici venv, test keşfi ve beklenmeyen skip/hata denetlenir. JSON özet ve gerçek exit code üretir; dış iş PC Watcher kanıtı ayrıca bağımsız doğrular. İlk sync gerekli sabit build paketini indirebilir; `--offline` önbellek varsa. Henüz gerçek Windows doğrulaması yapılmadı.
