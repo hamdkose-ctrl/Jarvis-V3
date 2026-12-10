@@ -66,6 +66,20 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual([e["event"] for e in events],
                          ["application.started", "request.received", "model.failed", "application.stopped"])
 
+    def test_task_class_cli_uses_catalog_and_rejects_unsupported(self):
+        for task_class in ("vision", "embedding"):
+            result = subprocess.run([*self.command, "--task-class", task_class],
+                                    capture_output=True, text=True, encoding="utf-8",
+                                    timeout=20, env=self.env)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("Görev sınıfı için uygun model yok", result.stderr)
+        result = subprocess.run([*self.command, "--task-class", "brain"],
+                                input="Merhaba\n", capture_output=True, text=True,
+                                encoding="utf-8", timeout=20, env=self.env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("groq/openai/gpt-oss-20b", result.stdout)
+        self.assertIn("credential_missing", result.stdout)
+
     def test_alternative_requires_explicit_supported_primary(self):
         for args in (["--allow-free-alternative"],
                      ["--provider", "gemini", "--model", "gemini-3.5-flash-lite", "--allow-free-alternative"]):

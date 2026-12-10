@@ -26,6 +26,16 @@ class MessageRole(StrEnum):
     ASSISTANT = "assistant"
 
 
+class ModelClass(StrEnum):
+    BRAIN = "brain"
+    RESEARCH = "research"
+    TEACHER = "teacher"
+    MATH = "math"
+    CODE = "code"
+    VISION = "vision"
+    EMBEDDING = "embedding"
+
+
 class OutputMode(StrEnum):
     TEXT = "text"
     JSON = "json"
@@ -47,6 +57,7 @@ class ModelCall:
     request: Request = field(repr=False)
     messages: tuple[ModelMessage, ...] = field(repr=False)
     output: OutputMode = OutputMode.TEXT
+    task_class: ModelClass | None = None
 
     def __post_init__(self):
         if not isinstance(self.request, Request):
@@ -56,6 +67,10 @@ class ModelCall:
             raise ValueError("invalid model messages")
         if not isinstance(self.output, OutputMode):
             raise ValueError("invalid output mode")
+        if self.task_class is not None and not isinstance(self.task_class, ModelClass):
+            raise ValueError("invalid model class")
+        if self.task_class is ModelClass.BRAIN and self.output is not OutputMode.JSON:
+            raise ValueError("Brain requires JSON output")
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +110,7 @@ class ProviderProblem(StrEnum):
     RATE_LIMITED = "provider_rate_limited"
     TRANSIENT = "provider_transient"
     AUTH_REJECTED = "provider_auth_rejected"
+    CLASS_UNSUPPORTED = "model_class_unsupported"
 
 
 class ProviderError(Exception):
@@ -133,11 +149,20 @@ class ModelAdapter(Protocol):
 class ProviderBinding:
     route: ModelRoute
     adapter: ModelAdapter = field(repr=False)
+    task_classes: tuple[ModelClass, ...] = ()
+    preferred: bool = False
 
     def __post_init__(self):
         if not isinstance(self.route, ModelRoute) or not callable(
                 getattr(self.adapter, "generate", None)):
             raise ValueError("invalid developer provider binding")
+        if (type(self.task_classes) is not tuple
+                or not all(isinstance(item, ModelClass) for item in self.task_classes)
+                or len(set(self.task_classes)) != len(self.task_classes)
+                or type(self.preferred) is not bool
+                or (self.preferred and (not self.task_classes or self.route.access is not ModelAccess.FREE_REMOTE))
+                or any(item in (ModelClass.VISION, ModelClass.EMBEDDING) for item in self.task_classes)):
+            raise ValueError("invalid text-model class binding")
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,6 +186,10 @@ class ProviderHub:
         identities = {(b.route.provider_id, b.route.model_id) for b in self.bindings}
         if len(identities) != len(self.bindings):
             raise ValueError("duplicate provider route")
+        preferred_classes = [task_class for binding in self.bindings if binding.preferred
+                             for task_class in binding.task_classes]
+        if len(set(preferred_classes)) != len(preferred_classes):
+            raise ValueError("duplicate preferred model class")
         if type(self.alternatives) is not tuple:
             raise ValueError("invalid alternative catalog")
         primaries = set()
@@ -179,23 +208,42 @@ class ProviderHub:
     def routes(self) -> tuple[ModelRoute, ...]:
         return tuple(binding.route for binding in self.bindings)
 
-    def alternative_for(self, route: ModelRoute) -> ModelRoute | None:
+    def route_for(self, task_class: ModelClass, *, provider_id: str | None = None,
+                  model_id: str | None = None) -> ModelRoute:
+        """Select from the same catalog; never interpret request text or infer intent."""
+        if not isinstance(task_class, ModelClass) or ((provider_id is None) != (model_id is None)):
+            raise ProviderError(ProviderProblem.CLASS_UNSUPPORTED)
+        for binding in self.bindings:
+            if task_class not in binding.task_classes:
+                continue
+            if provider_id is None and binding.preferred:
+                return binding.route
+            if provider_id is not None and (binding.route.provider_id, binding.route.model_id) == (provider_id, model_id):
+                return binding.route
+        raise ProviderError(ProviderProblem.CLASS_UNSUPPORTED)
+
+    def alternative_for(self, route: ModelRoute, task_class: ModelClass | None = None) -> ModelRoute | None:
         return next((alternative for primary, alternative in self.alternatives
-                     if primary == route), None)
+                     if primary == route and (task_class is None or any(
+                         binding.route == alternative and task_class in binding.task_classes
+                         for binding in self.bindings))), None)
 
     async def generate(self, call: ModelCall, *, profile: ProfilePaths,
-                       provider_id: str, model_id: str,
+                       provider_id: str | None = None, model_id: str | None = None,
                        allow_alternative: bool = False) -> ModelReply:
         if (not isinstance(call, ModelCall) or not isinstance(profile, ProfilePaths)
                 or call.request.owner_id != "local"
                 or call.request.profile_id != profile.root.name):
             raise ProviderError(ProviderProblem.PROFILE_MISMATCH)
+        if call.task_class is not None:
+            route = self.route_for(call.task_class, provider_id=provider_id, model_id=model_id)
+            provider_id, model_id = route.provider_id, route.model_id
         binding = next((item for item in self.bindings
                         if (item.route.provider_id, item.route.model_id) ==
                            (provider_id, model_id)), None)
         if binding is None or type(allow_alternative) is not bool:
             raise ProviderError(ProviderProblem.UNAVAILABLE)
-        alternate = self.alternative_for(binding.route) if allow_alternative else None
+        alternate = self.alternative_for(binding.route, call.task_class) if allow_alternative else None
         if allow_alternative and alternate is None:
             raise ProviderError(ProviderProblem.UNAVAILABLE)
         # Single bounded policy: no recursive chain, and no retry after cancellation.

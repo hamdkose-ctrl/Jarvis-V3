@@ -15,7 +15,7 @@ from uuid import uuid4
 
 from .paths import ProfilePaths, development_profile
 from .credentials import CredentialError, ProfileSecrets
-from .provider import MessageRole, ModelAccess, ModelCall, ModelMessage, OutputMode, ProviderError
+from .provider import MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage, OutputMode, ProviderError
 from .provider_catalog import provider_hub
 from .provider_http import valid_bearer
 from .request import RequestOrigin, RequestSource
@@ -59,7 +59,7 @@ def record(log, session_id, event, status, started, *, request=None, error_code=
 
 
 def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
-                 output=OutputMode.TEXT, allow_alternative=False) -> int:
+                 output=OutputMode.TEXT, allow_alternative=False, task_class=None) -> int:
     profile.log_dir.mkdir(parents=True, exist_ok=True)
     session_id = uuid4().hex
     # The local OS user's actual profile and text adapter define ingress scope.
@@ -70,7 +70,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
             "Model seçilmedi; anlama ve görev yürütme henüz bağlı değil." if route is None
             else f"Model denemesi: {route.provider_id}/{route.model_id}; görev yürütme bağlı değil."), flush=True)
         if allow_alternative:
-            alternate = hub.alternative_for(route)
+            alternate = hub.alternative_for(route, task_class)
             print(f"JARVIS: Ücretsiz alternatif izinli: {alternate.provider_id}/{alternate.model_id}. "
                   "İstek içeriği bu sağlayıcıya gönderilebilir; özel veri kullanma.", flush=True)
         try:
@@ -94,7 +94,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                  "Sen JARVIS'sin. Kullanıcıya Türkçe, açık ve kısa yanıt ver. "
                                  "Herhangi bir araç veya bilgisayar işlemi yaptığını iddia etme."),
                     ModelMessage(MessageRole.USER, request.text),
-                ), output)
+                ), output, task_class)
                 try:
                     reply = asyncio.run(hub.generate(
                         call, profile=profile, provider_id=route.provider_id, model_id=route.model_id,
@@ -165,6 +165,8 @@ def main() -> int:
     parser.add_argument("--provider", choices=sorted({route.provider_id for route in routes}))
     parser.add_argument("--model", choices=sorted({route.model_id for route in routes}))
     parser.add_argument("--json", action="store_true", help="Modelden JSON nesnesi iste.")
+    parser.add_argument("--task-class", choices=[item.value for item in ModelClass],
+                        help="Geliştirme denemesi: güvenilir tipli model kullanım sınıfı; niyet çözmez.")
     parser.add_argument("--allow-free-alternative", action="store_true",
                         help="Groq arızasında aynı isteğin Gemini Free'ye gönderilmesine izin ver; özel veri kullanma.")
     parser.add_argument("--configure-free", choices=sorted({
@@ -177,11 +179,17 @@ def main() -> int:
                       and item.model_id == args.model), None)
         if route is None:
             parser.error("Geçerli --provider ve --model çifti gerekli.")
+    task_class = ModelClass(args.task_class) if args.task_class is not None else None
+    if task_class is not None:
+        try:
+            route = hub.route_for(task_class, provider_id=args.provider, model_id=args.model)
+        except ProviderError:
+            parser.error("Görev sınıfı için uygun model yok.")
     if args.configure_free is not None and (route is not None or args.json or args.allow_free_alternative):
         parser.error("Anahtar kurulumu ve model denemesi ayrı işlemlerdir.")
     if args.json and route is None:
         parser.error("--json requires --provider and --model")
-    if args.allow_free_alternative and (route is None or hub.alternative_for(route) is None):
+    if args.allow_free_alternative and (route is None or hub.alternative_for(route, task_class) is None):
         parser.error("Seçilen model için doğrulanmış ücretsiz alternatif yok.")
     try:
         profile = development_profile()
@@ -193,8 +201,8 @@ def main() -> int:
             if args.configure_free is not None:
                 return configure_free(profile, args.configure_free)
             return text_session(profile, started, hub=hub, route=route,
-                                output=OutputMode.JSON if args.json else OutputMode.TEXT,
-                                allow_alternative=args.allow_free_alternative)
+                                output=OutputMode.JSON if args.json or task_class is ModelClass.BRAIN else OutputMode.TEXT,
+                                allow_alternative=args.allow_free_alternative, task_class=task_class)
     except ProfileInUse:
         print("JARVIS: Bu profil zaten açık.", file=sys.stderr, flush=True)
         return 2

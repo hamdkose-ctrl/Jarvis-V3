@@ -13,7 +13,7 @@ from uuid import uuid4
 from jarvis.credentials import CredentialError, ProfileSecrets
 from jarvis.paths import ProfilePaths
 from jarvis.provider import (
-    MessageRole, ModelAccess, ModelCall, ModelMessage, ModelReply, ModelRoute,
+    MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage, ModelReply, ModelRoute, OutputMode,
     ProviderBinding, ProviderError, ProviderHub, ProviderProblem,
 )
 from jarvis.request import RequestOrigin, RequestSource
@@ -267,3 +267,47 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(asyncio.CancelledError):
                 await hub.generate(self.call, **kwargs)
             self.assertEqual(other_adapter.calls, [])
+
+    async def test_typed_class_selection_and_unsupported_modalities(self):
+        from jarvis.provider_catalog import provider_hub
+        hub = provider_hub()
+        for task_class in (ModelClass.BRAIN, ModelClass.RESEARCH, ModelClass.TEACHER,
+                           ModelClass.MATH, ModelClass.CODE):
+            route = hub.route_for(task_class)
+            self.assertEqual(route.provider_id, "groq")
+            self.assertEqual(hub.alternative_for(route, task_class).provider_id, "gemini")
+            self.assertEqual(hub.route_for(task_class, provider_id="gemini",
+                model_id="gemini-3.5-flash-lite").provider_id, "gemini")
+        for task_class in (ModelClass.VISION, ModelClass.EMBEDDING):
+            with self.assertRaises(ProviderError) as error:
+                await hub.generate(replace(self.call, task_class=task_class), profile=self.profile)
+            self.assertIs(error.exception.problem, ProviderProblem.CLASS_UNSUPPORTED)
+        with self.assertRaises(ValueError):
+            replace(self.call, task_class="brain")
+        with self.assertRaises(ValueError):
+            replace(self.call, task_class=ModelClass.BRAIN)
+        with self.assertRaises(ProviderError):
+            hub.route_for(ModelClass.CODE, provider_id="ollama", model_id="qwen2.5:3b")
+        with self.assertRaises(ProviderError):
+            hub.route_for(ModelClass.CODE, provider_id="groq")
+
+    async def test_typed_class_uses_single_hub_and_limits_alternative(self):
+        alternate = ModelRoute("alternate", "alternate-model", ModelAccess.FREE_REMOTE)
+        other_adapter = RecordingAdapter()
+        primary = ProviderBinding(self.route, self.adapter, (ModelClass.BRAIN,), preferred=True)
+        secondary = ProviderBinding(alternate, other_adapter, (ModelClass.CODE,))
+        hub = ProviderHub((primary, secondary), alternatives=((self.route, alternate),))
+        ProfileSecrets(self.profile).write(self.route.provider_id, "primary-key")
+        ProfileSecrets(self.profile).write(alternate.provider_id, "alternate-key")
+        call = replace(self.call, output=OutputMode.JSON, task_class=ModelClass.BRAIN)
+        with patch.object(self.adapter, "generate", new_callable=AsyncMock) as generate:
+            generate.return_value = ModelReply(self.route.model_id, '{"ok":true}')
+            reply = await hub.generate(call, profile=self.profile)
+            self.assertEqual(reply.provider_id, self.route.provider_id)
+            self.assertIs(generate.await_args.args[1], call)
+            with self.assertRaises(ProviderError):
+                await hub.generate(call, profile=self.profile, allow_alternative=True)
+            generate.assert_awaited_once()
+        self.assertEqual(other_adapter.calls, [])
+        with self.assertRaises(ValueError):
+            ProviderHub((primary, replace(secondary, task_classes=(ModelClass.BRAIN,), preferred=True)))

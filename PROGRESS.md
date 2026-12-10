@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 10 Aralık 2026 · 02.3 exact CI/PC kabul; 02.4 tipli görev sınıfına göre model seçimi aktif.
+**Güncelleme:** 10 Aralık 2026 · 02.4 tipli model sınıfı kodlandı; exact CI/PC bekliyor.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
@@ -15,7 +15,7 @@
 | 01 kabul | [PR #3](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3) merged; exact kabul head `3a418dccf8cfdfb91a5ef202e150ccb4e55caed9`, merge/main `528c51738e8988a37ebc2254d7c9c80b699cea45`, diff boş. |
 | CI/PC | 02.3 exact `8d858adeb28f697c4ba80604b88b6342879581b8`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48632435009), [otomatik iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7598565694); 54 PASS + 1 beklenen skip, exit 0. Canlı [Groq](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7597113112), [Gemini](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7598333441); gerçek kota geçişi ölçülmedi. |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | 02.4 tipli görev sınıfı, katalog uygunluğu ve ölçüm; Ollama opsiyonel. |
+| Sıradaki | 02.4 tipli model sınıfı exact CI/PC; yerel kapasite ve kurulu model seçimi. |
 
 ## 2. Aktif uygulama kartı — 02.4
 
@@ -23,9 +23,11 @@
 1. Tipli görev sınıfı sadece güvenilir çağırandan alınır; serbest metinden görev sınıfı çıkarılmaz. Tek ProviderBinding uygunluk listesi ve geliştirici tercih sırası. Brain JSON zorunlu; görsel/embedding gerçek adaptör olmadan açık desteklenmiyor. Groq ilk geçici metin/JSON deney rotası, Gemini açık seçim veya izinli uygun alternatif; sınıf kalitesi ölçülmeden uzman yeterliliği iddia edilmez. Ollama ilk sabit deney açık seçimde kalır; uygun kurulu modellerin seçimi ve cihaz ölçümü ayrı adım.
 2. Mevcut Hub.generate üzerinden açık model veya tipli sınıf seçimi; alternatif aynı sınıfa uygun değilse çağrılmaz. Anahtar/profil/kota/iptal sınırları değişmez. CLI yalnız geliştirme denemesi için --task-class; varsayılan ağsız, model açık seçimi korunur. Modelin söylediği rota veya serbest metin teknik karar değildir.
 3. Düz/ters/çapraz: her sınıfın uygunluğu; Brain JSON, belirsiz/uyumsuz seçim ve görsel/embedding engeli, izinli/izinsiz alternatif, gerçek profil anahtarı. Exact Windows CI ve otomatik PC. Canlı görülmemiş Türkçe/JSON, araştırma, açıklama, matematik ve kod örnekleri ayrı ölçüm; mevcut kısa testler kalite genellemesi değil. Bilge yayımlanması/yerel kapasite olmadan ana model yapılmaz.
-**Risk:** Yerel cihaz ölçümü ve dinamik kurulu model listesi henüz yok; görsel/embedding işlevi yok; görev sınıfı aday listesi geçici. **Sonraki kesin işlem:** tek Hub tipli sınıf sözleşmesi ve testleri, ardından uygun yerel model seçimi/gerçek ölçümler. 02.5 ayrı aşama.
+**Risk:** Yerel cihaz ölçümü ve dinamik kurulu model listesi henüz yok; görsel/embedding işlevi yok; görev sınıfı aday listesi geçici. **Sonraki kesin işlem:** tipli sınıf exact CI/PC, ardından uygun yerel model seçimi/gerçek ölçümler. 02.5 ayrı aşama.
 
 ## 3. Checkpoint ve kuruluş kapanışı
+
+- 02.4-01: ModelClass tipli Brain/Research/Teacher/Math/Code/Vision/Embedding; ProviderBinding tek katalogda aday sınıflar ve tercih, çifte tercih reddi. Hub.route_for yalnız tipli sınıf/isteğe bağlı açık model çifti; Hub.generate aynı seçimi doğrular, Brain JSON zorunlu, görsel/embedding desteklenmiyor; alternatif sınıfı da doğrulanır. Groq geçici tercih, Gemini uygun aday; alan uzmanlık kalitesi kanıtlanmış değil. CLI --task-class yalnız geliştirme girişi, otomatik semantik yönlendirme yok. Üç zorunlu test. Yerel dinamik model ve cihaz ölçümü henüz yok; exact CI/PC bekliyor. 14/154.
 
 - 02.4-00: 02.3 exact `8d858adeb28f697c4ba80604b88b6342879581b8` [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48632435009) + [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7598565694), 54 PASS + 1 beklenen skip, exit 0. Canlı Groq/Gemini bağımsız erişim kanıtı var; kontrollü alternatif davranışı sentetik, gerçek kota altında ölçülmedi. 14/154. 02.4 kartı açıldı; üretim değişikliği yok.
 
