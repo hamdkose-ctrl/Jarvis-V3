@@ -9,14 +9,14 @@
 | Alan | Gerçek durum |
 |---|---|
 | Aktif aşama | 03 — Bağlam ve referanslar |
-| Aktif alt görev | 03.4 — Bağlam kırpma, kaynak/istek ayrımı, bekleyen soru (03.2/03.3 kodlandı) |
+| Aktif alt görev | 03 kapandı — 03.1–03.4 kabul edildi; kullanıcı merge yetkisi bekleniyor |
 | Tamamlanan | 16/154 alt görev; 3/31 main aşama |
-| 03 kabul | [PR #5](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/5) açık; son kabul edilen exact head `fe1ce41e1a601d33b0b8f8740a409548c9bb8d16` [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48656549219), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/5#issuecomment-7602759483), 74 PASS + 1 beklenen skip, exit 0. |
+| 03 kabul | [PR #5](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/5) açık; 03.2–03.4 exact head `89a806dd2cdb08f29a12f4cda87e5b4d76f27008` [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48669393719) SUCCESS, [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/5#issuecomment-7603586655) PASSED, 87 PASS + 1 beklenen skip, `validation.exit_code=0`. Önceki 03.1 exact `fe1ce41`, 74 PASS + 1 skip. |
 | 00 kabul | [PR #2](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/2) merged; exact kabul head `e9a0bc882ed3186ed7673c10755a76c0ab9d0103`, merge/main `4cc0debf1b4d60f033e97fb3b490b296ba5117ae` |
 | 01 kabul | [PR #3](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3) merged; exact kabul head `3a418dccf8cfdfb91a5ef202e150ccb4e55caed9`, merge/main `528c51738e8988a37ebc2254d7c9c80b699cea45`, diff boş. |
 | 02 kabul | [PR #4](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4) merged; exact head `54a7906dffa91f8c3f407873d17c2fe8831cc7f8`, main `2b7369de99d5bc18679b962a329f1290a91421f6`, ağaç aynı; [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48649230846), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600789897), 66 PASS + 1 beklenen skip, exit 0. |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | 03.2–03.4 exact CI/PC tam doğrulama; ardından 04 Brain bağlam kullanımı. 03.5 12'de. |
+| Sıradaki | 04 — Brain bağlam kullanımı (geçmiş/tercih/adayları gerçek yanıta bağlama). 03.5 12'de. |
 
 ## 2. Aktif uygulama kartı — 03.4
 
@@ -43,6 +43,8 @@
 **Risk:** SQLite kişisel içerik yerel dosyada; OS kullanıcı erişimi, loglardan ayrı, sır deposu değildir. Geçmiş aktarım ve semantik ilişki henüz bağlı değil; gerçek veri yokken uydurma kaynak oluşturulmaz. **Sonraki kesin işlem:** 03.1-03 exact CI/PC; canlı cevap kalıcılığı ve açık tercih denemesi. 16/154.
 
 ## 3. Checkpoint ve kuruluş kapanışı
+
+- 03.2–03.4 kabul: exact `89a806dd2cdb08f29a12f4cda87e5b4d76f27008` [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48669393719) SUCCESS + [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/5#issuecomment-7603586655) PASSED, `validation.exit_code=0`, 87 test, 1 beklenen skip, 8/8 aşama ok, CPython 3.14.11, SQLite 3.50.4. 19/154, 3/31. Merge kullanıcı yetkisinde; PR #5 açık. 03 alt işleri (03.1–03.4) tamam; 03.5 12'ye bağlı.
 
 - 03.4: gerçek `questions` tablosu (şema v2, v1 kayıpsız geçiş); açık soruyu yalnız açık yanıt kapatır, ilgisiz yeni istek tüketilmez. `model_history` alan metnini kırpar, saklanan kayıt ve istek/kaynak ayrımı korunur. Canlı CLI: bir yanıt + soru sonrası iki ilgisiz istek işlendi (model.attempt yok, reference.question:not_processed), soru açık kaldı. Yerel tam çalışma 87 test, 1 beklenen skip. Yeni exact CI/PC bekleniyor; 18/154.
 
