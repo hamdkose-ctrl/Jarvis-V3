@@ -10,7 +10,7 @@ from time import perf_counter
 from uuid import uuid4
 
 from .paths import ProfilePaths, development_profile
-from .request import Request, RequestSource
+from .request import RequestOrigin, RequestSource
 from .runtime import Correlation, EventStatus, RuntimeEvent, RuntimeProblem
 
 
@@ -53,6 +53,8 @@ def record(log, session_id, event, status, started, *, request=None, error_code=
 def text_session(profile: ProfilePaths, started: float) -> int:
     profile.log_dir.mkdir(parents=True, exist_ok=True)
     session_id = uuid4().hex
+    # The local OS user's actual profile and text adapter define ingress scope.
+    origin = RequestOrigin(session_id, "local", profile.root.name, RequestSource.TEXT)
     with (profile.log_dir / "events.jsonl").open("a", encoding="utf-8") as log:
         record(log, session_id, "application.started", "ok", started)
         print("JARVIS: Yazılı giriş açık. Anlama ve görev yürütme henüz bağlı değil.", flush=True)
@@ -63,10 +65,8 @@ def text_session(profile: ProfilePaths, started: float) -> int:
                     continue
                 # The existing local OS-user profile is the only input scope.
                 # This label is not remote identity or permission verification.
-                request = Request(
-                    request_id=uuid4().hex, session_id=session_id,
-                    owner_id="local", profile_id=profile.root.name,
-                    source=RequestSource.TEXT, created_at=datetime.now(timezone.utc),
+                request = origin.create(
+                    request_id=uuid4().hex, created_at=datetime.now(timezone.utc),
                     text=line.removesuffix("\n"),
                 )
                 record(log, request.session_id, "request.received", "not_processed", received,

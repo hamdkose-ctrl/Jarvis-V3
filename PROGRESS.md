@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 10 Aralık 2026 · 01.4 kabul edildi; 01.5 uygulama kartı.
+**Güncelleme:** 10 Aralık 2026 · 01.5 strict JSON ve kaynak sınırı kodlandı; exact CI/PC bekliyor.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
@@ -14,7 +14,7 @@
 | 00 kabul | [PR #2](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/2) merged; exact kabul head `e9a0bc882ed3186ed7673c10755a76c0ab9d0103`, merge/main `4cc0debf1b4d60f033e97fb3b490b296ba5117ae` |
 | CI/PC | 01.4 exact `1db5b8acff3f6119aabf6929484546b2619f33b3`; [CI 48596274859](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48596274859), [iş PC PASS](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3#issuecomment-7593450648); 28 PASS + 1 beklenen skip, exit 0. Yeni head tekrar kabul ister. |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | 01.5 wire sınırı, çapraz denetim ve exact CI/PC. |
+| Sıradaki | 01.5 çapraz denetim, exact Windows CI ve iş PC kabulü; sonra PR #3 kapanışı. |
 
 ## 2. Aktif uygulama kartı — 01.5
 
@@ -23,9 +23,11 @@
 2. Tek v1 JSON envelope: kind/schema_version/payload, beklenen alanlar tam; duplikat anahtar, bilinmeyen/eksik alan, yanlış sürüm/tip, NaN/Infinity reddi. Açık türler, enumlar, UTC, tuple ve ContextReference dönüşümü. BrainDecision/ExpertProposal wire'da yalnız request_id; decode güvenilir orijinal Request'i bağlar. Referansların kaynağı güvenilir çağıran tarafından verilen mevcut koleksiyon (uydurulmuş file/account dahil reddedilir); katalog bilinmeyen araç/alan/uzman ve yanlış argümanı reddeder. Uzman kimliği beklenen uzmanla eşleşir.
 3. WorkerResult/RuntimeEvent wire: beklenen güvenilir Correlation eşitliği, sonuçta beklenen Capability ve sonuç tipi; evidence referansı kayıtlı olmalı. Teşhis JSONL, wire içeriğini loglamaz. Şema doğrulama gerçek yetki/etki kanıtı değildir. Core gerçek risk, hesap ve effect doğrulaması 05/08/11.
 4. Round-trip ve bozuk/veri sahteciliği testleri; mevcut gerçek CLI davranışı korunur. Düz/ters/çapraz bağımlılık ve tek giriş denetimi; exact Windows CI ve iş PC; PR #3 kullanıcı yetkisiyle kabul sonrası merge. 02 başlamaz.
-**Risk:** Gerçek provider/hesap/worker yok; bilinen referans koleksiyonu güvenilir adaptör/registry girdisi, kimlik doğrulaması veya evidence gerçekliği değil. **Sonraki kesin işlem:** wire sınırı ve gerçek CLI kapsam bağı.
+**Risk:** Gerçek provider/hesap/worker yok; bilinen referans koleksiyonu güvenilir adaptör/registry girdisi, kimlik doğrulaması veya evidence gerçekliği değil. **Sonraki kesin işlem:** exact head CI/PC ve 01 çapraz denetim; merge yetkisi ve kanıt.
 
 ## 3. Checkpoint ve kuruluş kapanışı
+
+- 01.5-01: tek wire.py v1 codec, açık mesaj türleri, katı alan/sürüm/enum/JSON kontrolü ve duplicate key reddi. RequestOrigin gerçek CLI girişine bağlandı; JSON owner/profile/source/session ve referans scope güvenilir adaptörden kontrol edilir. Brain/uzman yalnız request_id gönderir, orijinal Request bağlanır; capability/domain/expert/argüman/referans kontrolü aynı katalogdan. Worker sonucu beklenen correlation/capability ve tip ile, event beklenen correlation/source ile kontrol edilir. Metadata outbound-only; wire özel içerik loglanmaz. Bilinen referans, kimlik ve execution scope güvenilir çağırandan alınır; gerçek auth/izin/effect Core/registry sonraki aşama. Dört gerekli wire testi eklendi; Windows CI/PC henüz ölçülmedi. 10/154.
 
 - 01.4-03: [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48596274859) ve [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3#issuecomment-7593450648) exact `1db5b8acff3f6119aabf6929484546b2619f33b3`; 28 PASS + 1 beklenen skip, exit 0. 01.4 kabul edildi; 01.5 aktif.
 

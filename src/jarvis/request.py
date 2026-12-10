@@ -88,3 +88,46 @@ class Request:
         elif self.source is not RequestSource.UI or not isinstance(self.ui, UIInput):
             raise ValueError("invalid typed UI input")
         require_references(self.context)
+
+
+@dataclass(frozen=True, slots=True)
+class RequestOrigin:
+    """Trusted adapter scope, not an authentication service or permission grant."""
+
+    session_id: str
+    owner_id: str
+    profile_id: str
+    source: RequestSource
+    available_references: tuple[ContextReference, ...] = field(default=(), repr=False)
+
+    def __post_init__(self) -> None:
+        require_identifier(self.session_id, "session id")
+        require_text(self.owner_id, "owner id")
+        require_text(self.profile_id, "profile id")
+        if not isinstance(self.source, RequestSource):
+            raise ValueError("invalid origin source")
+        require_references(self.available_references)
+
+    def check(self, request: Request) -> Request:
+        if not isinstance(request, Request) or (
+                request.session_id, request.owner_id, request.profile_id, request.source
+        ) != (self.session_id, self.owner_id, self.profile_id, self.source):
+            raise ValueError("request origin mismatch")
+        check_references(request.context, self.available_references)
+        return request
+
+    def create(self, request_id: str, created_at: datetime, *,
+               text: str | None = None, ui: UIInput | None = None,
+               context: tuple[ContextReference, ...] = ()) -> Request:
+        return self.check(Request(request_id, self.session_id, self.owner_id,
+                                  self.profile_id, self.source, created_at,
+                                  text=text, ui=ui, context=context))
+
+
+def check_references(references: tuple[ContextReference, ...],
+                     available: tuple[ContextReference, ...]) -> None:
+    """Only compare against references supplied by a trusted context owner."""
+    require_references(references)
+    require_references(available)
+    if not all(ref in available for ref in references):
+        raise ValueError("unknown context reference")

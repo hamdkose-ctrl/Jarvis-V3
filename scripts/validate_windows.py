@@ -20,6 +20,10 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_wire.WireTests.test_request_roundtrip_and_trusted_origin",
+    "test_wire.WireTests.test_strict_version_fields_duplicate_keys_and_nonfinite_values",
+    "test_wire.WireTests.test_brain_expert_bind_original_request_and_validate_known_capability",
+    "test_wire.WireTests.test_worker_result_and_event_reject_stale_or_wrong_scope",
     "test_runtime.RuntimeTests.test_correlation_preserves_request_and_goal_scope",
     "test_runtime.RuntimeTests.test_result_requires_evidence_and_preserves_uncertain_effect",
     "test_runtime.RuntimeTests.test_runtime_event_exposes_only_safe_correlated_diagnostics",
