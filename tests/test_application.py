@@ -10,6 +10,9 @@ import threading
 import unittest
 from pathlib import Path
 
+from jarvis.memory import Memory
+from jarvis.paths import ProfilePaths
+
 
 @unittest.skipUnless(sys.platform == "win32", "Real Windows application tests")
 class ApplicationTests(unittest.TestCase):
@@ -54,6 +57,84 @@ class ApplicationTests(unittest.TestCase):
         self.assertNotIn(secret, result.stdout + result.stderr + json.dumps(events, ensure_ascii=False))
         self.assertNotIn("ikinci istek", json.dumps(events, ensure_ascii=False))
 
+    def test_history_survives_real_process_restart_with_explicit_conversation(self):
+        first = self.run_app("önceki özel mesaj\n")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        memory = Memory(ProfilePaths(self.root))
+        conversation, = memory.conversations()
+        self.assertIn(conversation, first.stdout)
+        listed = subprocess.run([*self.command, "--list-conversations"], capture_output=True,
+                                text=True, encoding="utf-8", timeout=20, env=self.env)
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        self.assertEqual(listed.stdout.strip(), conversation)
+        resumed = subprocess.run([*self.command, "--resume-conversation", conversation],
+                                 input="sonraki mesaj\n", capture_output=True, text=True,
+                                 encoding="utf-8", timeout=20, env=self.env)
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        turns = memory.history(conversation)
+        self.assertEqual([turn.request.text for turn in turns], ["önceki özel mesaj", "sonraki mesaj"])
+        self.assertEqual(len({turn.request.session_id for turn in turns}), 2)
+        self.assertTrue(all(turn.reply is None for turn in turns))
+        self.assertNotIn("önceki özel mesaj", resumed.stdout + json.dumps(self.records(), ensure_ascii=False))
+        self.assertEqual(self.run_app("ayrı konu\n").returncode, 0)
+        self.assertEqual(len(memory.conversations()), 2)
+        self.assertEqual(len(memory.history(conversation)), 2)
+
+    def test_observed_history_requires_explicit_selection_no_model_call(self):
+        secret = "önceki özel yanıt"
+        first = self.run_app(secret + "\n")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        memory = Memory(ProfilePaths(self.root))
+        conversation, = memory.conversations()
+        # Real absence of a model: the adapter observes only what it truly has. A turn
+        # without an answer is not an observable source, so the honest state is "none".
+        session = subprocess.run([*self.command, "--resume-conversation", conversation],
+                                 input="bunu açıkla\n", capture_output=True, text=True,
+                                 encoding="utf-8", timeout=20, env=self.env)
+        self.assertEqual(session.returncode, 0, session.stderr)
+        self.assertNotIn(secret, session.stdout + session.stderr)
+        events = [event["event"] for event in self.records()]
+        self.assertIn("not_processed", [e["status"] for e in self.records() if e["event"] == "request.received"])
+        self.assertNotIn("model.attempt", events)
+        turns = memory.history(conversation)
+        self.assertEqual([turn.request.text for turn in turns], [secret, "bunu açıkla"])
+        self.assertTrue(all(turn.reply is None for turn in turns))
+
+    def test_explicit_memory_management_is_local_and_persistent(self):
+        def command(*args, text=""):
+            return subprocess.run([*self.command, *args], input=text, capture_output=True,
+                                  text=True, encoding="utf-8", timeout=20, env=self.env)
+
+        self.assertEqual(command("--set-preference", "response_length", text="özel kısa\n").returncode, 0)
+        result = command("--list-preferences")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        entry = json.loads(result.stdout)
+        self.assertEqual((entry["key"], entry["value"], entry["version"]),
+                         ("response_length", "özel kısa", 1))
+        result = command("--set-preference", "response_length", text="ayrıntılı\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("ayrıntılı", result.stdout + result.stderr)
+        self.assertEqual(json.loads(command("--list-preferences").stdout)["version"], 2)
+        blocked = command("--delete-preference", "response_length", "--task-class", "brain")
+        self.assertEqual(blocked.returncode, 2)
+        self.assertEqual(json.loads(command("--list-preferences").stdout)["value"], "ayrıntılı")
+        self.assertEqual(command("--delete-preference", "response_length").returncode, 0)
+        self.assertEqual(command("--list-preferences").stdout, "")
+        self.assertEqual(command("--delete-preference", "response_length").returncode, 1)
+        self.assertFalse((self.root / "logs").exists())
+
+        self.assertEqual(self.run_app("sentetik geçmiş\n").returncode, 0)
+        memory = Memory(ProfilePaths(self.root))
+        conversation, = memory.conversations()
+        before = self.records()
+        shown = command("--show-conversation", conversation)
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        item = json.loads(shown.stdout)
+        self.assertEqual(item["text"], "sentetik geçmiş")
+        self.assertIsNone(item["reply"])
+        self.assertEqual(self.records(), before)
+        self.assertEqual(command("--show-conversation", "0" * 32).returncode, 1)
+
     def test_remote_selection_missing_key_is_local_error_without_ollama(self):
         result = subprocess.run(
             [*self.command, "--provider", "groq", "--model", "openai/gpt-oss-20b"],
@@ -68,6 +149,10 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual(events[2]["model"]["provider_id"], "groq")
         self.assertEqual(events[2]["error_code"], "credential_missing")
         self.assertNotIn("attempt_id", events[2])
+        memory = Memory(ProfilePaths(self.root))
+        turn, = memory.history(memory.conversations()[0])
+        self.assertEqual(turn.request.text, "Türkçe deneme")
+        self.assertIsNone(turn.reply)
 
     def test_task_class_cli_uses_catalog_and_rejects_unsupported(self):
         for task_class in ("vision", "embedding"):

@@ -6,6 +6,7 @@ import errno
 import getpass
 import json
 import os
+import sqlite3
 import sys
 import warnings
 from contextlib import contextmanager
@@ -14,6 +15,9 @@ from time import perf_counter
 from uuid import uuid4
 
 from .paths import ProfilePaths, development_profile
+from .memory import HistoryTurn, Memory
+from .candidates import Candidate, CandidateKind, CandidateSnapshot
+from .context import ConversationContext, build_context
 from .credentials import CredentialError, ProfileSecrets
 from .provider import MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage, OutputMode, ProviderError
 from .provider_catalog import provider_hub
@@ -62,8 +66,31 @@ def write_event(log, entry):
     log.flush()
 
 
+def observed_candidates(history: tuple[HistoryTurn, ...], request, conversation_id: str,
+                        *, limit=3) -> CandidateSnapshot:
+    """Only facts this adapter actually knows: the safe local conversation history."""
+    turns = tuple(turn for turn in history if turn.reply is not None)[-limit:]
+    return CandidateSnapshot(
+        request.owner_id, request.profile_id, request.created_at,
+        tuple(Candidate(CandidateKind.LAST_OUTPUT, turn.request.request_id,
+                        conversation_id + ":" + turn.request.created_at.isoformat(),
+                        "local_conversation_history") for turn in turns))
+
+
+def reference_note(context: ConversationContext) -> str:
+    """Describe resolution state without choosing a history entry for the user."""
+    if context.requires_user_question():
+        return ("JARVIS: Önceki yanıtlara atıf yapmak için hangisini kastettiğini belirt; "
+                "tek bir kaynak seçilmeden tahmin etmiyorum.")
+    return ""
+
+
 def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
-                 output=OutputMode.TEXT, allow_alternative=False, task_class=None) -> int:
+                 output=OutputMode.TEXT, allow_alternative=False, task_class=None,
+                 conversation_id=None) -> int:
+    memory = Memory(profile)
+    if conversation_id is not None:
+        memory.require_conversation(conversation_id)
     profile.log_dir.mkdir(parents=True, exist_ok=True)
     session_id = uuid4().hex
     # The local OS user's actual profile and text adapter define ingress scope.
@@ -73,6 +100,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
         print("JARVIS: Yazılı giriş açık. " + (
             "Model seçilmedi; anlama ve görev yürütme henüz bağlı değil." if route is None
             else f"Model denemesi: {route.provider_id}/{route.model_id}; görev yürütme bağlı değil."), flush=True)
+        if conversation_id is not None:
+            print(f"JARVIS: Konuşma: {conversation_id}", flush=True)
         if allow_alternative:
             alternatives = hub.alternatives_for(route, task_class)
             names = ", ".join(f"{item.provider_id}/{item.model_id}" for item in alternatives)
@@ -89,10 +118,44 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     request_id=uuid4().hex, created_at=datetime.now(timezone.utc),
                     text=line.removesuffix("\n"),
                 )
+                if conversation_id is None:
+                    conversation_id = memory.create_conversation(request.created_at)
+                    print(f"JARVIS: Konuşma: {conversation_id}", flush=True)
+                memory.record_request(conversation_id, request, origin=origin)
+                # Only answers that already existed when this turn was typed are observable.
+                observed = observed_candidates(memory.context_data(
+                    conversation_id, request)[0], request, conversation_id)
+                origin = RequestOrigin(session_id, "local", profile.root.name,
+                                       RequestSource.TEXT, observed.references())
+                context = build_context(memory, conversation_id, request, origin=origin,
+                                        candidates=observed)
+                request = context.request
+                # History and preferences stay local until the Brain context policy is connected.
                 record(log, request.session_id, "request.received",
                        "not_processed" if route is None else "ok", received, request=request)
+                if request.context:
+                    # An explicit answer closes exactly this question; nothing else does.
+                    if context.open_question is not None:
+                        memory.answer_question(conversation_id, context.open_question.request_id,
+                                               answered_by=request.request_id)
+                note = reference_note(context) if (
+                    observed.candidates and not context.awaiting_answer) else ""
+                if not note and context.awaiting_answer:
+                    # A pending question never consumes a new request: the old question waits.
+                    record(log, session_id, "reference.question", "not_processed", received, request=request)
+                    continue
                 if route is None:
                     print(f"JARVIS: İstek alındı ({request.request_id}); henüz işlenemiyor.", flush=True)
+                    if note:
+                        print(note, flush=True)
+                    continue
+                if note:
+                    # Asking is not answering: no model call and no new context for this turn.
+                    memory.ask(conversation_id, request.request_id,
+                               reference_kind=observed.candidates[0].kind.value,
+                               asked_at=datetime.now(timezone.utc))
+                    record(log, session_id, "reference.question", "waiting", received, request=request)
+                    print(note, flush=True)
                     continue
                 call = ModelCall(request, (
                     ModelMessage(MessageRole.SYSTEM,
@@ -114,7 +177,14 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     record(log, session_id, "model.cancelled", "cancelled", received, request=request)
                     raise
                 else:
+                    memory.record_reply(conversation_id, request.request_id, reply.text,
+                                        provider_id=reply.provider_id, model_id=reply.model_id,
+                                        created_at=datetime.now(timezone.utc))
                     record(log, session_id, "model.replied", "ok", received, request=request)
+                    resolved = [context.resolve(reference).status.value
+                                for reference in context.request.context]
+                    if resolved:
+                        print("JARVIS: Kaynak: " + ",".join(resolved), flush=True)
                     if reply.provider_id != route.provider_id:
                         print(f"JARVIS: Ücretsiz alternatif kullanıldı: {reply.provider_id}/{reply.model_id}.", flush=True)
                     print("JARVIS: " + reply.text, flush=True)
@@ -122,7 +192,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
             record(log, session_id, "application.stopped", "cancelled", started)
             print("\nJARVIS: Kapatıldı.", flush=True)
             return 130
-        except (OSError, ValueError):
+        except (OSError, ValueError, sqlite3.Error):
             # No raw exception text, paths, or user input in diagnostics.
             record(log, session_id, "application.failed", "error", started,
                    error_code="session_io_error")
@@ -185,6 +255,14 @@ def main() -> int:
     parser.add_argument("--configure-free", choices=sorted({
         route.provider_id for route in routes if route.access is ModelAccess.FREE_REMOTE
     }), help="Free hesap anahtarını yerel profilde şifreli sakla.")
+    parser.add_argument("--resume-conversation", help="Yerel konuşmayı kimliğiyle yeniden aç.")
+    memory_action = parser.add_mutually_exclusive_group()
+    memory_action.add_argument("--list-conversations", action="store_true", help="Yerel konuşma kimliklerini listele.")
+    memory_action.add_argument("--show-conversation", metavar="ID", help="Seçilen yerel konuşmanın son 20 kaydını göster.")
+    memory_action.add_argument("--set-preference", metavar="KEY",
+                               help="Açık kişisel tercih anahtarını kaydet/düzelt; değeri stdin'den oku.")
+    memory_action.add_argument("--list-preferences", action="store_true", help="Yerel kişisel tercihleri göster.")
+    memory_action.add_argument("--delete-preference", metavar="KEY", help="Belirtilen yerel tercihi sil.")
     args = parser.parse_args()
     route = None
     if args.provider is not None or args.model is not None:
@@ -198,7 +276,14 @@ def main() -> int:
             route = hub.route_for(task_class, provider_id=args.provider, model_id=args.model)
         except ProviderError:
             parser.error("Görev sınıfı için uygun model yok.")
-    if args.configure_free is not None and (route is not None or args.json or args.allow_free_alternative):
+    managing_memory = (args.list_conversations or args.show_conversation is not None
+                       or args.set_preference is not None or args.list_preferences
+                       or args.delete_preference is not None)
+    if managing_memory and (args.resume_conversation is not None or route is not None
+                            or args.configure_free is not None or args.json or args.allow_free_alternative):
+        parser.error("Yerel hafıza yönetimi ayrı işlemdir.")
+    if args.configure_free is not None and (route is not None or args.json or args.allow_free_alternative
+                                            or args.resume_conversation is not None):
         parser.error("Anahtar kurulumu ve model denemesi ayrı işlemlerdir.")
     if args.json and route is None:
         parser.error("--json requires --provider and --model")
@@ -213,15 +298,52 @@ def main() -> int:
         with profile_owner(profile):
             if args.configure_free is not None:
                 return configure_free(profile, args.configure_free)
+            if managing_memory:
+                memory = Memory(profile)
+                if args.list_conversations:
+                    for conversation_id in memory.conversations():
+                        print(conversation_id)
+                elif args.show_conversation is not None:
+                    for turn in memory.history(args.show_conversation):
+                        print(json.dumps({
+                            "request_id": turn.request.request_id,
+                            "session_id": turn.request.session_id,
+                            "source": turn.request.source.value,
+                            "created_at": turn.request.created_at.isoformat(),
+                            "text": turn.request.text,
+                            "ui_action": None if turn.request.ui is None else turn.request.ui.action_id,
+                            "reply": turn.reply,
+                            "reply_provider": turn.reply_provider,
+                            "reply_model": turn.reply_model,
+                            "reply_at": None if turn.reply_at is None else turn.reply_at.isoformat(),
+                        }, ensure_ascii=False))
+                elif args.set_preference is not None:
+                    # Explicit local management only. Value is not a command-line argument,
+                    # provider message, log entry, or permission change.
+                    value = sys.stdin.readline().removesuffix("\n")
+                    entry = memory.set_preference(args.set_preference, value, updated_at=datetime.now(timezone.utc))
+                    print(f"JARVIS: Tercih kaydedildi. Sürüm: {entry.version}")
+                elif args.list_preferences:
+                    for entry in memory.preferences():
+                        print(json.dumps({"key": entry.key, "value": entry.value,
+                                          "version": entry.version, "updated_at": entry.updated_at.isoformat()},
+                                         ensure_ascii=False))
+                elif args.delete_preference is not None:
+                    if not memory.delete_preference(args.delete_preference):
+                        print("JARVIS: Tercih bulunamadı.", file=sys.stderr)
+                        return 1
+                    print("JARVIS: Tercih silindi.")
+                return 0
             return text_session(profile, started, hub=hub, route=route,
                                 output=OutputMode.JSON if args.json or task_class is ModelClass.BRAIN else OutputMode.TEXT,
-                                allow_alternative=args.allow_free_alternative, task_class=task_class)
+                                allow_alternative=args.allow_free_alternative, task_class=task_class,
+                                conversation_id=args.resume_conversation)
     except ProfileInUse:
         print("JARVIS: Bu profil zaten açık.", file=sys.stderr, flush=True)
         return 2
     except KeyboardInterrupt:
         return 130
-    except (OSError, ValueError, CredentialError, EOFError):
+    except (OSError, ValueError, CredentialError, EOFError, sqlite3.Error):
         print("JARVIS: Profil, giriş veya tanılama erişimi başarısız.", file=sys.stderr, flush=True)
         return 1
 

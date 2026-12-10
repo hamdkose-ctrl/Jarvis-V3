@@ -389,6 +389,21 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             ModelUsage(input_tokens=True)
 
+    def test_retry_seconds_survive_binary_rounding_not_rounding_up(self):
+        # (now + 120.0) - now is not exactly 120.0 for every monotonic value;
+        # a plain ceil used to report 121 seconds. The conversion must stay stable.
+        from jarvis.provider import remaining_seconds
+        self.assertEqual(remaining_seconds(120.0), 120)
+        self.assertEqual(remaining_seconds(120.0000000001), 120)
+        self.assertEqual(remaining_seconds(119.9999999999), 120)
+        self.assertEqual(remaining_seconds(0.2), 1)
+        self.assertEqual(remaining_seconds(0), 0)
+        self.assertEqual(remaining_seconds(-0.5), 0)
+        with self.assertRaises(ValueError):
+            remaining_seconds(float("nan"))
+        with self.assertRaises(ValueError):
+            remaining_seconds("120")
+
     async def test_attempt_diagnostics_preserve_primary_error_and_blocked_cooldown(self):
         alternate = ModelRoute("alternate", "alternate-model", ModelAccess.FREE_REMOTE)
         other_adapter = RecordingAdapter()

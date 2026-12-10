@@ -1,0 +1,115 @@
+"""Read-only conversation context assembled from the single Memory owner.
+
+History is data, not an instruction or a current reference observation.
+No model calls, interpretation, goal state, or authorization live here.
+"""
+
+from dataclasses import dataclass, field
+
+from .candidates import CandidateSnapshot, ReferenceResolution, resolve_reference
+from .catalog import Catalog
+from .memory import HistoryTurn, Memory, OpenQuestion, Preference
+from .request import ContextReference, Request, RequestOrigin, require_identifier, require_references
+
+
+DEFAULT_HISTORY_LIMIT = 20
+# Short context: recent turns and short field text, so history cannot swamp the request.
+SHORT_FIELD_LIMIT = 200
+
+
+def trimmed(turn: HistoryTurn) -> HistoryTurn:
+    """Bounded copy for the model view: the stored records themselves are untouched."""
+    text = turn.request.text
+    reply = turn.reply
+    clipped_text = None if text is None else text[:SHORT_FIELD_LIMIT]
+    clipped_reply = None if reply is None else reply[:SHORT_FIELD_LIMIT]
+    if clipped_text == text and clipped_reply == reply:
+        return turn
+    from dataclasses import replace
+    return replace(turn, request=replace(turn.request, text=clipped_text), reply=clipped_reply)
+
+
+@dataclass(frozen=True, slots=True)
+class ConversationContext:
+    conversation_id: str
+    request: Request = field(repr=False)
+    history: tuple[HistoryTurn, ...] = field(repr=False)
+    preferences: tuple[Preference, ...] = field(repr=False)
+    candidates: CandidateSnapshot | None = field(default=None, repr=False)
+    catalog: Catalog | None = field(default=None, repr=False)
+    open_question: OpenQuestion | None = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        require_identifier(self.conversation_id, "conversation id")
+        if not isinstance(self.request, Request):
+            raise ValueError("invalid context request")
+        if type(self.history) is not tuple or not all(
+                isinstance(turn, HistoryTurn) and
+                (turn.request.owner_id, turn.request.profile_id) ==
+                (self.request.owner_id, self.request.profile_id) and
+                turn.request.request_id != self.request.request_id for turn in self.history):
+            raise ValueError("invalid context history")
+        if type(self.preferences) is not tuple or not all(
+                isinstance(item, Preference) for item in self.preferences):
+            raise ValueError("invalid context preferences")
+        if self.candidates is not None and not isinstance(self.candidates, CandidateSnapshot):
+            raise ValueError("invalid context candidates")
+        if self.catalog is not None and not isinstance(self.catalog, Catalog):
+            raise ValueError("invalid context catalog")
+        if self.open_question is not None and (
+                not isinstance(self.open_question, OpenQuestion)
+                or self.open_question.conversation_id != self.conversation_id
+                or self.open_question.request_id == self.request.request_id):
+            raise ValueError("invalid open question")
+
+    @property
+    def selected_references(self) -> tuple[ContextReference, ...]:
+        # Never promote historical attachments to current trusted references.
+        return self.request.context
+
+    @property
+    def available_references(self) -> tuple[ContextReference, ...]:
+        """Current candidates only; history can never become a current reference."""
+        return () if self.candidates is None else self.candidates.references()
+
+    def resolve(self, reference: ContextReference) -> ReferenceResolution:
+        if self.candidates is None:
+            raise ValueError("no trusted candidate snapshot")
+        return resolve_reference(reference, self.candidates)
+
+    def requires_user_question(self) -> bool:
+        """Candidates exist, but nothing is selected yet: ask, do not guess."""
+        return bool(self.available_references) and not self.request.context
+
+    @property
+    def model_history(self) -> tuple[HistoryTurn, ...]:
+        """Bounded history for the model view; source text stays separate from the request."""
+        return tuple(trimmed(turn) for turn in self.history)
+
+    @property
+    def awaiting_answer(self) -> bool:
+        """An explicit earlier answer closes the question; a new visit alone never does."""
+        return self.open_question is not None and self.request.context == ()
+
+
+def build_context(memory: Memory, conversation_id: str, request: Request, *,
+                  origin: RequestOrigin, history_limit=DEFAULT_HISTORY_LIMIT,
+                  candidates: CandidateSnapshot | None = None,
+                  catalog: Catalog | None = None) -> ConversationContext:
+    """Assemble one package from existing owners; it never creates or infers data."""
+    if not isinstance(memory, Memory) or not isinstance(origin, RequestOrigin):
+        raise ValueError("trusted context owners required")
+    origin.check(request)
+    if candidates is not None:
+        if not isinstance(candidates, CandidateSnapshot):
+            raise ValueError("trusted candidate snapshot required")
+        if (candidates.owner_id, candidates.profile_id) != (request.owner_id, request.profile_id):
+            raise ValueError("candidate profile mismatch")
+        require_references(origin.available_references)
+        if not set(candidates.references()) <= set(origin.available_references):
+            raise ValueError("candidate not observed by trusted origin")
+    if catalog is not None and not isinstance(catalog, Catalog):
+        raise ValueError("trusted catalog required")
+    history, preferences = memory.context_data(conversation_id, request, limit=history_limit)
+    return ConversationContext(conversation_id, request, history, preferences, candidates, catalog,
+                               memory.open_question(conversation_id))

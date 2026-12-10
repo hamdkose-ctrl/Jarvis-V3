@@ -1,0 +1,341 @@
+"""Single profile-local Memory owner. Historical data is never permission or task state."""
+
+from contextlib import closing, contextmanager
+from dataclasses import dataclass, field
+from datetime import datetime
+import json
+import sqlite3
+from uuid import uuid4
+
+from .paths import ProfilePaths
+from .request import (
+    ContextReference, Request, RequestOrigin, RequestSource, UIInput,
+    require_identifier, require_text, require_utc,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class HistoryTurn:
+    request: Request = field(repr=False)
+    reply: str | None = field(default=None, repr=False)
+    reply_provider: str | None = None
+    reply_model: str | None = None
+    reply_at: datetime | None = None
+
+    def __post_init__(self):
+        if not isinstance(self.request, Request):
+            raise ValueError("invalid historical request")
+        if self.reply is None:
+            if any(value is not None for value in (self.reply_provider, self.reply_model, self.reply_at)):
+                raise ValueError("reply metadata without reply")
+        else:
+            require_text(self.reply, "reply")
+            require_text(self.reply_provider, "reply provider")
+            require_text(self.reply_model, "reply model")
+            require_utc(self.reply_at)
+            if self.reply_at < self.request.created_at:
+                raise ValueError("reply precedes request")
+
+
+@dataclass(frozen=True, slots=True)
+class Preference:
+    key: str = field(repr=False)
+    value: str = field(repr=False)
+    version: int
+    updated_at: datetime
+
+    def __post_init__(self):
+        require_text(self.key, "preference key")
+        require_text(self.value, "preference value")
+        require_utc(self.updated_at)
+        if type(self.version) is not int or self.version < 1:
+            raise ValueError("invalid preference version")
+
+
+@dataclass(frozen=True, slots=True)
+class OpenQuestion:
+    """A pending reference question; it is not a request, a task or a source."""
+
+    conversation_id: str
+    request_id: str
+    reference_kind: str
+    asked_at: datetime
+    answered_by: str | None = None
+
+    def __post_init__(self):
+        require_identifier(self.conversation_id, "conversation id")
+        require_identifier(self.request_id, "request id")
+        require_text(self.reference_kind, "reference kind")
+        require_utc(self.asked_at)
+        if self.answered_by is not None:
+            require_identifier(self.answered_by, "answering request id")
+
+
+class Memory:
+    """Local SQLite only; the trusted caller supplies the actual profile.
+
+    No model access, inference, task authority, background thread or connection pool.
+    Every operation uses a short transaction. Historical references are provenance,
+    not current observations or authorization.
+    """
+
+    def __init__(self, profile: ProfilePaths):
+        if not isinstance(profile, ProfilePaths):
+            raise ValueError("trusted profile required")
+        self._profile = profile
+        self._profile_id = profile.root.name
+        require_text(self._profile_id, "profile id")
+        self._path = profile.data_dir / "memory.sqlite3"
+
+    @contextmanager
+    def _transaction(self, *, write=False):
+        self._profile.data_dir.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(self._path, timeout=5, isolation_level=None)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA foreign_keys = ON")
+            db.execute("PRAGMA secure_delete = ON")
+            if db.execute("PRAGMA journal_mode").fetchone()[0] != "delete":
+                raise ValueError("unsupported memory journal")
+            db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            try:
+                version = db.execute("PRAGMA user_version").fetchone()[0]
+                if version == 0:
+                    # Do not silently adopt or overwrite an unknown database.
+                    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1").fetchone():
+                        raise ValueError("unknown memory schema")
+                    db.execute("CREATE TABLE scope (owner_id TEXT NOT NULL, profile_id TEXT NOT NULL)")
+                    db.execute("INSERT INTO scope VALUES (?, ?)", ("local", self._profile_id))
+                    db.execute("""CREATE TABLE conversations (
+                        id TEXT PRIMARY KEY NOT NULL, created_at TEXT NOT NULL)""")
+                    db.execute("""CREATE TABLE turns (
+                        sequence INTEGER PRIMARY KEY,
+                        conversation_id TEXT NOT NULL REFERENCES conversations(id),
+                        request_id TEXT UNIQUE NOT NULL, session_id TEXT NOT NULL,
+                        source TEXT NOT NULL, created_at TEXT NOT NULL,
+                        text TEXT, ui_action TEXT, references_json TEXT NOT NULL,
+                        reply TEXT, reply_provider TEXT, reply_model TEXT, reply_at TEXT,
+                        CHECK ((text IS NULL) != (ui_action IS NULL)))""")
+                    db.execute("CREATE INDEX turns_conversation ON turns(conversation_id, sequence)")
+                    db.execute("""CREATE TABLE preferences (
+                        key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL,
+                        version INTEGER NOT NULL CHECK(version > 0), updated_at TEXT NOT NULL)""")
+                    db.execute("""CREATE TABLE questions (
+                        sequence INTEGER PRIMARY KEY,
+                        conversation_id TEXT NOT NULL REFERENCES conversations(id),
+                        request_id TEXT NOT NULL,
+                        reference_kind TEXT NOT NULL,
+                        asked_at TEXT NOT NULL,
+                        answered_by TEXT,
+                        UNIQUE (conversation_id, request_id))""")
+                    db.execute("PRAGMA user_version = 2")
+                elif version == 1:
+                    db.execute("""CREATE TABLE questions (
+                        sequence INTEGER PRIMARY KEY,
+                        conversation_id TEXT NOT NULL REFERENCES conversations(id),
+                        request_id TEXT NOT NULL,
+                        reference_kind TEXT NOT NULL,
+                        asked_at TEXT NOT NULL,
+                        answered_by TEXT,
+                        UNIQUE (conversation_id, request_id))""")
+                    db.execute("PRAGMA user_version = 2")
+                elif version != 2:
+                    raise ValueError("unsupported memory schema version")
+                scope = db.execute("SELECT owner_id, profile_id FROM scope").fetchall()
+                if len(scope) != 1 or tuple(scope[0]) != ("local", self._profile_id):
+                    raise ValueError("memory profile mismatch")
+                yield db
+                db.commit()
+            except BaseException:
+                db.rollback()
+                raise
+
+    @staticmethod
+    def _limit(limit):
+        if type(limit) is not int or not 1 <= limit <= 1000:
+            raise ValueError("invalid memory limit")
+        return limit
+
+    @staticmethod
+    def _conversation(db, conversation_id):
+        require_identifier(conversation_id, "conversation id")
+        if db.execute("SELECT 1 FROM conversations WHERE id=?", (conversation_id,)).fetchone() is None:
+            raise ValueError("unknown conversation")
+
+    def create_conversation(self, created_at: datetime) -> str:
+        require_utc(created_at)
+        conversation_id = uuid4().hex
+        with self._transaction(write=True) as db:
+            db.execute("INSERT INTO conversations VALUES (?, ?)", (conversation_id, created_at.isoformat()))
+        return conversation_id
+
+    def conversations(self, *, limit=100) -> tuple[str, ...]:
+        limit = self._limit(limit)
+        with self._transaction() as db:
+            return tuple(row[0] for row in db.execute(
+                "SELECT id FROM conversations ORDER BY created_at DESC, id DESC LIMIT ?", (limit,)))
+
+    def require_conversation(self, conversation_id: str):
+        with self._transaction() as db:
+            self._conversation(db, conversation_id)
+
+    def _turn(self, row) -> HistoryTurn:
+        refs = json.loads(row["references_json"])
+        if type(refs) is not list or any(type(ref) is not list or len(ref) != 2 for ref in refs):
+            raise ValueError("invalid historical references")
+        request = Request(
+            row["request_id"], row["session_id"], "local", self._profile_id,
+            RequestSource(row["source"]), datetime.fromisoformat(row["created_at"]),
+            text=row["text"], ui=None if row["ui_action"] is None else UIInput(row["ui_action"]),
+            context=tuple(ContextReference(*ref) for ref in refs))
+        return HistoryTurn(request, row["reply"], row["reply_provider"], row["reply_model"],
+                           None if row["reply_at"] is None else datetime.fromisoformat(row["reply_at"]))
+
+    def record_request(self, conversation_id: str, request: Request, *, origin: RequestOrigin):
+        if not isinstance(origin, RequestOrigin):
+            raise ValueError("trusted request origin required")
+        origin.check(request)
+        if request.owner_id != "local" or request.profile_id != self._profile_id:
+            raise ValueError("memory request scope mismatch")
+        with self._transaction(write=True) as db:
+            self._conversation(db, conversation_id)
+            previous = db.execute("SELECT * FROM turns WHERE request_id=?", (request.request_id,)).fetchone()
+            if previous is not None:
+                if previous["conversation_id"] != conversation_id or self._turn(previous).request != request:
+                    raise ValueError("conflicting historical request")
+                return
+            db.execute("""INSERT INTO turns
+                (conversation_id, request_id, session_id, source, created_at, text, ui_action, references_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (conversation_id, request.request_id, request.session_id, request.source.value,
+                 request.created_at.isoformat(), request.text,
+                 None if request.ui is None else request.ui.action_id,
+                 json.dumps([[ref.kind, ref.reference_id] for ref in request.context], ensure_ascii=True)))
+
+    def record_reply(self, conversation_id: str, request_id: str, text: str, *,
+                     provider_id: str, model_id: str, created_at: datetime):
+        require_identifier(request_id, "request id")
+        with self._transaction(write=True) as db:
+            self._conversation(db, conversation_id)
+            row = db.execute("SELECT * FROM turns WHERE conversation_id=? AND request_id=?",
+                             (conversation_id, request_id)).fetchone()
+            if row is None:
+                raise ValueError("unknown historical request")
+            previous = self._turn(row)
+            require_text(text, "reply")
+            entry = HistoryTurn(previous.request, text, provider_id, model_id, created_at)
+            if previous.reply is not None:
+                if previous != entry:
+                    raise ValueError("conflicting historical reply")
+                return
+            db.execute("""UPDATE turns SET reply=?, reply_provider=?, reply_model=?, reply_at=?
+                          WHERE conversation_id=? AND request_id=?""",
+                       (text, provider_id, model_id, created_at.isoformat(), conversation_id, request_id))
+
+    def ask(self, conversation_id: str, request_id: str, *, reference_kind: str,
+            asked_at: datetime) -> OpenQuestion:
+        """Record one open question. It never becomes context, permission or a task."""
+        require_identifier(request_id, "request id")
+        require_text(reference_kind, "reference kind")
+        require_utc(asked_at)
+        with self._transaction(write=True) as db:
+            self._conversation(db, conversation_id)
+            previous = db.execute(
+                "SELECT * FROM questions WHERE conversation_id=? AND request_id=?",
+                (conversation_id, request_id)).fetchone()
+            if previous is not None:
+                entry = self._question(previous)
+                if entry.reference_kind != reference_kind:
+                    raise ValueError("conflicting open question")
+                return entry
+            cursor = db.execute(
+                "INSERT INTO questions (conversation_id, request_id, reference_kind, asked_at) "
+                "VALUES (?, ?, ?, ?)", (conversation_id, request_id, reference_kind, asked_at.isoformat()))
+            return OpenQuestion(conversation_id, request_id, reference_kind, asked_at, None)
+
+    def open_question(self, conversation_id: str) -> OpenQuestion | None:
+        """The newest unanswered question; only an explicit answer may close it."""
+        with self._transaction() as db:
+            self._conversation(db, conversation_id)
+            row = db.execute(
+                "SELECT * FROM questions WHERE conversation_id=? AND answered_by IS NULL "
+                "ORDER BY sequence DESC LIMIT 1", (conversation_id,)).fetchone()
+            return None if row is None else self._question(row)
+
+    def answer_question(self, conversation_id: str, request_id: str, *, answered_by: str):
+        """Close the question by the exact request that answered it; nothing else closes it."""
+        require_identifier(request_id, "request id")
+        require_identifier(answered_by, "answering request id")
+        with self._transaction(write=True) as db:
+            self._conversation(db, conversation_id)
+            row = db.execute(
+                "SELECT * FROM questions WHERE conversation_id=? AND request_id=?",
+                (conversation_id, request_id)).fetchone()
+            if row is None:
+                raise ValueError("unknown open question")
+            if row["answered_by"] is not None:
+                raise ValueError("question already answered")
+            if answered_by == request_id:
+                raise ValueError("question cannot answer itself")
+            if db.execute("SELECT 1 FROM turns WHERE conversation_id=? AND request_id=?",
+                          (conversation_id, answered_by)).fetchone() is None:
+                raise ValueError("unknown answering request")
+            db.execute("UPDATE questions SET answered_by=? WHERE conversation_id=? AND request_id=?",
+                       (answered_by, conversation_id, request_id))
+
+    @staticmethod
+    def _question(row) -> OpenQuestion:
+        return OpenQuestion(row["conversation_id"], row["request_id"], row["reference_kind"],
+                            datetime.fromisoformat(row["asked_at"]), row["answered_by"])
+
+    def history(self, conversation_id: str, *, limit=20) -> tuple[HistoryTurn, ...]:
+        limit = self._limit(limit)
+        with self._transaction() as db:
+            self._conversation(db, conversation_id)
+            rows = db.execute("""SELECT * FROM turns WHERE conversation_id=?
+                                 ORDER BY sequence DESC LIMIT ?""", (conversation_id, limit)).fetchall()
+            return tuple(self._turn(row) for row in reversed(rows))
+
+    def context_data(self, conversation_id: str, request: Request, *, limit=20):
+        """Read a single historical snapshot strictly before the persisted current turn."""
+        limit = self._limit(limit)
+        if not isinstance(request, Request) or request.owner_id != "local" or request.profile_id != self._profile_id:
+            raise ValueError("memory request scope mismatch")
+        with self._transaction() as db:
+            self._conversation(db, conversation_id)
+            current = db.execute("SELECT * FROM turns WHERE conversation_id=? AND request_id=?",
+                                 (conversation_id, request.request_id)).fetchone()
+            if current is None or self._turn(current).request != request:
+                raise ValueError("unknown or conflicting context request")
+            rows = db.execute("""SELECT * FROM turns WHERE conversation_id=? AND sequence<?
+                                 ORDER BY sequence DESC LIMIT ?""",
+                              (conversation_id, current["sequence"], limit)).fetchall()
+            return tuple(self._turn(row) for row in reversed(rows)), self._preferences(db)
+
+    def set_preference(self, key: str, value: str, *, updated_at: datetime) -> Preference:
+        require_text(key, "preference key")
+        require_text(value, "preference value")
+        require_utc(updated_at)
+        with self._transaction(write=True) as db:
+            previous = db.execute("SELECT version FROM preferences WHERE key=?", (key,)).fetchone()
+            version = 1 if previous is None else previous[0] + 1
+            entry = Preference(key, value, version, updated_at)
+            db.execute("""INSERT INTO preferences VALUES (?, ?, ?, ?)
+                          ON CONFLICT(key) DO UPDATE SET value=excluded.value,
+                          version=excluded.version, updated_at=excluded.updated_at""",
+                       (key, value, version, updated_at.isoformat()))
+            return entry
+
+    @staticmethod
+    def _preferences(db) -> tuple[Preference, ...]:
+        return tuple(Preference(row["key"], row["value"], row["version"],
+                                datetime.fromisoformat(row["updated_at"]))
+                     for row in db.execute("SELECT * FROM preferences ORDER BY key"))
+
+    def preferences(self) -> tuple[Preference, ...]:
+        with self._transaction() as db:
+            return self._preferences(db)
+
+    def delete_preference(self, key: str) -> bool:
+        require_text(key, "preference key")
+        with self._transaction(write=True) as db:
+            return db.execute("DELETE FROM preferences WHERE key=?", (key,)).rowcount == 1

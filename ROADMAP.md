@@ -48,14 +48,14 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ## 3. Tek sıra ve ilerleme
 
-**Tamamlanan üretim aşaması: 2/31.** 00 ve 01 merged; 02.1 aktif. Güncel kanıt ve açık engeller PROGRESS.md'dedir. Her aşamanın altında ayrıntılı iş sırası ve kabul vardır.
+**Tamamlanan üretim aşaması: 3/31.** 00, 01, 02 ve 03 kapandı; 03.1–03.4 kabul edildi (03.5 12. aşamaya bağlı). Sıradaki: 04. Güncel kanıt ve açık engeller PROGRESS.md'dedir. Her aşamanın altında ayrıntılı iş sırası ve kabul vardır.
 
 | Aşama | Konu | Durum | Önceki bağımlılık | Somut kazanım |
 |---|---|---|---|---|
 | 00 | Kuruluş | TAMAMLANDI | Yok; yeni bağımsız depo, README başlangıcı. | Çalıştırılabilir temiz temel. |
 | 01 | Ortak veri sözleşmeleri | TAMAMLANDI | 00 | Ortak, test edilebilir dil. |
-| 02 | Model ve sağlayıcı | DALDA KABUL — PR #4 kapanış | 01 | İlk gerçek model yanıtı. |
-| 03 | Bağlam ve referanslar | BAŞLANMADI | 01–02; temel kalıcı geçmiş/tercihler, 08 ve 12'de genişleyecek. | Bağlamlı konuşma ve gerçek referans. |
+| 02 | Model ve sağlayıcı | TAMAMLANDI | 01 | İlk gerçek model yanıtı. |
+| 03 | Bağlam ve referanslar | TAMAMLANDI — 03.1–03.4; 03.5 12'de | 01–02; temel kalıcı geçmiş/tercihler, 08 ve 12'de genişleyecek. | Bağlamlı konuşma ve gerçek referans. |
 | 04 | Tek Brain | BAŞLANMADI | 01–03 | Doğal Türkçe anlayan ilk Brain. |
 | 05 | Core ve hafif yetki | BAŞLANMADI | 01–04 | Kullanıcıyı yormayan gerçek yürütme sınırı. |
 | 06 | Refleks ve ilk Windows araçları | BAŞLANMADI | 05 | İlk kullanılabilir yazılı PC asistanı. |
@@ -132,7 +132,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ### 02 — Model ve sağlayıcı
 
-**Durum:** DALDA KABUL — 02.1–02.5; PR #4 kapanış exact CI/PC ve kullanıcı merge yetkisi bekliyor  
+**Durum:** TAMAMLANDI — PR #4 merged, main `2b7369de99d5bc18679b962a329f1290a91421f6`  
 **Bağımlılık:** 01  
 **Kazanım:** İlk gerçek model yanıtı.
 
@@ -151,11 +151,11 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 **Gerçek kabul:** Gerçek ücretsiz/yerel sağlayıcıdan Türkçe cevap; gerçek/uygun testlerle timeout ve kota davranışı, iptal; ücretli/başka profile düşüş yok. Bilge yayımlanmasa da kullanılabilir bir rota ile ilerle.
 
-**Kanıt / SHA:** 02.1 `673c0e414949ffa7a4d6d5a1afc082c2e633bf02`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48608153749), [otomatik iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7595433168); 37 PASS + 1 beklenen skip, exit 0. 02.2 exact `70264d46bf31cb3754e95081ba87354660b9b2d7`: [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48617909853), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7596544190), [canlı model ve süre](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7597113112). 02.3 exact `8d858adeb28f697c4ba80604b88b6342879581b8`: [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48632435009), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7598565694). 02.4 exact `4ac1ba2707a880d71195e5f20d3a87e15eda700e`: [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48644539058), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600120879), [canlı sınıf ön ölçümü](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600007986). 02.5 exact `9547944aeab7be18ba6e76d6a2b370f227df153d`: [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48647434003), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600533096), [canlı token/olay](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600668326), 66 PASS + 1 beklenen skip. Gerçek kota geçişi/kalan hesap kotası ve yerel fiziksel RAM ölçümü iddia edilmez. 02 dalda kabul, merge bekliyor.
+**Kanıt / SHA:** 02.1 `673c0e414949ffa7a4d6d5a1afc082c2e633bf02`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48608153749), [otomatik iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7595433168); 37 PASS + 1 beklenen skip, exit 0. 02.2 exact `70264d46bf31cb3754e95081ba87354660b9b2d7`: [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48617909853), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7596544190), [canlı model ve süre](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7597113112). 02.3 exact `8d858adeb28f697c4ba80604b88b6342879581b8`: [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48632435009), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7598565694). 02.4 exact `4ac1ba2707a880d71195e5f20d3a87e15eda700e`: [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48644539058), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600120879), [canlı sınıf ön ölçümü](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600007986). 02.5 exact `9547944aeab7be18ba6e76d6a2b370f227df153d`: [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48647434003), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600533096), [canlı token/olay](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600668326), 66 PASS + 1 beklenen skip. Gerçek kota geçişi/kalan hesap kotası ve yerel fiziksel RAM ölçümü iddia edilmez. 02 final exact `54a7906dffa91f8c3f407873d17c2fe8831cc7f8` [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48649230846), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600789897); 66 PASS + 1 beklenen skip, exit 0. PR #4 merged; kabul ve main ağaçları aynı.
 
 ### 03 — Bağlam ve referanslar
 
-**Durum:** BAŞLANMADI  
+**Durum:** TAMAMLANDI — 03.1–03.4; 03.5 12'ye bağlı  
 **Bağımlılık:** 01–02; temel kalıcı geçmiş/tercihler, 08 ve 12'de genişleyecek.  
 **Kazanım:** Bağlamlı konuşma ve gerçek referans.
 
@@ -179,7 +179,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ### 04 — Tek Brain
 
-**Durum:** BAŞLANMADI  
+**Durum:** AKTİF — 04.1  
 **Bağımlılık:** 01–03  
 **Kazanım:** Doğal Türkçe anlayan ilk Brain.
 
@@ -781,4 +781,4 @@ Kaynaklar:
 
 ## 6. Şu an yapılacak tek iş
 
-**00.5:** 00.4 geliştirme kabulü PR #2 dalında exact ac62a494 ile ev PC'de doğrulandı. PROGRESS.md aktif kartına göre tek ortak gerçek doğrulama, bağımsız Windows CI, sürekli açık iş PC Watcher ve ayrı ajan devir deneyi kur; ilk üretim PR'ı, aynı HEAD için CI ve PC kabul koşulu kurulup sağlanmadan merge edilmez. 00.6 ölçümü ve aşama 00 gerçek kabulü olmadan 01'e geçilmez. İş PC uyumluluğu henüz ölçülmedi.
+**04.1:** 03 kapandı (03.1 tek Memory/bağlam, 03.2 aday + referans çözümleme, 03.3 kısa katalog + literal arama, 03.4 kırpma/kaynak ayrımı/bekleyen soru; 03.5 12'ye bağlı). Sıradaki tek iş: tek semantik Brain'in gerçek yazılı girişe bağlanması — sohbet/açıklama/eylem ayrımı, hedef ilişkisi, uzman seçimi, katı JSON `BrainDecision`, hiçbir eylem yürütme. Kabul: gerçek modelle niyet/hedef ≥%95, kritik yanlış eylem önerisi 0; argüman ve çoklu komut ayrı raporlanır.
