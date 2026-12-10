@@ -1,11 +1,13 @@
 """Adapter contract and real Windows protected credential storage."""
 
+import asyncio
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 from jarvis.credentials import CredentialError, ProfileSecrets
@@ -108,3 +110,102 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(error.exception.problem, ProviderProblem.ADAPTER_FAILED)
         self.assertNotIn("private", str(error.exception))
         self.assertEqual(len(self.adapter.calls), 1)
+
+    async def test_bounded_retry_and_permanent_errors(self):
+        local = replace(self.route, access=ModelAccess.LOCAL)
+        binding = ProviderBinding(local, self.adapter)
+        for problem in (ProviderProblem.TRANSIENT, ProviderProblem.TIMEOUT):
+            hub = ProviderHub((binding,))
+            clock = [100.0]
+
+            async def advance(delay):
+                clock[0] += delay
+
+            reply = ModelReply(local.model_id, "ok")
+            with patch.object(self.adapter, "generate", new_callable=AsyncMock) as generate, \
+                    patch("jarvis.provider.monotonic", side_effect=lambda: clock[0]), \
+                    patch("jarvis.provider.sleep", side_effect=advance) as wait:
+                generate.side_effect = [ProviderError(problem), reply]
+                self.assertEqual(await hub.generate(self.call, profile=self.profile,
+                    provider_id=local.provider_id, model_id=local.model_id), reply)
+                self.assertEqual(generate.await_count, 2)
+                wait.assert_awaited_once_with(1)
+                self.assertIs(generate.await_args_list[0].args[1],
+                              generate.await_args_list[1].args[1])
+                generate.reset_mock()
+                wait.reset_mock()
+                generate.side_effect = ProviderError(problem)
+                with self.assertRaises(ProviderError) as error:
+                    await hub.generate(self.call, profile=self.profile,
+                        provider_id=local.provider_id, model_id=local.model_id)
+                self.assertIs(error.exception.problem, problem)
+                self.assertEqual(generate.await_count, 2)
+                wait.assert_awaited_once()
+        for problem in (ProviderProblem.AUTH_REJECTED, ProviderProblem.INVALID_RESPONSE,
+                        ProviderProblem.UNAVAILABLE, ProviderProblem.ADAPTER_FAILED):
+            hub = ProviderHub((binding,))
+            with patch.object(self.adapter, "generate", new_callable=AsyncMock) as generate, \
+                    patch("jarvis.provider.sleep", new_callable=AsyncMock) as wait:
+                generate.side_effect = ProviderError(problem)
+                with self.assertRaises(ProviderError) as error:
+                    await hub.generate(self.call, profile=self.profile,
+                        provider_id=local.provider_id, model_id=local.model_id)
+                self.assertIs(error.exception.problem, problem)
+                generate.assert_awaited_once()
+                wait.assert_not_awaited()
+
+    async def test_cooldown_scoped_to_profile_and_provider(self):
+        local = replace(self.route, access=ModelAccess.LOCAL)
+        second = replace(local, model_id="other-model")
+        third = replace(local, provider_id="other-provider")
+        hub = ProviderHub(tuple(ProviderBinding(route, self.adapter)
+                                for route in (local, second, third)))
+        other_origin = RequestOrigin(uuid4().hex, "local", self.other.root.name, RequestSource.TEXT)
+        other_call = replace(self.call, request=other_origin.create(
+            uuid4().hex, datetime.now(timezone.utc), text="other"))
+        clock = [100.0]
+        with patch.object(self.adapter, "generate", new_callable=AsyncMock) as generate, \
+                patch("jarvis.provider.monotonic", side_effect=lambda: clock[0]), \
+                patch("jarvis.provider.sleep", new_callable=AsyncMock) as wait:
+            generate.side_effect = ProviderError(ProviderProblem.RATE_LIMITED, retry_after=120)
+            with self.assertRaises(ProviderError) as error:
+                await hub.generate(self.call, profile=self.profile,
+                    provider_id=local.provider_id, model_id=local.model_id)
+            self.assertEqual(error.exception.retry_after, 120)
+            clock[0] += 20
+            with self.assertRaises(ProviderError) as error:
+                await hub.generate(self.call, profile=self.profile,
+                    provider_id=second.provider_id, model_id=second.model_id)
+            self.assertEqual(error.exception.retry_after, 100)
+            generate.assert_awaited_once()
+            wait.assert_not_awaited()
+            generate.side_effect = None
+            generate.return_value = ModelReply(local.model_id, "ok")
+            await hub.generate(other_call, profile=self.other,
+                provider_id=local.provider_id, model_id=local.model_id)
+            await hub.generate(self.call, profile=self.profile,
+                provider_id=third.provider_id, model_id=third.model_id)
+            clock[0] += 100
+            await hub.generate(self.call, profile=self.profile,
+                provider_id=local.provider_id, model_id=local.model_id)
+            self.assertEqual(generate.await_count, 4)
+
+    async def test_cancel_during_retry_does_not_restart(self):
+        local = replace(self.route, access=ModelAccess.LOCAL)
+        hub = ProviderHub((ProviderBinding(local, self.adapter),))
+        entered = asyncio.Event()
+
+        async def pause(delay):
+            entered.set()
+            await asyncio.Event().wait()
+
+        with patch.object(self.adapter, "generate", new_callable=AsyncMock) as generate, \
+                patch("jarvis.provider.sleep", side_effect=pause):
+            generate.side_effect = ProviderError(ProviderProblem.TRANSIENT)
+            task = asyncio.create_task(hub.generate(self.call, profile=self.profile,
+                provider_id=local.provider_id, model_id=local.model_id))
+            await asyncio.wait_for(entered.wait(), timeout=2)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            generate.assert_awaited_once()

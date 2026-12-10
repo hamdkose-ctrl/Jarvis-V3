@@ -97,7 +97,9 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 except ProviderError as error:
                     record(log, session_id, "model.failed", "error", received,
                            request=request, error_code=error.problem.value)
-                    print("JARVIS: Model yanıtı alınamadı (" + error.problem.value + ").", flush=True)
+                    wait = (f" Yaklaşık {error.retry_after} saniye sonra tekrar denenebilir."
+                            if error.retry_after is not None else "")
+                    print("JARVIS: Model yanıtı alınamadı (" + error.problem.value + ")." + wait, flush=True)
                 except KeyboardInterrupt:
                     record(log, session_id, "model.cancelled", "cancelled", received, request=request)
                     raise
@@ -125,7 +127,7 @@ def configure_free(profile: ProfilePaths, provider_id: str) -> int:
         print("JARVIS: Anahtar kurulumu yerel etkileşimli konsol gerektiriyor.", file=sys.stderr)
         return 1
     print(f"{provider_id}: Yalnız Free hesap anahtarını kullan. Hesap ücretli plana geçerse bu anahtarı kullanma.")
-    if input("Hesabın Free ve ödeme yöntemi olmayan hesap olduğunu doğruluyor musun? (EVET): ").strip() != "EVET":
+    if input("Hesabın Free ve ödeme yöntemi olmayan hesap olduğunu doğruluyor musun? (EVET): ").strip().casefold() != "evet":
         print("JARVIS: Anahtar kaydedilmedi.")
         return 1
     with warnings.catch_warnings():

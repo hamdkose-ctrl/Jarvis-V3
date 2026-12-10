@@ -1,7 +1,11 @@
 """Single asynchronous model boundary; no intent routing or execution."""
 
 import asyncio
+from asyncio import sleep
 import json
+from math import ceil
+from pathlib import Path
+from time import monotonic
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Protocol
@@ -142,6 +146,8 @@ class ProviderHub:
     """
 
     bindings: tuple[ProviderBinding, ...] = ()
+    _cooldowns: dict[tuple[Path, str], tuple[float, ProviderProblem]] = field(
+        default_factory=dict, init=False, repr=False, compare=False)
 
     def __post_init__(self):
         if type(self.bindings) is not tuple or not all(
@@ -174,12 +180,53 @@ class ProviderHub:
                 raise ProviderError(ProviderProblem.CREDENTIAL_STORE) from None
             if credential is None:
                 raise ProviderError(ProviderProblem.CREDENTIAL_MISSING)
+        # One policy at the model boundary. No adapter retry or semantic fallback.
+        # Cooldown is in-process and scoped to the actual profile and provider;
+        # durable waits/restarts belong to the later scheduler lifecycle.
+        key = (profile.root.resolve(), binding.route.provider_id)
+        deadline = monotonic() + 100
         try:
-            result = await binding.adapter.generate(binding.route, call, credential=credential)
-        except ProviderError:
-            raise
-        except Exception:
-            raise ProviderError(ProviderProblem.ADAPTER_FAILED) from None
-        if not isinstance(result, ModelReply):
-            raise ProviderError(ProviderProblem.INVALID_RESPONSE)
-        return validated_reply(binding.route, call, result.model_id, result.text)
+            async with asyncio.timeout(100):
+                for attempt in range(2):
+                    pending = self._cooldowns.get(key)
+                    now = monotonic()
+                    if pending is not None:
+                        until, problem = pending
+                        if until > now:
+                            raise ProviderError(problem, retry_after=ceil(until - now))
+                        self._cooldowns.pop(key, None)
+                    try:
+                        result = await binding.adapter.generate(
+                            binding.route, call, credential=credential)
+                    except ProviderError as error:
+                        if error.problem in (ProviderProblem.RATE_LIMITED,
+                                             ProviderProblem.TRANSIENT):
+                            default = 60 if error.problem is ProviderProblem.RATE_LIMITED else 1
+                            delay = max(1, error.retry_after if error.retry_after is not None else default)
+                            now = monotonic()
+                            until = now + delay
+                            old = self._cooldowns.get(key)
+                            if old is not None and old[0] > until:
+                                until, problem = old
+                            else:
+                                problem = error.problem
+                            self._cooldowns[key] = (until, problem)
+                            wait = until - now
+                            # Long cooldowns are a typed result, not an unbounded sleep.
+                            if attempt or wait > 2 or now + wait >= deadline:
+                                raise ProviderError(problem, retry_after=ceil(wait)) from None
+                            await sleep(wait)
+                            continue
+                        if (error.problem is ProviderProblem.TIMEOUT and not attempt
+                                and monotonic() + 1 < deadline):
+                            await sleep(1)
+                            continue
+                        raise
+                    except Exception:
+                        raise ProviderError(ProviderProblem.ADAPTER_FAILED) from None
+                    if not isinstance(result, ModelReply):
+                        raise ProviderError(ProviderProblem.INVALID_RESPONSE)
+                    return validated_reply(binding.route, call, result.model_id, result.text)
+        except TimeoutError:
+            raise ProviderError(ProviderProblem.TIMEOUT) from None
+        raise AssertionError("bounded attempts exhausted")
