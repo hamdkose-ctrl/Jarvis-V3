@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 10 Aralık 2026 · 02.5 üretim exact kabul ve üç canlı token kaydı; 02 kapanış kaydı, merge öncesi son exact kontrol.
+**Güncelleme:** 11 Aralık 2026 · 02 merged; 03.1 uygulama kartı açıldı.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
@@ -8,24 +8,26 @@
 
 | Alan | Gerçek durum |
 |---|---|
-| Aktif aşama | 02 — Model ve sağlayıcı |
-| Aktif alt görev | 02.5 dalda kabul; PR #4 kapanış kontrolü |
-| Tamamlanan | 16/154 alt görev; 2/31 main aşama, 02 dalda kabul |
+| Aktif aşama | 03 — Bağlam ve referanslar |
+| Aktif alt görev | 03.1 — Tek Memory ve konuşma bağlamı |
+| Tamamlanan | 16/154 alt görev; 3/31 main aşama |
 | 00 kabul | [PR #2](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/2) merged; exact kabul head `e9a0bc882ed3186ed7673c10755a76c0ab9d0103`, merge/main `4cc0debf1b4d60f033e97fb3b490b296ba5117ae` |
 | 01 kabul | [PR #3](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3) merged; exact kabul head `3a418dccf8cfdfb91a5ef202e150ccb4e55caed9`, merge/main `528c51738e8988a37ebc2254d7c9c80b699cea45`, diff boş. |
-| CI/PC | 02.5 exact `9547944aeab7be18ba6e76d6a2b370f227df153d`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48647434003), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600533096); 66 PASS + 1 beklenen skip, exit 0; [canlı token/olay](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600668326). |
+| 02 kabul | [PR #4](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4) merged; exact head `54a7906dffa91f8c3f407873d17c2fe8831cc7f8`, main `2b7369de99d5bc18679b962a329f1290a91421f6`, ağaç aynı; [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48649230846), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600789897), 66 PASS + 1 beklenen skip, exit 0. |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | PR #4 kapanış dokümanının exact CI/PC kontrolü, kullanıcı merge yetkisi; sonra 03. |
+| Sıradaki | 03.1-01 tek SQLite Memory sahibi ve gerçek kalıcılık testleri. |
 
-## 2. Aktif uygulama kartı — 02.5
+## 2. Aktif uygulama kartı — 03.1
 
-**Amaç:** Gerçek kullanılan model, süre, sağlayıcının bildirdiği token, hata ve kota/bekleme görünümü. **Önkoşul:** 02.4 exact CI/iş PC ve 15 canlı çağrı. **Sahip:** ProviderHub ve adapter protokol sınırı, mevcut RuntimeEvent teşhis kaydı. **Dosyalar:** provider.py, openai_chat.py, gemini_adapter.py, ollama_adapter.py, runtime.py/wire.py (ortak sözleşme gerekirse), __main__.py, scripts/measure_models.py, ilgili testler ve validate_windows.py. **Kapsam dışı:** ikinci log motoru, tahmini kota veya ücret, kalıcı Scheduler, yeni yerel model, Brain, otomatik yükleme/kurulum.
-1. ModelReply gerçek sağlayıcı sayımları: input/output/total ayrı opsiyonel; Gemini düşünce tokenları ayrı ve total doğrudan bildirim; Ollama prompt_eval_count/eval_count. Eksik/geçersiz metadata bilinmiyor, sıfır uydurma yok; metin/anahtar loglanmaz. Hub ortak doğrulama metadata'yı korur. Gerçek provider/model doğrulanır.
-2. Aynı Hub her rota için korelasyonlu süre/sonuç, hata/cooldown ve retry-after görünümü; mevcut RuntimeEvent ortak teşhisinden yararlan. Alternatif başarılı olsa da önceki gerçek engel görünür. Token ve kota farklı ölçüdür, gerçek hesap kalan kotası bildirilmedikçe bilinmiyor; Cloudflare neuron token değildir. Profil izolasyonu, iptal ve süre sınırı korunur.
-3. Kaynak: uzak model yalnız çağrıda ağ kullanır; Ollama opsiyonel, talep dışı yükleme yok. Yerel boşaltma/keep_alive sözleşmesi ve gerçek cihaz sınırı kontrolü; dinamik yerel model deneyleri 04/29'da, Scheduler kapasite yönetimi ilgili aşamalarda. İhtiyaç olmayan arka plan model süreci yok. Düz/ters/çapraz test ve exact Windows/iş PC; gerçek üç sağlayıcı kullanım ölçümü ayrı. 
-**Risk:** Gerçek kalan günlük hesap kotası API tarafından her zaman bildirilmez. Gerçek kota geçişi ölçülmedi; yerel ağır model ve donanım ölçümü ertelendi. **Sonraki kesin işlem:** kapanış dokümanı exact CI/PC, kullanıcı merge yetkisi; sonra 03. 16/154 dalda kabul.
+**Amaç:** Tek Memory sahibi üzerinden profil bazlı kalıcı sohbet geçmişi ve açık kişisel tercih yazma/okuma/düzeltme/silme; Context mevcut Request'i değiştirmeden kaynak kimliği ve sürümüyle ilgili geçmiş ve gerçek ek referanslarını sunar. **Önkoşul:** 01 ve 02 merged; PR #4 exact `54a7906dffa91f8c3f407873d17c2fe8831cc7f8` CI/iş PC 66 PASS + 1 beklenen skip, exit 0; main `2b7369de99d5bc18679b962a329f1290a91421f6` ile dosya ağacı aynı. **Sahip:** Memory kalıcılık ve tercih; Context salt okunur istek bağlamı; Brain 04'te anlamlandırır. **Dosyalar:** mevcut request.py/paths.py/CLI ve yeni tek memory.py/context.py, ilgili testler ve validate_windows.py; nihai ayrıntı mevcut sözleşmeye göre. **Kapsam dışı:** model tabanlı niyet/tercih çıkarımı, embedding, görev state, ayrı hafıza motoru, otomatik uzak geçmiş aktarımı, dosya açma/yürütme, GoalState. 
+1. Profil başına mevcut data_dir altında stdlib SQLite tek Memory sahibi; normal rollback journal, bağlantı yaşamı kısa, atomik yazım, parametreli SQL, şema sürümü. Request owner/profile kontrolü ve güvenilir yerel giriş; geçmiş ve tercih kayıtları ayrı tipli tablolar, tanımlı kimlik ve UTC; içerik loglanmaz. Tercih açık çağrıyla yaz/düzelt/sil; model kendi kendine yetki/kişilik/tercih değiştiremez. Aynı profil yeniden açıldığında veri kalır; başka profil/owner erişimi reddedilir.
+2. Context bağlam paketi: mevcut Request, ilgili konuşmanın geçmişi, açık tercihler, RequestOrigin tarafından doğrulanmış ek referansları; içerik ve kaynak provenance ayrı. İlk sürümde yakın konuşma geçmişi, sınırlı kayıt adedi; semantik karar ve daha ileri token kırpma 03.4/04. Konuşma kimliği süreç session_id ile karıştırılmaz; yeniden açma açık güvenilir seçimle. Yeni konu eski bekleyen soruya otomatik bağlanmaz. Kaynak yoksa uydurma yok; 03.2 aday çözümleme sonraki dilim.
+3. Mevcut yazılı giriş tek Memory sahibinden kullanıcı ve gerçekleşen asistan yanıtı kaydı; model yok/hata durumunda sahte yanıt yok. Uzak sağlayıcıya geçmiş/tercih gönderme 04'te Brain bağlam ve gizlilik sınırıyla; burada özel içeriği örtülü paylaşma yok. Kalıcılık ve tercih işlemleri gerçek SQLite, kapanış/yeniden açma, yanlış profil, bozuk kayıt, yinelenen istek, silme, kaynak/ek ayrımı testleri; exact Windows CI ve iş PC. Kullanıcıya serbest bağlamlı konuşma kabulü 04 ile; 03.1 altyapı doğrulaması ayrı.
+**Risk:** SQLite kişisel içerik yerel dosyada; OS kullanıcı erişimi, loglardan ayrı, sır deposu değildir. Geçmiş aktarım ve semantik ilişki henüz bağlı değil; gerçek veri yokken uydurma kaynak oluşturulmaz. **Sonraki kesin işlem:** 03.1-01 tek SQLite Memory sözleşmesi ve gerçek veritabanı testleri. 16/154.
 
 ## 3. Checkpoint ve kuruluş kapanışı
+
+- 03.1-00: 02 [PR #4](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4) kullanıcı onayıyla merge edildi, main `2b7369de99d5bc18679b962a329f1290a91421f6`; exact kabul head ile Git ağaç SHA aynı `945e822b8ed2821d28a1eccec407b73a31c88c8d`. Açık PR yoktu; 03 tek odaklı dal, 03.1 kartı. Üretim kodu henüz değişmedi. 16/154, 3/31.
 
 - 02.5-04: exact `9547944aeab7be18ba6e76d6a2b370f227df153d` [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48647434003), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600533096), 66 PASS + 1 beklenen skip, exit 0. [Canlı üç model token/olay](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600668326): Groq 300 token/848.089 ms, Cloudflare 246/1254.069 ms, Gemini 81/5470.124 ms; üç doğru, korelasyonlu temiz kayıt. 02.5 ve 02 üretim dilimi kabul; 16/154. Gerçek kota geçişi ve kalan hesap kotası ölçülmedi; kontrollü kota/timeout/iptal/alternatif kanıtları. Yerel RAM/kapasite 04/29 koşullu, Ollama zorunlu değil. Kapanış yalnız belge değişikliği; yeni exact CI/PC ve kullanıcı merge yetkisi bekleniyor. 03 başlamadı.
 
