@@ -48,6 +48,7 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual(len({event["session_id"] for event in events}), 1)
         for event in requests:
             self.assertEqual(event["status"], "not_processed")
+            self.assertEqual(event["source"], "text")
             self.assertGreaterEqual(event["duration_ms"], 0)
             self.assertIn(event["request_id"], result.stdout)
         self.assertNotIn(secret, result.stdout + result.stderr + json.dumps(events, ensure_ascii=False))

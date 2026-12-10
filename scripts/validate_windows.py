@@ -20,6 +20,9 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_request.RequestTests.test_text_and_context_remain_separate",
+    "test_request.RequestTests.test_typed_ui_is_an_explicit_alternative",
+    "test_request.RequestTests.test_invalid_identity_source_time_and_context_are_rejected",
     "test_application.ApplicationTests.test_empty_input_closes_cleanly",
     "test_application.ApplicationTests.test_invalid_profile_fails_without_creating_profile",
     "test_application.ApplicationTests.test_log_failure_does_not_claim_startup",

@@ -6,11 +6,11 @@ import os
 import sys
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from pathlib import Path
 from time import perf_counter
 from uuid import uuid4
 
 from .paths import ProfilePaths, development_profile
+from .request import Request, RequestSource
 
 
 class ProfileInUse(Exception):
@@ -35,7 +35,7 @@ def profile_owner(profile: ProfilePaths):
         yield
 
 
-def record(log, session_id, event, status, started, *, request_id=None, error_code=None):
+def record(log, session_id, event, status, started, *, request=None, error_code=None):
     item = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "component": "application",
@@ -44,8 +44,9 @@ def record(log, session_id, event, status, started, *, request_id=None, error_co
         "status": status,
         "duration_ms": round((perf_counter() - started) * 1000, 3),
     }
-    if request_id is not None:
-        item["request_id"] = request_id
+    if request is not None:
+        item["request_id"] = request.request_id
+        item["source"] = request.source.value
     if error_code is not None:
         item["error_code"] = error_code
     log.write(json.dumps(item, ensure_ascii=True) + "\n")
@@ -63,10 +64,17 @@ def text_session(profile: ProfilePaths, started: float) -> int:
                 received = perf_counter()
                 if not line.strip():
                     continue
-                request_id = uuid4().hex
-                record(log, session_id, "request.received", "not_processed", received,
-                       request_id=request_id)
-                print(f"JARVIS: İstek alındı ({request_id}); henüz işlenemiyor.", flush=True)
+                # The existing local OS-user profile is the only input scope.
+                # This label is not remote identity or permission verification.
+                request = Request(
+                    request_id=uuid4().hex, session_id=session_id,
+                    owner_id="local", profile_id=profile.root.name,
+                    source=RequestSource.TEXT, created_at=datetime.now(timezone.utc),
+                    text=line.removesuffix("\n"),
+                )
+                record(log, request.session_id, "request.received", "not_processed", received,
+                       request=request)
+                print(f"JARVIS: İstek alındı ({request.request_id}); henüz işlenemiyor.", flush=True)
         except KeyboardInterrupt:
             record(log, session_id, "application.stopped", "cancelled", started)
             print("\nJARVIS: Kapatıldı.", flush=True)
