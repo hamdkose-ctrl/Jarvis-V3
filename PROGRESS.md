@@ -17,7 +17,7 @@
 | Teknoloji | CPython 3.14 x64, SQLite (stdlib), uv, asyncio. Bağlayıcı karar ARCHITECTURE.md'de. |
 | İş PC | Erişim olmadı; kullanıcı bekletmeden ev PC ile devam etmeyi onayladı. ÖLÇÜLEMEDİ; uygun zamanda gerçek uyumluluk denenecek. |
 | Kod/Windows/PC | İlk profil yolu kodu çalışma dalında; 00.4 giriş/çalıştırma henüz yok. Ev PC Python 3.14.7 ve sqlite3 import çalıştı; gerçek proje kurulumu, CI/PC ve bağımsız devir testi yapılmadı. |
-| Kesin sonraki işlem | `build/00-kurulus` kuruluş dalı/PR'ı ve gerçek HEAD'i doğrula; ev PC'de uv ve Git erişimini kontrol et, sabit uv 0.13.13 ve CPython 3.14 x64 ile gerçek uv.lock üret/geri oku; kilitli kurulum ve profil testi. 00.4'e geçme. |
+| Kesin sonraki işlem | `build/00-kurulus` kuruluş dalı/PR'ı ve gerçek HEAD'i doğrula; ev PC Git 2.55.0 ve uv 0.13.0 doğrulandı; mevcut global uv'yi değiştirmeden izole uv 0.13.13 çalıştır, CPython 3.14 ile gerçek uv.lock üret/geri oku; kilitli kurulum ve profil testi. 00.4'e geçme. |
 
 00.1: [başlangıç commit'i](https://github.com/hamdkose-ctrl/Jarvis-V3/commit/5e96aa5c6ab44f987714061275701c6e9636de05), dört belge eklendi, README korundu; exact SHA geri okuması PASS.
 
@@ -35,7 +35,7 @@
 
 **Doğrulama:** manifest/kilit gerçek uv komutu, izole Python 3.14 x64 kimliği, gerçek SQLite sürümü, import ve profil izolasyonu; Git diff ve temiz kurulum kontrolü. 00.3 başlamadan önceki bu belge PR'ı için Windows CI/PC UYGULANMAZ; kurulum ve çalıştırma henüz yapılmadı. Kullanıcıya bir sonraki turda gerekirse tek net PowerShell komutu ver. Bu kart tamamlanma iddiası değil.
 
-**Açık risk:** İş PC erişimi yok; minimum donanım/driver/Windows uyumluluğu uydurulmayacak. Ev GPU'su zorunlu değil. SQLite sürümünün WAL düzeltmesi kanıtlanmadı; WAL kapalı. Exact runtime patch ve uv sürümü henüz seçilmedi. Paketleyici/UI/model kararları sonraki ilgili aşamalarda. **Sonraki kesin işlem:** 00.3 adım 3: ev PC'de `git --version` ve `uv --version` çıktısı; gerekirse kullanıcı kontrollü araç kurulumu; aşağıdaki gerçek kilit üretimi.
+**Açık risk:** İş PC erişimi yok; minimum donanım/driver/Windows uyumluluğu uydurulmayacak. Ev GPU'su zorunlu değil. SQLite sürümünün WAL düzeltmesi kanıtlanmadı; WAL kapalı. Exact runtime patch henüz kesinleştirilmedi; proje uv 0.13.13 sabit, ev PC global uv 0.13.0. Paketleyici/UI/model kararları sonraki ilgili aşamalarda. **Sonraki kesin işlem:** 00.3 adım 3: ev PC'de sabit uv sürümünü izole araç olarak doğrula, temiz kuruluş dalında gerçek lock üret.
 
 ### 00.3 checkpoint — manifest ve profil yolu
 
@@ -46,6 +46,12 @@
 - Gerçek uv denemesi: mevcut araç uv 0.10.0, Linux CPython 3.13.5; ilk manifest taslağında `uv lock --offline --no-python-downloads` exit 2, “No interpreter found for Python 3.14”. Nihai manifest 0.13.13 gerektirir. `uv.lock` yok; elle üretilmedi. Bu ortamdan Windows erişimi yok. 00.3 kilit/kurulum ENGELLİ, üretim merge yok.
 - Kullanıcıdan gereken ilk salt okunur kontrol: ev PC PowerShell'de `git --version` ve `uv --version`. Eksik/uyumsuz araç için resmi kaynaktan açık kurulum (kullanıcı kontrolünde). Ardından yeni veya mevcut temiz Jarvis-V3 checkout'unu ve doğru dal/HEAD'i doğrula; eski Jarvis-v2'ye dokunma. Gerçek `uv lock --offline --no-python-downloads` üret, `uv lock --check --offline --no-python-downloads` doğrula, gerçek lock içeriğini ajan/PR'a ilet; kilitli `uv sync --locked --offline --no-python-downloads`, doğrudan .venv Python kimliği/SQLite ve `-m unittest discover -s tests -v`. README komutları. İş PC henüz ölçülmedi.
 - Çalışma dalı `build/00-kurulus`; PR #1 kapanmış, yeni tek kuruluş PR'ı 00.3–00.5 sırayla ilerleyecek. Bu checkpoint yalnız dalda; main üretim kabulü değil. 00.4/00.5 başlamadı.
+
+### 00.3-02 checkpoint — ev PC araç envanteri (10 Aralık 2026)
+
+- Kullanıcının gerçek PowerShell çıktısı: Git `2.55.0.windows.5`; uv `0.13.0 (4ecd0eff2 2026-10-09 x86_64-pc-windows-msvc)`. Git ve uv mevcut; manifestin gerektirdiği 0.13.13 farklı. Hedef Python 3.14.7 x64 önceden ölçüldü.
+- uv 0.13.13 resmi paket kaynağı: https://pypi.org/project/uv/0.13.13/; izole sürüm çalıştırma: https://docs.astral.sh/uv/guides/tools/. Sistem/global uv veya Python değiştirilmeden, kullanıcı kontrollü olarak `uv tool run --python 3.14 --no-python-downloads --from "uv==0.13.13" uv --version` çalıştırılacak. İlk çağrı resmi paketi araç önbelleğine indirebilir. Henüz çalıştırılmadı; araç uyumu ve lock ÖLÇÜLEMEDİ.
+- Sonraki işlem: doğru repo/dal için temiz yeni checkout (mevcut dizin varsa üzerine yazma); `uv tool run --python 3.14 --no-python-downloads --from "uv==0.13.13" uv lock --offline --no-python-downloads` ve aynı araçla `uv lock --check` (offline/no-python-downloads) çalıştır, gerçek uv.lock içeriğini paylaş. Sonrasında aynı araçla kilitli sync ve .venv testleri. Gereksiz global kurulum/güncelleme yok. Bu aşamada uygulama çalıştırma veya üretim merge yok.
 
 ### 00.2 kaynak ve cihaz kanıtı (tarihsel)
 
