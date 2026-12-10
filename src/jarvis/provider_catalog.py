@@ -18,4 +18,4 @@ def provider_hub() -> ProviderHub:
         ProviderBinding(groq, GroqAdapter(), text_classes, preferred=True),
         ProviderBinding(gemini, GeminiAdapter(), text_classes),
         ProviderBinding(cloudflare, CloudflareAdapter(), text_classes),
-    ), alternatives=((groq, gemini), (groq, cloudflare)))
+    ), alternatives=((groq, cloudflare), (groq, gemini)))

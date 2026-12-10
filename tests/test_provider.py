@@ -276,7 +276,7 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
             route = hub.route_for(task_class)
             self.assertEqual(route.provider_id, "groq")
             self.assertEqual(tuple(item.provider_id for item in hub.alternatives_for(route, task_class)),
-                             ("gemini", "cloudflare"))
+                             ("cloudflare", "gemini"))
             self.assertEqual(hub.route_for(task_class, provider_id="gemini",
                 model_id="gemini-3.5-flash-lite").provider_id, "gemini")
         for task_class in (ModelClass.VISION, ModelClass.EMBEDDING):

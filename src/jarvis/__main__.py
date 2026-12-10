@@ -177,7 +177,7 @@ def main() -> int:
     parser.add_argument("--task-class", choices=[item.value for item in ModelClass],
                         help="Geliştirme denemesi: güvenilir tipli model kullanım sınıfı; niyet çözmez.")
     parser.add_argument("--allow-free-alternative", action="store_true",
-                        help="Groq kota/geçici hata durumunda aynı isteğin Gemini ve Cloudflare Free'ye gönderilmesine izin ver; özel veri kullanma.")
+                        help="Groq kota/geçici hata durumunda aynı isteğin sırayla Cloudflare ve Gemini Free'ye gönderilmesine izin ver; özel veri kullanma.")
     parser.add_argument("--configure-free", choices=sorted({
         route.provider_id for route in routes if route.access is ModelAccess.FREE_REMOTE
     }), help="Free hesap anahtarını yerel profilde şifreli sakla.")
