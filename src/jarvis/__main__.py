@@ -17,7 +17,7 @@ from .paths import ProfilePaths, development_profile
 from .credentials import CredentialError, ProfileSecrets
 from .provider import MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage, OutputMode, ProviderError
 from .provider_catalog import provider_hub
-from .provider_http import valid_bearer
+from .provider_http import valid_bearer, valid_cloudflare_account
 from .request import RequestOrigin, RequestSource
 from .runtime import Correlation, EventStatus, RuntimeEvent, RuntimeProblem
 
@@ -134,11 +134,19 @@ def configure_free(profile: ProfilePaths, provider_id: str) -> int:
         print("JARVIS: Anahtar kurulumu yerel etkileşimli konsol gerektiriyor.", file=sys.stderr)
         return 1
     print(f"{provider_id}: Yalnız Free hesap anahtarını kullan. Hesap ücretli plana geçerse bu anahtarı kullanma.")
+    if provider_id == "cloudflare":
+        print("Cloudflare: Workers Free hesabı, AI Gateway ücretli kredi veya Paid plan kullanma. Yalnız bu hesaba bağlı Workers AI token.")
     if provider_id == "gemini":
         print("Gemini: Free Tier, faturalandırma bağlanmamış proje kullan. Ücretsiz içerik ürün geliştirmede kullanılabilir; özel veri gönderme.")
     if input("Hesabın Free ve ödeme yöntemi olmayan hesap olduğunu doğruluyor musun? (EVET): ").strip().casefold() != "evet":
         print("JARVIS: Anahtar kaydedilmedi.")
         return 1
+    account = None
+    if provider_id == "cloudflare":
+        account = input("Cloudflare Workers Free Account ID (32 hex): ").strip().lower()
+        if not valid_cloudflare_account(account):
+            print("JARVIS: Account ID geçersiz.", file=sys.stderr)
+            return 1
     with warnings.catch_warnings():
         warnings.simplefilter("error", getpass.GetPassWarning)
         try:
@@ -149,7 +157,7 @@ def configure_free(profile: ProfilePaths, provider_id: str) -> int:
     if not valid_bearer(secret):
         print("JARVIS: Anahtar biçimi geçersiz.", file=sys.stderr)
         return 1
-    ProfileSecrets(profile).write(provider_id, secret)
+    ProfileSecrets(profile).write(provider_id, secret if account is None else account + ":" + secret)
     print("JARVIS: Profil anahtarı şifreli kaydedildi. Gerçek erişim henüz doğrulanmadı.")
     return 0
 

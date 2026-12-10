@@ -18,6 +18,10 @@ def valid_bearer(value: str) -> bool:
     return type(value) is str and re.fullmatch(r"[A-Za-z0-9._~+/\-=]{1,2048}", value) is not None
 
 
+def valid_cloudflare_account(value: str) -> bool:
+    return type(value) is str and re.fullmatch(r"[0-9a-f]{32}", value) is not None
+
+
 def _quoted(value: str) -> str:
     # Curl config syntax: keep one quoted option per line. JSON already
     # escapes control characters; do not allow config option injection.
@@ -73,10 +77,12 @@ async def post_json(url: str, payload: dict, *, timeout: float,
         if target.scheme != "http" or target.hostname != "127.0.0.1":
             raise ProviderError(ProviderProblem.UNAVAILABLE)
     elif (target.scheme != "https" or not valid_bearer(credential)
-            or url not in (
+            or (url not in (
                 "https://api.groq.com/openai/v1/chat/completions",
                 "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
-            )):
+            ) and re.fullmatch(
+                r"https://api\.cloudflare\.com/client/v4/accounts/[0-9a-f]{32}/ai/v1/chat/completions",
+                url) is None)):
         raise ProviderError(ProviderProblem.UNAVAILABLE)
     root = os.environ.get("SystemRoot")
     if not root:

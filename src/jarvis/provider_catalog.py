@@ -1,5 +1,6 @@
 """Developer-owned model catalog; registration does not imply live availability."""
 
+from .cloudflare_adapter import CloudflareAdapter
 from .gemini_adapter import GeminiAdapter
 from .groq_adapter import GroqAdapter
 from .ollama_adapter import OllamaAdapter
@@ -15,4 +16,6 @@ def provider_hub() -> ProviderHub:
         ProviderBinding(ModelRoute("ollama", "qwen2.5:3b", ModelAccess.LOCAL), OllamaAdapter()),
         ProviderBinding(groq, GroqAdapter(), text_classes, preferred=True),
         ProviderBinding(gemini, GeminiAdapter(), text_classes),
+        ProviderBinding(ModelRoute("cloudflare", "@cf/openai/gpt-oss-20b", ModelAccess.FREE_REMOTE),
+                        CloudflareAdapter(), text_classes),
     ), alternatives=((groq, gemini),))

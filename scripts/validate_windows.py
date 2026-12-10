@@ -25,6 +25,8 @@ REQUIRED_TESTS = frozenset({
     "test_groq_adapter.GroqAdapterTests.test_groq_json_and_invalid_response",
     "test_gemini_adapter.GeminiAdapterTests.test_gemini_free_route_uses_own_profile_key",
     "test_gemini_adapter.GeminiAdapterTests.test_gemini_json_and_invalid_response",
+    "test_cloudflare_adapter.CloudflareAdapterTests.test_cloudflare_explicit_route_and_own_account",
+    "test_cloudflare_adapter.CloudflareAdapterTests.test_cloudflare_json_and_reject_invalid_account_or_reply",
     "test_groq_adapter.GroqAdapterTests.test_retry_after_and_interim_headers",
     "test_groq_adapter.GroqAdapterTests.test_cloud_http_key_is_stdin_only_and_http_errors_are_safe",
     "test_application.ApplicationTests.test_remote_selection_missing_key_is_local_error_without_ollama",
