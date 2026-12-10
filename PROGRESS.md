@@ -1,54 +1,65 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 10 Aralık 2026 · V5 başlangıç kaydı.
-**Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli depo, ID 1490690572; eski adı Jarvis-V-Bilmem-Ka-.
+**Güncelleme:** 10 Aralık 2026 · 00.2 teknoloji seçimi, öneri ve hedef ortam kanıtı bekliyor.
+**Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli depo, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek kapsam ve sıra. Bu kayıt canlı durum, aktif iş, kanıt ve devir otoritesidir; runtime hafızası değildir.
 
 ## 1. İlk okunacak özet
 
-| Alan | Gerçek durum / kabul kuralı |
+| Alan | Gerçek durum |
 |---|---|
 | Aktif aşama | 00 — Kuruluş (AKTİF) |
-| Aktif alt görev | İlk dört belge commit'inin main'de gerçek doğrulanması (00.1-f); kabul sağlanıyorsa 00.2 — teknoloji seçimi |
+| Aktif alt görev | 00.2 — teknoloji kararı (öneri hazır; hedef Windows bilgisi ve kullanıcı kararı bekliyor) |
 | Tamamlanan üretim aşaması | 0/31 |
-| Tamamlanan alt görev | 00.1 git kabulü sağlandıysa 1/154, aksi halde 0/154; 00.2–30 henüz başlanmadı |
-| Son gözlenen başlangıç parent | `de38a1583da1af66007c4a3a8260f67bd3894bb3` — Update README.md |
-| Başlangıç kayıt SHA'sı | Bu dört belgeyi ilk ekleyen commit. Kendi SHA'sını kendi içeriğine yazma; gerçek git geçmişinden belirle. Main ve dört dosyanın exact SHA'dan geri okunması kabul kanıtıdır. |
-| Depo erişimi | Private ve aynı repo ID doğrulandı. GitHub uygulaması yeni depoya erişiyor; README okundu ve tree yazma isteği başarılı oldu. Eski 403 güncel engel değil. |
-| Aktif dal/PR | Kayıt öncesi main; açık PR araması 0. Yeni ajan güncel HEAD/PR'ı kontrol eder. |
-| Kod/Windows/PC | Üretim kodu yok. CI/PC koşucusu ve bağımsız devir deneyi 00.5'te; henüz yapılmadı. |
-| Sonraki kesin işlem | 00.1-f: gerçek main/diff/dört dosya/README'yi doğrula; koşul sağlanırsa tekrar yazmadan 00.2 kartına geç. |
+| Tamamlanan alt görev | 1/154 |
+| Son doğrulanmış main | `5e96aa5c6ab44f987714061275701c6e9636de05` — dört başlangıç belgesi |
+| Açık çalışma | `docs/00-02-teknoloji-karari`; bu 00.2 belge PR'ı. Yeni ajan güncel PR/HEAD'i doğrular, aynı işe ikinci PR açmaz. |
+| Kod/Windows/PC | Üretim kodu yok; gerçek hedef PC sürümü ve kütüphane çalışması ölçülmedi. 00.5 CI/PC koşucusu/devir testi henüz yapılmadı. |
+| Kesin sonraki işlem | Kullanıcıdan aşağıdaki tek salt okunur PowerShell çıktısını ve teknoloji önerisine kararını al; kanıtı kontrol et, gerekiyorsa aday seçimini düzelt, kararı bu PR'da kesinleştir. 00.3'e henüz geçme. |
 
-[Başlangıç parent](https://github.com/hamdkose-ctrl/Jarvis-V3/commit/de38a1583da1af66007c4a3a8260f67bd3894bb3) README ad değişikliğidir. Başlangıç belge commit'inde yalnız dört yeni Markdown dosyası bulunmalı; README blob'u korunmalı. Ajan geçmiş sohbeti veya eski yerel paketi istemez; GitHub kanıtından ilerler. Başlangıç kaydı daha sonra başka commit ile değişmişse güncel içerik ve geçmişi karşılaştır; önceki ajan işini silme.
+00.1 kapanışı: [başlangıç commit'i](https://github.com/hamdkose-ctrl/Jarvis-V3/commit/5e96aa5c6ab44f987714061275701c6e9636de05) main'de doğrulandı. [Parent ile karşılaştırma](https://github.com/hamdkose-ctrl/Jarvis-V3/compare/de38a1583da1af66007c4a3a8260f67bd3894bb3...5e96aa5c6ab44f987714061275701c6e9636de05) yalnız dört Markdown dosyası ekliyor, README değişmedi. Dört dosya exact SHA'dan okundu. 00.1 PASS (belge kabulü); 00 aşamasının tamamı veya üretim kabulü değil.
 
-## 2. Aktif uygulama kartı — 00.1 kapanış / 00.2 devam
+## 2. Aktif uygulama kartı — 00.2
 
-**00.1 amaç:** Dört mutabakat belgesinin kullanıcı tarafından yetkilendirilmiş tek başlangıç commit'iyle depoya kaydı. **Sahip:** Geliştirme ajanı. **Kapsam dışı:** eski repo, üretim kodu, test edilmiş gibi raporlama.
+**Amaç:** Tek Windows uygulaması için doğru, ücretsiz ve sürdürülebilir dil/runtime, depolama ve geliştirme/paketleme yaklaşımı. **Önkoşul:** 00.1 PASS. **Sahip:** Geliştirme ajanı. **Kapsam:** ROADMAP 00.2; dosya yalnız PROGRESS.md (öneri ve kanıt). **Kapsam dışı:** 00.3 iskeleti, kurulum, yeni motor, ücretli hizmet, UI teknolojisini erkenden kilitlemek, V2 kodu. **Durum:** Kaynak incelemesi tamamlandı; gerçek PC ve kullanıcı kararı bekliyor.
 
-| Adım | Durum / doğrulama |
+### Gerekçeli teknoloji önerisi (henüz kesin karar değil)
+
+| Aday | Değerlendirme |
 |---|---|
-| 00.1-a/b/c | V4/V5 belgeleri ve kullanıcı kararları karşılaştırıldı; devir kartı, izlenebilirlik, 31 aşama ve 154 alt görev korundu. |
-| 00.1-d | Depo adı ve gizlilik güncellendi; repo ID değişmedi. Parent, açık PR ve README kontrol edildi. Yazma izni doğrulandı. |
-| 00.1-e | Dört belgeyi aynı başlangıç commit'inde main'e kaydetme; bu kaydın bulunduğu gerçek commit kanıttır. |
-| 00.1-f | Main'in doğru commit'i içerdiğini, yalnız dört belge eklendiğini, README'nin aynı olduğunu ve belgelerin geri okunabildiğini doğrula. Koşul gerçekleşmişse 00.1 TAMAMLANDI; başka ajan aynı işi yeniden yapmaz. |
+| CPython 3.14 x64, normal GIL'li sürüm | Önerilen tek ana runtime. Windows 10+ desteği; 2030'a dek yaşam döngüsü; pywin32 ve ONNX Runtime için 3.14 x64 paketleri mevcut; ses ve model ekosistemi ile uyumlu aday. GIL, yoğun CPU işlerini event loop dışında çalıştırmayı gerektirir. |
+| Python 3.15 | 2031'e dek destek; daha yeni olması tek başına üstünlük kanıtı değil. Gerekli paketlerin tümü için Windows uyumluluğu bu tur doğrulanmadı. Ana runtime olarak şimdilik seçilmedi. |
+| Python 3.13 | 2029'a dek destek; daha kısa kalan ömür ve güvenlik bakım evresi. 3.14'te gerekli bir paketin gerçek engeli çıkarsa yeniden değerlendirilebilir; paralel ikinci runtime zorunluluğu yok. |
+| C# / .NET 10 LTS | Windows API/yerel arayüz ve tip güvenliğinde güçlü; Microsoft desteği 2028'e dek, Windows 10 sürüm/edition koşulları var. Model/ses Python ekosistemiyle ek köprü gereksinimi doğurabilir. Ana runtime için seçilmedi, ileride yalnız kanıtlanmış ihtiyaçta yerel adapter adayı. |
+| TypeScript / Node.js LTS | UI/web için güçlü; ana çalışma motoru olarak model ve native Windows erişimini ek adaptörlerle çözmek gerekir. Şimdilik Node/Electron yüklemeye gerek yok. |
 
-**00.1 kabul:** Dört dosya aynı gerçek başlangıç commit'inde mevcut; sıra/kimlikler, kapsam ve kararlar tutarlı; README korunmuş; eski repo değişmemiş. Üretim CI/PC ve bağımsız ajan deneyinin yerine geçmez.
+- **Depolama:** Python stdlib `sqlite3`, profil başına yerel SQLite veritabanı; işlem/transaction, tek mantıksal state sahibi ve Core CAS işlemleri. Tek dosya tabanlı kurulum, ayrı sunucu yok. Büyük belgeler/medya dosya sisteminde, metadata DB'de; sırlar OS korumalı depoda. SQLite açık kaynak/public domain. Ağ/senkron klasöründe aktif DB yok. WAL ve durability ayarları gerçek ihtiyaç ve testle belirlenir; bir yazma işlemi kısıtı, busy timeout, yedek/restore ve restart testleri ileride ilgili aşamada. SQLite resmi WAL-reset hatası 3.51.3+ ve belirtilen backportlarda düzeltilmiştir; runtime SQLite sürümünü kontrol et ve yamalı sürüm olmadan WAL'ı etkinleştirme.
+- **Eşzamanlılık:** stdlib asyncio ile asenkron I/O; bloklayan Win32/COM ve CPU/model işleri uygun worker thread/process ya da onaylı native adapter üzerinde. COM thread sahipliği, iptal ve kaynak yaşam döngüsü ölçülür. Tek mantıksal Scheduler; ayrı servis veya ikinci görev otoritesi yok. 00.2'de bunları kodlama.
+- **Bağımlılık yönetimi:** pyproject.toml + uv.lock, izole .venv. uv MIT/Apache-2.0; kilidi açıkça güncelle, CI'da locked sync, normal uygulama başlatmada otomatik kurulum/sync veya indirme yok. 00.3'te gerçek manifest oluşturulur; şimdilik pywin32, sounddevice, ONNX gibi paketler yalnız aday, yükleme yok.
+- **Paketleme:** Geliştirme aşamasında kilitli ortamdan doğrudan Python modülü; Windows dağıtımında PyInstaller one-dir aday (Windows üzerinde build/test ve lisans incelemesi); kurulum/geri alma 29'da. İlk çalışan arayüz ve 3D maskotun özel UI teknolojisi 07/21/26'da kullanım ve gerçek ölçümlerle belirlenir; PySide6 (LGPL/GPL şartları), WebView2, Electron alternatifleri. Şimdiden ikinci UI/runtime kurma.
+- **Lisans:** Python PSF, SQLite public domain, uv MIT/Apache-2.0. Bağımlılıkların ve modellerin özgün lisansı eklendiği aşamada ayrı doğrulanır. Paket varlığı, cihazda çalıştığı veya tüm modelin ücretsiz olduğu anlamına gelmez.
 
-### Sıradaki alt görev: 00.2 — teknoloji kararı
+### Kaynak kanıtları (10 Aralık 2026; canlı PC testi değildir)
 
-**Amaç:** Windows üzerinde doğal, genişletilebilir JARVIS için dil/runtime ve temel depolama seçimini gerçek kanıtla yap; kullanıcıya öneri ve gerekçeleri sun.
+- [Python sürüm yaşam döngüsü](https://devguide.python.org/versions/index.html), [Windows 3.14](https://docs.python.org/3.14/using/windows.html), [Python lisansı](https://docs.python.org/3/license.html), [asyncio](https://docs.python.org/3.14/library/asyncio.html).
+- [pywin32](https://pypi.org/project/pywin32/) 312 cp314 Windows x64 wheel; [ONNX Runtime](https://pypi.org/project/onnxruntime/1.32.0/) cp314 Windows x64 wheel; [sounddevice](https://pypi.org/project/sounddevice/) Windows x64 wheel. Gerçek model/driver/native dependency uyumu ölçülmedi. PyTorch resmi kurulum sayfalarında sürüm bilgisi farklılaşabiliyor; şu anda zorunlu bağımlılık değil, gerektiğinde pinlenmiş sürüm/cihaz testi yapılır.
+- [.NET destek](https://dotnet.microsoft.com/en-us/platform/support/policy), [Windows koşulları](https://learn.microsoft.com/en-us/dotnet/core/install/windows), [Node.js sürümleri](https://nodejs.org/en/about/previous-releases).
+- [SQLite uygun kullanım](https://sqlite.org/whentouse.html), [WAL ve 2026 WAL-reset düzeltmesi](https://sqlite.org/wal.html), [SQLite lisansı](https://sqlite.org/copyright.html).
+- [uv kilitleme](https://docs.astral.sh/uv/concepts/projects/sync/), [uv lisansı](https://docs.astral.sh/uv/reference/policies/license/), [PyInstaller](https://www.pyinstaller.org/en/stable/), [Qt lisansı](https://doc.qt.io/qtforpython-6.11/), [WebView2 dağıtımı](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution).
 
-**Önkoşul:** 00.1 kabulünü GitHub'dan doğrula. AGENTS ve ARCHITECTURE sınırlarını koru. **Sahip:** Geliştirme ajanı; henüz runtime bileşeni yok. **Kapsam:** ROADMAP 00.2; dil/runtime, yerel depolama, paketleme ve Windows API/ses desteği. **Kapsam dışı:** 00.3 uygulama iskeleti, bağımlılık kurulumu, yeni mimari veya ayrı motor, ücretli servis ve eski V2 kodu.
+### Hedef ortam için kullanıcıdan tek salt okunur kontrol
 
-1. Güncel main/PR ve dört belgeyi kontrol et. 00.1 kabulü gerçekleşmişse aktif kartı 00.2 olarak güncelle.
-2. Gerçek Windows ortamı, kurulu runtime sürümleri, donanım ve mevcut erişimleri tespit et. Bilinmeyen bilgiyi uydurma; gerekirse kullanıcıya tek net salt okunur PowerShell testi ver.
-3. Uygun dil/runtime ve yerel veri saklama adaylarını Windows API/UIA, STT/TTS ve model adaptörleri, asenkron işler, paketleme, bakım, ücretsiz lisans, gerçek hedef donanım ve geliştirici kolaylığına göre karşılaştır. Gerekli güncel resmi kaynakları doğrula. Uygun çözüm varsa sunucu/mikroservis veya Docker'ı zorunlu kılma.
-4. Seçim, gerekçe, alternatifler, riskler ve henüz ölçülmeyen noktaları kaydet. Kararı kullanıcıya sun; kullanıcı kararı olmadan yeni kapsam ya da kurulum açma.
-5. Onaylanan teknoloji kararını ilgili belgelerde tek sahipli tut; 00.2 kabulünü kaydet, 00.3'ün ilk gerçek adımını hazırla.
+PowerShell'de aşağıdaki komut. Hiçbir şey kurmaz/değiştirmez; bilgisayar veya kullanıcı adı/seri numarası istemez. GPU AdapterRAM bazı kartlarda yanlış/eksik olabilir, kesin VRAM ölçümü değildir. Python 3.14 kurulu değilse kurma; yalnız mevcut sürümleri bildir. Kullanıcı çıktısını aldıktan sonra mevcut 3.14 yorumlayıcısında `import sqlite3; print(sqlite3.sqlite_version)` çalıştırılarak gerçek SQLite sürümü doğrulanır.
 
-**Doğrulama:** Kaynak/destek/lisans kanıtı ve gerektiğinde gerçek Windows ortam çıktısı; seçim gerekçesi ROADMAP 00.2 ve ARCHITECTURE'a uygun olmalı. 00.2 kabulünden önce üretim iskeleti veya model/araç kurulumu yok. Windows CI/PC koşucusunun fiili kurulumu 00.5'te.
+```powershell
+Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber,OSArchitecture
+Get-CimInstance Win32_ComputerSystem | Select-Object @{N='RAM_GB';E={[math]::Round($_.TotalPhysicalMemory/1GB,1)}}
+Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors
+Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion
+if (Get-Command py -ErrorAction SilentlyContinue) { py -0 } else { python --version }
+```
 
-**Açık sorun:** Dil/runtime, depolama ve gerçek ortam henüz seçilmedi. **Kullanıcıdan gereken:** Şu an ek işlem yok; 00.2 kanıtı hazır olduğunda teknoloji kararını değerlendirir. **Sonraki kesin adım:** 00.1 git geri okuması ardından 00.2 adım 1–2.
+**Kabul:** Hedef Windows/kurulu runtime bilgisi + resmi kaynaklar ile uygunluk; kullanıcı gerekçeli teknoloji önerisini değerlendirir; seçilen sürüm/varsayım/henüz ölçülmeyen noktalar kaydedilir. 00.2 kabulü olmadan 00.3 açma. Gerçek PC testi ve bağımsız devir 00.5'te; bu belge-only PR için üretim CI/PC UYGULANMAZ. Kaynak incelemesi, gerçek PC uyumluluk PASS'i değildir.
 
 ## 3. Son kararlar ve checkpoint kayıtları
 
@@ -59,18 +70,20 @@
 | 10 Aralık / V5-02 | Günlük kullanılan ayrı sürüm öncelik değil; tek kod tabanı ve izole test; doğru kök neden ve ortak teşhis, değerli davranış regresyonları | ARCHITECTURE.md, AGENTS.md, ROADMAP 00.3–00.6/29 |
 | 10 Aralık / V5-03 | Önceki turda yeni repo main/README okundu; dört belge yok, açık PR araması 0; Git tree yazma denemesi 403 | c003e4bc, dört dosya 404, yazma 403. Tarihsel engel; V5-04 ile çözüldü |
 | 10 Aralık / V5-04 | GitHub uygulaması yeni depoya yetkilendirildi; kullanıcı depoyu Jarvis-V3 olarak yeniden adlandırdı ve gizliye aldı. Son kontrol: repo ID 1490690572, main parent de38a158, README korunuyor, açık PR yok. | Yazma tree denemesi başarıyla doğrulandı; eski erişim engeli kapandı. İlk dört belge kaydının kabulü 00.1-f gerçek git koşuluna bağlı. |
+| 10 Aralık / 00.1 | Dört başlangıç belgesi main'de tek commit ile doğrulandı; README değişmedi. | 5e96aa5c6ab44f987714061275701c6e9636de05 — 00.1 PASS |
+| 10 Aralık / 00.2-01 | Resmi destek, paket, lisans ve yerel depolama kaynakları karşılaştırıldı; CPython 3.14 + SQLite + uv önerisi. | Bu PR; hedef PC ölçülmedi, kullanıcı kararı bekliyor. |
 
 ## 4. Kanıt ve engeller
 
 | Kontrol | Durum | Kanıt / neden |
 |---|---|---|
-| Depo kimliği/gizlilik/okuma | PASS | ID 1490690572, private, main parent de38a158, README okundu |
-| Entegrasyon yazma erişimi | PASS | README ağacı oluşturma isteği başarılı; eski 403 tarihsel kayıt |
-| Dört belge depo kaydı | Main ve exact commit ile doğrula | 00.1-f; yalnız bu dört yeni dosya; README aynı |
-| Belge bütünlüğü | PASS (statik) | 31 aşama ve 154 alt kimlik korunur; mimari ve devir kuralları karşılaştırıldı |
-| Windows CI / PC kabul | UYGULANMAZ (00.1) | Üretim kodu yok; 00.5'te kurulacak |
-| Bağımsız ajan devir deneyi | ÖLÇÜLEMEDİ | Ayrı ajan/oturum çalıştırılmadı; 00.5 kapsamı |
-| 288 özgün eski bulgu | KOŞULLU ERTELENDİ | 29. aşamada özgün üç raporla konuş ve karşılaştır; eski kodu geri getirme. Hatırlatma zaten var, ikinci görev açma |
+| 00.1 depo kaydı | PASS | 5e96aa5c6ab44f987714061275701c6e9636de05; dört dosya geri okundu, diff yalnız dört ekleme |
+| 00.2 resmi kaynak incelemesi | PASS (statik) | Yukarıdaki bağlantılar; paket varlığı gerçek yürütme testi değil |
+| Hedef Windows/SQLite/runtime | ÖLÇÜLEMEDİ | Gerçek cihaz çıktısı bekleniyor |
+| 00.2 kullanıcı kararı | BEKLİYOR | Gerekçeli öneri sunuldu; 00.3'e geçilmedi |
+| Windows CI/PC | UYGULANMAZ (belge-only) | 00.5 koşucusu henüz yok |
+| Bağımsız ajan devir deneyi | ÖLÇÜLEMEDİ | 00.5 kapsamı |
+| 288 özgün eski bulgu | KOŞULLU ERTELENDİ | 29. aşama; eski kod yok |
 
 ## 5. Devam eden ajan için kısa kayıt biçimi
 
