@@ -55,8 +55,15 @@ class OllamaTransportTests(unittest.IsolatedAsyncioTestCase):
             elif path == "/api/chat":
                 self.chat_started.set()
                 if self.delay:
-                    await reader.read()
-                    self.disconnected.set()
+                    # Windows Proactor sockets can report a peer closing its
+                    # connection as a reset instead of a graceful EOF.
+                    try:
+                        remaining = await reader.read()
+                    except (ConnectionResetError, ConnectionAbortedError):
+                        self.disconnected.set()
+                    else:
+                        if remaining == b"":
+                            self.disconnected.set()
                     return
                 response = {"model": self.route.model_id, "done": True, "done_reason": "stop",
                             "message": {"role": "assistant", "content": self.reply}}
@@ -108,11 +115,20 @@ class OllamaTransportTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_timeout_and_cancellation_close_client_connection(self):
         self.delay = True
-        adapter = OllamaAdapter(port=self.port, timeout=2)
-        with self.assertRaises(ProviderError) as error:
-            await adapter.generate(self.route, self.call, credential=None)
-        self.assertIs(error.exception.problem, ProviderProblem.TIMEOUT)
-        await asyncio.wait_for(self.disconnected.wait(), 5)
+        adapter = OllamaAdapter(port=self.port, timeout=5)
+        timed = asyncio.create_task(adapter.generate(self.route, self.call, credential=None))
+        try:
+            # Establish that the deadline really interrupts the chat request,
+            # not startup or metadata discovery.
+            await asyncio.wait_for(self.chat_started.wait(), 5)
+            with self.assertRaises(ProviderError) as error:
+                await timed
+            self.assertIs(error.exception.problem, ProviderProblem.TIMEOUT)
+            await asyncio.wait_for(self.disconnected.wait(), 5)
+        finally:
+            if not timed.done():
+                timed.cancel()
+            await asyncio.gather(timed, return_exceptions=True)
         self.chat_started.clear()
         self.disconnected.clear()
         task = asyncio.create_task(OllamaAdapter(port=self.port, timeout=20).generate(

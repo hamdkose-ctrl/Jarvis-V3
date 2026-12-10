@@ -167,7 +167,7 @@ class DiagnosticResult(unittest.TextTestResult):
 
     def _diagnostic(self, test, err, kind):
         name = err[0].__name__
-        identifier = test.id()
+        identifier = test.id().replace(".<locals>.", ".")
         # Do not publish arbitrary dynamic subtest arguments or exception text.
         if not re.fullmatch(r"[A-Za-z0-9_.]{1,240}", identifier):
             identifier = "unknown_test"
