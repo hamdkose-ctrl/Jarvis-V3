@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from enum import StrEnum
 
-from .decision import ActionProposal, Argument
+from .decision import ActionProposal, Argument, ContractValue, require_value
 from .request import ContextReference, require_text
 
 
@@ -19,6 +19,26 @@ class ValueKind(StrEnum):
     BOOLEAN = "boolean"
     REFERENCE = "reference"
     NULL = "null"
+
+    def accepts(self, value: ContractValue) -> bool:
+        try:
+            require_value(value)
+        except ValueError:
+            return False
+        match self:
+            case ValueKind.TEXT:
+                return type(value) is str
+            case ValueKind.INTEGER:
+                return type(value) is int
+            case ValueKind.NUMBER:
+                return type(value) in (int, float)
+            case ValueKind.BOOLEAN:
+                return type(value) is bool
+            case ValueKind.REFERENCE:
+                return isinstance(value, ContextReference)
+            case ValueKind.NULL:
+                return value is None
+        return False
 
 
 class EffectKind(StrEnum):
@@ -47,22 +67,11 @@ class ArgumentSpec:
         if not isinstance(arg, Argument) or arg.name != self.name:
             return False
         value = arg.value
-        match self.kind:
-            case ValueKind.TEXT:
-                return type(value) is str
-            case ValueKind.INTEGER:
-                return type(value) is int
-            case ValueKind.NUMBER:
-                return type(value) in (int, float)
-            case ValueKind.BOOLEAN:
-                return type(value) is bool
-            case ValueKind.REFERENCE:
-                return isinstance(value, ContextReference) and (
-                    self.reference_kind is None or value.kind == self.reference_kind
-                )
-            case ValueKind.NULL:
-                return value is None
-        return False
+        return self.kind.accepts(value) and (
+            self.reference_kind is None or (
+                isinstance(value, ContextReference) and value.kind == self.reference_kind
+            )
+        )
 
 
 @dataclass(frozen=True, slots=True)

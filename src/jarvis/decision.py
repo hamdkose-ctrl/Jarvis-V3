@@ -31,20 +31,27 @@ class TaskShape(StrEnum):
     SCHEDULED = "scheduled"
 
 
+type ContractValue = str | int | float | bool | None | ContextReference
+
+
+def require_value(value: ContractValue) -> None:
+    if (type(value) not in (str, int, float, bool, type(None))
+            and not isinstance(value, ContextReference)):
+        raise ValueError("invalid contract value")
+    if type(value) is float and not isfinite(value):
+        raise ValueError("nonfinite contract value")
+
+
 @dataclass(frozen=True, slots=True)
 class Argument:
     """A proposed scalar value or reference, not a validated domain argument."""
 
     name: str
-    value: str | int | float | bool | None | ContextReference = field(repr=False)
+    value: ContractValue = field(repr=False)
 
     def __post_init__(self) -> None:
         require_text(self.name, "argument name")
-        if (type(self.value) not in (str, int, float, bool, type(None))
-                and not isinstance(self.value, ContextReference)):
-            raise ValueError("invalid argument value")
-        if type(self.value) is float and not isfinite(self.value):
-            raise ValueError("nonfinite argument value")
+        require_value(self.value)
 
 
 @dataclass(frozen=True, slots=True)

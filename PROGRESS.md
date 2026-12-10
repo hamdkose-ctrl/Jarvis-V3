@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 10 Aralık 2026 · 01.3 kabul edildi; 01.4 uygulama kartı.
+**Güncelleme:** 10 Aralık 2026 · 01.4 runtime sözleşmeleri kodlandı; exact CI/PC bekliyor.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
@@ -14,7 +14,7 @@
 | 00 kabul | [PR #2](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/2) merged; exact kabul head `e9a0bc882ed3186ed7673c10755a76c0ab9d0103`, merge/main `4cc0debf1b4d60f033e97fb3b490b296ba5117ae` |
 | CI/PC | 01.3 exact `0e0d3621b53ba7c755610939e85d279512fb9fd7`; [CI 48594434523](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48594434523), [iş PC PASS](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3#issuecomment-7593247680); 25 PASS + 1 beklenen skip, exit 0. Yeni head tekrar kabul ister. |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | 01.4 sözleşmeleri ve gerçek CLI olay bağını uygula; exact CI/PC. |
+| Sıradaki | 01.4 exact Windows CI ve iş PC kabulü; sonra 01.5. |
 
 ## 2. Aktif uygulama kartı — 01.4
 
@@ -24,9 +24,11 @@
 2. WorkerResult statüsü başarı/kısmi/hata/beklemede/iptal/unknown; tipli değer ve evidence referansı, yapılandırılmış hata kodu, kesin etki bilgisi. Başarı iddiası evidence olmadan reddedilir; evidence gerçeklik/Core kabulü değildir. Unknown etkide otomatik retry önerisi yok; sonuç tipi katalog ile ortak ValueKind. Geç/yanlış sonuç Core tarafından ileride denetlenir, burada sahte kabul yok.
 3. RuntimeEvent: bileşen/olay/UTC/süre/status, session ve varsa request/goal/step/attempt; Progress completed/total sayı, total bilinmeyebilir; raw text/error/ref loglanmaz. Mevcut CLI record() tek olay üretim/yazma yolu olarak bu sözleşmeyi kullanır; mevcut JSONL alanları korunur, yeni wire şeması değil.
 4. Gerekli davranış testleri: kimlik/sürüm, outcome/evidence/error/unknown tutarlılığı, progress aralığı ve güvenli gerçek CLI teşhis. Exact yeni Windows CI ve iş PC kabulü.
-**Risk:** Bunlar ortak sözleşme, gerçek Worker/GoalState yok. Kanıt referansı doğrulama ve plan/attempt çiti 05/08/11'de gerçek tüketicide uygulanacak. **Sonraki kesin işlem:** sözleşme ve mevcut CLI bağını uygula.
+**Risk:** Bunlar ortak sözleşme, gerçek Worker/GoalState yok. Kanıt referansı doğrulama ve plan/attempt çiti 05/08/11'de gerçek tüketicide uygulanacak. **Sonraki kesin işlem:** yeni exact HEAD Windows CI ve gerçek iş PC kabulü.
 
 ## 3. Checkpoint ve kuruluş kapanışı
+
+- 01.4-01: Correlation, GoalIdentity/GoalLifecycle, WorkerResult/ResultStatus/EffectState, RuntimeProblem, Progress, RuntimeEvent eklendi. Goal/plan/step/attempt kimlik şekli ve owner/profile tutarlılığı; başarı/kısmi evidence zorunlu, unknown effect ayrı, hata kodu. Ortak ContractValue ve ValueKind ile argüman/sonuç şekli tek yerde; gerçek katalog sonucu/kanıt/yetki kabulü Core'da. CLI record() RuntimeEvent.log_fields ile aynı JSONL alanlarını yazar, raw içerik yok. Gerçek Worker, kalıcı GoalState, lease/reducer, ikinci logger yok. 3 yeni gerekli davranış testi; önceki gerçek CLI regresyonu korunuyor. Yeni CI/PC henüz ölçülmedi; 9/154.
 
 - 01.3-03: [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48594434523) ve [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3#issuecomment-7593247680) exact `0e0d3621b53ba7c755610939e85d279512fb9fd7`; 25 PASS + 1 beklenen skip, exit 0. 01.3 kabul edildi; 01.4 aktif.
 

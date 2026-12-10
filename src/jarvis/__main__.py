@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from .paths import ProfilePaths, development_profile
 from .request import Request, RequestSource
+from .runtime import Correlation, EventStatus, RuntimeEvent, RuntimeProblem
 
 
 class ProfileInUse(Exception):
@@ -36,20 +37,16 @@ def profile_owner(profile: ProfilePaths):
 
 
 def record(log, session_id, event, status, started, *, request=None, error_code=None):
-    item = {
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-        "component": "application",
-        "session_id": session_id,
-        "event": event,
-        "status": status,
-        "duration_ms": round((perf_counter() - started) * 1000, 3),
-    }
-    if request is not None:
-        item["request_id"] = request.request_id
-        item["source"] = request.source.value
-    if error_code is not None:
-        item["error_code"] = error_code
-    log.write(json.dumps(item, ensure_ascii=True) + "\n")
+    trace = Correlation(session_id) if request is None else Correlation.from_request(request)
+    entry = RuntimeEvent(
+        correlation=trace, component="application", event=event,
+        timestamp=datetime.now(timezone.utc),
+        duration_ms=round((perf_counter() - started) * 1000, 3),
+        status=EventStatus(status),
+        source=None if request is None else request.source,
+        problem=None if error_code is None else RuntimeProblem(error_code),
+    )
+    log.write(json.dumps(entry.log_fields(), ensure_ascii=True) + "\n")
     log.flush()
 
 

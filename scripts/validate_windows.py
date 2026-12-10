@@ -20,6 +20,9 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_runtime.RuntimeTests.test_correlation_preserves_request_and_goal_scope",
+    "test_runtime.RuntimeTests.test_result_requires_evidence_and_preserves_uncertain_effect",
+    "test_runtime.RuntimeTests.test_runtime_event_exposes_only_safe_correlated_diagnostics",
     "test_capability.CapabilityTests.test_empty_and_single_catalog_views",
     "test_capability.CapabilityTests.test_same_proposal_validation_rejects_unknown_or_unsupported",
     "test_capability.CapabilityTests.test_argument_schema_rejects_missing_extra_wrong_type_and_reference",

@@ -18,7 +18,7 @@ def require_text(value: str, name: str) -> None:
         raise ValueError(f"invalid {name}")
 
 
-def _identifier(value: str, name: str) -> None:
+def require_identifier(value: str, name: str) -> None:
     if type(value) is not str:
         raise ValueError(f"invalid {name}")
     try:
@@ -26,6 +26,11 @@ def _identifier(value: str, name: str) -> None:
             raise ValueError
     except ValueError:
         raise ValueError(f"invalid {name}") from None
+
+
+def require_utc(value: datetime) -> None:
+    if not isinstance(value, datetime) or value.utcoffset() != timedelta(0):
+        raise ValueError("time must be UTC")
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,15 +74,13 @@ class Request:
     context: tuple[ContextReference, ...] = field(default=(), repr=False)
 
     def __post_init__(self) -> None:
-        _identifier(self.request_id, "request id")
-        _identifier(self.session_id, "session id")
+        require_identifier(self.request_id, "request id")
+        require_identifier(self.session_id, "session id")
         require_text(self.owner_id, "owner id")
         require_text(self.profile_id, "profile id")
         if not isinstance(self.source, RequestSource):
             raise ValueError("invalid request source")
-        if (not isinstance(self.created_at, datetime)
-                or self.created_at.utcoffset() != timedelta(0)):
-            raise ValueError("request time must be UTC")
+        require_utc(self.created_at)
         if (self.text is None) == (self.ui is None):
             raise ValueError("request requires exactly one input")
         if self.text is not None:
