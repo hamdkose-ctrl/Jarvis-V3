@@ -275,7 +275,8 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
                            ModelClass.MATH, ModelClass.CODE):
             route = hub.route_for(task_class)
             self.assertEqual(route.provider_id, "groq")
-            self.assertEqual(hub.alternative_for(route, task_class).provider_id, "gemini")
+            self.assertEqual(tuple(item.provider_id for item in hub.alternatives_for(route, task_class)),
+                             ("gemini", "cloudflare"))
             self.assertEqual(hub.route_for(task_class, provider_id="gemini",
                 model_id="gemini-3.5-flash-lite").provider_id, "gemini")
         for task_class in (ModelClass.VISION, ModelClass.EMBEDDING):
@@ -311,3 +312,58 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(other_adapter.calls, [])
         with self.assertRaises(ValueError):
             ProviderHub((primary, replace(secondary, task_classes=(ModelClass.BRAIN,), preferred=True)))
+
+    async def test_three_free_routes_are_ordered_bounded_and_profile_scoped(self):
+        second = ModelRoute("second", "second-model", ModelAccess.FREE_REMOTE)
+        third = ModelRoute("third", "third-model", ModelAccess.FREE_REMOTE)
+        adapter2, adapter3 = RecordingAdapter(), RecordingAdapter()
+        bindings = (ProviderBinding(self.route, self.adapter),
+                    ProviderBinding(second, adapter2), ProviderBinding(third, adapter3))
+        pairs = ((self.route, second), (self.route, third))
+        secrets = ProfileSecrets(self.profile)
+        secrets.write(self.route.provider_id, "primary-key")
+        secrets.write(third.provider_id, "third-key")
+        ProfileSecrets(self.other).write(second.provider_id, "wrong-profile-key")
+        kwargs = dict(profile=self.profile, provider_id=self.route.provider_id,
+                      model_id=self.route.model_id, allow_alternative=True)
+        for pairs_bad in (pairs + (pairs[0],), pairs + ((self.route, self.route),)):
+            with self.assertRaises(ValueError):
+                ProviderHub(bindings, alternatives=pairs_bad)
+        # Missing second profile key: do not use another profile or stop a valid third route.
+        with patch.object(self.adapter, "generate", new_callable=AsyncMock) as primary:
+            primary.side_effect = ProviderError(ProviderProblem.RATE_LIMITED, retry_after=120)
+            reply = await ProviderHub(bindings, alternatives=pairs).generate(self.call, **kwargs)
+            self.assertEqual(reply.provider_id, third.provider_id)
+            self.assertEqual(adapter2.calls, [])
+            self.assertEqual(adapter3.calls[0][2], "third-key")
+            primary.assert_awaited_once()
+        secrets.write(second.provider_id, "second-key")
+        adapter3.calls.clear()
+        for problem in (ProviderProblem.RATE_LIMITED, ProviderProblem.AUTH_REJECTED,
+                        ProviderProblem.INVALID_RESPONSE):
+            hub = ProviderHub(bindings, alternatives=pairs)
+            with patch.object(self.adapter, "generate", new_callable=AsyncMock) as primary, \
+                 patch.object(adapter2, "generate", new_callable=AsyncMock) as middle:
+                primary.side_effect = ProviderError(ProviderProblem.RATE_LIMITED, retry_after=120)
+                middle.side_effect = (ProviderError(problem, retry_after=120)
+                    if problem is ProviderProblem.RATE_LIMITED else ProviderError(problem))
+                if problem is ProviderProblem.RATE_LIMITED:
+                    reply = await hub.generate(self.call, **kwargs)
+                    self.assertEqual(reply.provider_id, third.provider_id)
+                    self.assertEqual(len(adapter3.calls), 1)
+                else:
+                    with self.assertRaises(ProviderError) as error:
+                        await hub.generate(self.call, **kwargs)
+                    self.assertIs(error.exception.problem, problem)
+                    self.assertEqual(adapter3.calls, [])
+                primary.assert_awaited_once()
+                middle.assert_awaited_once()
+                self.assertEqual(middle.await_args.kwargs["credential"], "second-key")
+                adapter3.calls.clear()
+        with patch.object(self.adapter, "generate", new_callable=AsyncMock) as primary, \
+             patch.object(adapter2, "generate", new_callable=AsyncMock) as middle:
+            primary.side_effect = ProviderError(ProviderProblem.RATE_LIMITED, retry_after=120)
+            middle.side_effect = asyncio.CancelledError()
+            with self.assertRaises(asyncio.CancelledError):
+                await ProviderHub(bindings, alternatives=pairs).generate(self.call, **kwargs)
+            self.assertEqual(adapter3.calls, [])

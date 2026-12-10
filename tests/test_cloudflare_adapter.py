@@ -56,7 +56,7 @@ class CloudflareAdapterTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(payload["model"], self.route.model_id)
                 self.assertEqual(payload["max_tokens"], 2048)
                 self.assertNotIn("gateway", payload)
-                self.assertIsNone(self.hub.alternative_for(self.route))
+                self.assertEqual(self.hub.alternatives_for(self.route), ())
                 self.assertEqual(self.hub.route_for(ModelClass.CODE).provider_id, "groq")
                 self.assertEqual(self.hub.route_for(ModelClass.CODE, provider_id="cloudflare",
                     model_id=self.route.model_id), self.route)

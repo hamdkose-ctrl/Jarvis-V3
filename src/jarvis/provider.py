@@ -192,7 +192,8 @@ class ProviderHub:
             raise ValueError("duplicate preferred model class")
         if type(self.alternatives) is not tuple:
             raise ValueError("invalid alternative catalog")
-        primaries = set()
+        pairs = set()
+        providers_by_primary = {}
         for pair in self.alternatives:
             if type(pair) is not tuple or len(pair) != 2:
                 raise ValueError("invalid alternative pair")
@@ -201,9 +202,13 @@ class ProviderHub:
                     or primary not in self.routes() or alternative not in self.routes()
                     or primary.access is not ModelAccess.FREE_REMOTE
                     or alternative.access is not ModelAccess.FREE_REMOTE
-                    or primary.provider_id == alternative.provider_id or primary in primaries):
+                    or primary.provider_id == alternative.provider_id or pair in pairs):
                 raise ValueError("invalid alternative route")
-            primaries.add(primary)
+            providers = providers_by_primary.setdefault(primary, set())
+            if alternative.provider_id in providers or len(providers) >= 2:
+                raise ValueError("duplicate provider or too many alternatives")
+            providers.add(alternative.provider_id)
+            pairs.add(pair)
 
     def routes(self) -> tuple[ModelRoute, ...]:
         return tuple(binding.route for binding in self.bindings)
@@ -222,11 +227,12 @@ class ProviderHub:
                 return binding.route
         raise ProviderError(ProviderProblem.CLASS_UNSUPPORTED)
 
-    def alternative_for(self, route: ModelRoute, task_class: ModelClass | None = None) -> ModelRoute | None:
-        return next((alternative for primary, alternative in self.alternatives
+    def alternatives_for(self, route: ModelRoute, task_class: ModelClass | None = None) -> tuple[ModelRoute, ...]:
+        """Ordered, developer-approved candidates from the same catalog."""
+        return tuple(alternative for primary, alternative in self.alternatives
                      if primary == route and (task_class is None or any(
                          binding.route == alternative and task_class in binding.task_classes
-                         for binding in self.bindings))), None)
+                         for binding in self.bindings)))
 
     async def generate(self, call: ModelCall, *, profile: ProfilePaths,
                        provider_id: str | None = None, model_id: str | None = None,
@@ -243,27 +249,30 @@ class ProviderHub:
                            (provider_id, model_id)), None)
         if binding is None or type(allow_alternative) is not bool:
             raise ProviderError(ProviderProblem.UNAVAILABLE)
-        alternate = self.alternative_for(binding.route, call.task_class) if allow_alternative else None
-        if allow_alternative and alternate is None:
+        alternatives = self.alternatives_for(binding.route, call.task_class) if allow_alternative else ()
+        if allow_alternative and not alternatives:
             raise ProviderError(ProviderProblem.UNAVAILABLE)
-        # Single bounded policy: no recursive chain, and no retry after cancellation.
+        # A flat, bounded sequence; never recurse through an alternative's policy.
+        retryable = (ProviderProblem.RATE_LIMITED, ProviderProblem.TRANSIENT, ProviderProblem.TIMEOUT)
         try:
             async with asyncio.timeout(120):
                 try:
                     return await self._generate_route(binding, call, profile)
                 except ProviderError as primary_error:
-                    if alternate is None or primary_error.problem not in (
-                            ProviderProblem.RATE_LIMITED, ProviderProblem.TRANSIENT,
-                            ProviderProblem.TIMEOUT):
+                    if not alternatives or primary_error.problem not in retryable:
                         raise
-                    alternative_binding = next(item for item in self.bindings if item.route == alternate)
-                    try:
-                        return await self._generate_route(alternative_binding, call, profile)
-                    except ProviderError as alternative_error:
-                        if alternative_error.problem in (
-                                ProviderProblem.CREDENTIAL_MISSING, ProviderProblem.CREDENTIAL_STORE):
-                            raise primary_error from None
-                        raise
+                    last_error = primary_error
+                    for route in alternatives:
+                        candidate = next(item for item in self.bindings if item.route == route)
+                        try:
+                            return await self._generate_route(candidate, call, profile)
+                        except ProviderError as error:
+                            if error.problem in (ProviderProblem.CREDENTIAL_MISSING, ProviderProblem.CREDENTIAL_STORE):
+                                continue
+                            if error.problem not in retryable:
+                                raise
+                            last_error = error
+                    raise last_error from None
         except TimeoutError:
             raise ProviderError(ProviderProblem.TIMEOUT) from None
 

@@ -46,6 +46,7 @@ REQUIRED_TESTS = frozenset({
     "test_provider.ProviderTests.test_alternative_rejects_unapproved_routes_credentials_and_cancellation",
     "test_provider.ProviderTests.test_typed_class_selection_and_unsupported_modalities",
     "test_provider.ProviderTests.test_typed_class_uses_single_hub_and_limits_alternative",
+    "test_provider.ProviderTests.test_three_free_routes_are_ordered_bounded_and_profile_scoped",
     "test_application.ApplicationTests.test_task_class_cli_uses_catalog_and_rejects_unsupported",
     "test_application.ApplicationTests.test_alternative_requires_explicit_supported_primary",
     "test_wire.WireTests.test_request_roundtrip_and_trusted_origin",

@@ -70,8 +70,9 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
             "Model seçilmedi; anlama ve görev yürütme henüz bağlı değil." if route is None
             else f"Model denemesi: {route.provider_id}/{route.model_id}; görev yürütme bağlı değil."), flush=True)
         if allow_alternative:
-            alternate = hub.alternative_for(route, task_class)
-            print(f"JARVIS: Ücretsiz alternatif izinli: {alternate.provider_id}/{alternate.model_id}. "
+            alternatives = hub.alternatives_for(route, task_class)
+            names = ", ".join(f"{item.provider_id}/{item.model_id}" for item in alternatives)
+            print(f"JARVIS: Ücretsiz alternatifler sırayla izinli: {names}. "
                   "İstek içeriği bu sağlayıcıya gönderilebilir; özel veri kullanma.", flush=True)
         try:
             for line in sys.stdin:
@@ -176,7 +177,7 @@ def main() -> int:
     parser.add_argument("--task-class", choices=[item.value for item in ModelClass],
                         help="Geliştirme denemesi: güvenilir tipli model kullanım sınıfı; niyet çözmez.")
     parser.add_argument("--allow-free-alternative", action="store_true",
-                        help="Groq arızasında aynı isteğin Gemini Free'ye gönderilmesine izin ver; özel veri kullanma.")
+                        help="Groq kota/geçici hata durumunda aynı isteğin Gemini ve Cloudflare Free'ye gönderilmesine izin ver; özel veri kullanma.")
     parser.add_argument("--configure-free", choices=sorted({
         route.provider_id for route in routes if route.access is ModelAccess.FREE_REMOTE
     }), help="Free hesap anahtarını yerel profilde şifreli sakla.")
@@ -197,7 +198,7 @@ def main() -> int:
         parser.error("Anahtar kurulumu ve model denemesi ayrı işlemlerdir.")
     if args.json and route is None:
         parser.error("--json requires --provider and --model")
-    if args.allow_free_alternative and (route is None or hub.alternative_for(route, task_class) is None):
+    if args.allow_free_alternative and (route is None or not hub.alternatives_for(route, task_class)):
         parser.error("Seçilen model için doğrulanmış ücretsiz alternatif yok.")
     try:
         profile = development_profile()
