@@ -2,7 +2,7 @@
 
 **Revizyon 5 · 10 Aralık 2026 — depo başlangıç kaydı**  
 **Depo:** `hamdkose-ctrl/Jarvis-V3`  
-**Durum:** 00 kuruluş (PR #2) ve 01 ortak veri sözleşmeleri (PR #3) tamamlandı; aktif sıra 02 — model ve sağlayıcı, 02.1. Kesin devam noktası PROGRESS.md içindedir.
+**Durum:** 00 kuruluş (PR #2) ve 01 ortak veri sözleşmeleri (PR #3) tamamlandı; aktif sıra 02 — model ve sağlayıcı, 02.2. Kesin devam noktası PROGRESS.md içindedir.
 
 Bu dosya Brain (BRAIN-00–11), OTONOM (OTO-1–9), SERBEST (SER-1–4), genel ürün yol haritası ve araştırma defterindeki 15 araştırma ile Harness² deneyini **tek uygulama sırasına** bağlar. `ARCHITECTURE.md` mimari sözleşmedir, `AGENTS.md` geliştirme usulüdür, `PROGRESS.md` canlı iş ve devir kaydının tek kaynağıdır. Bunlar ikinci iş kuyruğu değildir. V2 kodu, eski PR durumları, legacy/uyumluluk/göç adımları ve eski başarı etiketleri alınmaz.
 
@@ -54,7 +54,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 |---|---|---|---|---|
 | 00 | Kuruluş | TAMAMLANDI | Yok; yeni bağımsız depo, README başlangıcı. | Çalıştırılabilir temiz temel. |
 | 01 | Ortak veri sözleşmeleri | TAMAMLANDI | 00 | Ortak, test edilebilir dil. |
-| 02 | Model ve sağlayıcı | AKTİF — 02.1 | 01 | İlk gerçek model yanıtı. |
+| 02 | Model ve sağlayıcı | AKTİF — 02.2 | 01 | İlk gerçek model yanıtı. |
 | 03 | Bağlam ve referanslar | BAŞLANMADI | 01–02; temel kalıcı geçmiş/tercihler, 08 ve 12'de genişleyecek. | Bağlamlı konuşma ve gerçek referans. |
 | 04 | Tek Brain | BAŞLANMADI | 01–03 | Doğal Türkçe anlayan ilk Brain. |
 | 05 | Core ve hafif yetki | BAŞLANMADI | 01–04 | Kullanıcıyı yormayan gerçek yürütme sınırı. |
@@ -132,7 +132,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ### 02 — Model ve sağlayıcı
 
-**Durum:** AKTİF — 02.1  
+**Durum:** AKTİF — 02.2 (02.1 dalda kabul)  
 **Bağımlılık:** 01  
 **Kazanım:** İlk gerçek model yanıtı.
 
@@ -151,7 +151,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 **Gerçek kabul:** Gerçek ücretsiz/yerel sağlayıcıdan Türkçe cevap; gerçek/uygun testlerle timeout ve kota davranışı, iptal; ücretli/başka profile düşüş yok. Bilge yayımlanmasa da kullanılabilir bir rota ile ilerle.
 
-**Kanıt / SHA:** Henüz yok.
+**Kanıt / SHA:** 02.1 `673c0e414949ffa7a4d6d5a1afc082c2e633bf02`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48608153749), [otomatik iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7595433168); 37 PASS + 1 beklenen skip, exit 0. 02.2 aktif; canlı model henüz ölçülmedi.
 
 ### 03 — Bağlam ve referanslar
 
