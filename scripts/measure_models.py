@@ -71,6 +71,7 @@ async def compare(profile, sha):
                 reply = await hub.generate(call, profile=profile, provider_id=route.provider_id,
                                            model_id=route.model_id, allow_alternative=False)
                 row["status"] = "pass" if canonical(json.loads(reply.text)) == canonical(expected) else "wrong"
+                row.update(reply.usage.fields())
             except ProviderError as error:
                 row.update(status="unmeasured", problem=error.problem.value)
                 if error.retry_after is not None:

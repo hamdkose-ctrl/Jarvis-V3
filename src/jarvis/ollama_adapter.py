@@ -7,7 +7,7 @@ cloud redirect, shell, external destination, or implicit model selection.
 import asyncio
 
 from .provider import (
-    ModelAccess, ModelCall, ModelReply, ModelRoute, OutputMode,
+    ModelAccess, ModelCall, ModelReply, ModelRoute, ModelUsage, OutputMode,
     ProviderError, ProviderProblem, validated_reply,
 )
 from .provider_http import post_json
@@ -53,4 +53,6 @@ class OllamaAdapter:
                 or type(message) is not dict or message.get("role") != "assistant"
                 or message.get("tool_calls")):
             raise ProviderError(ProviderProblem.INVALID_RESPONSE)
-        return validated_reply(route, call, response.get("model"), message.get("content"))
+        return validated_reply(route, call, response.get("model"), message.get("content"),
+                               usage=ModelUsage.reported(input_tokens=response.get("prompt_eval_count"),
+                                   output_tokens=response.get("eval_count")))

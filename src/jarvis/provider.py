@@ -87,16 +87,44 @@ class ModelRoute:
 
 
 @dataclass(frozen=True, slots=True)
+class ModelUsage:
+    """Provider-reported counters only; unknown is None, never inferred quota."""
+
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    total_tokens: int | None = None
+    reasoning_tokens: int | None = None
+
+    def __post_init__(self):
+        for value in (self.input_tokens, self.output_tokens, self.total_tokens, self.reasoning_tokens):
+            if value is not None and (type(value) is not int or value < 0):
+                raise ValueError("invalid token count")
+
+    @classmethod
+    def reported(cls, *, input_tokens=None, output_tokens=None, total_tokens=None, reasoning_tokens=None):
+        def count(value):
+            return value if type(value) is int and value >= 0 else None
+        return cls(*(count(value) for value in (input_tokens, output_tokens, total_tokens, reasoning_tokens)))
+
+    def fields(self) -> dict:
+        return {"input_tokens": self.input_tokens, "output_tokens": self.output_tokens,
+                "total_tokens": self.total_tokens, "reasoning_tokens": self.reasoning_tokens}
+
+
+@dataclass(frozen=True, slots=True)
 class ModelReply:
     model_id: str
     text: str = field(repr=False)
     provider_id: str | None = None
+    usage: ModelUsage = field(default_factory=ModelUsage)
 
     def __post_init__(self):
         if self.provider_id is not None:
             require_text(self.provider_id, "reported provider id")
         require_text(self.model_id, "reported model id")
         require_text(self.text, "model reply")
+        if not isinstance(self.usage, ModelUsage):
+            raise ValueError("invalid model usage")
 
 
 class ProviderProblem(StrEnum):
@@ -125,7 +153,8 @@ class ProviderError(Exception):
         super().__init__(problem.value)
 
 
-def validated_reply(route: ModelRoute, call: ModelCall, model_id, text) -> ModelReply:
+def validated_reply(route: ModelRoute, call: ModelCall, model_id, text,
+                    *, usage: ModelUsage | None = None) -> ModelReply:
     """Common output identity and format checks; domain schema belongs to Brain."""
     if model_id != route.model_id or type(text) is not str or not text.strip():
         raise ProviderError(ProviderProblem.INVALID_RESPONSE)
@@ -135,7 +164,7 @@ def validated_reply(route: ModelRoute, call: ModelCall, model_id, text) -> Model
                 raise ValueError("expected JSON object")
         except (ValueError, RecursionError):
             raise ProviderError(ProviderProblem.INVALID_RESPONSE) from None
-    return ModelReply(model_id, text, route.provider_id)
+    return ModelReply(model_id, text, route.provider_id, usage if usage is not None else ModelUsage())
 
 
 class ModelAdapter(Protocol):
@@ -333,7 +362,7 @@ class ProviderHub:
                         raise ProviderError(ProviderProblem.ADAPTER_FAILED) from None
                     if not isinstance(result, ModelReply):
                         raise ProviderError(ProviderProblem.INVALID_RESPONSE)
-                    return validated_reply(binding.route, call, result.model_id, result.text)
+                    return validated_reply(binding.route, call, result.model_id, result.text, usage=result.usage)
         except TimeoutError:
             raise ProviderError(ProviderProblem.TIMEOUT) from None
         raise AssertionError("bounded attempts exhausted")

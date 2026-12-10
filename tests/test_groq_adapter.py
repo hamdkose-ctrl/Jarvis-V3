@@ -163,3 +163,16 @@ class GroqAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(split_http_response(raw, b"429"), (b"{}", 11))
         with self.assertRaises(ProviderError):
             split_http_response(raw, b"200")
+
+    async def test_openai_reported_token_counts(self):
+        from jarvis.openai_chat import chat_reply
+        response = self.response()
+        response["usage"] = {"prompt_tokens": 30, "completion_tokens": 15,
+                             "total_tokens": 45, "completion_tokens_details": {"reasoning_tokens": 5}}
+        reply = chat_reply(self.route, self.call, response)
+        self.assertEqual(reply.usage.fields(), {"input_tokens": 30, "output_tokens": 15,
+            "total_tokens": 45, "reasoning_tokens": 5})
+        response["usage"] = {"prompt_tokens": -1, "completion_tokens": "secret",
+                             "total_tokens": True, "completion_tokens_details": []}
+        self.assertTrue(all(value is None for value in chat_reply(
+            self.route, self.call, response).usage.fields().values()))

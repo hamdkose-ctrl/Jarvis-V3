@@ -76,3 +76,16 @@ class GeminiAdapterTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIs(error.exception.problem, ProviderProblem.INVALID_RESPONSE)
             with self.assertRaises(ProviderError):
                 await adapter.generate(self.route, call, credential="bad\nheader")
+
+    async def test_gemini_reported_usage_keeps_thoughts_separate(self):
+        response = self.response()
+        response["usageMetadata"] = {"promptTokenCount": 10, "candidatesTokenCount": 7,
+                                     "thoughtsTokenCount": 20, "totalTokenCount": 37}
+        with patch("jarvis.gemini_adapter.post_json", new_callable=AsyncMock) as transport:
+            transport.return_value = response
+            reply = await GeminiAdapter().generate(self.route, self.call, credential=self.secret)
+            self.assertEqual(reply.usage.fields(), {"input_tokens": 10, "output_tokens": 7,
+                "total_tokens": 37, "reasoning_tokens": 20})
+            response.pop("usageMetadata")
+            reply = await GeminiAdapter().generate(self.route, self.call, credential=self.secret)
+            self.assertTrue(all(value is None for value in reply.usage.fields().values()))

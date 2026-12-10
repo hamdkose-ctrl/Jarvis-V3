@@ -13,7 +13,7 @@ from uuid import uuid4
 from jarvis.credentials import CredentialError, ProfileSecrets
 from jarvis.paths import ProfilePaths
 from jarvis.provider import (
-    MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage, ModelReply, ModelRoute, OutputMode,
+    MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage, ModelReply, ModelRoute, ModelUsage, OutputMode,
     ProviderBinding, ProviderError, ProviderHub, ProviderProblem,
 )
 from jarvis.request import RequestOrigin, RequestSource
@@ -367,3 +367,24 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(asyncio.CancelledError):
                 await ProviderHub(bindings, alternatives=pairs).generate(self.call, **kwargs)
             self.assertEqual(adapter3.calls, [])
+
+    async def test_reported_usage_survives_hub_and_missing_is_unknown(self):
+        local = ModelRoute("local", "local-model", ModelAccess.LOCAL)
+        hub = ProviderHub((ProviderBinding(local, self.adapter),))
+        usage = ModelUsage.reported(input_tokens=12, output_tokens=7, total_tokens=19,
+                                    reasoning_tokens=True)
+        with patch.object(self.adapter, "generate", new_callable=AsyncMock) as generate:
+            generate.return_value = ModelReply(local.model_id, "ok", usage=usage)
+            reply = await hub.generate(self.call, profile=self.profile,
+                                       provider_id=local.provider_id, model_id=local.model_id)
+            self.assertEqual(reply.usage.fields(), {"input_tokens": 12, "output_tokens": 7,
+                "total_tokens": 19, "reasoning_tokens": None})
+            generate.return_value = ModelReply(local.model_id, "ok")
+            reply = await hub.generate(self.call, profile=self.profile,
+                                       provider_id=local.provider_id, model_id=local.model_id)
+            self.assertTrue(all(value is None for value in reply.usage.fields().values()))
+        self.assertEqual(ModelUsage.reported(input_tokens=-1, output_tokens="12",
+                         total_tokens=0).fields(), {"input_tokens": None, "output_tokens": None,
+                         "total_tokens": 0, "reasoning_tokens": None})
+        with self.assertRaises(ValueError):
+            ModelUsage(input_tokens=True)

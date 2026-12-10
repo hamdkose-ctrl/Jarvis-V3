@@ -3,7 +3,7 @@
 import asyncio
 
 from .provider import (
-    MessageRole, ModelAccess, ModelCall, ModelReply, ModelRoute, OutputMode,
+    MessageRole, ModelAccess, ModelCall, ModelReply, ModelRoute, ModelUsage, OutputMode,
     ProviderError, ProviderProblem, validated_reply,
 )
 from .provider_http import post_json, valid_bearer
@@ -62,4 +62,10 @@ class GeminiAdapter:
                 raise ProviderError(ProviderProblem.INVALID_RESPONSE)
             if part.get("thought") is not True:
                 text.append(part["text"])
-        return validated_reply(route, call, response.get("modelVersion"), "".join(text))
+        usage = response.get("usageMetadata")
+        usage = usage if type(usage) is dict else {}
+        return validated_reply(route, call, response.get("modelVersion"), "".join(text),
+                               usage=ModelUsage.reported(input_tokens=usage.get("promptTokenCount"),
+                                   output_tokens=usage.get("candidatesTokenCount"),
+                                   total_tokens=usage.get("totalTokenCount"),
+                                   reasoning_tokens=usage.get("thoughtsTokenCount")))

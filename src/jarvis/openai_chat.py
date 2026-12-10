@@ -1,6 +1,6 @@
 """Common OpenAI-compatible chat wire format, not a provider or routing policy."""
 
-from .provider import ModelCall, ModelRoute, OutputMode, ProviderError, ProviderProblem, validated_reply
+from .provider import ModelCall, ModelRoute, ModelUsage, OutputMode, ProviderError, ProviderProblem, validated_reply
 
 
 def chat_payload(route: ModelRoute, call: ModelCall, *, token_field: str) -> dict:
@@ -22,4 +22,12 @@ def chat_reply(route: ModelRoute, call: ModelCall, response: dict):
             or message.get("role") != "assistant" or message.get("tool_calls")
             or message.get("refusal")):
         raise ProviderError(ProviderProblem.INVALID_RESPONSE)
-    return validated_reply(route, call, response.get("model"), message.get("content"))
+    usage = response.get("usage")
+    usage = usage if type(usage) is dict else {}
+    details = usage.get("completion_tokens_details")
+    details = details if type(details) is dict else {}
+    return validated_reply(route, call, response.get("model"), message.get("content"),
+                           usage=ModelUsage.reported(input_tokens=usage.get("prompt_tokens"),
+                               output_tokens=usage.get("completion_tokens"),
+                               total_tokens=usage.get("total_tokens"),
+                               reasoning_tokens=details.get("reasoning_tokens")))

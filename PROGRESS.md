@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 10 Aralık 2026 · 02.4 exact kabul; 02.5 model ölçüm ve kota görünümü aktif.
+**Güncelleme:** 10 Aralık 2026 · 02.5 gerçek token metadata kodlandı; exact CI/PC bekliyor.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
@@ -23,9 +23,11 @@
 1. ModelReply gerçek sağlayıcı sayımları: input/output/total ayrı opsiyonel; Gemini düşünce tokenları ayrı ve total doğrudan bildirim; Ollama prompt_eval_count/eval_count. Eksik/geçersiz metadata bilinmiyor, sıfır uydurma yok; metin/anahtar loglanmaz. Hub ortak doğrulama metadata'yı korur. Gerçek provider/model doğrulanır.
 2. Aynı Hub her rota için korelasyonlu süre/sonuç, hata/cooldown ve retry-after görünümü; mevcut RuntimeEvent ortak teşhisinden yararlan. Alternatif başarılı olsa da önceki gerçek engel görünür. Token ve kota farklı ölçüdür, gerçek hesap kalan kotası bildirilmedikçe bilinmiyor; Cloudflare neuron token değildir. Profil izolasyonu, iptal ve süre sınırı korunur.
 3. Kaynak: uzak model yalnız çağrıda ağ kullanır; Ollama opsiyonel, talep dışı yükleme yok. Yerel boşaltma/keep_alive sözleşmesi ve gerçek cihaz sınırı kontrolü; dinamik yerel model deneyleri 04/29'da, Scheduler kapasite yönetimi ilgili aşamalarda. İhtiyaç olmayan arka plan model süreci yok. Düz/ters/çapraz test ve exact Windows/iş PC; gerçek üç sağlayıcı kullanım ölçümü ayrı. 
-**Risk:** Gerçek kalan günlük hesap kotası API tarafından her zaman bildirilmez. Gerçek kota geçişi ölçülmedi; yerel ağır model ve donanım ölçümü ertelendi. **Sonraki kesin işlem:** token metadata sözleşmesi ve adaptörler; sonra korelasyonlu olay/kota ve kaynak görünümü. 15/154.
+**Risk:** Gerçek kalan günlük hesap kotası API tarafından her zaman bildirilmez. Gerçek kota geçişi ölçülmedi; yerel ağır model ve donanım ölçümü ertelendi. **Sonraki kesin işlem:** token metadata exact CI/PC; sonra korelasyonlu olay/kota ve kaynak görünümü. 15/154.
 
 ## 3. Checkpoint ve kuruluş kapanışı
+
+- 02.5-01: ModelUsage tek tipli input/output/total/reasoning opsiyonel alanı; bilinmeyen veya yanlış tip None. Groq/Cloudflare ortak chat usage, Gemini usageMetadata (thoughts ayrı), Ollama prompt/eval sayımları; total yalnız sağlayıcı bildirirse, kota olarak yorumlanmaz. Hub ortak doğrulaması metadata'yı korur; ölçüm betiği bildirilen sayıları gösterir. Üç zorunlu regresyon testi. Korelasyonlu olay/kota ve kaynak görünümü sonraki dilim; yeni exact CI/PC ve canlı token ölçümü henüz yok. 15/154.
 
 - 02.5-00: 02.4 exact `4ac1ba2707a880d71195e5f20d3a87e15eda700e` [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48644539058), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600120879), 60 PASS + 1 beklenen skip, exit 0. 02.4 kapandı; geçici Groq → Cloudflare → Gemini sıra ölçüme dayalı. 15/154; 02.5 kartı açıldı.
 
