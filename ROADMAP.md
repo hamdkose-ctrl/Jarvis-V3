@@ -2,7 +2,7 @@
 
 **Revizyon 5 · 10 Aralık 2026 — depo başlangıç kaydı**  
 **Depo:** `hamdkose-ctrl/Jarvis-V3`  
-**Durum:** 00 kuruluş tamamlandı (PR #2); aktif sıra 01 — ortak veri sözleşmeleri, 01.5. Kesin devam noktası PROGRESS.md içindedir.
+**Durum:** 00 kuruluş (PR #2) ve 01 ortak veri sözleşmeleri (PR #3) tamamlandı; aktif sıra 02 — model ve sağlayıcı, 02.3. Kesin devam noktası PROGRESS.md içindedir.
 
 Bu dosya Brain (BRAIN-00–11), OTONOM (OTO-1–9), SERBEST (SER-1–4), genel ürün yol haritası ve araştırma defterindeki 15 araştırma ile Harness² deneyini **tek uygulama sırasına** bağlar. `ARCHITECTURE.md` mimari sözleşmedir, `AGENTS.md` geliştirme usulüdür, `PROGRESS.md` canlı iş ve devir kaydının tek kaynağıdır. Bunlar ikinci iş kuyruğu değildir. V2 kodu, eski PR durumları, legacy/uyumluluk/göç adımları ve eski başarı etiketleri alınmaz.
 
@@ -48,13 +48,13 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ## 3. Tek sıra ve ilerleme
 
-**Tamamlanan üretim aşaması: 0/31.** 00.1–00.4 alt görevleri doğrulandı; 00.5 aktif. İlk üretim PR'ı henüz merge edilmedi. Güncel kanıt ve açık engeller PROGRESS.md'dedir. Her aşamanın altında ayrıntılı iş sırası ve kabul vardır.
+**Tamamlanan üretim aşaması: 2/31.** 00 ve 01 merged; 02.1 aktif. Güncel kanıt ve açık engeller PROGRESS.md'dedir. Her aşamanın altında ayrıntılı iş sırası ve kabul vardır.
 
 | Aşama | Konu | Durum | Önceki bağımlılık | Somut kazanım |
 |---|---|---|---|---|
 | 00 | Kuruluş | TAMAMLANDI | Yok; yeni bağımsız depo, README başlangıcı. | Çalıştırılabilir temiz temel. |
-| 01 | Ortak veri sözleşmeleri | AKTİF — 01.5 | 00 | Ortak, test edilebilir dil. |
-| 02 | Model ve sağlayıcı | BAŞLANMADI | 01 | İlk gerçek model yanıtı. |
+| 01 | Ortak veri sözleşmeleri | TAMAMLANDI | 00 | Ortak, test edilebilir dil. |
+| 02 | Model ve sağlayıcı | DALDA KABUL — PR #4 kapanış | 01 | İlk gerçek model yanıtı. |
 | 03 | Bağlam ve referanslar | BAŞLANMADI | 01–02; temel kalıcı geçmiş/tercihler, 08 ve 12'de genişleyecek. | Bağlamlı konuşma ve gerçek referans. |
 | 04 | Tek Brain | BAŞLANMADI | 01–03 | Doğal Türkçe anlayan ilk Brain. |
 | 05 | Core ve hafif yetki | BAŞLANMADI | 01–04 | Kullanıcıyı yormayan gerçek yürütme sınırı. |
@@ -100,7 +100,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 - 00.2 Windows hedef ortamını, Python/alternatif runtime sürümlerini, lisansları, paketleme ve ses/Windows API desteğini karşılaştır; dil ve temel depolama seçimini kullanıcıya gerekçeli sun. Şimdiden mikroservis, Docker veya veritabanı sunucusu zorunlu kılma.
 - 00.3 Tek uygulama başlangıç noktası, sade dizin, bağımlılık manifesti/lock, profil dizini ve yapılandırma; izole geliştirme/test çalışma alanları (tek kod tabanı, erken günlük kullanım dağıtım kanalı yok); sırları işletim sisteminin güvenli yerel deposunda veya uygun korumalı ortamda tut. Kullanıcı verisi Git'e girmez.
 - 00.4 Minimal çalıştırılabilir uygulama, doğru hata/çıkış kodu, tek süreç sahipliği; ilk yazılı kullanıcı girişi ve durum çıktısı. İlk Request korelasyon kimliği, yapılandırılmış olay/hata ve süre kaydı; özel içerik/sır maskeleme. Henüz sahte Brain/Core üretme.
-- 00.5 Bağımsız Windows CI ve kullanıcının sürekli açık iş PC'sinde gerçek PC kabul koşucusu; exact SHA, test türü, gerçek sonuç, log ve ölçüm. İş PC erişim/envanterini doğrula; yeni watcher'ı eski V2 kodu taşımadan kur. Ev PC geliştirme doğrulaması iş PC kabulü değildir. Kurulumu kullanıcının açık kontrolünde yap; otomatik ücretli servis/indirme yok. AGENTS.md doğrulama, bağımsız kanıt ve SHA dondurma kuralını uygula; boş/atlanmış zorunlu test, kirli checkout, yanlış/eskimiş SHA, kesinti ve bozuk rapor kabul edilmez. Hedef patch/runtime ve SQLite sürümünü temiz Windows ortamında doğrula. Bağımsız ajan devir deneyi: ayrı oturum/ajan yalnız dört belge + gerçek git/kanıt ile kesilen 00 işinden doğru devam eder; yanlış kayıt/HEAD ve engel davranışı da sınanır.
+- 00.5 Bağımsız Windows CI ve kullanıcının sürekli açık iş PC'sinde gerçek PC kabul koşucusu; exact SHA, test türü, gerçek sonuç, log ve ölçüm. İş PC erişim/envanterini doğrula; yeni watcher'ı eski V2 kodu taşımadan kur. Ev PC geliştirme doğrulaması iş PC kabulü değildir. Kurulumu kullanıcının açık kontrolünde yap; otomatik ücretli servis/indirme yok. 10 Aralık kullanıcı kararı: sürekli yetkili aynı-depo build/* PR'ı için başarılı exact Windows CI sonrası iş PC testini otomatik başlat, terminal raporu PR'a otomatik bildir; tek dış watcher, 5 dakikalık mevcut görev ve aynı doğrulama komutu korunur. Fork/onaysız ref ve otomatik merge yok; yerel ilk kurulum ve gerçek otomatik devir ayrıca doğrulanır. AGENTS.md doğrulama, bağımsız kanıt ve SHA dondurma kuralını uygula; boş/atlanmış zorunlu test, kirli checkout, yanlış/eskimiş SHA, kesinti ve bozuk rapor kabul edilmez. Hedef patch/runtime ve SQLite sürümünü temiz Windows ortamında doğrula. Bağımsız ajan devir deneyi: ayrı oturum/ajan yalnız dört belge + gerçek git/kanıt ile kesilen 00 işinden doğru devam eder; yanlış kayıt/HEAD ve engel davranışı da sınanır.
 - 00.6 İlk başlangıç/boşta kaynak ölçümü; ev PC ve iş PC sonuçları ayrı. İlerleyen her aşama kendi gerçek iş yükünü, standart PC tepkisini ve kaynak kullanımını raporlasın.
 
 **Bu aşamadaki araştırma ve koşullu deneyler**
@@ -114,7 +114,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ### 01 — Ortak veri sözleşmeleri
 
-**Durum:** AKTİF — 01.5 (01.1–01.4 dalda kabul)  
+**Durum:** TAMAMLANDI — PR #3 merged  
 **Bağımlılık:** 00  
 **Kazanım:** Ortak, test edilebilir dil.
 
@@ -128,20 +128,20 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 **Gerçek kabul:** Geçerli ve bozuk zarflar; uydurma araç/hesap/owner, eksik tip, yanlış sürüm; sözleşme düzeyinde reddedilir. Üretim aracı yoksa effect kabulü iddia edilmez.
 
-**Kanıt / SHA:** 01.1 `0ac5482136f23bdf028e6c03e0ff7d2a92212d25`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48589828561), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3#issuecomment-7592731023); 01.2 `5a58416198fad7cae19463728a7920455db1cd46`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48592448501), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3#issuecomment-7593015002); 01.3 `0e0d3621b53ba7c755610939e85d279512fb9fd7`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48594434523), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3#issuecomment-7593247680); 01.4 `1db5b8acff3f6119aabf6929484546b2619f33b3`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48596274859), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3#issuecomment-7593450648); 01 aşaması henüz kapanmadı.
+**Kanıt / SHA:** 01.1 `0ac5482136f23bdf028e6c03e0ff7d2a92212d25`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48589828561), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3#issuecomment-7592731023); 01.2 `5a58416198fad7cae19463728a7920455db1cd46`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48592448501), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3#issuecomment-7593015002); 01.3 `0e0d3621b53ba7c755610939e85d279512fb9fd7`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48594434523), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3#issuecomment-7593247680); 01.4 `1db5b8acff3f6119aabf6929484546b2619f33b3`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48596274859), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3#issuecomment-7593450648); 01.5 `3a418dccf8cfdfb91a5ef202e150ccb4e55caed9`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48597757093), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3#issuecomment-7593662947); 32 PASS + 1 beklenen skip, exit 0, [PR #3](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3) merge `528c51738e8988a37ebc2254d7c9c80b699cea45`, diff boş. 01 tamamlandı.
 
 ### 02 — Model ve sağlayıcı
 
-**Durum:** BAŞLANMADI  
+**Durum:** DALDA KABUL — 02.1–02.5; PR #4 kapanış exact CI/PC ve kullanıcı merge yetkisi bekliyor  
 **Bağımlılık:** 01  
 **Kazanım:** İlk gerçek model yanıtı.
 
 **İş sırası**
 
-- 02.1 Tek provider adaptör arayüzü; yerel ve ücretsiz uzak sağlayıcı adaylarını gerçek donanım ve güncel kullanım koşuluyla incele. Tek geliştirici kontrollü katalog; her profilin anahtarı ayrı.
-- 02.2 İlk doğrulanmış sağlayıcıyla streaming/structured output gerekiyorsa destek, normal Türkçe yanıt, iptal ve timeout. Kullanılabilir olmayan özelliği var sayma.
+- 02.1 Tek provider adaptör arayüzü; yerel ve ücretsiz uzak sağlayıcı adaylarını gerçek donanım ve güncel kullanım koşuluyla incele. Aktif adaylar Ollama, Groq, Gemini ve Cloudflare Workers AI Free; OpenRouter kullanıcı kararıyla kapsam dışı (adaptör veya fallback eklenmez). Tek geliştirici kontrollü katalog; her profilin anahtarı ayrı.
+- 02.2 İlk doğrulanmış sağlayıcıyla streaming/structured output gerekiyorsa destek, normal Türkçe yanıt, iptal ve timeout. Ollama tamamen opsiyonel; zorunlu kabul kurulu yerel model gerektirmez, kullanıcıya Ollama kurdurma şartı yok. Ollama bulunmayan cihazda gerçek ücretsiz uzak rota bağımsız doğrulanacak. Kullanılabilir olmayan özelliği var sayma.
 - 02.3 Kota/429, Retry-After, bağlantı arızası, bozuk çıktı, sınırlı retry/cooldown; yalnız doğrulanmış ve ücretsiz alternatif; başka profil anahtarı, ücretli fallback veya semantik regex fallback yok.
-- 02.4 Model seçimi görev sınıfına göre: Brain, genel araştırma, Hoca/matematik, kod, görsel, embedding. Bu yalnız model seçimi, ikinci niyet router'ı değil. İlk aşamada tek çalışan model yeterli; alan modelleri gerçek ihtiyaçta karşılaştırılır.
+- 02.4 Model seçimi görev sınıfına göre: Brain, genel araştırma, Hoca/matematik, kod, görsel, embedding. Bu yalnız model seçimi, ikinci niyet router'ı değil. İlk aşamada tek çalışan model yeterli; alan modelleri gerçek ihtiyaçta karşılaştırılır. Kullanıcı 10 Aralık kararı: Bilge yayımlanıp bağımsız Türkçe/JSON/argüman testinde ölçülmeden ana model değil; Ollama cihaz bazlı RAM/VRAM/CPU/GPU ve gerçek gecikmeye göre opsiyonel, model adı zorunlu bağımlılık değil. Ollama varsa kullanıcı uygun kurulu yerel modelleri açıkça seçebilmeli; Ollama yoksa veya erişilemiyorsa doğrulanmış ücretsiz uzak rota bağımsız çalışabilmeli. Ollama bir kurulum, açılış, temel özellik veya zorunlu kabul önkoşulu değildir. Kullanıcının 10 Aralık ek kararı: iş PC'de önceki küçük model deneyleri yeterli sonuç vermedi; dinamik yerel model seçimi ve yeni küçük model deneyi 04/29 araştırmasına ertelendi, mevcut opsiyonel yol korunur. Cloudflare Workers AI Free üçüncü uzak rota canlı doğrulandı. [15 sentetik JSON çağrısı](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600007986) sonucunda geçici sıra Groq → Cloudflare → Gemini; gerçek Brain/uzman kalitesi sonraki ilgili aşamalarda ölçülür. Model seçimi katalog/cihaz/erişim doğrulamasına bağlıdır; ilk sabit deney modeli nihai model listesi değildir. Görev sınıfı bazında ana/uygun alternatif, gerçek hesap kotası, kalite, özellik ve gecikmeyle seçilir; rastgele dolaşım, ikinci semantik router, otomatik model indirme veya ücretli geçiş yok.
 - 02.5 Gerçek model adı, çağrı süresi, token, hata ve kota görünümü; sır ve özel metin loga dökülmez. Model yüklemesini talebe ve gerçek kapasiteye göre yönet.
 
 **Bu aşamadaki araştırma ve koşullu deneyler**
@@ -151,7 +151,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 **Gerçek kabul:** Gerçek ücretsiz/yerel sağlayıcıdan Türkçe cevap; gerçek/uygun testlerle timeout ve kota davranışı, iptal; ücretli/başka profile düşüş yok. Bilge yayımlanmasa da kullanılabilir bir rota ile ilerle.
 
-**Kanıt / SHA:** Henüz yok.
+**Kanıt / SHA:** 02.1 `673c0e414949ffa7a4d6d5a1afc082c2e633bf02`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48608153749), [otomatik iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7595433168); 37 PASS + 1 beklenen skip, exit 0. 02.2 exact `70264d46bf31cb3754e95081ba87354660b9b2d7`: [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48617909853), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7596544190), [canlı model ve süre](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7597113112). 02.3 exact `8d858adeb28f697c4ba80604b88b6342879581b8`: [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48632435009), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7598565694). 02.4 exact `4ac1ba2707a880d71195e5f20d3a87e15eda700e`: [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48644539058), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600120879), [canlı sınıf ön ölçümü](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600007986). 02.5 exact `9547944aeab7be18ba6e76d6a2b370f227df153d`: [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48647434003), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600533096), [canlı token/olay](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600668326), 66 PASS + 1 beklenen skip. Gerçek kota geçişi/kalan hesap kotası ve yerel fiziksel RAM ölçümü iddia edilmez. 02 dalda kabul, merge bekliyor.
 
 ### 03 — Bağlam ve referanslar
 

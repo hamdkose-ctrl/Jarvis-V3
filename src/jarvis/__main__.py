@@ -1,15 +1,23 @@
 """Single Windows entry point for the initial text-input slice."""
 
+import argparse
+import asyncio
 import errno
+import getpass
 import json
 import os
 import sys
+import warnings
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from time import perf_counter
 from uuid import uuid4
 
 from .paths import ProfilePaths, development_profile
+from .credentials import CredentialError, ProfileSecrets
+from .provider import MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage, OutputMode, ProviderError
+from .provider_catalog import provider_hub
+from .provider_http import valid_bearer, valid_cloudflare_account
 from .request import RequestOrigin, RequestSource
 from .runtime import Correlation, EventStatus, RuntimeEvent, RuntimeProblem
 
@@ -46,18 +54,30 @@ def record(log, session_id, event, status, started, *, request=None, error_code=
         source=None if request is None else request.source,
         problem=None if error_code is None else RuntimeProblem(error_code),
     )
+    write_event(log, entry)
+
+
+def write_event(log, entry):
     log.write(json.dumps(entry.log_fields(), ensure_ascii=True) + "\n")
     log.flush()
 
 
-def text_session(profile: ProfilePaths, started: float) -> int:
+def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
+                 output=OutputMode.TEXT, allow_alternative=False, task_class=None) -> int:
     profile.log_dir.mkdir(parents=True, exist_ok=True)
     session_id = uuid4().hex
     # The local OS user's actual profile and text adapter define ingress scope.
     origin = RequestOrigin(session_id, "local", profile.root.name, RequestSource.TEXT)
     with (profile.log_dir / "events.jsonl").open("a", encoding="utf-8") as log:
         record(log, session_id, "application.started", "ok", started)
-        print("JARVIS: Yazılı giriş açık. Anlama ve görev yürütme henüz bağlı değil.", flush=True)
+        print("JARVIS: Yazılı giriş açık. " + (
+            "Model seçilmedi; anlama ve görev yürütme henüz bağlı değil." if route is None
+            else f"Model denemesi: {route.provider_id}/{route.model_id}; görev yürütme bağlı değil."), flush=True)
+        if allow_alternative:
+            alternatives = hub.alternatives_for(route, task_class)
+            names = ", ".join(f"{item.provider_id}/{item.model_id}" for item in alternatives)
+            print(f"JARVIS: Ücretsiz alternatifler sırayla izinli: {names}. "
+                  "İstek içeriği bu sağlayıcıya gönderilebilir; özel veri kullanma.", flush=True)
         try:
             for line in sys.stdin:
                 received = perf_counter()
@@ -69,9 +89,35 @@ def text_session(profile: ProfilePaths, started: float) -> int:
                     request_id=uuid4().hex, created_at=datetime.now(timezone.utc),
                     text=line.removesuffix("\n"),
                 )
-                record(log, request.session_id, "request.received", "not_processed", received,
-                       request=request)
-                print(f"JARVIS: İstek alındı ({request.request_id}); henüz işlenemiyor.", flush=True)
+                record(log, request.session_id, "request.received",
+                       "not_processed" if route is None else "ok", received, request=request)
+                if route is None:
+                    print(f"JARVIS: İstek alındı ({request.request_id}); henüz işlenemiyor.", flush=True)
+                    continue
+                call = ModelCall(request, (
+                    ModelMessage(MessageRole.SYSTEM,
+                                 "Sen JARVIS'sin. Kullanıcıya Türkçe, açık ve kısa yanıt ver. "
+                                 "Herhangi bir araç veya bilgisayar işlemi yaptığını iddia etme."),
+                    ModelMessage(MessageRole.USER, request.text),
+                ), output, task_class)
+                try:
+                    reply = asyncio.run(hub.generate(
+                        call, profile=profile, provider_id=route.provider_id, model_id=route.model_id,
+                        allow_alternative=allow_alternative, on_event=lambda event: write_event(log, event)))
+                except ProviderError as error:
+                    record(log, session_id, "model.failed", "error", received,
+                           request=request, error_code=error.problem.value)
+                    wait = (f" Yaklaşık {error.retry_after} saniye sonra tekrar denenebilir."
+                            if error.retry_after is not None else "")
+                    print("JARVIS: Model yanıtı alınamadı (" + error.problem.value + ")." + wait, flush=True)
+                except KeyboardInterrupt:
+                    record(log, session_id, "model.cancelled", "cancelled", received, request=request)
+                    raise
+                else:
+                    record(log, session_id, "model.replied", "ok", received, request=request)
+                    if reply.provider_id != route.provider_id:
+                        print(f"JARVIS: Ücretsiz alternatif kullanıldı: {reply.provider_id}/{reply.model_id}.", flush=True)
+                    print("JARVIS: " + reply.text, flush=True)
         except KeyboardInterrupt:
             record(log, session_id, "application.stopped", "cancelled", started)
             print("\nJARVIS: Kapatıldı.", flush=True)
@@ -86,11 +132,78 @@ def text_session(profile: ProfilePaths, started: float) -> int:
         return 0
 
 
+def configure_free(profile: ProfilePaths, provider_id: str) -> int:
+    # The provider does not expose a reliable free-plan check through this
+    # inference API. A dedicated free account is a user-controlled condition.
+    if not sys.stdin.isatty():
+        print("JARVIS: Anahtar kurulumu yerel etkileşimli konsol gerektiriyor.", file=sys.stderr)
+        return 1
+    print(f"{provider_id}: Yalnız Free hesap anahtarını kullan. Hesap ücretli plana geçerse bu anahtarı kullanma.")
+    if provider_id == "cloudflare":
+        print("Cloudflare: Workers Free hesabı, AI Gateway ücretli kredi veya Paid plan kullanma. Yalnız bu hesaba bağlı Workers AI token.")
+    if provider_id == "gemini":
+        print("Gemini: Free Tier, faturalandırma bağlanmamış proje kullan. Ücretsiz içerik ürün geliştirmede kullanılabilir; özel veri gönderme.")
+    if input("Hesabın Free ve ödeme yöntemi olmayan hesap olduğunu doğruluyor musun? (EVET): ").strip().casefold() != "evet":
+        print("JARVIS: Anahtar kaydedilmedi.")
+        return 1
+    account = None
+    if provider_id == "cloudflare":
+        account = input("Cloudflare Workers Free Account ID (32 hex): ").strip().lower()
+        if not valid_cloudflare_account(account):
+            print("JARVIS: Account ID geçersiz.", file=sys.stderr)
+            return 1
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        try:
+            secret = getpass.getpass("API anahtarı (ekranda görünmez): ")
+        except (getpass.GetPassWarning, EOFError, OSError):
+            print("JARVIS: Güvenli anahtar girişi yapılamadı.", file=sys.stderr)
+            return 1
+    if not valid_bearer(secret):
+        print("JARVIS: Anahtar biçimi geçersiz.", file=sys.stderr)
+        return 1
+    ProfileSecrets(profile).write(provider_id, secret if account is None else account + ":" + secret)
+    print("JARVIS: Profil anahtarı şifreli kaydedildi. Gerçek erişim henüz doğrulanmadı.")
+    return 0
+
+
 def main() -> int:
     started = perf_counter()
     if sys.platform != "win32":
         print("JARVIS: Bu uygulama Windows gerektiriyor.", file=sys.stderr, flush=True)
         return 1
+    hub = provider_hub()
+    routes = hub.routes()
+    parser = argparse.ArgumentParser(description="JARVIS — model denemesi")
+    parser.add_argument("--provider", choices=sorted({route.provider_id for route in routes}))
+    parser.add_argument("--model", choices=sorted({route.model_id for route in routes}))
+    parser.add_argument("--json", action="store_true", help="Modelden JSON nesnesi iste.")
+    parser.add_argument("--task-class", choices=[item.value for item in ModelClass],
+                        help="Geliştirme denemesi: güvenilir tipli model kullanım sınıfı; niyet çözmez.")
+    parser.add_argument("--allow-free-alternative", action="store_true",
+                        help="Groq kota/geçici hata durumunda aynı isteğin sırayla Cloudflare ve Gemini Free'ye gönderilmesine izin ver; özel veri kullanma.")
+    parser.add_argument("--configure-free", choices=sorted({
+        route.provider_id for route in routes if route.access is ModelAccess.FREE_REMOTE
+    }), help="Free hesap anahtarını yerel profilde şifreli sakla.")
+    args = parser.parse_args()
+    route = None
+    if args.provider is not None or args.model is not None:
+        route = next((item for item in routes if item.provider_id == args.provider
+                      and item.model_id == args.model), None)
+        if route is None:
+            parser.error("Geçerli --provider ve --model çifti gerekli.")
+    task_class = ModelClass(args.task_class) if args.task_class is not None else None
+    if task_class is not None:
+        try:
+            route = hub.route_for(task_class, provider_id=args.provider, model_id=args.model)
+        except ProviderError:
+            parser.error("Görev sınıfı için uygun model yok.")
+    if args.configure_free is not None and (route is not None or args.json or args.allow_free_alternative):
+        parser.error("Anahtar kurulumu ve model denemesi ayrı işlemlerdir.")
+    if args.json and route is None:
+        parser.error("--json requires --provider and --model")
+    if args.allow_free_alternative and (route is None or not hub.alternatives_for(route, task_class)):
+        parser.error("Seçilen model için doğrulanmış ücretsiz alternatif yok.")
     try:
         profile = development_profile()
     except (RuntimeError, ValueError):
@@ -98,13 +211,17 @@ def main() -> int:
         return 1
     try:
         with profile_owner(profile):
-            return text_session(profile, started)
+            if args.configure_free is not None:
+                return configure_free(profile, args.configure_free)
+            return text_session(profile, started, hub=hub, route=route,
+                                output=OutputMode.JSON if args.json or task_class is ModelClass.BRAIN else OutputMode.TEXT,
+                                allow_alternative=args.allow_free_alternative, task_class=task_class)
     except ProfileInUse:
         print("JARVIS: Bu profil zaten açık.", file=sys.stderr, flush=True)
         return 2
     except KeyboardInterrupt:
         return 130
-    except (OSError, ValueError):
+    except (OSError, ValueError, CredentialError, EOFError):
         print("JARVIS: Profil, giriş veya tanılama erişimi başarısız.", file=sys.stderr, flush=True)
         return 1
 

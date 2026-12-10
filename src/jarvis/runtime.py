@@ -184,6 +184,58 @@ class EventStatus(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class ModelUsage:
+    """Provider-reported counters only; unknown is None, never inferred quota."""
+
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    total_tokens: int | None = None
+    reasoning_tokens: int | None = None
+
+    def __post_init__(self):
+        for value in (self.input_tokens, self.output_tokens, self.total_tokens, self.reasoning_tokens):
+            if value is not None and (type(value) is not int or value < 0):
+                raise ValueError("invalid token count")
+
+    @classmethod
+    def reported(cls, *, input_tokens=None, output_tokens=None, total_tokens=None, reasoning_tokens=None):
+        def count(value):
+            return value if type(value) is int and value >= 0 else None
+        return cls(*(count(value) for value in (input_tokens, output_tokens, total_tokens, reasoning_tokens)))
+
+    def fields(self) -> dict:
+        return {"input_tokens": self.input_tokens, "output_tokens": self.output_tokens,
+                "total_tokens": self.total_tokens, "reasoning_tokens": self.reasoning_tokens}
+
+
+@dataclass(frozen=True, slots=True)
+class ModelDiagnostic:
+    """Catalog identity and measured usage; no prompt, reply, credentials or quota estimate."""
+
+    provider_id: str
+    model_id: str
+    usage: ModelUsage | None = None
+    retry_after_s: int | None = None
+
+    def __post_init__(self):
+        for value in (self.provider_id, self.model_id):
+            require_text(value, "model diagnostic identity")
+            if len(value) > 200 or not value.isascii() or not all(
+                    ch.isalnum() or ch in "._-/:@" for ch in value):
+                raise ValueError("invalid model diagnostic identity")
+        if self.usage is not None and not isinstance(self.usage, ModelUsage):
+            raise ValueError("invalid model usage")
+        if self.retry_after_s is not None and (
+                type(self.retry_after_s) is not int or self.retry_after_s < 0):
+            raise ValueError("invalid model retry delay")
+
+    def fields(self):
+        return {"provider_id": self.provider_id, "model_id": self.model_id,
+                "usage": None if self.usage is None else self.usage.fields(),
+                "retry_after_s": self.retry_after_s}
+
+
+@dataclass(frozen=True, slots=True)
 class RuntimeEvent:
     correlation: Correlation
     component: str
@@ -194,6 +246,7 @@ class RuntimeEvent:
     source: RequestSource | None = None
     problem: RuntimeProblem | None = None
     progress: Progress | None = None
+    model: ModelDiagnostic | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.correlation, Correlation):
@@ -217,6 +270,13 @@ class RuntimeEvent:
             raise ValueError("invalid event progress")
         if (self.status is EventStatus.PROGRESS) != (self.progress is not None):
             raise ValueError("progress event requires progress data")
+        if self.model is not None:
+            if (not isinstance(self.model, ModelDiagnostic) or self.component != "provider"
+                    or self.correlation.request_id is None or self.event not in ("model.attempt", "model.blocked")
+                    or (self.event == "model.attempt") != (self.correlation.attempt_id is not None)
+                    or (self.status is EventStatus.OK) != (self.model.usage is not None)
+                    or (self.model.retry_after_s is not None and self.status is not EventStatus.ERROR)):
+                raise ValueError("invalid model event")
 
     def log_fields(self) -> dict:
         """Explicit diagnostic fields only; never serialize request/result content."""
@@ -244,4 +304,6 @@ class RuntimeEvent:
             item["error_code"] = self.problem.code
         if self.progress is not None:
             item["progress"] = {"completed": self.progress.completed, "total": self.progress.total}
+        if self.model is not None:
+            item["model"] = self.model.fields()
         return item

@@ -1,0 +1,150 @@
+"""Real loopback HTTP transport; fixture output is never live LLM evidence."""
+
+import asyncio
+import json
+import unittest
+from datetime import datetime, timezone
+from uuid import uuid4
+
+from jarvis.ollama_adapter import OllamaAdapter
+from jarvis.provider_catalog import provider_hub
+from jarvis.provider import (
+    MessageRole, ModelCall, ModelMessage, OutputMode, ProviderError, ProviderProblem,
+)
+from jarvis.request import RequestOrigin, RequestSource
+
+
+class OllamaTransportTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.requests = []
+        self.remote = False
+        self.reply = "Merhaba, nasıl yardımcı olabilirim?"
+        self.bad_reply = False
+        self.delay = False
+        self.chat_started = asyncio.Event()
+        self.disconnected = asyncio.Event()
+        self.handlers = set()
+        self.server = await asyncio.start_server(self.serve, "127.0.0.1", 0)
+        self.port = self.server.sockets[0].getsockname()[1]
+        self.route = next(route for route in provider_hub().routes() if route.provider_id == "ollama")
+        origin = RequestOrigin(uuid4().hex, "local", "test", RequestSource.TEXT)
+        request = origin.create(uuid4().hex, datetime.now(timezone.utc), text="Türkçe deneme")
+        self.call = ModelCall(request, (ModelMessage(MessageRole.USER, request.text),))
+
+    async def asyncTearDown(self):
+        self.server.close()
+        await self.server.wait_closed()
+        for task in tuple(self.handlers):
+            task.cancel()
+        await asyncio.gather(*tuple(self.handlers), return_exceptions=True)
+
+    async def serve(self, reader, writer):
+        task = asyncio.current_task()
+        self.handlers.add(task)
+        try:
+            header = await reader.readuntil(b"\r\n\r\n")
+            lines = header.decode("ascii").split("\r\n")
+            path = lines[0].split()[1]
+            size = next(int(line.split(":", 1)[1]) for line in lines
+                        if line.lower().startswith("content-length:"))
+            payload = json.loads(await reader.readexactly(size))
+            self.requests.append((path, payload))
+            if path == "/api/show":
+                response = {"details": {"format": "gguf"}, "model_info": {"general.architecture": "qwen2"}}
+                if self.remote:
+                    response["remote_host"] = "https://example.invalid"
+            elif path == "/api/chat":
+                self.chat_started.set()
+                if self.delay:
+                    # Windows Proactor sockets can report a peer closing its
+                    # connection as a reset instead of a graceful EOF.
+                    try:
+                        remaining = await reader.read()
+                    except (ConnectionResetError, ConnectionAbortedError):
+                        self.disconnected.set()
+                    else:
+                        if remaining == b"":
+                            self.disconnected.set()
+                    return
+                response = {"model": self.route.model_id, "done": True, "done_reason": "stop",
+                            "message": {"role": "assistant", "content": self.reply},
+                            "prompt_eval_count": 8, "eval_count": 13}
+                if self.bad_reply:
+                    response["done"] = False
+            else:
+                response = {"error": "unknown route"}
+            data = json.dumps(response, ensure_ascii=False).encode("utf-8")
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: "
+                         + str(len(data)).encode("ascii") + b"\r\n\r\n" + data)
+            await writer.drain()
+        finally:
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except OSError:
+                pass
+            self.handlers.discard(task)
+
+    async def test_real_http_text_and_json_contract(self):
+        adapter = OllamaAdapter(port=self.port, timeout=10)
+        reply = await adapter.generate(self.route, self.call, credential=None)
+        self.assertEqual(reply.text, self.reply)
+        self.assertEqual([path for path, _ in self.requests], ["/api/show", "/api/chat"])
+        self.assertNotIn("messages", self.requests[0][1])
+        self.assertEqual(self.requests[1][1]["messages"][0]["content"], "Türkçe deneme")
+        self.assertIs(self.requests[1][1]["stream"], False)
+        self.assertEqual(self.requests[1][1]["keep_alive"], 0)
+        self.assertEqual(reply.usage.fields(), {"input_tokens": 8, "output_tokens": 13,
+            "total_tokens": None, "reasoning_tokens": None})
+        self.reply = '{"yanit":"merhaba"}'
+        call = ModelCall(self.call.request, self.call.messages, OutputMode.JSON)
+        await adapter.generate(self.route, call, credential=None)
+        self.assertEqual(self.requests[-1][1]["format"], "json")
+        self.reply = "not-json"
+        with self.assertRaises(ProviderError) as error:
+            await adapter.generate(self.route, call, credential=None)
+        self.assertIs(error.exception.problem, ProviderProblem.INVALID_RESPONSE)
+
+    async def test_remote_model_and_incomplete_output_rejected(self):
+        adapter = OllamaAdapter(port=self.port, timeout=10)
+        self.remote = True
+        with self.assertRaises(ProviderError) as error:
+            await adapter.generate(self.route, self.call, credential=None)
+        self.assertIs(error.exception.problem, ProviderProblem.UNAVAILABLE)
+        self.assertEqual([path for path, _ in self.requests], ["/api/show"])
+        self.remote = False
+        self.bad_reply = True
+        with self.assertRaises(ProviderError) as error:
+            await adapter.generate(self.route, self.call, credential=None)
+        self.assertIs(error.exception.problem, ProviderProblem.INVALID_RESPONSE)
+
+    async def test_timeout_and_cancellation_close_client_connection(self):
+        self.delay = True
+        adapter = OllamaAdapter(port=self.port, timeout=5)
+        timed = asyncio.create_task(adapter.generate(self.route, self.call, credential=None))
+        try:
+            # Establish that the deadline really interrupts the chat request,
+            # not startup or metadata discovery.
+            await asyncio.wait_for(self.chat_started.wait(), 5)
+            with self.assertRaises(ProviderError) as error:
+                await timed
+            self.assertIs(error.exception.problem, ProviderProblem.TIMEOUT)
+            await asyncio.wait_for(self.disconnected.wait(), 5)
+        finally:
+            if not timed.done():
+                timed.cancel()
+            await asyncio.gather(timed, return_exceptions=True)
+        self.chat_started.clear()
+        self.disconnected.clear()
+        task = asyncio.create_task(OllamaAdapter(port=self.port, timeout=20).generate(
+            self.route, self.call, credential=None))
+        try:
+            await asyncio.wait_for(self.chat_started.wait(), 10)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            await asyncio.wait_for(self.disconnected.wait(), 5)
+        finally:
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)

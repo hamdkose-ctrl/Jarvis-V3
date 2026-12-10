@@ -54,6 +54,44 @@ class ApplicationTests(unittest.TestCase):
         self.assertNotIn(secret, result.stdout + result.stderr + json.dumps(events, ensure_ascii=False))
         self.assertNotIn("ikinci istek", json.dumps(events, ensure_ascii=False))
 
+    def test_remote_selection_missing_key_is_local_error_without_ollama(self):
+        result = subprocess.run(
+            [*self.command, "--provider", "groq", "--model", "openai/gpt-oss-20b"],
+            input="Türkçe deneme\n", capture_output=True, text=True, encoding="utf-8",
+            timeout=20, env=self.env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("credential_missing", result.stdout)
+        self.assertNotIn("Türkçe deneme", result.stdout + result.stderr)
+        events = self.records()
+        self.assertEqual([e["event"] for e in events],
+                         ["application.started", "request.received", "model.blocked", "model.failed", "application.stopped"])
+        self.assertEqual(events[2]["model"]["provider_id"], "groq")
+        self.assertEqual(events[2]["error_code"], "credential_missing")
+        self.assertNotIn("attempt_id", events[2])
+
+    def test_task_class_cli_uses_catalog_and_rejects_unsupported(self):
+        for task_class in ("vision", "embedding"):
+            result = subprocess.run([*self.command, "--task-class", task_class],
+                                    capture_output=True, text=True, encoding="utf-8",
+                                    timeout=20, env=self.env)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("Görev sınıfı için uygun model yok", result.stderr)
+        result = subprocess.run([*self.command, "--task-class", "brain"],
+                                input="Merhaba\n", capture_output=True, text=True,
+                                encoding="utf-8", timeout=20, env=self.env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("groq/openai/gpt-oss-20b", result.stdout)
+        self.assertIn("credential_missing", result.stdout)
+
+    def test_alternative_requires_explicit_supported_primary(self):
+        for args in (["--allow-free-alternative"],
+                     ["--provider", "gemini", "--model", "gemini-3.5-flash-lite", "--allow-free-alternative"]):
+            result = subprocess.run([*self.command, *args], capture_output=True,
+                                    text=True, encoding="utf-8", timeout=20, env=self.env)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("doğrulanmış ücretsiz alternatif yok", result.stderr)
+            self.assertFalse(self.root.exists())
+
     def test_profile_lock_rejects_second_process_and_releases_on_termination(self):
         first = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                  stderr=subprocess.PIPE, text=True, encoding="utf-8", env=self.env)

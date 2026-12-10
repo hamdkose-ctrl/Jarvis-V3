@@ -1,5 +1,6 @@
 """Fail-closed acceptance policy, independent of the Windows hardware."""
 import copy
+import io
 import runpy
 import unittest
 from pathlib import Path
@@ -43,3 +44,22 @@ class AcceptancePolicyTests(unittest.TestCase):
                 report[key] = value
                 self.assertEqual(policy(report), "invalid_test_report")
         self.assertEqual(policy({}), "invalid_test_report")
+
+
+    def test_failure_diagnostics_are_actionable_without_private_text(self):
+        class SyntheticTest(unittest.TestCase):
+            def runTest(self):
+                raise RuntimeError("private-input-must-not-be-published")
+
+        result = unittest.TextTestRunner(stream=io.StringIO(),
+                                         resultclass=runner["DiagnosticResult"]).run(
+                                             SyntheticTest())
+        self.assertFalse(result.wasSuccessful())
+        self.assertEqual(len(result.diagnostics), 1)
+        diagnostic = result.diagnostics[0]
+        self.assertEqual(diagnostic["type"], "RuntimeError")
+        self.assertTrue(diagnostic["test"].endswith(".SyntheticTest.runTest"))
+        self.assertEqual(diagnostic["kind"], "error")
+        self.assertTrue(diagnostic["frames"])
+        self.assertNotIn("private-input-must-not-be-published", str(result.diagnostics))
+        self.assertTrue(all(set(frame) == {"file", "line"} for frame in diagnostic["frames"]))

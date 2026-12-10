@@ -14,12 +14,47 @@ import sys
 import sysconfig
 import tempfile
 import time
+import traceback
 import unittest
 from pathlib import Path
 
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_groq_adapter.GroqAdapterTests.test_groq_free_route_works_without_ollama_and_uses_profile_secret",
+    "test_groq_adapter.GroqAdapterTests.test_groq_json_and_invalid_response",
+    "test_gemini_adapter.GeminiAdapterTests.test_gemini_free_route_uses_own_profile_key",
+    "test_gemini_adapter.GeminiAdapterTests.test_gemini_json_and_invalid_response",
+    "test_cloudflare_adapter.CloudflareAdapterTests.test_cloudflare_explicit_route_and_own_account",
+    "test_cloudflare_adapter.CloudflareAdapterTests.test_cloudflare_json_and_reject_invalid_account_or_reply",
+    "test_groq_adapter.GroqAdapterTests.test_retry_after_and_interim_headers",
+    "test_groq_adapter.GroqAdapterTests.test_cloud_http_key_is_stdin_only_and_http_errors_are_safe",
+    "test_application.ApplicationTests.test_remote_selection_missing_key_is_local_error_without_ollama",
+    "test_validation_policy.AcceptancePolicyTests.test_failure_diagnostics_are_actionable_without_private_text",
+    "test_ollama_adapter.OllamaTransportTests.test_real_http_text_and_json_contract",
+    "test_ollama_adapter.OllamaTransportTests.test_remote_model_and_incomplete_output_rejected",
+    "test_ollama_adapter.OllamaTransportTests.test_timeout_and_cancellation_close_client_connection",
+    "test_pc_watcher.WatcherPolicyTests.test_auto_discovery_only_approved_exact_success",
+    "test_pc_watcher.WatcherPolicyTests.test_auto_request_and_publish_retry_preserve_one_attempt",
+    "test_provider.ProviderTests.test_one_catalog_and_local_route_needs_no_secret",
+    "test_provider.ProviderTests.test_windows_protected_credentials_and_profile_isolation",
+    "test_provider.ProviderTests.test_missing_secret_and_adapter_failure_do_not_fallback",
+    "test_provider.ProviderTests.test_bounded_retry_and_permanent_errors",
+    "test_provider.ProviderTests.test_cooldown_scoped_to_profile_and_provider",
+    "test_provider.ProviderTests.test_cancel_during_retry_does_not_restart",
+    "test_provider.ProviderTests.test_explicit_free_alternative_uses_own_key_and_actual_identity",
+    "test_provider.ProviderTests.test_alternative_rejects_unapproved_routes_credentials_and_cancellation",
+    "test_provider.ProviderTests.test_typed_class_selection_and_unsupported_modalities",
+    "test_provider.ProviderTests.test_typed_class_uses_single_hub_and_limits_alternative",
+    "test_provider.ProviderTests.test_three_free_routes_are_ordered_bounded_and_profile_scoped",
+    "test_provider.ProviderTests.test_reported_usage_survives_hub_and_missing_is_unknown",
+    "test_provider.ProviderTests.test_attempt_diagnostics_preserve_primary_error_and_blocked_cooldown",
+    "test_provider.ProviderTests.test_attempt_timeout_and_user_cancel_have_distinct_diagnostics",
+    "test_wire.WireTests.test_model_diagnostic_wire_roundtrip_and_validation",
+    "test_groq_adapter.GroqAdapterTests.test_openai_reported_token_counts",
+    "test_gemini_adapter.GeminiAdapterTests.test_gemini_reported_usage_keeps_thoughts_separate",
+    "test_application.ApplicationTests.test_task_class_cli_uses_catalog_and_rejects_unsupported",
+    "test_application.ApplicationTests.test_alternative_requires_explicit_supported_primary",
     "test_wire.WireTests.test_request_roundtrip_and_trusted_origin",
     "test_wire.WireTests.test_strict_version_fields_duplicate_keys_and_nonfinite_values",
     "test_wire.WireTests.test_brain_expert_bind_original_request_and_validate_known_capability",
@@ -148,6 +183,43 @@ def suite_policy(summary):
     return None
 
 
+class DiagnosticResult(unittest.TextTestResult):
+    """Keep failing test identity and safe stack locations, never messages or source text."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.diagnostics = []
+
+    def _diagnostic(self, test, err, kind):
+        name = err[0].__name__
+        identifier = test.id().replace(".<locals>.", ".")
+        # Do not publish arbitrary dynamic subtest arguments or exception text.
+        if not re.fullmatch(r"[A-Za-z0-9_.]{1,240}", identifier):
+            identifier = "unknown_test"
+        if not re.fullmatch(r"[A-Za-z0-9_]{1,80}", name):
+            name = "unknown_error"
+        frames = []
+        for frame in traceback.extract_tb(err[2])[-8:]:
+            filename = Path(frame.filename).name
+            if re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", filename):
+                frames.append({"file": filename, "line": frame.lineno})
+        self.diagnostics.append({"test": identifier, "kind": kind,
+                                 "type": name, "frames": frames})
+
+    def addError(self, test, err):
+        super().addError(test, err)
+        self._diagnostic(test, err, "error")
+
+    def addFailure(self, test, err):
+        super().addFailure(test, err)
+        self._diagnostic(test, err, "failure")
+
+    def addSubTest(self, test, subtest, err):
+        super().addSubTest(test, subtest, err)
+        if err is not None:
+            self._diagnostic(test, err, "failure" if issubclass(err[0], test.failureException) else "error")
+
+
 def run_suite(repo):
     """Child runs in the newly installed venv, not the caller's interpreter."""
     info = runtime()
@@ -161,7 +233,8 @@ def run_suite(repo):
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         suite = unittest.defaultTestLoader.discover(str(repo / "tests"))
         discovered = list(test_ids(suite))
-        result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
+        result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0,
+                                         resultclass=DiagnosticResult).run(suite)
     summary = {
         "discovered": discovered,
         "ran": result.testsRun,
@@ -171,6 +244,7 @@ def run_suite(repo):
         "expected_failures": len(result.expectedFailures),
         "unexpected_successes": len(result.unexpectedSuccesses),
         "successful": result.wasSuccessful(),
+        "diagnostics": result.diagnostics,
     }
     summary["policy_error"] = suite_policy(summary)
     print(json.dumps({"runtime": info, "tests": summary}, ensure_ascii=True))

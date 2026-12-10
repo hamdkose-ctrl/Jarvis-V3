@@ -23,7 +23,7 @@ from .request import (
 )
 from .runtime import (
     Correlation, EffectState, EventStatus, GoalIdentity, Progress, ResultStatus,
-    RuntimeEvent, RuntimeProblem, WorkerResult,
+    ModelDiagnostic, ModelUsage, RuntimeEvent, RuntimeProblem, WorkerResult,
 )
 
 
@@ -39,7 +39,7 @@ _MESSAGE_KINDS = {
 }
 _RECORD_TYPES = frozenset((*_MESSAGE_KINDS, ContextReference, UIInput, Argument,
                           ActionProposal, ArgumentSpec, Correlation, GoalIdentity,
-                          RuntimeProblem, Progress))
+                          RuntimeProblem, Progress, ModelDiagnostic, ModelUsage))
 
 
 def _encode(value):
@@ -284,6 +284,8 @@ def decode_runtime_event(raw: str, *, expected: Correlation,
         timestamp=_timestamp, status=lambda value: _enum(EventStatus, value),
         source=_optional(lambda value: _enum(RequestSource, value)),
         problem=_optional(_problem), progress=_optional(lambda value: _record(Progress, value)),
+        model=_optional(lambda value: _record(ModelDiagnostic, value,
+                         usage=_optional(lambda data: _record(ModelUsage, data)))),
     )
     if event.correlation != expected or event.source is not expected_source:
         raise ValueError("event identity mismatch")
