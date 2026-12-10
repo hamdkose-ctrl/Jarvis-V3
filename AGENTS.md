@@ -22,7 +22,7 @@
 - Her anlamlı adımda PROGRESS.md kaydını güncelle; değişiklik, karar, hata ve kanıtı sonraki ajana bırak. Yeni belge yığını veya ikinci görev listesi oluşturma.
 
 ## Güncel yol haritası ve performans
-Brain, OTO-SER, genel hedefler ve araştırmalar ROADMAP.md içinde tek 00–30 sırasıdır; ayrı iş kuyruğu açma. Araştırma adayları ilgili aşamada koşullu ölçülür, yayımlanmamış veya gerekli olmayan aday geliştirmeyi durdurmaz. Sabit RAM hedefi veya üst sınırı koyma; kaynakları ihtiyaca ve gerçek kapasiteye göre yönet, kaliteyi koru, boşta gereksiz tüketimi azalt.
+Brain, OTO-SER, genel hedefler ve araştırmalar ROADMAP.md içinde tek 00–30 sırasıdır; ayrı iş kuyruğu açma. Araştırma adayları ilgili aşamada koşullu ölçülür, yayımlanmamış veya gerekli olmayan aday geliştirmeyi durdurmaz. Sabit RAM hedefi veya üst sınırı koyma; kaynakları ihtiyaca ve gerçek kapasiteye göre yönet, kaliteyi koru, boşta gereksiz tüketimi azalt. Ev PC'de kurulu araçları veya güçlü donanımı seçim gerekçesi sayma; ürün gereksinimine göre gerekli sürümü kanıtla seç ve izole ortamda sağla. Normal Windows PC öncelikli. Ev PC geliştirme/deney, sürekli açık iş PC gerçek kabul/dayanıklılık ortamıdır; cihazları, kanıtları ve veri dizinlerini karıştırma. ARCHITECTURE.md cihaz ve kaynak kuralları bağlayıcıdır. İş PC erişimini/Watcher'sız durumu PASS sayma.
 
 ## Zorunlu ajan devam ve devir protokolü
 

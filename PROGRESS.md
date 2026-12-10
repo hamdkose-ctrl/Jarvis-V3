@@ -15,7 +15,7 @@
 | 00.1 doğrulanmış SHA | `5e96aa5c6ab44f987714061275701c6e9636de05` |
 | 00.2 kanıt | [PR #1](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/1); head `696c8f2478b480437d5915326bdde7b2182b611c`, merge/main `1fb7dfb6a3a328e8d79effdd16013873423501fb`; beş dosyanın merge sonrası exact içeriği doğrulandı. |
 | Teknoloji | CPython 3.14 x64, SQLite (stdlib), uv, asyncio. Bağlayıcı karar ARCHITECTURE.md'de. |
-| İş PC | Erişim olmadı; kullanıcı bekletmeden ev PC ile devam etmeyi onayladı. ÖLÇÜLEMEDİ; uygun zamanda gerçek uyumluluk denenecek. |
+| Cihaz rolleri | Ev PC geliştirme/model deneyleri. Sürekli açık iş PC gerçek Windows kabul ve dayanıklılık ortamı; envanter/erişim/Watcher henüz doğrulanmadı. |
 | Kod/Windows/PC | İlk profil yolu kodu çalışma dalında; 00.4 giriş/çalıştırma henüz yok. Ev PC Python 3.14.7 ve sqlite3 import çalıştı; gerçek proje kurulumu, CI/PC ve bağımsız devir testi yapılmadı. |
 | Kesin sonraki işlem | `build/00-kurulus` kuruluş dalı/PR'ı ve gerçek HEAD'i doğrula; ev PC Git 2.55.0 ve uv 0.13.0 doğrulandı; mevcut global uv'yi değiştirmeden izole uv 0.13.13 çalıştır, CPython 3.14 ile gerçek uv.lock üret/geri oku; kilitli kurulum ve profil testi. 00.4'e geçme. |
 
@@ -52,6 +52,13 @@
 - Kullanıcının gerçek PowerShell çıktısı: Git `2.55.0.windows.5`; uv `0.13.0 (4ecd0eff2 2026-10-09 x86_64-pc-windows-msvc)`. Git ve uv mevcut; manifestin gerektirdiği 0.13.13 farklı. Hedef Python 3.14.7 x64 önceden ölçüldü.
 - uv 0.13.13 resmi paket kaynağı: https://pypi.org/project/uv/0.13.13/; izole sürüm çalıştırma: https://docs.astral.sh/uv/guides/tools/. Sistem/global uv veya Python değiştirilmeden, kullanıcı kontrollü olarak `uv tool run --python 3.14 --no-python-downloads --from "uv==0.13.13" uv --version` çalıştırılacak. İlk çağrı resmi paketi araç önbelleğine indirebilir. Henüz çalıştırılmadı; araç uyumu ve lock ÖLÇÜLEMEDİ.
 - Sonraki işlem: doğru repo/dal için temiz yeni checkout (mevcut dizin varsa üzerine yazma); `uv tool run --python 3.14 --no-python-downloads --from "uv==0.13.13" uv lock --offline --no-python-downloads` ve aynı araçla `uv lock --check` (offline/no-python-downloads) çalıştır, gerçek uv.lock içeriğini paylaş. Sonrasında aynı araçla kilitli sync ve .venv testleri. Gereksiz global kurulum/güncelleme yok. Bu aşamada uygulama çalıştırma veya üretim merge yok.
+
+### 00.3-03 checkpoint — bağlayıcı kullanıcı kararı (10 Aralık 2026)
+
+- Kullanıcı: evde yüklü olanı değil gerekeni baz al; normal PC'lerde de rahat kullanım. Ev PC güçlü geliştirme/deney ortamı, iş PC sürekli açık gerçek test ortamıdır.
+- Karar ARCHITECTURE.md, AGENTS.md, ROADMAP.md 00.5/00.6/29.3 ve bu kayda işlendi. Kurulu araçlar sadece envanterdir; gerekli teknoloji/sürüm doğruluk, bakım, lisans, platform ve gerçek iş yüküne göre seçilir. Normal PC temel işlevleri, GPU zorunluluğu olmaması, dinamik kapasite ve ses önceliği korunur. Sabit RAM sınırı yok; yüksek donanım gerektiren özel işin koşulları açıkça belirtilir.
+- Ev PC'de gerçek uv.lock/izole geliştirme kurulumu doğrulaması 00.3 kapsamındadır. İş PC üzerinde 00.5'te gerçek envanter ve erişimi doğrula, kullanıcının yetkili kurulumuyla yeni watcher'ı kur, aynı PR HEAD Windows CI + iş PC passed ve validation.exit_code=0 kabulünü sağla. İş PC'nin sürekli açık olması erişim/kurulum/PASS anlamına gelmez; şu an ÖLÇÜLEMEDİ. Ev PC testi veya eski V2 watcher kanıtını yeniden kullanma. İş PC envanteri alındığında gerçek kapasiteye göre standart PC ölçümlerini yürüt; gerekirse ayrıca düşük kapasiteli cihaz/CPU-only doğrulama.
+- Bu karar nedeniyle teknoloji seçimini baştan gereksiz değiştirme; mevcut seçimi kanıtla yeniden değerlendir, gerekiyorsa gerekçeli değiştir. uv 0.13.13 sabit araç adımı ve gerçek lock hâlâ bekliyor. 00.4'e geçilmedi, üretim merge yok.
 
 ### 00.2 kaynak ve cihaz kanıtı (tarihsel)
 
@@ -101,7 +108,7 @@ Ev bilgisayarı olarak etiketlendi; diğer kullanım cihazının donanımı bu �
 | 00.2 teknoloji seçimi | Belge kabulü | PR #1; kullanıcı devam onayı, ev PC envanteri, resmi kaynaklar; merge ve exact geri okuma ile kapanır |
 | Ev PC Python/SQLite/VRAM | PASS (envanter) | 3.14.7 x64, SQLite 3.50.4, 12227 MiB |
 | SQLite WAL düzeltmesi | FAIL (mevcut sürüm) | WAL kapalı; ihtiyaç ve düzeltilmiş sürüm doğrulanmalı |
-| İş PC | ÖLÇÜLEMEDİ — ertelendi | Erişim yok, kullanıcı ev PC ile ilerlemeyi kabul etti |
+| İş PC | ÖLÇÜLEMEDİ | Kullanıcı sürekli açık gerçek test ortamı olarak belirledi; erişim/envanter/Watcher doğrulanmadı. 00.5 kabulü burada. |
 | 00.3 manifest/profil yolu | Hazır (dal) | Kaynak düzeni ve 3 kaynak testi; hedef Windows testi değil |
 | 00.3 gerçek kilit/kurulum | ENGELLİ / ÖLÇÜLEMEDİ | Yerel Python 3.14 yok, uv eski; ev PC'de gerçek üretim/kurulum bekleniyor |
 | Windows CI/PC | UYGULANMAZ (bu belge PR'ı) | 00.5'te kurulacak; üretim merge kapısı korunur |
