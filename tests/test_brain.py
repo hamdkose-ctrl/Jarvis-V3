@@ -7,7 +7,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from jarvis.brain import MAX_HISTORY, decide, system_prompt, task_preview
+from jarvis.brain import (BrainContractError, MAX_HISTORY, decide, system_prompt,
+                          task_preview)
 from jarvis.candidates import Candidate, CandidateKind, CandidateSnapshot
 from jarvis.capability import (ArgumentSpec, Capability, CapabilityHub, EffectKind, Support,
                                ValueKind)
@@ -17,7 +18,7 @@ from jarvis.decision import DecisionKind
 from jarvis.memory import Memory
 from jarvis.paths import ProfilePaths
 from jarvis.provider import (ModelAccess, ModelClass, ModelReply, ModelRoute, OutputMode,
-                             ProviderBinding, ProviderError, ProviderHub)
+                             ProviderBinding, ProviderError, ProviderHub, ProviderProblem)
 from jarvis.request import RequestOrigin, RequestSource
 
 
@@ -144,6 +145,50 @@ class BrainDecideTests(BrainCase):
         payload["payload"].pop("reply")
         with self.assertRaises(ValueError):
             await self.call(context, json.dumps(payload))
+
+    async def test_one_bounded_repair_then_success_uses_the_models_own_text(self):
+        context = self.ask("Merhaba")
+        calls = []
+        answers = ['{"schema_version":1,"kind":"brain_decision","payload":{"kind":"chat"}}',
+                   self.decision(context.request, reply="Düzeltildi.")]
+
+        async def generate(route, call, *, credential):
+            calls.append(call)
+            return ModelReply(route.model_id, answers[min(len(calls), len(answers)) - 1])
+
+        self.adapter.generate = generate
+        first = await decide(self.providers, self.profile, context, self.catalog, route=self.route)
+        self.assertEqual(first.reply_text, "Düzeltildi.")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual([item.role.value for item in calls[1].messages],
+                         ["system", "user", "assistant", "user"])
+        self.assertIn("sözleşmeye uymadı", calls[1].messages[-1].text)
+
+    async def test_repair_is_attempted_once_and_then_waits_instead_of_guessing(self):
+        context = self.ask("Merhaba")
+        calls = []
+
+        async def generate(route, call, *, credential):
+            calls.append(call)
+            return ModelReply(route.model_id, '{"schema_version":1,"kind":"brain_decision","payload":{}}')
+
+        self.adapter.generate = generate
+        with self.assertRaises(BrainContractError):
+            await decide(self.providers, self.profile, context, self.catalog, route=self.route)
+        self.assertEqual(len(calls), 2)
+
+    async def test_provider_failure_is_not_repaired(self):
+        context = self.ask("Merhaba")
+        calls = []
+
+        async def generate(route, call, *, credential):
+            calls.append(call)
+            raise ProviderError(ProviderProblem.INVALID_RESPONSE)
+
+        self.adapter.generate = generate
+        with self.assertRaises(ProviderError):
+            await decide(self.providers, self.profile, context, self.catalog, route=self.route)
+        self.assertEqual(len(calls), 1)
 
     async def test_task_preview_names_the_proposal_without_claiming_an_effect(self):
         context = self.ask("a.txt dosyasını aç")

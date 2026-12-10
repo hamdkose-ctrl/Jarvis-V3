@@ -16,7 +16,7 @@ from uuid import uuid4
 
 from .paths import ProfilePaths, development_profile
 from .memory import HistoryTurn, Memory
-from .brain import decide as brain_decide, system_prompt, task_preview
+from .brain import BrainContractError, decide as brain_decide, task_preview
 from .candidates import Candidate, CandidateKind, CandidateSnapshot
 from .catalog import Catalog
 from .capability import CapabilityHub
@@ -173,9 +173,9 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 except KeyboardInterrupt:
                     record(log, session_id, "model.cancelled", "cancelled", received, request=request)
                     raise
-                except ValueError:
-                    # A proposal outside the contract is explained, never repaired by guessing.
-                    record(log, session_id, "brain.invalid", "error", received,
+                except BrainContractError:
+                    # One bounded repair already ran; guessing further is not a decision.
+                    record(log, session_id, "brain.invalid", "not_processed", received,
                            request=request, error_code="contract_mismatch")
                     print("JARVIS: Kararı sözleşmeye uymadı; hiçbir eylem yapılmadı. "
                           "Soruyu daha açık yazar mısınız?", flush=True)

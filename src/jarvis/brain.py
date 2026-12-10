@@ -18,6 +18,9 @@ from .wire import decode_brain_decision
 MAX_CARDS = 24
 MAX_HISTORY = 6
 MAX_LINE = 160
+REPAIR_ECHO_LIMIT = 600
+REPAIR_PROMPT = ("Önceki yanıtın sözleşmeye uymadı ({reason}). Yalnız geçerli tek JSON nesnesi "
+                 "döndür; ek metin, kod bloğu veya eksik alan yok.")
 
 JSON_SHAPE = (
     '{"schema_version":1,"kind":"brain_decision","payload":{'
@@ -68,6 +71,10 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
     return "\n".join(lines)
 
 
+class BrainContractError(ValueError):
+    """The model could not produce a valid decision even after one bounded repair."""
+
+
 @dataclass(frozen=True, slots=True)
 class BrainTurn:
     """Decoded decision plus the measured prompt size; never an effect."""
@@ -85,17 +92,30 @@ async def decide(hub: ProviderHub, profile: ProfilePaths, context: ConversationC
                  on_event=None) -> BrainTurn:
     """One model call in strict JSON mode; the caller owns every later effect."""
     prompt = system_prompt(catalog, context)
-    call = ModelCall(context.request, (
+    messages = [
         ModelMessage(MessageRole.SYSTEM, prompt),
         ModelMessage(MessageRole.USER, context.request.text),
-    ), OutputMode.JSON, ModelClass.BRAIN)
-    reply = await hub.generate(call, profile=profile, provider_id=route.provider_id,
-                               model_id=route.model_id, allow_alternative=allow_alternative,
-                               on_event=on_event)
-    decision = decode_brain_decision(reply.text, request=context.request,
-                                     hub=catalog.hub,
-                                     available_references=context.available_references)
-    return BrainTurn(decision, len(prompt))
+    ]
+    for attempt in range(2):
+        call = ModelCall(context.request, tuple(messages), OutputMode.JSON, ModelClass.BRAIN)
+        reply = await hub.generate(call, profile=profile, provider_id=route.provider_id,
+                                   model_id=route.model_id, allow_alternative=allow_alternative,
+                                   on_event=on_event)
+        try:
+            decision = decode_brain_decision(reply.text, request=context.request,
+                                             hub=catalog.hub,
+                                             available_references=context.available_references)
+        except ValueError as error:
+            if attempt:
+                raise BrainContractError("contract_mismatch") from None
+            # Exactly one repair round with the model's own rejected text; no retry loop.
+            messages.extend((ModelMessage(MessageRole.ASSISTANT,
+                                          reply.text[:REPAIR_ECHO_LIMIT]),
+                             ModelMessage(MessageRole.USER,
+                                          REPAIR_PROMPT.format(reason=str(error)[:80]))))
+            continue
+        return BrainTurn(decision, len(prompt))
+    raise BrainContractError("contract_mismatch")
 
 
 def task_preview(decision: BrainDecision) -> str:
