@@ -54,6 +54,18 @@ class ApplicationTests(unittest.TestCase):
         self.assertNotIn(secret, result.stdout + result.stderr + json.dumps(events, ensure_ascii=False))
         self.assertNotIn("ikinci istek", json.dumps(events, ensure_ascii=False))
 
+    def test_remote_selection_missing_key_is_local_error_without_ollama(self):
+        result = subprocess.run(
+            [*self.command, "--provider", "groq", "--model", "openai/gpt-oss-20b"],
+            input="Türkçe deneme\n", capture_output=True, text=True, encoding="utf-8",
+            timeout=20, env=self.env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("credential_missing", result.stdout)
+        self.assertNotIn("Türkçe deneme", result.stdout + result.stderr)
+        events = self.records()
+        self.assertEqual([e["event"] for e in events],
+                         ["application.started", "request.received", "model.failed", "application.stopped"])
+
     def test_profile_lock_rejects_second_process_and_releases_on_termination(self):
         first = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                  stderr=subprocess.PIPE, text=True, encoding="utf-8", env=self.env)

@@ -6,7 +6,8 @@ import unittest
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from jarvis.ollama_adapter import OllamaAdapter, local_provider_hub
+from jarvis.ollama_adapter import OllamaAdapter
+from jarvis.provider_catalog import provider_hub
 from jarvis.provider import (
     MessageRole, ModelCall, ModelMessage, OutputMode, ProviderError, ProviderProblem,
 )
@@ -25,7 +26,7 @@ class OllamaTransportTests(unittest.IsolatedAsyncioTestCase):
         self.handlers = set()
         self.server = await asyncio.start_server(self.serve, "127.0.0.1", 0)
         self.port = self.server.sockets[0].getsockname()[1]
-        self.route, = local_provider_hub().routes()
+        self.route = next(route for route in provider_hub().routes() if route.provider_id == "ollama")
         origin = RequestOrigin(uuid4().hex, "local", "test", RequestSource.TEXT)
         request = origin.create(uuid4().hex, datetime.now(timezone.utc), text="Türkçe deneme")
         self.call = ModelCall(request, (ModelMessage(MessageRole.USER, request.text),))

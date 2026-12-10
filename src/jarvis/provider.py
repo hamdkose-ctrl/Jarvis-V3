@@ -1,6 +1,7 @@
 """Single asynchronous model boundary; no intent routing or execution."""
 
 import asyncio
+import json
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Protocol
@@ -84,6 +85,7 @@ class ProviderProblem(StrEnum):
     ADAPTER_FAILED = "adapter_failed"
     INVALID_RESPONSE = "invalid_model_response"
     TIMEOUT = "provider_timeout"
+    RATE_LIMITED = "provider_rate_limited"
 
 
 class ProviderError(Exception):
@@ -92,6 +94,19 @@ class ProviderError(Exception):
             raise ValueError("invalid provider problem")
         self.problem = problem
         super().__init__(problem.value)
+
+
+def validated_reply(route: ModelRoute, call: ModelCall, model_id, text) -> ModelReply:
+    """Common output identity and format checks; domain schema belongs to Brain."""
+    if model_id != route.model_id or type(text) is not str or not text.strip():
+        raise ProviderError(ProviderProblem.INVALID_RESPONSE)
+    if call.output is OutputMode.JSON:
+        try:
+            if type(json.loads(text)) is not dict:
+                raise ValueError("expected JSON object")
+        except (ValueError, RecursionError):
+            raise ProviderError(ProviderProblem.INVALID_RESPONSE) from None
+    return ModelReply(model_id, text)
 
 
 class ModelAdapter(Protocol):
@@ -161,4 +176,4 @@ class ProviderHub:
             raise ProviderError(ProviderProblem.ADAPTER_FAILED) from None
         if not isinstance(result, ModelReply):
             raise ProviderError(ProviderProblem.INVALID_RESPONSE)
-        return result
+        return validated_reply(binding.route, call, result.model_id, result.text)

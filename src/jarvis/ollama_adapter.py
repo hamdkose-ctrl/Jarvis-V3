@@ -5,15 +5,12 @@ cloud redirect, shell, external destination, or implicit model selection.
 """
 
 import asyncio
-import json
-import os
-from pathlib import Path
-import subprocess
 
 from .provider import (
     ModelAccess, ModelCall, ModelReply, ModelRoute, OutputMode,
-    ProviderBinding, ProviderError, ProviderHub, ProviderProblem,
+    ProviderError, ProviderProblem, validated_reply,
 )
+from .provider_http import post_json
 
 
 class OllamaAdapter:
@@ -25,45 +22,6 @@ class OllamaAdapter:
         self._base = f"http://127.0.0.1:{port}"
         self._timeout = timeout
 
-    async def _post(self, path: str, payload: dict) -> dict:
-        root = os.environ.get("SystemRoot")
-        if not root:
-            raise ProviderError(ProviderProblem.UNAVAILABLE)
-        curl = Path(root) / "System32" / "curl.exe"
-        if not curl.is_absolute() or not curl.is_file():
-            raise ProviderError(ProviderProblem.UNAVAILABLE)
-        data = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
-        # --disable must be first; no user curlrc, proxy, credentials or redirects.
-        process = await asyncio.create_subprocess_exec(
-            str(curl), "--disable", "--silent", "--show-error", "--fail",
-            "--noproxy", "*", "--proto", "=http", "--connect-timeout", "3",
-            "--max-time", str(self._timeout), "--max-filesize", "4194304",
-            "--header", "Content-Type: application/json", "--data-binary", "@-",
-            self._base + path,
-            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW,
-        )
-        try:
-            output, _ = await process.communicate(data)
-        finally:
-            if process.returncode is None:
-                try:
-                    process.kill()
-                except ProcessLookupError:
-                    pass
-                await process.wait()
-        if process.returncode == 28:
-            raise ProviderError(ProviderProblem.TIMEOUT)
-        if process.returncode != 0:
-            raise ProviderError(ProviderProblem.UNAVAILABLE)
-        try:
-            response = json.loads(output)
-        except (ValueError, UnicodeError):
-            raise ProviderError(ProviderProblem.INVALID_RESPONSE) from None
-        if type(response) is not dict:
-            raise ProviderError(ProviderProblem.INVALID_RESPONSE)
-        return response
-
     async def generate(self, route: ModelRoute, call: ModelCall,
                        *, credential: str | None) -> ModelReply:
         if route.provider_id != "ollama" or route.access is not ModelAccess.LOCAL or credential is not None:
@@ -71,7 +29,8 @@ class OllamaAdapter:
         try:
             async with asyncio.timeout(self._timeout):
                 # Check actual model metadata before sending user content.
-                info = await self._post("/api/show", {"model": route.model_id})
+                info = await post_json(self._base + "/api/show", {"model": route.model_id},
+                                       timeout=self._timeout)
                 details = info.get("details")
                 if (info.get("remote_host") or info.get("remote_model")
                         or not isinstance(details, dict) or details.get("format") != "gguf"
@@ -85,27 +44,13 @@ class OllamaAdapter:
                 }
                 if call.output is OutputMode.JSON:
                     payload["format"] = "json"
-                response = await self._post("/api/chat", payload)
+                response = await post_json(self._base + "/api/chat", payload, timeout=self._timeout)
         except TimeoutError:
             raise ProviderError(ProviderProblem.TIMEOUT) from None
         message = response.get("message")
-        if (response.get("model") != route.model_id or response.get("done") is not True
+        if (response.get("done") is not True
                 or response.get("done_reason", "stop") != "stop"
                 or type(message) is not dict or message.get("role") != "assistant"
-                or message.get("tool_calls") or type(message.get("content")) is not str
-                or not message["content"].strip()):
+                or message.get("tool_calls")):
             raise ProviderError(ProviderProblem.INVALID_RESPONSE)
-        text = message["content"]
-        if call.output is OutputMode.JSON:
-            try:
-                if type(json.loads(text)) is not dict:
-                    raise ValueError("expected JSON object")
-            except (ValueError, RecursionError):
-                raise ProviderError(ProviderProblem.INVALID_RESPONSE) from None
-        return ModelReply(response["model"], text)
-
-
-def local_provider_hub() -> ProviderHub:
-    """Initial developer-controlled candidate, not a live readiness claim."""
-    return ProviderHub((ProviderBinding(
-        ModelRoute("ollama", "qwen2.5:3b", ModelAccess.LOCAL), OllamaAdapter()),))
+        return validated_reply(route, call, response.get("model"), message.get("content"))

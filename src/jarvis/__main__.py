@@ -3,17 +3,21 @@
 import argparse
 import asyncio
 import errno
+import getpass
 import json
 import os
 import sys
+import warnings
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from time import perf_counter
 from uuid import uuid4
 
 from .paths import ProfilePaths, development_profile
-from .ollama_adapter import local_provider_hub
-from .provider import MessageRole, ModelCall, ModelMessage, OutputMode, ProviderError
+from .credentials import CredentialError, ProfileSecrets
+from .provider import MessageRole, ModelAccess, ModelCall, ModelMessage, OutputMode, ProviderError
+from .provider_catalog import provider_hub
+from .provider_http import valid_bearer
 from .request import RequestOrigin, RequestSource
 from .runtime import Correlation, EventStatus, RuntimeEvent, RuntimeProblem
 
@@ -54,18 +58,17 @@ def record(log, session_id, event, status, started, *, request=None, error_code=
     log.flush()
 
 
-def text_session(profile: ProfilePaths, started: float, *, model=None,
+def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                  output=OutputMode.TEXT) -> int:
     profile.log_dir.mkdir(parents=True, exist_ok=True)
     session_id = uuid4().hex
-    hub = local_provider_hub() if model is not None else None
     # The local OS user's actual profile and text adapter define ingress scope.
     origin = RequestOrigin(session_id, "local", profile.root.name, RequestSource.TEXT)
     with (profile.log_dir / "events.jsonl").open("a", encoding="utf-8") as log:
         record(log, session_id, "application.started", "ok", started)
         print("JARVIS: Yazılı giriş açık. " + (
-            "Model seçilmedi; anlama ve görev yürütme henüz bağlı değil." if hub is None
-            else "Yerel model denemesi açık; görev yürütme bağlı değil."), flush=True)
+            "Model seçilmedi; anlama ve görev yürütme henüz bağlı değil." if route is None
+            else f"Model denemesi: {route.provider_id}/{route.model_id}; görev yürütme bağlı değil."), flush=True)
         try:
             for line in sys.stdin:
                 received = perf_counter()
@@ -78,8 +81,8 @@ def text_session(profile: ProfilePaths, started: float, *, model=None,
                     text=line.removesuffix("\n"),
                 )
                 record(log, request.session_id, "request.received",
-                       "not_processed" if hub is None else "ok", received, request=request)
-                if hub is None:
+                       "not_processed" if route is None else "ok", received, request=request)
+                if route is None:
                     print(f"JARVIS: İstek alındı ({request.request_id}); henüz işlenemiyor.", flush=True)
                     continue
                 call = ModelCall(request, (
@@ -90,7 +93,7 @@ def text_session(profile: ProfilePaths, started: float, *, model=None,
                 ), output)
                 try:
                     reply = asyncio.run(hub.generate(
-                        call, profile=profile, provider_id="ollama", model_id=model))
+                        call, profile=profile, provider_id=route.provider_id, model_id=route.model_id))
                 except ProviderError as error:
                     record(log, session_id, "model.failed", "error", received,
                            request=request, error_code=error.problem.value)
@@ -115,18 +118,56 @@ def text_session(profile: ProfilePaths, started: float, *, model=None,
         return 0
 
 
+def configure_free(profile: ProfilePaths, provider_id: str) -> int:
+    # The provider does not expose a reliable free-plan check through this
+    # inference API. A dedicated free account is a user-controlled condition.
+    if not sys.stdin.isatty():
+        print("JARVIS: Anahtar kurulumu yerel etkileşimli konsol gerektiriyor.", file=sys.stderr)
+        return 1
+    print(f"{provider_id}: Yalnız Free hesap anahtarını kullan. Hesap ücretli plana geçerse bu anahtarı kullanma.")
+    if input("Hesabın Free ve ödeme yöntemi olmayan hesap olduğunu doğruluyor musun? (EVET): ").strip() != "EVET":
+        print("JARVIS: Anahtar kaydedilmedi.")
+        return 1
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        try:
+            secret = getpass.getpass("API anahtarı (ekranda görünmez): ")
+        except (getpass.GetPassWarning, EOFError, OSError):
+            print("JARVIS: Güvenli anahtar girişi yapılamadı.", file=sys.stderr)
+            return 1
+    if not valid_bearer(secret):
+        print("JARVIS: Anahtar biçimi geçersiz.", file=sys.stderr)
+        return 1
+    ProfileSecrets(profile).write(provider_id, secret)
+    print("JARVIS: Profil anahtarı şifreli kaydedildi. Gerçek erişim henüz doğrulanmadı.")
+    return 0
+
+
 def main() -> int:
     started = perf_counter()
     if sys.platform != "win32":
         print("JARVIS: Bu uygulama Windows gerektiriyor.", file=sys.stderr, flush=True)
         return 1
-    parser = argparse.ArgumentParser(description="JARVIS — yerel model denemesi")
-    parser.add_argument("--local-model", choices=[route.model_id for route in local_provider_hub().routes()],
-                        help="Açık seçim: güvenilir, cloud kapalı yerel Ollama; otomatik kurulum yok.")
+    hub = provider_hub()
+    routes = hub.routes()
+    parser = argparse.ArgumentParser(description="JARVIS — model denemesi")
+    parser.add_argument("--provider", choices=sorted({route.provider_id for route in routes}))
+    parser.add_argument("--model", choices=sorted({route.model_id for route in routes}))
     parser.add_argument("--json", action="store_true", help="Modelden JSON nesnesi iste.")
+    parser.add_argument("--configure-free", choices=sorted({
+        route.provider_id for route in routes if route.access is ModelAccess.FREE_REMOTE
+    }), help="Free hesap anahtarını yerel profilde şifreli sakla.")
     args = parser.parse_args()
-    if args.json and args.local_model is None:
-        parser.error("--json requires --local-model")
+    route = None
+    if args.provider is not None or args.model is not None:
+        route = next((item for item in routes if item.provider_id == args.provider
+                      and item.model_id == args.model), None)
+        if route is None:
+            parser.error("Geçerli --provider ve --model çifti gerekli.")
+    if args.configure_free is not None and (route is not None or args.json):
+        parser.error("Anahtar kurulumu ve model denemesi ayrı işlemlerdir.")
+    if args.json and route is None:
+        parser.error("--json requires --provider and --model")
     try:
         profile = development_profile()
     except (RuntimeError, ValueError):
@@ -134,14 +175,16 @@ def main() -> int:
         return 1
     try:
         with profile_owner(profile):
-            return text_session(profile, started, model=args.local_model,
+            if args.configure_free is not None:
+                return configure_free(profile, args.configure_free)
+            return text_session(profile, started, hub=hub, route=route,
                                 output=OutputMode.JSON if args.json else OutputMode.TEXT)
     except ProfileInUse:
         print("JARVIS: Bu profil zaten açık.", file=sys.stderr, flush=True)
         return 2
     except KeyboardInterrupt:
         return 130
-    except (OSError, ValueError):
+    except (OSError, ValueError, CredentialError, EOFError):
         print("JARVIS: Profil, giriş veya tanılama erişimi başarısız.", file=sys.stderr, flush=True)
         return 1
 
