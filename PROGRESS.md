@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 10 Aralık 2026 · 02.1 tek adaptör ve DPAPI profil deposu kodlandı; exact CI/PC bekliyor.
+**Güncelleme:** 10 Aralık 2026 · 02.1 exact Windows CI PASS; kullanıcı talebiyle 00.5 otomatik kabul aktarımı düzeltmesi aktif.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
@@ -15,7 +15,7 @@
 | 01 kabul | [PR #3](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3) merged; exact kabul head `3a418dccf8cfdfb91a5ef202e150ccb4e55caed9`, merge/main `528c51738e8988a37ebc2254d7c9c80b699cea45`, diff boş. |
 | CI/PC | [CI 48597757093](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48597757093), [iş PC PASS](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3#issuecomment-7593662947); 32 PASS + 1 beklenen skip, exit 0. Yeni head tekrar kabul ister. |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | 02.1 exact Windows CI ve iş PC; ardından 02.2 canlı ücretsiz/yerel model. |
+| Sıradaki | 00.5 otomatik kabul aktarımı düzeltmesi, yeni exact CI ve bir defalık dış kurulum; 02.1 otomatik PC kabulü. |
 
 ## 2. Aktif uygulama kartı — 02.1
 
@@ -26,7 +26,18 @@
 4. Gerçek sağlayıcıya bağlanmadan önce sözleşme ve izolasyon testleri; canlı ilk provider 02.2. Exact Windows CI/PC gate; gerçek model başarısını test double ile iddia etme.
 **Risk:** Ücretsiz plan koşulu model/hesap/zamanla değişir; gerçek hesap erişimi, ödeme durumu, yerel model ve kalite henüz ölçülmedi. **Sonraki kesin işlem:** yeni exact Windows CI ve iş PC kabulü; ardından 02.2 canlı aday erişimi.
 
+### 00.5 kabul otomasyonu — 02.1 içinde yetkili altyapı düzeltmesi
+
+Kullanıcı sürekli PowerShell/JSON kopyalamayı sürdürülemez buldu; yeni özellik açmadan mevcut dış watcher'ın giriş ve rapor aktarımını otomatikleştir. 02.1 CI [48602793596](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48602793596) exact `cfcdbe63796ff384ca1db7d105660f806859cb68`, 35 PASS + 1 beklenen skip, fiziksel PC henüz yok. Yeni HEAD yeniden CI ve PC ister. Tek açık PR #4; ayrı runner/ikinci doğrulayıcı yok. 
+- Mevcut scripts/pc_watcher.py, tests/test_pc_watcher.py, scripts/validate_windows.py; AGENTS/ROADMAP/PROGRESS kayıtları. Yerel dış watcher kendini güncellemez. Mevcut Scheduled Task ve çalışma kilidi/Job Object/accept_report/atomik rapor korunur.
+- Bir defalık yerel kullanıcı etkinleştirmesi (auto.json, güvenilir absolute gh.exe; GitHub CLI resmi [auth](https://cli.github.com/manual/gh_auth_login), [API](https://cli.github.com/manual/gh_api)). GitHub hesabı hamdkose-ctrl; repo ID 1490690572, same repo author, base main, build/*, tek açık uygun PR. Yetki yalnız test ve rapor; otomatik merge yok. Aynı OS kullanıcısı güvenilir kod varsayımı, sandbox değildir.
+- GitHub API exact head, workflow 447913502, latest run success ve matching artifact; her yeni PR/SHA deterministik request_id, eski/yarım/bozuk rapor kabul değil. Aynı terminal deneme tekrar çalışmaz; yeni SHA yeni deneme. Terminal sonucu yerelde ve PR'a temiz JSON kanıt özeti; ağ arızasında sonraki tur yayın tekrar, yeni test değil. Güncel PR/SHA yayın öncesi yeniden doğrulanır; fork, yanlış branch, değişmiş head, CI fail ve çoklu adayda dur. Test ortamına GH/GITHUB token env verilmez.
+- Politika ve aktarım test double'ı + ortak gerçek Windows CI. Kullanıcı mevcut iş PC'de bir defa exact dış watcher kurulumunu yapar, gerekirse gh auth; ardından normal zamanlanmış görev otomatik çalışır. Gerçek otomatik başlama ve PR raporunun kaynağı doğrulanmadan kabul iddia edilmez.
+**Risk:** GH CLI/hesap yetkisi iş PC'de henüz doğrulanmadı, yerel kurulum gerekiyor. **Kesin ilk adım:** tek watcher otomatik discovery/publish ve olumsuz senaryolar.
+
 ## 3. Checkpoint ve kuruluş kapanışı
+
+- 00.5-autoplan: kullanıcı sürekli otomatik kabul aktarımını istedi. AGENTS kapsamı güncellendi; exact SHA ve kullanıcı merge kuralı korunuyor. 02.1 eski head CI PASS tek başına kabul değil; yeni head yeniden CI/PC ister.
 
 - 02.1-03: provider.py tek ModelAdapter async generate, ModelCall/Reply, developer-owned ProviderHub bindings, local/free_remote access ve tek route lookup, hata kodu; Request korunur, profile mismatch/eksik anahtar/uydurma rota reddedilir, fallback yok. credentials.py gerçek Windows kullanıcı DPAPI ve profile/provider entropy, atomik şifreli depo; global env yok. Yeni paket yok, CLI henüz model çağırmaz, kayıt boş. Ücretsiz/yerel tanımı geliştirici seçimi, gerçek servis koşulu/hesap/sağlık 02.2 doğrulaması gerektirir. Windows testlerinde sentetik sır, ayrı geçici profil, DPAPI roundtrip ve çapraz dosya kopyasının reddi, test-only adapter. Üç zorunlu test, henüz exact CI/PC sonucu yok. Aynı OS kullanıcısı içinde güvenilir adapter profil seçimi varsayılır; kötü amaçlı aynı kullanıcı koduna karşı sandbox veya remote authentication değildir. 11/154.
 
