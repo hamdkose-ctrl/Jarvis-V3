@@ -2,7 +2,7 @@
 
 Sıfırdan, bağımsız Windows-first JARVIS. Bağlayıcı mimari ve çalışma kuralları: [ARCHITECTURE.md](ARCHITECTURE.md), [AGENTS.md](AGENTS.md), [ROADMAP.md](ROADMAP.md), [PROGRESS.md](PROGRESS.md).
 
-## Geliştirme ortamı (00.3, henüz kabul edilmedi)
+## Geliştirme ortamı (00.3 ev PC doğrulandı; üretim kabulü henüz yok)
 
 - CPython 3.14 x64 (normal GIL), uv 0.13.13. Python 3.14.11, 8 Aralık 2026 bakım sürümü, güncel patch adayıdır; gerçek Windows kurulumu ve SQLite sürümü doğrulanacak. Kurulu 3.15 değiştirilmez.
 - Tek kaynak paketi `src/jarvis`; 00.4'te tek uygulama girişi `python -m jarvis` eklenecek. Şu an uygulama başlatma komutu yok.
@@ -29,4 +29,4 @@ if ($LASTEXITCODE -ne 0) { throw 'Runtime check failed' }
 if ($LASTEXITCODE -ne 0) { throw 'Path validation failed' }
 ```
 
-İlk sync sırasında sabit uv_build backend önbellekte değilse offline kurulum hata verebilir; yalnız kullanıcı kontrollü resmi paket erişimiyle aynı locked sync'i offline bayrağı olmadan çalıştır, Python otomatik indirme kapalı kalsın. Bu komutlar proje çalışma ortamını oluşturabilir; normal ürün başlatması değildir. İlk kurulum ve gerçek Windows kabulü henüz ölçülmedi. Bekleyen işler PROGRESS.md'dedir.
+İlk sync sırasında sabit uv_build backend önbellekte değilse offline kurulum hata verebilir; yalnız kullanıcı kontrollü resmi paket erişimiyle aynı locked sync'i offline bayrağı olmadan çalıştır, Python otomatik indirme kapalı kalsın. Bu komutlar proje çalışma ortamını oluşturabilir; normal ürün başlatması değildir. Ev PC'de d020aa2c üzerinde kilitli kurulum, import ve 3/3 profil testi doğrulandı. İş PC/Windows CI üretim kabulü henüz yok. Bekleyen işler PROGRESS.md'dedir.

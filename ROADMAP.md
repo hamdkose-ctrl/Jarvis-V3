@@ -90,7 +90,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ### 00 — Kuruluş
 
-**Durum:** AKTİF (00.1–00.2 belge kabulü sonrası 00.3; üretim henüz yok)  
+**Durum:** AKTİF (00.1–00.2 main kabulü; 00.3 dalda geliştirme kabulü, 00.4 aktif; üretim merge yok)  
 **Bağımlılık:** Yok; yeni bağımsız depo, README başlangıcı.  
 **Kazanım:** Çalıştırılabilir temiz temel.
 
@@ -781,4 +781,4 @@ Kaynaklar:
 
 ## 6. Şu an yapılacak tek iş
 
-**00.3:** 00.2 karar PR'ının main'de kabul edildiğini doğrula. ARCHITECTURE.md teknoloji temelini kullanarak sade proje yapısını, izole ortamı, gerçek manifest/kilidi ve profil yapılandırmasını oluştur. 00.4 ve 00.5'i sırasıyla tamamla; ilk üretim PR'ı, aynı HEAD için CI ve PC kabul koşulu kurulup sağlanmadan merge edilmez. 00.6 ölçümü ve aşama 00 gerçek kabulü olmadan 01'e geçilmez. İş PC uyumluluğu henüz ölçülmedi.
+**00.4:** 00.3 geliştirme kabulü PR #2 dalında exact d020aa2c ile doğrulandı. PROGRESS.md aktif kartına göre tek giriş, gerçek yazılı girdi/durum, sahiplik ve korelasyonlu teşhis oluştur; 00.4 ve 00.5'i sırasıyla tamamla; ilk üretim PR'ı, aynı HEAD için CI ve PC kabul koşulu kurulup sağlanmadan merge edilmez. 00.6 ölçümü ve aşama 00 gerçek kabulü olmadan 01'e geçilmez. İş PC uyumluluğu henüz ölçülmedi.
