@@ -18,6 +18,18 @@ from .request import Request, require_text
 from .runtime import Correlation, EventStatus, ModelDiagnostic, ModelUsage, RuntimeEvent, RuntimeProblem
 
 
+def remaining_seconds(wait: float) -> int:
+    """Whole retry seconds from a monotonic difference.
+
+    Subtracting monotonic timestamps is inexact in binary floating point:
+    (now + 120.0) - now can be 120.0000000001, so a plain ceil reports one
+    second too many. This absorbs that rounding only, never a real duration.
+    """
+    if type(wait) not in (int, float) or wait != wait:
+        raise ValueError("invalid retry duration")
+    return max(0, ceil(wait - 1e-6))
+
+
 class ModelAccess(StrEnum):
     LOCAL = "local"
     FREE_REMOTE = "free_remote"
@@ -326,7 +338,7 @@ class ProviderHub:
                     if pending is not None:
                         until, problem = pending
                         if until > now:
-                            error = ProviderError(problem, retry_after=ceil(until - now))
+                            error = ProviderError(problem, retry_after=remaining_seconds(until - now))
                             emit(perf_counter(), error=error)
                             raise error
                         self._cooldowns.pop(key, None)
@@ -357,11 +369,14 @@ class ProviderHub:
                             old = self._cooldowns.get(key)
                             if old is not None and old[0] > until:
                                 until, problem = old
+                                wait = until - now
                             else:
                                 problem = error.problem
+                                # The delay just granted is exact; subtracting the stored
+                                # deadline back would reintroduce the rounding above.
+                                wait = delay
                             self._cooldowns[key] = (until, problem)
-                            wait = until - now
-                            blocked = ProviderError(problem, retry_after=ceil(wait))
+                            blocked = ProviderError(problem, retry_after=remaining_seconds(wait))
                             emit(started, attempt_id=attempt_id, error=blocked)
                             if attempt or wait > 2 or now + wait >= deadline:
                                 raise blocked from None

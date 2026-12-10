@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 11 Aralık 2026 · 03.2 aday/referans çözümleme, 03.3 kısa katalog + literal arama, 03.4 kırpma ve bekleyen soru ayrımı kodlandı; exact CI/PC bekliyor.
+**Güncelleme:** 11 Aralık 2026 · 03 kapanış temizliği; provider cooldown yuvarlama hatası kök nedenden düzeltildi (uydurma 1 sn fazla bekleme), ROADMAP durum satırları gerçek duruma hizalandı; PR #5 exact kanıt sonrası kullanıcı onayıyla merge edilir.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
@@ -8,17 +8,22 @@
 
 | Alan | Gerçek durum |
 |---|---|
-| Aktif aşama | 03 — Bağlam ve referanslar |
-| Aktif alt görev | 03 kapandı — 03.1–03.4 kabul edildi; kullanıcı merge yetkisi bekleniyor |
+| Aktif aşama | 03 kapanışı (merge onaylı) → 04 — Tek Brain |
+| Aktif alt görev | 04.1 — tek semantik Brain'in gerçek yazılı girişe bağlanması |
 | Tamamlanan | 16/154 alt görev; 3/31 main aşama |
 | 03 kabul | [PR #5](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/5) açık; 03.2–03.4 exact head `89a806dd2cdb08f29a12f4cda87e5b4d76f27008` [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48669393719) SUCCESS, [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/5#issuecomment-7603586655) PASSED, 87 PASS + 1 beklenen skip, `validation.exit_code=0`. Önceki 03.1 exact `fe1ce41`, 74 PASS + 1 skip. |
 | 00 kabul | [PR #2](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/2) merged; exact kabul head `e9a0bc882ed3186ed7673c10755a76c0ab9d0103`, merge/main `4cc0debf1b4d60f033e97fb3b490b296ba5117ae` |
 | 01 kabul | [PR #3](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3) merged; exact kabul head `3a418dccf8cfdfb91a5ef202e150ccb4e55caed9`, merge/main `528c51738e8988a37ebc2254d7c9c80b699cea45`, diff boş. |
 | 02 kabul | [PR #4](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4) merged; exact head `54a7906dffa91f8c3f407873d17c2fe8831cc7f8`, main `2b7369de99d5bc18679b962a329f1290a91421f6`, ağaç aynı; [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48649230846), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600789897), 66 PASS + 1 beklenen skip, exit 0. |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | 04 — Brain bağlam kullanımı (geçmiş/tercih/adayları gerçek yanıta bağlama). 03.5 12'de. |
+| Sıradaki | 04.1 Brain kararı (katı JSON, eylem yürütmez); 03.5 12'de. |
 
-## 2. Aktif uygulama kartı — 03.4
+## 2. Aktif uygulama kartı — 04.1
+
+**Amaç:** Tek Brain'in gerçek yazılı girişte sohbet/açıklama/eylem ayrımını, hedef ilişkisini ve uzman seçimini katı JSON öneri olarak üretmesi; hiçbir eylemi yürütmemesi. **Başlangıç durumu:** yeni iş; ilk dilim.
+**Sonraki kesin işlem:** 04.1 sözleşme bağlantısı + gerçek model ölçümü (04.3 holdout ayrı).
+
+## 2b. Önceki uygulama kartı — 03.4
 
 **Amaç:** Bağlamın kırpılması, kaynak metni ile kullanıcı isteğinin ayrı kalması ve açık uçlu bekleyen sorunun ilgisiz yeni isteği tüketmemesi; bağlam kopya state veya izin deposuna dönüşmez. **Sahip:** Memory bekleyen soru kaydı; Context salt okunur görünüm; Brain 04'te yanıt üretimi. **Dosyalar:** `memory.py` (şema v2 + `questions`), `context.py` (`model_history`, `awaiting_answer`, `open_question`), `__main__.py`, testler, `validate_windows.py`. **Kapsam dışı:** token sayacıyla dinamik bütçe, model tarafı bağlam politikası (04), eski soruyu kendiliğinden kapatma, sorudan izin/izin üretme.
 1. `Memory.ask/open_question/answer_question`: açık soru gerçek satırdır; aynı istek için idempotent, farklı tür çakışma reddi. `answer_question` kendini kapatamaz, zaten kapatılmışı yeniden kapatamaz, bilinmeyen yanıt kaydını kabul etmez. v1 veritabanı kayıpsız v2'ye geçer.
