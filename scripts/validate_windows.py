@@ -20,6 +20,9 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_ollama_adapter.OllamaTransportTests.test_real_http_text_and_json_contract",
+    "test_ollama_adapter.OllamaTransportTests.test_remote_model_and_incomplete_output_rejected",
+    "test_ollama_adapter.OllamaTransportTests.test_timeout_and_cancellation_close_client_connection",
     "test_pc_watcher.WatcherPolicyTests.test_auto_discovery_only_approved_exact_success",
     "test_pc_watcher.WatcherPolicyTests.test_auto_request_and_publish_retry_preserve_one_attempt",
     "test_provider.ProviderTests.test_one_catalog_and_local_route_needs_no_secret",

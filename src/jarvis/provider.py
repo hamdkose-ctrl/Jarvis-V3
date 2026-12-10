@@ -83,6 +83,7 @@ class ProviderProblem(StrEnum):
     CREDENTIAL_STORE = "credential_store_failed"
     ADAPTER_FAILED = "adapter_failed"
     INVALID_RESPONSE = "invalid_model_response"
+    TIMEOUT = "provider_timeout"
 
 
 class ProviderError(Exception):
