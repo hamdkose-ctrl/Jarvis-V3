@@ -1,4 +1,4 @@
-"""Installed outside the checkout; run only explicitly approved JARVIS commits."""
+"""Independent physical PC acceptance, manual or explicitly enabled auto mode."""
 
 import argparse
 import ctypes
@@ -229,7 +229,7 @@ def run(root, uv, offline):
     sha, branch = request["sha"], request["branch"]
     report_path = root / "reports" / (sha + ".json")
     env = {k: v for k, v in os.environ.items()
-           if not k.upper().startswith(("GIT_", "PYTHON", "UV_")) and k.upper() != "VIRTUAL_ENV"}
+           if not k.upper().startswith(("GIT_", "PYTHON", "UV_", "GH_", "GITHUB_")) and k.upper() != "VIRTUAL_ENV"}
     env["GIT_TERMINAL_PROMPT"] = "0"
     env["GCM_INTERACTIVE"] = "Never"
     if report_path.exists():
@@ -315,6 +315,246 @@ def run(root, uv, offline):
     return exit_code
 
 
+
+# Standing authorization is enabled only in the independently installed watcher.
+REPO = "hamdkose-ctrl/Jarvis-V3"
+REPO_ID = 1490690572
+OWNER = "hamdkose-ctrl"
+WORKFLOW_ID = 447913502
+
+
+def github_environment():
+    env = {key: value for key, value in os.environ.items()
+           if not key.upper().startswith(("GH_", "GITHUB_", "GIT_", "PYTHON", "UV_"))
+           and key.upper() != "VIRTUAL_ENV"}
+    env.update(GH_HOST="github.com", GH_PROMPT_DISABLED="1", GH_PAGER="cat",
+               GH_NO_UPDATE_NOTIFIER="1", GH_NO_EXTENSION_UPDATE_NOTIFIER="1")
+    return env
+
+
+def github_api(gh, root, endpoint, *arguments):
+    code, output = job_command([str(gh), "api", "--hostname", "github.com",
+                                endpoint, *arguments], root, github_environment(), 60)
+    if code != 0:
+        raise WatcherError("github_api_failed")
+    try:
+        return json.loads(output)
+    except (ValueError, UnicodeError):
+        raise WatcherError("github_response_invalid") from None
+
+
+def auto_config(path):
+    value = json.loads(path.read_text(encoding="utf-8-sig"))
+    if type(value) is not dict or set(value) != {"gh"} or type(value["gh"]) is not str:
+        raise WatcherError("invalid_auto_config")
+    gh = Path(value["gh"])
+    if not gh.is_absolute() or gh.name.lower() != "gh.exe" or not gh.is_file():
+        raise WatcherError("github_cli_unavailable")
+    return gh
+
+
+def repository_matches(value):
+    return (isinstance(value, dict) and value.get("id") == REPO_ID
+            and value.get("full_name") == REPO)
+
+
+def select_pull(pulls):
+    """One open owner-authored same-repo build branch, never a fork."""
+    if not isinstance(pulls, list):
+        raise WatcherError("github_response_invalid")
+    candidates = []
+    for pr in pulls:
+        if not isinstance(pr, dict):
+            continue
+        head, base, user = pr.get("head"), pr.get("base"), pr.get("user")
+        if not all(isinstance(v, dict) for v in (head, base, user)):
+            continue
+        ref, sha, number = head.get("ref"), head.get("sha"), pr.get("number")
+        if (pr.get("state") != "open" or user.get("login") != OWNER
+                or not repository_matches(head.get("repo"))
+                or not repository_matches(base.get("repo")) or base.get("ref") != "main"
+                or type(number) is not int or number <= 0
+                or type(ref) is not str or not ref.startswith("build/")
+                or not re.fullmatch(r"build/[A-Za-z0-9][A-Za-z0-9._/-]{0,193}", ref)
+                or ".." in ref or "//" in ref or ref.endswith(("/", ".", ".lock"))
+                or type(sha) is not str or not re.fullmatch(r"[0-9a-f]{40}", sha)):
+            continue
+        candidates.append((number, ref, sha))
+    if len(candidates) > 1:
+        raise WatcherError("multiple_approved_pulls")
+    return candidates[0] if candidates else None
+
+
+def successful_ci(runs, branch, sha):
+    """Never take an older success when the newest exact run is failed or pending."""
+    if not isinstance(runs, list):
+        raise WatcherError("github_response_invalid")
+    matching = [run for run in runs if isinstance(run, dict)
+                and run.get("workflow_id") == WORKFLOW_ID
+                and run.get("event") == "pull_request"
+                and run.get("head_sha") == sha and run.get("head_branch") == branch
+                and repository_matches(run.get("repository"))
+                and repository_matches(run.get("head_repository"))
+                and type(run.get("id")) is int and run["id"] > 0
+                and type(run.get("run_attempt")) is int and run["run_attempt"] > 0]
+    if not matching:
+        return None
+    latest = max(matching, key=lambda run: (run["id"], run["run_attempt"]))
+    if latest.get("status") != "completed" or latest.get("conclusion") != "success":
+        return None
+    return latest["id"], latest["run_attempt"]
+
+
+def matching_artifact(artifacts, run_id, sha):
+    return isinstance(artifacts, list) and any(
+        isinstance(item, dict) and item.get("name") == "windows-validation-" + sha
+        and item.get("expired") is False
+        and isinstance(item.get("workflow_run"), dict)
+        and item["workflow_run"].get("id") == run_id
+        and item["workflow_run"].get("head_sha") == sha for item in artifacts)
+
+
+def github_pages(gh, root, endpoint):
+    pages = github_api(gh, root, endpoint, "--paginate", "--slurp")
+    if not isinstance(pages, list) or not all(isinstance(page, list) for page in pages):
+        raise WatcherError("github_response_invalid")
+    return [item for page in pages for item in page]
+
+
+def discover(gh, root):
+    user = github_api(gh, root, "user")
+    repo = github_api(gh, root, "repos/" + REPO)
+    if (not isinstance(user, dict) or user.get("login") != OWNER
+            or not repository_matches(repo) or repo.get("private") is not True):
+        raise WatcherError("github_identity_mismatch")
+    prefix = "repos/" + REPO
+    candidate = select_pull(github_pages(
+        gh, root, prefix + "/pulls?state=open&base=main&per_page=100"))
+    if candidate is None:
+        return None
+    number, branch, sha = candidate
+    # The API filters by exact SHA, not an old branch success.
+    runs = github_api(gh, root, prefix + "/actions/workflows/" + str(WORKFLOW_ID)
+                      + "/runs?event=pull_request&head_sha=" + sha + "&per_page=100")
+    if not isinstance(runs, dict):
+        raise WatcherError("github_response_invalid")
+    ci = successful_ci(runs.get("workflow_runs"), branch, sha)
+    if ci is None:
+        return None
+    run_id, attempt = ci
+    artifacts = github_api(gh, root, prefix + "/actions/runs/" + str(run_id)
+                           + "/artifacts?per_page=100")
+    if not isinstance(artifacts, dict) or not matching_artifact(
+            artifacts.get("artifacts"), run_id, sha):
+        return None
+    return number, branch, sha, run_id, attempt
+
+
+def automatic_request(candidate):
+    number, branch, sha, _, _ = candidate
+    # Stable across timer ticks, restarts, publication retries and CI reruns.
+    request_id = uuid.uuid5(uuid.NAMESPACE_URL,
+                            f"jarvis-pc-v2:{REPO_ID}:{number}:{sha}").hex
+    return {"branch": branch, "sha": sha, "request_id": request_id}
+
+
+def clean_text(value, pattern):
+    if type(value) is not str or not re.fullmatch(pattern, value):
+        raise WatcherError("invalid_publish_summary")
+    return value
+
+
+def publication(report, request, candidate):
+    """Only publish explicitly allowed diagnostics, never child stdout or secrets."""
+    exit_code = completed_request_exit(report, request)
+    if exit_code is None:
+        raise WatcherError("terminal_report_invalid")
+    number, branch, sha, run_id, ci_attempt = candidate
+    attempt = clean_text(report.get("attempt_id"), r"[0-9a-f]{32}")
+    duration = report.get("duration_ms")
+    if type(duration) is not int or duration < 0:
+        raise WatcherError("invalid_publish_summary")
+    summary = {"schema_version": 1, "source": "physical_pc_watcher",
+               **request, "attempt_id": attempt, "ci_run_id": run_id,
+               "ci_run_attempt": ci_attempt, "status": report["status"],
+               "duration_ms": duration,
+               "started_at": clean_text(report.get("started_at"), r"[0-9T:+.Z-]{20,40}"),
+               "finished_at": clean_text(report.get("finished_at"), r"[0-9T:+.Z-]{20,40}"),
+               "validation": {"exit_code": exit_code}}
+    if exit_code == 0:
+        child = report["validation"]["report"]
+        runtime, tests = child["runtime"], child["tests"]
+        # Do not forward arbitrary nested data from the checkout.
+        clean_runtime = {"platform": "win32", "implementation": "cpython",
+                         "version": runtime["version"], "bits": 64, "free_threaded": False,
+                         "sqlite": clean_text(runtime["sqlite"], r"[0-9.]{1,32}")}
+        if "architecture" in runtime:
+            clean_runtime["architecture"] = clean_text(runtime["architecture"], r"[A-Za-z0-9_-]{1,32}")
+        skipped = [clean_text(item, r"[A-Za-z0-9_.]{1,200}") for item in tests["skipped"]]
+        summary["validation"]["report"] = {
+            "schema_version": 1, "sha": sha,
+            "validation": {"exit_code": 0, "test_exit_code": 0},
+            "runtime": clean_runtime, "uv_version": clean_text(child["uv_version"], r"[0-9.]{1,32}"),
+            "stages": [{"name": name, "status": "ok"} for name in STAGES],
+            "tests": {"ran": tests["ran"], "discovered_count": len(tests["discovered"]),
+                      "skipped": skipped, "failures": 0, "errors": 0,
+                      "expected_failures": 0, "unexpected_successes": 0,
+                      "successful": True, "policy_error": None},
+            "duration_ms": child["duration_ms"],
+        }
+    else:
+        error = report.get("error")
+        if isinstance(error, dict):
+            summary["error"] = {
+                "stage": clean_text(error.get("stage"), r"[a-z_]{1,40}"),
+                "code": clean_text(error.get("code"), r"[a-z_]{1,60}")}
+    marker = f"<!-- jarvis-pc-watcher:v2:{sha}:{request['request_id']}:{attempt} -->"
+    body = (marker + "\n### Physical PC acceptance — " + report["status"].upper()
+            + "\nExact SHA: `" + sha + "` · CI: "
+            + f"https://github.com/{REPO}/actions/runs/{run_id}"
+            + "\n\n```json\n" + json.dumps(summary, ensure_ascii=True, separators=(",", ":"))
+            + "\n```")
+    if len(body) > 16000:
+        raise WatcherError("publish_summary_too_large")
+    return marker, body
+
+
+def publish(gh, root, candidate, report, request):
+    marker, body = publication(report, request, candidate)
+    endpoint = f"repos/{REPO}/issues/{candidate[0]}/comments"
+    comments = github_pages(gh, root, endpoint + "?per_page=100")
+    if any(isinstance(item, dict) and isinstance(item.get("user"), dict)
+           and item["user"].get("login") == OWNER
+           and isinstance(item.get("body"), str) and item["body"].startswith(marker)
+           for item in comments):
+        return
+    response = github_api(gh, root, endpoint, "--method", "POST", "--raw-field", "body=" + body)
+    if (not isinstance(response, dict) or not isinstance(response.get("user"), dict)
+            or response["user"].get("login") != OWNER or response.get("body") != body
+            or type(response.get("id")) is not int):
+        raise WatcherError("publish_not_confirmed")
+
+
+def run_automatic(root, uv, offline, gh):
+    candidate = discover(gh, root)
+    if candidate is None:
+        return 0
+    request = automatic_request(candidate)
+    request_path = root / "request.json"
+    if not request_path.exists() or read_request(request_path) != request:
+        atomic_json(request_path, request)
+    exit_code = run(root, uv, offline)
+    report_path = root / "reports" / (request["sha"] + ".json")
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    if completed_request_exit(report, request) != exit_code:
+        raise WatcherError("terminal_report_invalid")
+    # A moved HEAD, closed PR or changed CI cannot publish a current acceptance.
+    if discover(gh, root) != candidate:
+        raise WatcherError("approval_changed")
+    publish(gh, root, candidate, report, request)
+    return exit_code
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--uv", required=True, type=Path)
@@ -330,6 +570,8 @@ def main():
     try:
         with exclusive(root):
             (root / "work").mkdir(exist_ok=True)
+            if (root / "auto.json").exists():
+                return run_automatic(root, args.uv, args.offline, auto_config(root / "auto.json"))
             if not (root / "request.json").exists():
                 return 0
             return run(root, args.uv, args.offline)

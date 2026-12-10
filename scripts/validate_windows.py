@@ -20,6 +20,8 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_pc_watcher.WatcherPolicyTests.test_auto_discovery_only_approved_exact_success",
+    "test_pc_watcher.WatcherPolicyTests.test_auto_request_and_publish_retry_preserve_one_attempt",
     "test_provider.ProviderTests.test_one_catalog_and_local_route_needs_no_secret",
     "test_provider.ProviderTests.test_windows_protected_credentials_and_profile_isolation",
     "test_provider.ProviderTests.test_missing_secret_and_adapter_failure_do_not_fallback",

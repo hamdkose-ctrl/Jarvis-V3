@@ -33,9 +33,11 @@ Kullanıcı sürekli PowerShell/JSON kopyalamayı sürdürülemez buldu; yeni ö
 - Bir defalık yerel kullanıcı etkinleştirmesi (auto.json, güvenilir absolute gh.exe; GitHub CLI resmi [auth](https://cli.github.com/manual/gh_auth_login), [API](https://cli.github.com/manual/gh_api)). GitHub hesabı hamdkose-ctrl; repo ID 1490690572, same repo author, base main, build/*, tek açık uygun PR. Yetki yalnız test ve rapor; otomatik merge yok. Aynı OS kullanıcısı güvenilir kod varsayımı, sandbox değildir.
 - GitHub API exact head, workflow 447913502, latest run success ve matching artifact; her yeni PR/SHA deterministik request_id, eski/yarım/bozuk rapor kabul değil. Aynı terminal deneme tekrar çalışmaz; yeni SHA yeni deneme. Terminal sonucu yerelde ve PR'a temiz JSON kanıt özeti; ağ arızasında sonraki tur yayın tekrar, yeni test değil. Güncel PR/SHA yayın öncesi yeniden doğrulanır; fork, yanlış branch, değişmiş head, CI fail ve çoklu adayda dur. Test ortamına GH/GITHUB token env verilmez.
 - Politika ve aktarım test double'ı + ortak gerçek Windows CI. Kullanıcı mevcut iş PC'de bir defa exact dış watcher kurulumunu yapar, gerekirse gh auth; ardından normal zamanlanmış görev otomatik çalışır. Gerçek otomatik başlama ve PR raporunun kaynağı doğrulanmadan kabul iddia edilmez.
-**Risk:** GH CLI/hesap yetkisi iş PC'de henüz doğrulanmadı, yerel kurulum gerekiyor. **Kesin ilk adım:** tek watcher otomatik discovery/publish ve olumsuz senaryolar.
+**Risk:** GH CLI/hesap yetkisi iş PC'de henüz doğrulanmadı, yerel kurulum gerekiyor. **Kesin sonraki işlem:** yeni exact CI; bir defalık kullanıcı kontrollü gh auth ve dış watcher kurulumu; otomatik fiziksel PC sonucu.
 
 ## 3. Checkpoint ve kuruluş kapanışı
+
+- 00.5-autocode: mevcut pc_watcher.py tek kilit/Job Object/runner korunarak opt-in auto.json ile GitHub CLI discovery/publish eklendi. Repo ID/owner/PR/base/branch/workflow/exact SHA/latest success/artifact filtresi, deterministik istek, terminal rapor tekrarı yerine yayın retry, stale sonuçta dur, özel payload yayınlama yok. İki zorunlu test: yanlış scope/latest CI/artifact ve gerçek cached terminal yolunda yayın hatası/retry/stale. Dış kurulum ve canlı GitHub aktarımı henüz yok. CLI yetkilendirmesi ve bir defalık kullanıcı kurulumu gerekli. 02.1 ve otomasyon aynı yeni SHA ile doğrulanacak.
 
 - 00.5-autoplan: kullanıcı sürekli otomatik kabul aktarımını istedi. AGENTS kapsamı güncellendi; exact SHA ve kullanıcı merge kuralı korunuyor. 02.1 eski head CI PASS tek başına kabul değil; yeni head yeniden CI/PC ister.
 

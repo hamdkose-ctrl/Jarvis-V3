@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 watcher = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts" / "pc_watcher.py"))
@@ -95,3 +96,76 @@ class WatcherPolicyTests(unittest.TestCase):
             self.assertTrue(started.exists(), "The descendant must really have started")
             time.sleep(7.5)
             self.assertFalse(marker.exists())
+
+
+    def test_auto_discovery_only_approved_exact_success(self):
+        repository = {"id": watcher["REPO_ID"], "full_name": watcher["REPO"]}
+        sha = "a" * 40
+        pr = {"number": 4, "state": "open", "user": {"login": watcher["OWNER"]},
+              "head": {"ref": "build/02-provider", "sha": sha, "repo": repository},
+              "base": {"ref": "main", "repo": repository}}
+        select = watcher["select_pull"]
+        self.assertEqual(select([pr]), (4, "build/02-provider", sha))
+        for path, value in ((("head", "repo"), {"id": 123, "full_name": "fork/other"}),
+                            (("head", "ref"), "main"), (("base", "ref"), "other"),
+                            (("user", "login"), "unknown")):
+            damaged = copy.deepcopy(pr)
+            damaged[path[0]][path[1]] = value
+            self.assertIsNone(select([damaged]))
+        with self.assertRaises(watcher["WatcherError"]):
+            select([pr, dict(pr, number=5)])
+        run = {"id": 123, "run_attempt": 1, "workflow_id": watcher["WORKFLOW_ID"],
+               "event": "pull_request", "head_sha": sha, "head_branch": "build/02-provider",
+               "head_repository": repository, "repository": repository,
+               "status": "completed", "conclusion": "success"}
+        ci = watcher["successful_ci"]
+        self.assertEqual(ci([run], "build/02-provider", sha), (123, 1))
+        self.assertIsNone(ci([run], "build/02-provider", "b" * 40))
+        self.assertIsNone(ci([run, dict(run, id=124, conclusion="failure")], "build/02-provider", sha))
+        self.assertIsNone(ci([run, dict(run, run_attempt=2, status="in_progress")], "build/02-provider", sha))
+        self.assertIsNone(ci([dict(run, workflow_id=1)], "build/02-provider", sha))
+        artifact = {"name": "windows-validation-" + sha, "expired": False,
+                    "workflow_run": {"id": 123, "head_sha": sha}}
+        self.assertTrue(watcher["matching_artifact"]([artifact], 123, sha))
+        self.assertFalse(watcher["matching_artifact"]([dict(artifact, expired=True)], 123, sha))
+        self.assertFalse(watcher["matching_artifact"]([artifact], 124, sha))
+
+    def test_auto_request_and_publish_retry_preserve_one_attempt(self):
+        candidate = (4, "build/02-provider", "a" * 40, 123, 1)
+        request = watcher["automatic_request"](candidate)
+        self.assertEqual(request, watcher["automatic_request"]((*candidate[:3], 124, 2)))
+        self.assertNotEqual(request, watcher["automatic_request"]((4, candidate[1], "b" * 40, 124, 1)))
+        report = {"schema_version": 1, "source": "physical_pc_watcher",
+                  **request, "attempt_id": "c" * 32, "status": "passed",
+                  "started_at": "2026-12-10T00:00:00+00:00",
+                  "finished_at": "2026-12-10T00:00:01+00:00", "duration_ms": 1000,
+                  "validation": {"exit_code": 0, "report": self.complete_report(request["sha"])}}
+        report["validation"]["report"]["private_payload"] = "must_not_publish"
+        marker, body = watcher["publication"](report, request, candidate)
+        self.assertIn(marker, body)
+        self.assertNotIn("must_not_publish", body)
+        with self.assertRaises(watcher["WatcherError"]):
+            watcher["publication"](dict(report, status="running"), request, candidate)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "reports").mkdir()
+            watcher["atomic_json"](root / "reports" / (request["sha"] + ".json"), report)
+            # Exercise the actual runner's completed-request path, not a new fake PASS.
+            namespace = watcher["run_automatic"].__globals__
+            with patch.dict(namespace, {"discover": lambda gh, root: candidate,
+                                       "check_remote": lambda *args: None}):
+                with patch.dict(namespace, {"publish": lambda *args: (_ for _ in ()).throw(
+                        watcher["WatcherError"]("github_api_failed"))}):
+                    with self.assertRaises(watcher["WatcherError"]):
+                        watcher["run_automatic"](root, root / "uv.exe", False, root / "gh.exe")
+                sent = []
+                with patch.dict(namespace, {"publish": lambda *args: sent.append(args)}):
+                    self.assertEqual(watcher["run_automatic"](root, root / "uv.exe", False, root / "gh.exe"), 0)
+                self.assertEqual(len(sent), 1)
+                self.assertEqual(sent[0][3]["attempt_id"], report["attempt_id"])
+            decisions = iter((candidate, None))
+            with patch.dict(namespace, {"discover": lambda *args: next(decisions),
+                                       "check_remote": lambda *args: None,
+                                       "publish": lambda *args: self.fail("stale result published")}):
+                with self.assertRaises(watcher["WatcherError"]):
+                    watcher["run_automatic"](root, root / "uv.exe", False, root / "gh.exe")
