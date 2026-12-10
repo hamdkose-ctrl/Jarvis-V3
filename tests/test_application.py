@@ -80,6 +80,41 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual(len(memory.conversations()), 2)
         self.assertEqual(len(memory.history(conversation)), 2)
 
+    def test_explicit_memory_management_is_local_and_persistent(self):
+        def command(*args, text=""):
+            return subprocess.run([*self.command, *args], input=text, capture_output=True,
+                                  text=True, encoding="utf-8", timeout=20, env=self.env)
+
+        self.assertEqual(command("--set-preference", "response_length", text="özel kısa\n").returncode, 0)
+        result = command("--list-preferences")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        entry = json.loads(result.stdout)
+        self.assertEqual((entry["key"], entry["value"], entry["version"]),
+                         ("response_length", "özel kısa", 1))
+        result = command("--set-preference", "response_length", text="ayrıntılı\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("ayrıntılı", result.stdout + result.stderr)
+        self.assertEqual(json.loads(command("--list-preferences").stdout)["version"], 2)
+        blocked = command("--delete-preference", "response_length", "--task-class", "brain")
+        self.assertEqual(blocked.returncode, 2)
+        self.assertEqual(json.loads(command("--list-preferences").stdout)["value"], "ayrıntılı")
+        self.assertEqual(command("--delete-preference", "response_length").returncode, 0)
+        self.assertEqual(command("--list-preferences").stdout, "")
+        self.assertEqual(command("--delete-preference", "response_length").returncode, 1)
+        self.assertFalse((self.root / "logs").exists())
+
+        self.assertEqual(self.run_app("sentetik geçmiş\n").returncode, 0)
+        memory = Memory(ProfilePaths(self.root))
+        conversation, = memory.conversations()
+        before = self.records()
+        shown = command("--show-conversation", conversation)
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        item = json.loads(shown.stdout)
+        self.assertEqual(item["text"], "sentetik geçmiş")
+        self.assertIsNone(item["reply"])
+        self.assertEqual(self.records(), before)
+        self.assertEqual(command("--show-conversation", "0" * 32).returncode, 1)
+
     def test_remote_selection_missing_key_is_local_error_without_ollama(self):
         result = subprocess.run(
             [*self.command, "--provider", "groq", "--model", "openai/gpt-oss-20b"],

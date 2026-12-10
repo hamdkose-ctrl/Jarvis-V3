@@ -21,6 +21,7 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_application.ApplicationTests.test_explicit_memory_management_is_local_and_persistent",
     "test_context.ContextTests.test_current_request_history_and_selected_attachments_remain_separate",
     "test_application.ApplicationTests.test_history_survives_real_process_restart_with_explicit_conversation",
     "test_memory.MemoryTests.test_conversation_survives_reopen_and_deduplicates_exact_request",

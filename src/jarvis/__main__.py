@@ -205,7 +205,13 @@ def main() -> int:
         route.provider_id for route in routes if route.access is ModelAccess.FREE_REMOTE
     }), help="Free hesap anahtarını yerel profilde şifreli sakla.")
     parser.add_argument("--resume-conversation", help="Yerel konuşmayı kimliğiyle yeniden aç.")
-    parser.add_argument("--list-conversations", action="store_true", help="Yerel konuşma kimliklerini listele.")
+    memory_action = parser.add_mutually_exclusive_group()
+    memory_action.add_argument("--list-conversations", action="store_true", help="Yerel konuşma kimliklerini listele.")
+    memory_action.add_argument("--show-conversation", metavar="ID", help="Seçilen yerel konuşmanın son 20 kaydını göster.")
+    memory_action.add_argument("--set-preference", metavar="KEY",
+                               help="Açık kişisel tercih anahtarını kaydet/düzelt; değeri stdin'den oku.")
+    memory_action.add_argument("--list-preferences", action="store_true", help="Yerel kişisel tercihleri göster.")
+    memory_action.add_argument("--delete-preference", metavar="KEY", help="Belirtilen yerel tercihi sil.")
     args = parser.parse_args()
     route = None
     if args.provider is not None or args.model is not None:
@@ -219,9 +225,12 @@ def main() -> int:
             route = hub.route_for(task_class, provider_id=args.provider, model_id=args.model)
         except ProviderError:
             parser.error("Görev sınıfı için uygun model yok.")
-    if args.list_conversations and (args.resume_conversation is not None or route is not None
-                                    or args.configure_free is not None or args.json or args.allow_free_alternative):
-        parser.error("Konuşma listeleme ayrı işlemdir.")
+    managing_memory = (args.list_conversations or args.show_conversation is not None
+                       or args.set_preference is not None or args.list_preferences
+                       or args.delete_preference is not None)
+    if managing_memory and (args.resume_conversation is not None or route is not None
+                            or args.configure_free is not None or args.json or args.allow_free_alternative):
+        parser.error("Yerel hafıza yönetimi ayrı işlemdir.")
     if args.configure_free is not None and (route is not None or args.json or args.allow_free_alternative
                                             or args.resume_conversation is not None):
         parser.error("Anahtar kurulumu ve model denemesi ayrı işlemlerdir.")
@@ -238,9 +247,41 @@ def main() -> int:
         with profile_owner(profile):
             if args.configure_free is not None:
                 return configure_free(profile, args.configure_free)
-            if args.list_conversations:
-                for conversation_id in Memory(profile).conversations():
-                    print(conversation_id)
+            if managing_memory:
+                memory = Memory(profile)
+                if args.list_conversations:
+                    for conversation_id in memory.conversations():
+                        print(conversation_id)
+                elif args.show_conversation is not None:
+                    for turn in memory.history(args.show_conversation):
+                        print(json.dumps({
+                            "request_id": turn.request.request_id,
+                            "session_id": turn.request.session_id,
+                            "source": turn.request.source.value,
+                            "created_at": turn.request.created_at.isoformat(),
+                            "text": turn.request.text,
+                            "ui_action": None if turn.request.ui is None else turn.request.ui.action_id,
+                            "reply": turn.reply,
+                            "reply_provider": turn.reply_provider,
+                            "reply_model": turn.reply_model,
+                            "reply_at": None if turn.reply_at is None else turn.reply_at.isoformat(),
+                        }, ensure_ascii=False))
+                elif args.set_preference is not None:
+                    # Explicit local management only. Value is not a command-line argument,
+                    # provider message, log entry, or permission change.
+                    value = sys.stdin.readline().removesuffix("\n")
+                    entry = memory.set_preference(args.set_preference, value, updated_at=datetime.now(timezone.utc))
+                    print(f"JARVIS: Tercih kaydedildi. Sürüm: {entry.version}")
+                elif args.list_preferences:
+                    for entry in memory.preferences():
+                        print(json.dumps({"key": entry.key, "value": entry.value,
+                                          "version": entry.version, "updated_at": entry.updated_at.isoformat()},
+                                         ensure_ascii=False))
+                elif args.delete_preference is not None:
+                    if not memory.delete_preference(args.delete_preference):
+                        print("JARVIS: Tercih bulunamadı.", file=sys.stderr)
+                        return 1
+                    print("JARVIS: Tercih silindi.")
                 return 0
             return text_session(profile, started, hub=hub, route=route,
                                 output=OutputMode.JSON if args.json or task_class is ModelClass.BRAIN else OutputMode.TEXT,
