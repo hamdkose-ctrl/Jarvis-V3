@@ -42,8 +42,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $false
-          $python = (Get-Command python.exe -CommandType Application).Source
-          $uv = (Get-Command uv.exe -CommandType Application).Source
+          $python = Join-Path $env:pythonLocation 'python.exe'
+          $uv = (Get-Command uv.exe -CommandType Application | Select-Object -First 1).Source
+          if (-not (Test-Path -LiteralPath $python -PathType Leaf) -or
+              -not (Test-Path -LiteralPath $uv -PathType Leaf)) { throw 'Acceptance tools missing' }
           $wrong = '0' * 40
           $text = & $python -I scripts/validate_windows.py --repo . --sha $wrong --uv $uv --offline
           $code = $LASTEXITCODE
@@ -66,8 +68,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $false
-          $python = (Get-Command python.exe -CommandType Application).Source
-          $uv = (Get-Command uv.exe -CommandType Application).Source
+          $python = Join-Path $env:pythonLocation 'python.exe'
+          $uv = (Get-Command uv.exe -CommandType Application | Select-Object -First 1).Source
+          if (-not (Test-Path -LiteralPath $python -PathType Leaf) -or
+              -not (Test-Path -LiteralPath $uv -PathType Leaf)) { throw 'Acceptance tools missing' }
           $path = Join-Path $env:RUNNER_TEMP 'jarvis-windows-validation.json'
           $text = & $python -I scripts/validate_windows.py --repo . --sha $env:EXPECTED_SHA --uv $uv
           $code = $LASTEXITCODE

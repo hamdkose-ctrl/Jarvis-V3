@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 10 Aralık 2026 · 00.5 — ortak koşucu çapraz kontrolü ve Windows CI aday akışı hazır; ilk CI çalışması bekleniyor.
+**Güncelleme:** 10 Aralık 2026 · 00.5 — ilk CI başlatma hatası giderildi; yeni exact HEAD doğrulaması bekleniyor.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli depo, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek kapsam ve sıra. Bu kayıt canlı durum, aktif iş, kanıt ve devir otoritesidir; runtime hafızası değildir.
 
@@ -17,7 +17,7 @@
 | Teknoloji | CPython 3.14 x64, SQLite (stdlib), uv, asyncio. Bağlayıcı karar ARCHITECTURE.md'de. |
 | Cihaz rolleri | Ev PC geliştirme/model deneyleri. Sürekli açık iş PC gerçek Windows kabul ve dayanıklılık ortamı; envanter/erişim/Watcher henüz doğrulanmadı. |
 | Kod/Windows/PC | Ev PC d020aa2c locked sync/3 profil testi; ac62a494 Windows 8 PASS, 1 platform skip, 0.525 s, manuel gerçek giriş ve Ctrl+C 130. Windows CI, iş PC Watcher ve bağımsız devir henüz yok. |
-| Kesin sonraki işlem | Windows CI exact aday HEAD çalışmasını doğrula; hata varsa kök nedeni çöz. Ardından dış iş PC Watcher ve bağımsız ajan devri. Aynı SHA geçmeden merge yok. |
+| Kesin sonraki işlem | İlk CI başlatma hatası düzeltildi; yeni exact HEAD CI sonucunu ve raporu doğrula. Ardından dış iş PC Watcher ve bağımsız ajan devri. Aynı SHA geçmeden merge yok. |
 
 00.1: [başlangıç commit'i](https://github.com/hamdkose-ctrl/Jarvis-V3/commit/5e96aa5c6ab44f987714061275701c6e9636de05), dört belge eklendi, README korundu; exact SHA geri okuması PASS.
 
@@ -35,6 +35,13 @@
 6. Üretim head'i dondur; Windows CI PASS ve iş PC exact SHA passed/exit_code=0 kanıtı, bağımsız devir kabulü ve gerçek diff denetimi. PR'a kanıtı yaz (salt rapor için test edilmiş SHA'yı değiştirme). Sonraki 00.6 gerçek kaynak ölçümü; 00 tam kabul olmadan 01 yok. Kullanıcının PR yetkisi ve kabul koşulları korunur.
 
 **Risk/engel:** İş PC sürekli açık ama erişim, gerçek envanter ve yeni watcher kurulumu ölçülmedi. Ev PC PASS iş PC yerine geçmez. Bağımsız ajan deneyi yapılmadı. Mevcut 3.50.4 SQLite WAL düzeltmesi yok, DB açılmıyor; güncel patch/SQLite ölçümü gerekir. **Kesin sonraki işlem:** 00.5 adım 2; ortak kabul koşucusunu tasarla ve uygula, Windows hedef runtime patch ve CI action sürümlerini resmi kaynaklarla doğrula, sonra CI ve iş PC Watcher. Bu checkpoint tamamlanma iddiası değildir.
+
+### 00.5-04 checkpoint — ilk CI kök neden düzeltmesi
+
+- Exact `91ff1c91115244951bce807e4943975bdcaca65d`, [CI run 48472429218](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48472429218), job 148899719962: FAIL. Checkout, CPython 3.14.11 x64 ve uv 0.13.13 kurulum adımları SUCCESS. İlk negatif test adımı Python'ı başlatamadı; asıl test SKIPPED, artifact yok. Test sonucu veya SQLite sürümü ölçülmedi.
+- Kök neden: PowerShell `(Get-Command python.exe -CommandType Application).Source` üç farklı executable yolunu (3.14.11, 3.12.10, WindowsApps) dizi olarak verdi. Call operator bu diziyi tek komut adı saydı. Job logu doğrudan bu hatayı gösterdi.
+- Düzeltme: her iki CI adımı setup-python'ın sağladığı `pythonLocation` üzerinden tek kesin python.exe seçer; uv için PATH önceliğindeki ilk Application, dosya varlığı kontrolü ve ortak koşucunun sürüm kontrolü. Test/exit/SHA/skip kuralları değiştirilmedi. Üretim kodu aynı. Eski FAIL raporunu kullanma; yeni exact HEAD CI sonucunu incele.
+- İş PC Watcher henüz kurulmadı; CI gerçek doğrulaması öncelikli. 4/154; merge yok.
 
 ### 00.5-03 checkpoint — Windows CI aday akışı ve fail-closed denetimi
 
