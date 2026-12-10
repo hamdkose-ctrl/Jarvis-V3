@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 10 Aralık 2026 · 02.5 korelasyonlu olay exact kabul; yerel kaynak isteği ve timeout/iptal ayrımı kodlandı.
+**Güncelleme:** 10 Aralık 2026 · 02.5 üretim exact kabul ve üç canlı token kaydı; 02 kapanış kaydı, merge öncesi son exact kontrol.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
@@ -9,13 +9,13 @@
 | Alan | Gerçek durum |
 |---|---|
 | Aktif aşama | 02 — Model ve sağlayıcı |
-| Aktif alt görev | 02.5 — Model performansı, token ve kota |
-| Tamamlanan | 15/154 alt görev; 2/31 aşama |
+| Aktif alt görev | 02.5 dalda kabul; PR #4 kapanış kontrolü |
+| Tamamlanan | 16/154 alt görev; 2/31 main aşama, 02 dalda kabul |
 | 00 kabul | [PR #2](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/2) merged; exact kabul head `e9a0bc882ed3186ed7673c10755a76c0ab9d0103`, merge/main `4cc0debf1b4d60f033e97fb3b490b296ba5117ae` |
 | 01 kabul | [PR #3](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3) merged; exact kabul head `3a418dccf8cfdfb91a5ef202e150ccb4e55caed9`, merge/main `528c51738e8988a37ebc2254d7c9c80b699cea45`, diff boş. |
-| CI/PC | 02.5-02 exact `3544a81193859fdc64fbf17ffde7dd9c4641add1`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48646682232), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600401771); 65 PASS + 1 beklenen skip, exit 0. |
+| CI/PC | 02.5 exact `9547944aeab7be18ba6e76d6a2b370f227df153d`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48647434003), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600533096); 66 PASS + 1 beklenen skip, exit 0; [canlı token/olay](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600668326). |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | 02.5 gerçek sağlayıcı token ve teşhis görünümü; exact kabul ve canlı ölçüm. |
+| Sıradaki | PR #4 kapanış dokümanının exact CI/PC kontrolü, kullanıcı merge yetkisi; sonra 03. |
 
 ## 2. Aktif uygulama kartı — 02.5
 
@@ -23,9 +23,11 @@
 1. ModelReply gerçek sağlayıcı sayımları: input/output/total ayrı opsiyonel; Gemini düşünce tokenları ayrı ve total doğrudan bildirim; Ollama prompt_eval_count/eval_count. Eksik/geçersiz metadata bilinmiyor, sıfır uydurma yok; metin/anahtar loglanmaz. Hub ortak doğrulama metadata'yı korur. Gerçek provider/model doğrulanır.
 2. Aynı Hub her rota için korelasyonlu süre/sonuç, hata/cooldown ve retry-after görünümü; mevcut RuntimeEvent ortak teşhisinden yararlan. Alternatif başarılı olsa da önceki gerçek engel görünür. Token ve kota farklı ölçüdür, gerçek hesap kalan kotası bildirilmedikçe bilinmiyor; Cloudflare neuron token değildir. Profil izolasyonu, iptal ve süre sınırı korunur.
 3. Kaynak: uzak model yalnız çağrıda ağ kullanır; Ollama opsiyonel, talep dışı yükleme yok. Yerel boşaltma/keep_alive sözleşmesi ve gerçek cihaz sınırı kontrolü; dinamik yerel model deneyleri 04/29'da, Scheduler kapasite yönetimi ilgili aşamalarda. İhtiyaç olmayan arka plan model süreci yok. Düz/ters/çapraz test ve exact Windows/iş PC; gerçek üç sağlayıcı kullanım ölçümü ayrı. 
-**Risk:** Gerçek kalan günlük hesap kotası API tarafından her zaman bildirilmez. Gerçek kota geçişi ölçülmedi; yerel ağır model ve donanım ölçümü ertelendi. **Sonraki kesin işlem:** kaynak/timeout exact CI/PC ve üç uzak sağlayıcı canlı token/olay denemesi. 15/154.
+**Risk:** Gerçek kalan günlük hesap kotası API tarafından her zaman bildirilmez. Gerçek kota geçişi ölçülmedi; yerel ağır model ve donanım ölçümü ertelendi. **Sonraki kesin işlem:** kapanış dokümanı exact CI/PC, kullanıcı merge yetkisi; sonra 03. 16/154 dalda kabul.
 
 ## 3. Checkpoint ve kuruluş kapanışı
+
+- 02.5-04: exact `9547944aeab7be18ba6e76d6a2b370f227df153d` [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48647434003), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600533096), 66 PASS + 1 beklenen skip, exit 0. [Canlı üç model token/olay](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600668326): Groq 300 token/848.089 ms, Cloudflare 246/1254.069 ms, Gemini 81/5470.124 ms; üç doğru, korelasyonlu temiz kayıt. 02.5 ve 02 üretim dilimi kabul; 16/154. Gerçek kota geçişi ve kalan hesap kotası ölçülmedi; kontrollü kota/timeout/iptal/alternatif kanıtları. Yerel RAM/kapasite 04/29 koşullu, Ollama zorunlu değil. Kapanış yalnız belge değişikliği; yeni exact CI/PC ve kullanıcı merge yetkisi bekleniyor. 03 başlamadı.
 
 - 02.5-03: `3544a81193859fdc64fbf17ffde7dd9c4641add1` exact CI/PC 65 PASS + 1 beklenen skip. Yerel Ollama yalnız açık talepte mevcut modele /api/show + /api/chat; keep_alive=0 ile cevap sonrası serbest bırakma isteği, sunucunun gerçek RAM boşaltması ölçülmedi. Uzak modelde arka plan yükleme yok. Genel/rota timeout ile gerçek kullanıcı iptali olay düzeyinde ayrıldı; mevcut süre ve retry politikası değişmedi. Loopback token/keep_alive sözleşmesi ve zorunlu timeout/iptal testi. Dinamik yerel kapasite 04/29, Scheduler kaynak planlaması ilgili aşamalarda; yerel model zorunlu değil. Yeni exact CI/PC ve üç canlı uzak token/olay ölçümü bekleniyor; 15/154.
 
