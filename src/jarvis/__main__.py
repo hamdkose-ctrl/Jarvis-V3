@@ -1,0 +1,108 @@
+"""Single Windows entry point for the initial text-input slice."""
+
+import errno
+import json
+import os
+import sys
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from time import perf_counter
+from uuid import uuid4
+
+from .paths import ProfilePaths, development_profile
+
+
+class ProfileInUse(Exception):
+    """Another process owns this profile."""
+
+
+@contextmanager
+def profile_owner(profile: ProfilePaths):
+    import msvcrt
+
+    profile.root.mkdir(parents=True, exist_ok=True)
+    # Keep the file: the OS byte lock, not its existence, is ownership.
+    with (profile.root / "instance.lock").open("a+b") as lock:
+        lock.seek(0)
+        try:
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError as error:
+            if error.errno in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                raise ProfileInUse from error
+            raise
+        # Closing the file releases its OS lock, including on process death.
+        yield
+
+
+def record(log, session_id, event, status, started, *, request_id=None, error_code=None):
+    item = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "component": "application",
+        "session_id": session_id,
+        "event": event,
+        "status": status,
+        "duration_ms": round((perf_counter() - started) * 1000, 3),
+    }
+    if request_id is not None:
+        item["request_id"] = request_id
+    if error_code is not None:
+        item["error_code"] = error_code
+    log.write(json.dumps(item, ensure_ascii=True) + "\n")
+    log.flush()
+
+
+def text_session(profile: ProfilePaths, started: float) -> int:
+    profile.log_dir.mkdir(parents=True, exist_ok=True)
+    session_id = uuid4().hex
+    with (profile.log_dir / "events.jsonl").open("a", encoding="utf-8") as log:
+        record(log, session_id, "application.started", "ok", started)
+        print("JARVIS: Yazılı giriş açık. Anlama ve görev yürütme henüz bağlı değil.", flush=True)
+        try:
+            for line in sys.stdin:
+                received = perf_counter()
+                if not line.strip():
+                    continue
+                request_id = uuid4().hex
+                record(log, session_id, "request.received", "not_processed", received,
+                       request_id=request_id)
+                print(f"JARVIS: İstek alındı ({request_id}); henüz işlenemiyor.", flush=True)
+        except KeyboardInterrupt:
+            record(log, session_id, "application.stopped", "cancelled", started)
+            print("\nJARVIS: Kapatıldı.", flush=True)
+            return 130
+        except (OSError, ValueError):
+            # No raw exception text, paths, or user input in diagnostics.
+            record(log, session_id, "application.failed", "error", started,
+                   error_code="session_io_error")
+            raise
+        record(log, session_id, "application.stopped", "ok", started)
+        print("JARVIS: Kapatıldı.", flush=True)
+        return 0
+
+
+def main() -> int:
+    started = perf_counter()
+    if sys.platform != "win32":
+        print("JARVIS: Bu uygulama Windows gerektiriyor.", file=sys.stderr, flush=True)
+        return 1
+    try:
+        profile = development_profile()
+    except (RuntimeError, ValueError):
+        print("JARVIS: Yerel profil yolu geçersiz.", file=sys.stderr, flush=True)
+        return 1
+    try:
+        with profile_owner(profile):
+            return text_session(profile, started)
+    except ProfileInUse:
+        print("JARVIS: Bu profil zaten açık.", file=sys.stderr, flush=True)
+        return 2
+    except KeyboardInterrupt:
+        return 130
+    except (OSError, ValueError):
+        print("JARVIS: Profil, giriş veya tanılama erişimi başarısız.", file=sys.stderr, flush=True)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

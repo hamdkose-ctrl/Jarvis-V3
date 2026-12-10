@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 10 Aralık 2026 · 00.3 geliştirme kabulü tamamlandı; 00.4 aktif, kuruluş PR'ı açık.
+**Güncelleme:** 10 Aralık 2026 · 00.4 ilk çalışan uygulama aday kodu hazır; gerçek Windows testi bekliyor.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli depo, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek kapsam ve sıra. Bu kayıt canlı durum, aktif iş, kanıt ve devir otoritesidir; runtime hafızası değildir.
 
@@ -9,15 +9,15 @@
 | Alan | Gerçek durum |
 |---|---|
 | Aktif aşama | 00 — Kuruluş (AKTİF) |
-| Aktif alt görev | 00.4 — ilk çalışan uygulama (AKTİF; 00.3 geliştirme kabulü tamamlandı) |
+| Aktif alt görev | 00.4 — ilk çalışan uygulama (AKTİF; kod ve davranış testleri hazır, gerçek Windows ölçümü bekliyor) |
 | Tamamlanan üretim aşaması | 0/31 |
 | Tamamlanan alt görev | 3/154; 00.3 geliştirme kabulü dalda, üretim kabulü değil |
 | 00.1 doğrulanmış SHA | `5e96aa5c6ab44f987714061275701c6e9636de05` |
 | 00.2 kanıt | [PR #1](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/1); head `696c8f2478b480437d5915326bdde7b2182b611c`, merge/main `1fb7dfb6a3a328e8d79effdd16013873423501fb`; beş dosyanın merge sonrası exact içeriği doğrulandı. |
 | Teknoloji | CPython 3.14 x64, SQLite (stdlib), uv, asyncio. Bağlayıcı karar ARCHITECTURE.md'de. |
 | Cihaz rolleri | Ev PC geliştirme/model deneyleri. Sürekli açık iş PC gerçek Windows kabul ve dayanıklılık ortamı; envanter/erişim/Watcher henüz doğrulanmadı. |
-| Kod/Windows/PC | Ev PC exact d020aa2c üzerinde locked sync, jarvis import ve 3 profil testi başarılı. 00.4 henüz uygulanmadı; Windows CI, iş PC Watcher ve bağımsız devir testi yok. |
-| Kesin sonraki işlem | 00.4 kartını uygula: tek `python -m jarvis` girişi, profil başına süreç sahipliği, yazılı giriş/dürüst durum, korelasyonlu içeriksiz olay ve hata kaydı. 00.4 doğrulamasından önce 00.5'e geçme. |
+| Kod/Windows/PC | Ev PC exact d020aa2c üzerinde locked sync, jarvis import ve 3 profil testi başarılı. 00.4 aday kodu ve davranış testleri dalda; Windows çalıştırması henüz ölçülmedi. Windows CI, iş PC Watcher ve bağımsız devir testi yok. |
+| Kesin sonraki işlem | 00.4 aday HEAD'i doğrula, ev PC'de git pull --ff-only, locked sync (manifest değişmedi), gerçek unittest ve python -m jarvis yazılı giriş/çıkış testi. 00.4 doğrulamasından önce 00.5'e geçme. |
 
 00.1: [başlangıç commit'i](https://github.com/hamdkose-ctrl/Jarvis-V3/commit/5e96aa5c6ab44f987714061275701c6e9636de05), dört belge eklendi, README korundu; exact SHA geri okuması PASS.
 
@@ -33,7 +33,14 @@
 4. Doğrudan davranış testleri: normal başlangıç/durum/EOF, yazılı girdi ve log korelasyonu, sır/içerik sızıntısı yok, ikinci süreç reddi ve ilk süreç kapanınca yeniden başlama, hatalı profil, çıkış kodu; Windows'a özgü testler Windows üzerinde. Kaynak testi ve gerçek Windows testi ayrı raporlanır.
 5. Ev PC'de aynı 00.4 head ile locked ortam, unittest ve doğrudan giriş/çıkış doğrulaması. Kullanıcıya tek çalıştırma komutu. 00.4 PASS olmadan 00.5 başlama. İlk üretim merge'i ancak aynı HEAD Windows CI + iş PC Watcher passed, validation.exit_code=0 ile; bağımsız ajan devri ve 00.6 ölçümü tamamlanmadan 01'e geçilmez.
 
-**Risk:** SQLite 3.50.4 WAL düzeltmesi yok; DB henüz açılmıyor, WAL kapalı. CPython 3.14.7 yalnız ölçülmüş geliştirme sürümüdür, tercih mevcut kuruluma göre yapılmaz; güncel bakım patch'i, uyumluluk ve düzeltme gereksinimi kesin kurulum seçiminde doğrulanır. İş PC envanteri/Watcher henüz yok. **Sıradaki işlem:** 00.4 adım 1–3 kodunu ve testini oluştur, gerçek Windows kanıtı al.
+**Risk:** SQLite 3.50.4 WAL düzeltmesi yok; DB henüz açılmıyor, WAL kapalı. CPython 3.14.7 yalnız ölçülmüş geliştirme sürümüdür, tercih mevcut kuruluma göre yapılmaz; güncel bakım patch'i, uyumluluk ve düzeltme gereksinimi kesin kurulum seçiminde doğrulanır. İş PC envanteri/Watcher henüz yok. **Sıradaki işlem:** 00.4 adım 4–5 gerçek Windows kanıtı al; başarısızsa kök nedeni çöz.
+
+### 00.4-01 checkpoint — ilk uygulama adayı
+
+- `src/jarvis/__main__.py` tek uygulama girişi: Windows kontrolü, mevcut development_profile, gerçek OS byte-range kilidi (msvcrt.LK_NBLCK; [resmi 3.14 dokümanı](https://docs.python.org/3.14/library/msvcrt.html#msvcrt.locking)). Kilit dosyası kalır, tutulan kilit sahipliktir; ikinci süreç 2, başlangıç/girdi/IO hatası 1, normal EOF 0, Ctrl+C 130. Süreç ölünce handle kapanır. Kilit ilk geliştirme profili için, farklı profil yolları ayrı.
+- Girdi gerçek stdin'den, boş satır atlanır; her girdi benzersiz Request ID ve not_processed durumu. Ham metin ne çıktı ne log; kullanıcıya anlama/yürütmenin bağlı olmadığı bildirilir. Oturum kimliği, UTC zaman, bileşen, olay, durum, süre ve sabit hata kodu UTF-8 JSONL; flush, tek süreç sahibi. SQLite/Brain/Core/Scheduler/LLM/araç/ek bağımlılık yok. Profil açılışı ve log başlangıcı başarısızsa stderr; erişilemeyen loga olay yazılmış gibi davranılmaz. Ctrl+C testi manuel olarak ayrıca yapılacak.
+- `tests/test_application.py`: gerçek subprocess normal EOF, iki doğal girdi/kimlik/gizlilik, ikinci süreç reddi + zorla sonlandırma sonrası yeniden açılma, geçersiz profil, log dizini hatası; Windows'ta 5 test. Ayrı non-Windows reddi kontrolü yalnız diğer platformda. Eski profil testleri korunur. Testler geçici LocalAppData, gerçek kullanıcı profiline dokunmaz.
+- Bu checkpoint'te kaynak kod ve çağrı zinciri statik incelemesi yapıldı; yürütme, Windows kilidi, testlerin sonucu ve Ctrl+C henüz ÖLÇÜLEMEDİ. Yerel sahte Windows/mocking veya uydurulmuş PASS yok. Ev PC'de exact yeni head ile `git pull --ff-only`, kilitli sync, `& .\.venv\Scripts\python.exe -m unittest discover -s tests -v`; Windows'ta önceki 3 + 5 yeni test başarılı, non-Windows 1 atlanmış olmalı. Ardından `& .\.venv\Scripts\python.exe -m jarvis`, bir serbest metin yaz, Enter; dürüst not_processed cevabı gör, Ctrl+C ile kapanışı ve `$LASTEXITCODE` 130'u paylaş. Özel metin göndermeye gerek yok. Git SHA, test sonuçları ve çıkış kodunu paylaş. 00.4 kabulü yok, üretim merge yok.
 
 ### 00.3 kapanış — geliştirme kabulü
 
@@ -130,7 +137,7 @@ Ev bilgisayarı olarak etiketlendi; diğer kullanım cihazının donanımı bu �
 | 00.3 sabit uv aracı | PASS (envanter) | Ev PC uv 0.13.13 izole çalıştırıldı |
 | 00.3 gerçek uv.lock | PASS (üretim ve kontrol; kullanıcı çıktısı) | 7f96b68f üzerinde uv 0.13.13, CPython 3.14.7; gerçek içerik bu committe |
 | 00.3 kilitli Windows kurulum/profil testi | PASS (ev PC geliştirme) | d020aa2c; sync, import, 3/3 OK, 0.005s |
-| 00.4 ilk çalışan uygulama | AKTİF | Yeni kart; kod henüz uygulanmadı |
+| 00.4 ilk çalışan uygulama | ÖLÇÜLEMEDİ | Aday kod ve testler dalda; gerçek Windows sonuçları bekliyor |
 | Windows CI/PC | UYGULANMAZ (bu belge PR'ı) | 00.5'te kurulacak; üretim merge kapısı korunur |
 | Bağımsız ajan devir deneyi | ÖLÇÜLEMEDİ | 00.5 kapsamı |
 | 288 özgün eski bulgu | KOŞULLU ERTELENDİ | 29. aşama; eski kod yok |
