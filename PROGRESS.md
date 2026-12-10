@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 10 Aralık 2026 · 00.5 — ikinci CI negatif kontrol adımının çıkış durumu düzeltildi; gerçek test sonucu bekleniyor.
+**Güncelleme:** 10 Aralık 2026 · 00.5 — Windows CI önceki SHA'da PASS; bağımsız iş PC Watcher adayı eklendi, yeni kabul bekleniyor.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli depo, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek kapsam ve sıra. Bu kayıt canlı durum, aktif iş, kanıt ve devir otoritesidir; runtime hafızası değildir.
 
@@ -17,7 +17,7 @@
 | Teknoloji | CPython 3.14 x64, SQLite (stdlib), uv, asyncio. Bağlayıcı karar ARCHITECTURE.md'de. |
 | Cihaz rolleri | Ev PC geliştirme/model deneyleri. Sürekli açık iş PC gerçek Windows kabul ve dayanıklılık ortamı; envanter/erişim/Watcher henüz doğrulanmadı. |
 | Kod/Windows/PC | Ev PC d020aa2c locked sync/3 profil testi; ac62a494 Windows 8 PASS, 1 platform skip, 0.525 s, manuel gerçek giriş ve Ctrl+C 130. Windows CI, iş PC Watcher ve bağımsız devir henüz yok. |
-| Kesin sonraki işlem | İlk CI başlatma hatası düzeltildi; yeni exact HEAD CI sonucunu ve raporu doğrula. Ardından dış iş PC Watcher ve bağımsız ajan devri. Aynı SHA geçmeden merge yok. |
+| Kesin sonraki işlem | Watcher adayını yeni exact HEAD Windows CI'da doğrula; iş PC envanteri, ayrı kurulum ve onaylı SHA gerçek raporu, bağımsız ajan devri. Aynı SHA geçmeden merge yok. |
 
 00.1: [başlangıç commit'i](https://github.com/hamdkose-ctrl/Jarvis-V3/commit/5e96aa5c6ab44f987714061275701c6e9636de05), dört belge eklendi, README korundu; exact SHA geri okuması PASS.
 
@@ -35,6 +35,13 @@
 6. Üretim head'i dondur; Windows CI PASS ve iş PC exact SHA passed/exit_code=0 kanıtı, bağımsız devir kabulü ve gerçek diff denetimi. PR'a kanıtı yaz (salt rapor için test edilmiş SHA'yı değiştirme). Sonraki 00.6 gerçek kaynak ölçümü; 00 tam kabul olmadan 01 yok. Kullanıcının PR yetkisi ve kabul koşulları korunur.
 
 **Risk/engel:** İş PC sürekli açık ama erişim, gerçek envanter ve yeni watcher kurulumu ölçülmedi. Ev PC PASS iş PC yerine geçmez. Bağımsız ajan deneyi yapılmadı. Mevcut 3.50.4 SQLite WAL düzeltmesi yok, DB açılmıyor; güncel patch/SQLite ölçümü gerekir. **Kesin sonraki işlem:** 00.5 adım 2; ortak kabul koşucusunu tasarla ve uygula, Windows hedef runtime patch ve CI action sürümlerini resmi kaynaklarla doğrula, sonra CI ve iş PC Watcher. Bu checkpoint tamamlanma iddiası değildir.
+
+### 00.5-06 checkpoint — bağımsız PC Watcher adayı
+
+- Önceki exact `446899fdc50805a6609c9e0758e3a198e2396474` [Windows CI run 48474304296](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48474304296): SUCCESS; gerçek negatif SHA/kirli checkout reddi, 12 PASS, 1 beklenen platform skip, exit_code=0, 12.497 s, CPython 3.14.11 x64 normal GIL, SQLite 3.50.4. Artifact 16368100333 exact SHA ile saklandı. Kaynak ve keşfedilen testler eşleşti. WAL kapalı. Yeni kodla SHA değişir; bu kanıt yeni HEAD yerine kullanılmaz.
+- `scripts/pc_watcher.py` bağımsız kurulum adayı: checkout dışındaki kullanıcı yetkili klasör, tek Windows dosya kilidi, yerel açık onay request.json (branch + exact SHA + benzersiz request ID), sabit yeni depo HTTPS origin, remote HEAD ön/son kontrol, ayrı geçici clone, ortak validation komutu, gerçek child exit ve rapor zarfı doğrulaması, running/final atomik JSON. Onay değişirse/başarısızlık/timeout/yanlış SHA/temizlik hatası PASS yok. Aynı tamamlanmış onay tekrar çalıştırılmaz; yeni request ID yeni gerçek çalıştırma. Otomatik merge veya depo yazma yok. Windows Job Object kill-on-close; bootstrap ancak job'a atandıktan sonra child başlatır. Ayrı process kontrolü, yeni üretim Scheduler veya ikinci test yolu değil. Aynı Windows hesabıyla çalışan yetkili kod için güven sınırı: bu bir kötü niyetli kod sandbox'ı değildir; yalnız açıkça güvenilen SHA, düşük yetki, ayrı test hesabı/klasörü.
+- `tests/test_pc_watcher.py` rapor yanlış SHA/exit/eksik aşama, request ve atomik kayıt, gerçek Windows alt süreç timeout testi; ortak koşucuda zorunlu. Yeni gerçek Windows CI bekleniyor. İş PC erişim/envanteri, kullanıcı kontrollü kurulum, Windows Task Scheduler periyodik tetikleme/kaldırma, gerçek bağımsız rapor, kesinti/yeniden başlatma, ayrı ajan devri henüz yok. Kurulum komutları ancak aday doğrulandıktan sonra verilecek. Geçici klasör/log yaşam döngüsü ve iş PC koşullarında gerçek test ayrıca denetlenecek.
+- Kapsam dışı: V2 kodu/kurulumu, üretim özelliği, otomatik ücretli servis. 4/154; merge yok. Sonraki kesin adım yeni CI ve gerçek PC kurulum kartı.
 
 ### 00.5-05 checkpoint — negatif kontrol CI çıkış durumu
 
