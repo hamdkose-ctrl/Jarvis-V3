@@ -2,7 +2,7 @@
 
 **Revizyon 5 · 10 Aralık 2026 — depo başlangıç kaydı**  
 **Depo:** `hamdkose-ctrl/Jarvis-V3`  
-**Durum:** Aktif sıra 00 — kuruluş. 00.1–00.2 main'de; 00.3–00.4 geliştirme kabulü PR #2 dalında; 00.5 aktif. Üretim merge ve aşama 00 kabulü henüz yok. Kesin devam noktası PROGRESS.md içindedir.
+**Durum:** 00 kuruluş tamamlandı (PR #2); aktif sıra 01 — ortak veri sözleşmeleri, 01.1. Kesin devam noktası PROGRESS.md içindedir.
 
 Bu dosya Brain (BRAIN-00–11), OTONOM (OTO-1–9), SERBEST (SER-1–4), genel ürün yol haritası ve araştırma defterindeki 15 araştırma ile Harness² deneyini **tek uygulama sırasına** bağlar. `ARCHITECTURE.md` mimari sözleşmedir, `AGENTS.md` geliştirme usulüdür, `PROGRESS.md` canlı iş ve devir kaydının tek kaynağıdır. Bunlar ikinci iş kuyruğu değildir. V2 kodu, eski PR durumları, legacy/uyumluluk/göç adımları ve eski başarı etiketleri alınmaz.
 
@@ -52,8 +52,8 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 | Aşama | Konu | Durum | Önceki bağımlılık | Somut kazanım |
 |---|---|---|---|---|
-| 00 | Kuruluş | AKTİF — CI / iş PC Watcher / devir | Yok; yeni bağımsız depo, README başlangıcı. | Çalıştırılabilir temiz temel. |
-| 01 | Ortak veri sözleşmeleri | BAŞLANMADI | 00 | Ortak, test edilebilir dil. |
+| 00 | Kuruluş | TAMAMLANDI | Yok; yeni bağımsız depo, README başlangıcı. | Çalıştırılabilir temiz temel. |
+| 01 | Ortak veri sözleşmeleri | AKTİF — 01.1 | 00 | Ortak, test edilebilir dil. |
 | 02 | Model ve sağlayıcı | BAŞLANMADI | 01 | İlk gerçek model yanıtı. |
 | 03 | Bağlam ve referanslar | BAŞLANMADI | 01–02; temel kalıcı geçmiş/tercihler, 08 ve 12'de genişleyecek. | Bağlamlı konuşma ve gerçek referans. |
 | 04 | Tek Brain | BAŞLANMADI | 01–03 | Doğal Türkçe anlayan ilk Brain. |
@@ -90,7 +90,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ### 00 — Kuruluş
 
-**Durum:** AKTİF (00.1–00.2 main kabulü; 00.3–00.4 dalda geliştirme kabulü, 00.5 aktif; üretim merge yok)  
+**Durum:** TAMAMLANDI (PR #2; gerçek kabul ve ayrı cihaz ölçümleri)  
 **Bağımlılık:** Yok; yeni bağımsız depo, README başlangıcı.  
 **Kazanım:** Çalıştırılabilir temiz temel.
 
@@ -105,16 +105,16 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 **Bu aşamadaki araştırma ve koşullu deneyler**
 
-- Defterde eğitim donanımı RTX 5070 Ti ve 64 GB RAM; kullanım donanımı MX550 2 GB VRAM ve 16 GB RAM olarak aktarılıyor. Bu defterdeki değerler aday bilgisi; gerçek iş PC envanteri henüz ölçülmedi. Ev PC geliştirme/model deney ortamı, sürekli açık iş PC gerçek kabul ortamıdır. Teknoloji seçimini evde kurulu araçlara değil ürün gereksinimine göre yap; normal PC'yi öncele, eğitim sistemi günlük runtime'ın zorunlu parçası değildir.
+- Defterde eğitim donanımı RTX 5070 Ti ve 64 GB RAM; kullanım donanımı MX550 2 GB VRAM ve 16 GB RAM olarak aktarılıyor. Bu defterdeki değerler aday bilgisi; iş PC RAM/CPU envanteri 00.6'da ölçüldü; GPU ayrıca ölçülmedi. Ev PC geliştirme/model deney ortamı, sürekli açık iş PC gerçek kabul ortamıdır. Teknoloji seçimini evde kurulu araçlara değil ürün gereksinimine göre yap; normal PC'yi öncele, eğitim sistemi günlük runtime'ın zorunlu parçası değildir.
 - İlk çalıştırmadan itibaren kaynak, başlangıç süresi ve model çağrısı ölçümünü ekle; 29'da topluca değerlendir. Tek açık PR (gerekçeli kullanıcı istisnası hariç), force push yok, kuruluş belgelerinden sonraki değişiklikler normal PR akışı. Eski V2 SHA/başarıları yeni kabul değildir.
 
 **Gerçek kabul:** Dört belge depoda tutarlı ve erişilebilir; geçmiş sohbeti bilmeyen bağımsız ajan doğru checkpoint'ten devam edebiliyor (ayrı ajan yoksa ÖLÇÜLEMEDİ, kabul değil). Temiz Windows ortamında ilk kurulum/başlatma/kapatma ve hata senaryosu; korelasyonlu gerçek teşhis; CI ve PC aynı SHA; hiçbir gerçek işlev yokken asistan hazır denmez. Dil/runtime ve geliştirme kurulum kararı kaydedilir; dağıtım paketleyicisi aday olarak belirtilir, nihai kurulum/güncelleme/geri alma seçimi 29'da gerçek ihtiyaç ve kabul ile kesinleşir.
 
-**Kanıt / SHA:** Henüz yok.
+**Kanıt / SHA:** [PR #2](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/2); kabul head `e9a0bc882ed3186ed7673c10755a76c0ab9d0103`, merge `4cc0debf1b4d60f033e97fb3b490b296ba5117ae`; [kapanış](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/2#issuecomment-7592246236). Tam reboot ve genişletilmiş kesinti ölçülmedi, 29 kapsamında açık.
 
 ### 01 — Ortak veri sözleşmeleri
 
-**Durum:** BAŞLANMADI  
+**Durum:** AKTİF — 01.1  
 **Bağımlılık:** 00  
 **Kazanım:** Ortak, test edilebilir dil.
 
