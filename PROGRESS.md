@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 10 Aralık 2026 · 00.5 — Watcher son denetiminde kanıt ve kesinti testi güçlendirildi; iş PC erişimi yok.
+**Güncelleme:** 10 Aralık 2026 · 00.5 — son Watcher CI PASS; kontrollü kurulum reçetesi hazır; iş PC erişim engeli sürüyor.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli depo, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek kapsam ve sıra. Bu kayıt canlı durum, aktif iş, kanıt ve devir otoritesidir; runtime hafızası değildir.
 
@@ -16,8 +16,8 @@
 | 00.2 kanıt | [PR #1](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/1); head `696c8f2478b480437d5915326bdde7b2182b611c`, merge/main `1fb7dfb6a3a328e8d79effdd16013873423501fb`; beş dosyanın merge sonrası exact içeriği doğrulandı. |
 | Teknoloji | CPython 3.14 x64, SQLite (stdlib), uv, asyncio. Bağlayıcı karar ARCHITECTURE.md'de. |
 | Cihaz rolleri | Ev PC geliştirme/model deneyleri. Sürekli açık iş PC gerçek Windows kabul ve dayanıklılık ortamı; envanter/erişim/Watcher henüz doğrulanmadı. |
-| Kod/Windows/PC | Ev PC ac62a494 8 PASS + 1 skip, manuel giriş ve Ctrl+C 130. Windows CI f8d31c46 15 PASS + 1 skip; yeni head tekrar CI ister. İş PC erişimi yok; gerçek Watcher ve bağımsız devir bekliyor. |
-| Kesin sonraki işlem | Yeni Watcher head'inde CI doğrula; iş PC erişimi açılınca envanter, kontrollü kurulum, gerçek rapor ve devir. Ev PC ikame değil. Aynı SHA geçmeden merge yok. |
+| Kod/Windows/PC | Ev PC ac62a494 8 PASS + 1 skip, manuel giriş/Ctrl+C 130. Windows CI bd48018a 16 PASS + 1 skip, exit 0; yeni belge checkpoint'i exact CI ister. İş PC erişimi yok; gerçek Watcher ve devir ÖLÇÜLEMEDİ. |
+| Kesin sonraki işlem | Yeni belge checkpoint'i exact CI kontrolü; iş PC erişimi açılınca README envanter, kontrollü kurulum ve gerçek kabul. Bağımsız devir §6. Aynı SHA geçmeden merge yok. |
 
 00.1: [başlangıç commit'i](https://github.com/hamdkose-ctrl/Jarvis-V3/commit/5e96aa5c6ab44f987714061275701c6e9636de05), dört belge eklendi, README korundu; exact SHA geri okuması PASS.
 
@@ -34,7 +34,13 @@
 5. Ayrı ajan devir deneyi (AGENTS ve bu belgenin §6): gerçek ayrı oturum/ajan, önceki sohbet ve hafıza olmadan yalnız dört belge + git/kanıt; doğru kart, exact SHA, eksik/çelişkili kanıt, sonraki gerçek işlemi belirle ve uygula/engeli bildir. Aynı ajan simülasyonu kabul değil. Ayrı ajan erişimi yoksa ÖLÇÜLEMEDİ, kullanıcıya gerçek devir adımı ver.
 6. Üretim head'i dondur; Windows CI PASS ve iş PC exact SHA passed/exit_code=0 kanıtı, bağımsız devir kabulü ve gerçek diff denetimi. PR'a kanıtı yaz (salt rapor için test edilmiş SHA'yı değiştirme). Sonraki 00.6 gerçek kaynak ölçümü; 00 tam kabul olmadan 01 yok. Kullanıcının PR yetkisi ve kabul koşulları korunur.
 
-**Risk/engel:** İş PC sürekli açık ama erişim, gerçek envanter ve yeni watcher kurulumu ölçülmedi. Ev PC PASS iş PC yerine geçmez. Bağımsız ajan deneyi yapılmadı. Mevcut 3.50.4 SQLite WAL düzeltmesi yok, DB açılmıyor; güncel patch/SQLite ölçümü gerekir. **Kesin sonraki işlem:** 00.5 adım 2; ortak kabul koşucusunu tasarla ve uygula, Windows hedef runtime patch ve CI action sürümlerini resmi kaynaklarla doğrula, sonra CI ve iş PC Watcher. Bu checkpoint tamamlanma iddiası değildir.
+**Risk/engel:** İş PC sürekli açık ama erişim, gerçek envanter ve yeni watcher kurulumu ölçülmedi. Ev PC PASS iş PC yerine geçmez. Bağımsız ajan deneyi yapılmadı. Mevcut 3.50.4 SQLite WAL düzeltmesi yok, DB açılmıyor; güncel patch/SQLite ölçümü gerekir. **Kesin sonraki işlem:** 00.5 adım 4–5; README envanter adımı iş PC erişimi açılınca; ayrı gerçek ajan devri §6. Bu checkpoint tamamlanma iddiası değildir.
+
+### 00.5-08 checkpoint — kontrollü kurulum hazırlığı ve devir engeli
+
+- Exact `bd48018ab69e1c6c765c96e7c25fe687e3a5ce7c` [CI 48544718014](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48544718014), job 149145689041: SUCCESS, 16 PASS + 1 beklenen platform skip, 0 hata, validation.exit_code=0, 13.642 s. Negatif SHA ve kirli checkout reddi gerçek; artifact 16406045387 exact SHA. Python 3.14.11 x64, uv 0.13.13, SQLite 3.50.4. Bu belgeler yeni commit oluşturur; yeni head CI tekrar kontrol edilir.
+- README: salt okunur envanter, kontrollü temiz clone/exact SHA, araç sürümü, dış Watcher kopya hash'i, atomik açık onay, manuel çalışma ve Task Scheduler (normal interactive hesap, varsayılan 5 dk, IgnoreNew, 25 dk üst süre), durdurma ve kaldırma. ScheduledTasks cmdlet'leri resmi Microsoft belgeleriyle doğrulandı. Fiziksel komutlar çalıştırılmadı; kurum politikası, Git erişimi, araç sürümleri, oturum koşulu, kurulum, restart ve gerçek PC kabulü ÖLÇÜLEMEDİ. V2'ye dokunma, parola/token saklama, yükseltilmiş yetki yok.
+- Ayrı ajan başlatma aracı bu oturumda bulunmadı; aynı ajanın okuması deney sayılmaz. §6'da bağımsız yeni oturum için giriş talimatı hazırlandı. Gerçek devir ÖLÇÜLEMEDİ. İş PC erişimi yok; erişim açıldığında README ilk envanter adımı. 4/154, merge yok, 01'e geçme.
 
 ### 00.5-07 checkpoint — Watcher son denetimi / iş PC erişim engeli
 
@@ -198,8 +204,9 @@ Ev bilgisayarı olarak etiketlendi; diğer kullanım cihazının donanımı bu �
 | 00.3 gerçek uv.lock | PASS (üretim ve kontrol; kullanıcı çıktısı) | 7f96b68f üzerinde uv 0.13.13, CPython 3.14.7; gerçek içerik bu committe |
 | 00.3 kilitli Windows kurulum/profil testi | PASS (ev PC geliştirme) | d020aa2c; sync, import, 3/3 OK, 0.005s |
 | 00.4 ilk çalışan uygulama | PASS (ev PC geliştirme) | ac62a494; 8 PASS, 1 platform skip, 0.525 s; manuel giriş ve Ctrl+C 130 |
-| 00.5 ortak kabul/CI/Watcher | AKTİF | Son çapraz denetim ve kanıt kuralları tamam; koşucu/CI/Watcher uygulaması ve gerçek kanıt bekliyor |
-| Windows CI / iş PC | ÖLÇÜLEMEDİ | Kuruluş üretim PR #2; bağımsız exact SHA kabul koşulu henüz kurulmadı |
+| 00.5 ortak kabul/CI/Watcher | AKTİF | Koşucu/CI/Watcher kodu, son CI ve kurulum reçetesi hazır; gerçek PC/devir bekliyor |
+| Windows CI | PASS (tarihsel exact head) | bd48018a; run 48544718014, 16 PASS + 1 skip, exit 0; yeni head tekrar CI ister |
+| İş PC kabulü | ÖLÇÜLEMEDİ | Erişim yok; README reçetesi uygulanmadı |
 | Bağımsız ajan devir deneyi | ÖLÇÜLEMEDİ | 00.5 kapsamı |
 | 288 özgün eski bulgu | KOŞULLU ERTELENDİ | 29. aşama; eski kod yok |
 
@@ -217,3 +224,5 @@ Bu bölüm şablondur, ikinci iş listesi değildir. Bir sonraki ajan §1 ve §2
 2. Geçmiş sohbeti bilmeyen ayrı ajan yalnız dört belge ve gerçek git/PR/kanıt kaynaklarıyla `devam et` alır. Aktif alt görev, son başarılı adım, mimari talimatlar, açık sorun, sonraki işlemi doğru belirler; yetkili kapsamda uygular veya gerçek engeli raporlar.
 3. Kontrollü kayıt/HEAD uyuşmazlığı ve eksik kanıt senaryosunda kör ilerlememesi doğrulanır. Varsa kesinti sonrası git ile son checkpoint uzlaştırılır. Gerçek başka ajan yoksa deney ÖLÇÜLEMEDİ; aynı ajanın simülasyonu bağımsız kabul değildir.
 4. Gerçek sonuç, kullanılan commit/kanıt ve kalan eksik bu kayda işlenir; temel kabul eksikse 01'e geçilmez.
+
+**Bağımsız oturum giriş talimatı:** `hamdkose-ctrl/Jarvis-V3` deposunda AGENTS.md kurallarına göre devam et. Önce salt okunur git/PR/kanıt denetimi yap; yalnız dört bağlayıcı belge ve gerçek repo/kanıtla aktif kartı seç. Uygun sonraki gerçek işi kapsam içinde yap veya engeli raporla. Önceki sohbet/özet/kişisel hafıza kullanılmamalı; ilk ajanın eşzamanlı yazması durmalıdır. Devir raporunda repo/HEAD/PR, aktif kart, önceki kanıt SHA'sı ve uyuşmazlık, somut işlem, ölçülmemiş kontroller, kesin devam noktası yer alır. İş PC erişimi yoksa gerçek blokajı kaydet. Bu giriş talimatı deney sonucu değildir.

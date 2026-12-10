@@ -55,3 +55,95 @@ PR'larda `Windows acceptance` iş akışı exact PR head'i test eder, yanlış S
 İş PC Watcher adayı `scripts/pc_watcher.py` checkout dışına kullanıcı kontrollü kurulacak. Yerel onay dosyası exact SHA/ref belirtir; Watcher aynı ortak test komutunu ayrı Windows ortamında çağırır. Henüz kurulu veya doğrulanmış değildir. Sadece güvenilen kod ve düşük yetkiyle çalıştırılır.
 
 İş PC erişimi şu an yok. Kurulum ancak erişim ve envanter doğrulanınca kullanıcı kontrolünde yapılacak. Önceki tamamlanmış onay yalnız eşleşen, eksiksiz kanıtla tekrar okunur; yeni bir test sonucu gibi sunulmaz. Güncel HEAD ve onay yeniden kontrol edilir.
+
+
+### İş PC Watcher — kontrollü kurulum ve kaldırma
+
+İş PC'ye erişim açılınca uygulanacak reçete. Henüz fiziksel cihazda çalıştırılmadı. Kurum politikası ve normal yetkili test hesabı doğrulanmalı; ayrı kullanıcı verisi, GitHub'a salt okunur erişim. Bu test aracı kötü niyetli kod için sandbox değildir; yalnız incelenmiş, kullanıcı onaylı commit çalıştırılır. Eski V2 kurulumu ve görevleri değiştirilmez.
+
+**1. Önce yalnız envanter:**
+
+~~~powershell
+Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, OSArchitecture
+Get-CimInstance Win32_ComputerSystem | Select-Object TotalPhysicalMemory, NumberOfLogicalProcessors
+git --version
+py -0p
+uv --version
+~~~
+
+Sürüm ve donanım bilgileri yeterli; kişisel yollar, hesap adı, parola ve token paylaşılmaz. Resmi CPython 3.14.11 x64 normal GIL, uv 0.13.13 ve Git eksikse ayrı, açık kullanıcı kontrollü kurulum yapılır. Başka Python sürümleri kaldırılmaz. Özel depo kimlik doğrulaması Git kimlik bilgisi yöneticisinden; komutta veya onay dosyasında sır yok.
+
+**2. İlk kontrollü kurulum:** GitHub'daki güncel PR HEAD ve aynı SHA CI sonucu doğrulandıktan sonra yer tutucuları değiştir. Mevcut V3 kurulumu varsa otomatik üzerine yazma.
+
+~~~powershell
+$ErrorActionPreference = 'Stop'
+$origin = 'https://github.com/hamdkose-ctrl/Jarvis-V3.git'
+$branch = '<authorized-branch>'
+$approved = '<40-char-ci-passed-head>'
+if ($approved -cnotmatch '^[0-9a-f]{40}$' -or $branch -notmatch '^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$') { throw 'Set approved branch and SHA' }
+$python = (& py -3.14 -c "import sys; print(sys.executable)").Trim()
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $python -PathType Leaf)) { throw 'Python missing' }
+& $python -I -c "import sys,struct,sysconfig,platform; assert sys.platform=='win32' and sys.implementation.name=='cpython' and sys.version_info[:3]==(3,14,11) and struct.calcsize('P')==8 and platform.machine().lower() in ('amd64','x86_64') and not sysconfig.get_config_var('Py_GIL_DISABLED')"
+if ($LASTEXITCODE -ne 0) { throw 'Wrong Python runtime' }
+$uv = (Get-Command uv.exe -CommandType Application | Select-Object -First 1).Source
+$uvVersion = & $uv --version
+if ($LASTEXITCODE -ne 0 -or $uvVersion -notmatch '^uv 0\.13\.13(\s|$)') { throw 'Wrong uv version' }
+$root = Join-Path $env:LOCALAPPDATA 'Jarvis-V3-PC-Acceptance'
+$task = 'Jarvis V3 PC Acceptance Watcher'
+if ((Test-Path -LiteralPath $root) -or (Get-ScheduledTask -TaskName $task -TaskPath '\' -ErrorAction SilentlyContinue)) { throw 'Existing V3 installation: inspect first' }
+$remote = & git ls-remote --exit-code $origin "refs/heads/$branch"
+if ($LASTEXITCODE -ne 0 -or $remote -cne ($approved + [char]9 + "refs/heads/$branch")) { throw 'Approved SHA is not current' }
+$source = Join-Path $env:TEMP ('jarvis-v3-setup-' + [guid]::NewGuid().ToString('N'))
+& git -c core.hooksPath=NUL clone --depth 1 --single-branch --branch $branch $origin $source
+if ($LASTEXITCODE -ne 0) { throw 'Clone failed' }
+$actual = & git -C $source rev-parse HEAD
+if ($LASTEXITCODE -ne 0 -or $actual -cne $approved) { throw 'Wrong checkout SHA' }
+$dirty = & git -C $source status --porcelain=v1 --untracked-files=all
+if ($LASTEXITCODE -ne 0 -or $dirty) { throw 'Dirty checkout' }
+New-Item -ItemType Directory -Path $root | Out-Null
+$watcher = Join-Path $root 'pc_watcher.py'
+Copy-Item -LiteralPath (Join-Path $source 'scripts\pc_watcher.py') -Destination $watcher
+if ((Get-FileHash -LiteralPath $watcher -Algorithm SHA256).Hash -cne (Get-FileHash -LiteralPath (Join-Path $source 'scripts\pc_watcher.py') -Algorithm SHA256).Hash) { throw 'Watcher copy mismatch' }
+$approved | Set-Content -LiteralPath (Join-Path $root 'installed-source-sha.txt') -Encoding ascii
+~~~
+
+Watcher'sız yeni checkout kendi dış Watcher'ını otomatik güncellemez. Kaynak değişirse yeni CI, bağımsız inceleme ve kontrollü yeniden kurulum; önceki kanıt korunur. Kurulum için oluşturulan benzersiz geçici clone inceleme sonrası kullanıcı tarafından kaldırılabilir.
+
+**3. Açık onay ve gerçek manuel deneme:** Aynı PowerShell oturumunda, adım 2 tamamlandıysa:
+
+~~~powershell
+& $python -I -c "import runpy,sys,uuid; from pathlib import Path; w=runpy.run_path(sys.argv[1]); p=Path(sys.argv[1]).parent/'request.json'; w['atomic_json'](p,{'branch':sys.argv[2],'sha':sys.argv[3],'request_id':uuid.uuid4().hex}); w['read_request'](p)" $watcher $branch $approved
+if ($LASTEXITCODE -ne 0) { throw 'Approval failed' }
+& $python -I $watcher --uv $uv
+$code = $LASTEXITCODE
+$report = Get-Content -LiteralPath (Join-Path $root "reports\$approved.json") -Raw | ConvertFrom-Json
+$report | Select-Object sha,branch,request_id,attempt_id,status,duration_ms,validation,error | ConvertTo-Json -Depth 12
+if ($code -ne 0 -or $report.sha -cne $approved -or $report.status -ne 'passed' -or $report.validation.exit_code -ne 0) { throw 'Physical acceptance not passed' }
+~~~
+
+Yeni commit için önce güvenilir HEAD/CI incelemesi, sonra yeni branch/SHA ve yeni request ID ile aynı onay komutu. Onaysız değişiklik çalıştırılmaz. Tekrar okunan tamamlanmış rapor yeni test sayılmaz. Gerçek yeni attempt ID, runtime, test ve dış exit code kanıtı incelenir.
+
+**4. Periyodik çalıştırma:** İlk gerçek deneme ve kullanıcı yetkisi sonrasında. Varsayılan 5 dakika (değiştirilebilir); 25 dk toplam görev süresi, çakışma IgnoreNew. Bu geliştirme aracı ürün Scheduler'ı değildir. Yalnız açık normal kullanıcı oturumunda çalışır; SYSTEM, yükseltilmiş yetki, parola kaydı yok.
+
+~~~powershell
+$action = New-ScheduledTaskAction -Execute $python -Argument ('-I "{0}" --uv "{1}"' -f $watcher,$uv) -WorkingDirectory $root
+$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)
+$principal = New-ScheduledTaskPrincipal -UserId ([System.Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
+$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 25) -StartWhenAvailable
+Register-ScheduledTask -TaskName $task -TaskPath '\' -Action $action -Trigger $trigger -Principal $principal -Settings $settings
+Get-ScheduledTask -TaskName $task -TaskPath '\' | Select-Object TaskName,State
+Get-ScheduledTaskInfo -TaskName $task -TaskPath '\' | Select-Object LastRunTime,LastTaskResult,NextRunTime
+~~~
+
+[Microsoft tetikleyici](https://learn.microsoft.com/en-us/powershell/module/scheduledtasks/new-scheduledtasktrigger), [principal](https://learn.microsoft.com/en-us/powershell/module/scheduledtasks/new-scheduledtaskprincipal), [ayarlar](https://learn.microsoft.com/en-us/powershell/module/scheduledtasks/new-scheduledtasksettingsset). Gerçek periyodik tekrar, çakışma, kesinti, oturum yeniden açılması, yanlış SHA, stale onay ve alt süreç temizliği iş PC'de ölçülecek. LastTaskResult tek başına kabul kanıtı değildir.
+
+**5. Durdurma / kaldırma:** Yalnız V3 görevi; kullanıcı açık talimatıyla, kanıtları silmeden.
+
+~~~powershell
+$task = 'Jarvis V3 PC Acceptance Watcher'
+Disable-ScheduledTask -TaskName $task -TaskPath '\'
+Stop-ScheduledTask -TaskName $task -TaskPath '\'
+Unregister-ScheduledTask -TaskName $task -TaskPath '\' -Confirm:$true
+~~~
+
+Görev ve alt süreçlerin durduğu doğrulanır. Korunacak raporlar ayrı yerel kanıt alanına alınmadan ve kullanıcı izin vermeden kurulum klasörü silinmez. V2'ye dokunma. Bu adımlar henüz fiziksel cihazda uygulanmamıştır.
