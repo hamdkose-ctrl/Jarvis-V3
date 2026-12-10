@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 11 Aralık 2026 · 03.1 CLI/Context exact kabul; açık yerel hafıza yönetimi kodlandı.
+**Güncelleme:** 11 Aralık 2026 · 03.2 aday/referans çözümleme ve 03.3 kısa katalog + literal arama kodlandı; exact CI/PC bekliyor.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
@@ -9,15 +9,24 @@
 | Alan | Gerçek durum |
 |---|---|
 | Aktif aşama | 03 — Bağlam ve referanslar |
-| Aktif alt görev | 03.1 — Tek Memory ve konuşma bağlamı |
+| Aktif alt görev | 03.2 — Aday kataloğu ve referans çözümleme (03.3 kodlandı) |
 | Tamamlanan | 16/154 alt görev; 3/31 main aşama |
+| 03 kabul | [PR #5](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/5) açık; son kabul edilen exact head `fe1ce41e1a601d33b0b8f8740a409548c9bb8d16` [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48656549219), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/5#issuecomment-7602759483), 74 PASS + 1 beklenen skip, exit 0. |
 | 00 kabul | [PR #2](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/2) merged; exact kabul head `e9a0bc882ed3186ed7673c10755a76c0ab9d0103`, merge/main `4cc0debf1b4d60f033e97fb3b490b296ba5117ae` |
 | 01 kabul | [PR #3](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3) merged; exact kabul head `3a418dccf8cfdfb91a5ef202e150ccb4e55caed9`, merge/main `528c51738e8988a37ebc2254d7c9c80b699cea45`, diff boş. |
 | 02 kabul | [PR #4](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4) merged; exact head `54a7906dffa91f8c3f407873d17c2fe8831cc7f8`, main `2b7369de99d5bc18679b962a329f1290a91421f6`, ağaç aynı; [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48649230846), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600789897), 66 PASS + 1 beklenen skip, exit 0. |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | 03.1-03 exact CI/PC; canlı cevap kalıcılığı ve açık tercih denemesi. |
+| Sıradaki | 03.2/03.3 exact CI/PC; ardından 03.4 bağlam kırpma ve bekleyen soru ayrımı. |
 
-## 2. Aktif uygulama kartı — 03.1
+## 2. Aktif uygulama kartı — 03.2 / 03.3
+
+**Amaç:** Gerçek yerel gözlemlerden oluşan heterojen aday kümesi (seçili dosya, son üretilen çıktı, kişi, açık uygulama, katalog yeteneği) üzerinde referans çözümleme; model yalnız gözlenmiş adayı seçebilir, uyduramaz, aday yokken tahmin yok, aday varken seçim yoksa tek kısa soru. Ayrıca aynı `CapabilityHub` kayıtlarından kısa yetenek/uzman özetleri ve küçük literatür araması. **Sahip:** Context salt okunur paket; Memory gerçek kayıt; Brain niyet/uzman seçimi 04'te; Core yürütme/izin. **Dosyalar:** yeni `src/jarvis/candidates.py`, `src/jarvis/catalog.py`; `context.py`, `__main__.py`, `tests/test_candidates.py`, `tests/test_catalog.py`, `tests/test_context.py`, `tests/test_application.py`, `scripts/validate_windows.py`. **Kapsam dışı:** serbest metin/kural tabanlı referans çıkarımı, ikinci semantik router, embedding/vektör arama, aktif hedef kartı (08), geçmişin otomatik güncel referans sayılması, model çağrısıyla aday üretimi.
+1. `CandidateSnapshot` tek güvenilir sahip + profil + UTC zaman; aday kimliği/etiketi/provenance/sürüm ayrı; etiket repr'de yok. `resolve_reference` yalnız tam eşleşmeyi `resolved` sayar; aynı türde bilinmeyen kimlik `ambiguous`, türü olmayan `not_found`; hiçbiri referansa dönüşmez.
+2. `build_context` adayları yalnız `RequestOrigin.available_references` içindeyse kabul eder; profil uyuşmazlığı reddedilir. Geçmişteki ek güncel referans sayılmaz (`selected_references` = `request.context`). `requires_user_question` aday varken seçim yoksa gerçek.
+3. Gerçek yazılı girişte gözlemci yalnız önceki gerçek yanıtları aday yapar; kendi isteği aday olmaz; yanıtsız turn aday üretmez (uydurma yok). Aday varken seçim yoksa model çağrısı ve yeni bağlam oluşmaz, `reference.question` `waiting` kaydı ve tek kısa soru.
+4. `Catalog` her hub yeteneğini tam bir kez özetler, kartta argüman şeması yok, `search` yalnız kimlik/başlık literal karşılaştırması (`sesi 20 yap` gibi cümleler eşleşmez). **Risk:** aday gözlemcisi şimdilik yalnız yerel konuşma geçmişi; seçili dosya/kişi/açık uygulama gerçek adaptörleri (UI, kişiler) henüz yok — bunlar bağlanınca aynı sözleşme kullanılır, uydurma aday üretilmez. **Sonraki kesin işlem:** 03.2/03.3 exact CI/PC; ardından 03.4.
+
+## 2b. Önceki uygulama kartı — 03.1
 
 **Amaç:** Tek Memory sahibi üzerinden profil bazlı kalıcı sohbet geçmişi ve açık kişisel tercih yazma/okuma/düzeltme/silme; Context mevcut Request'i değiştirmeden kaynak kimliği ve sürümüyle ilgili geçmiş ve gerçek ek referanslarını sunar. **Önkoşul:** 01 ve 02 merged; PR #4 exact `54a7906dffa91f8c3f407873d17c2fe8831cc7f8` CI/iş PC 66 PASS + 1 beklenen skip, exit 0; main `2b7369de99d5bc18679b962a329f1290a91421f6` ile dosya ağacı aynı. **Sahip:** Memory kalıcılık ve tercih; Context salt okunur istek bağlamı; Brain 04'te anlamlandırır. **Dosyalar:** mevcut request.py/paths.py/CLI ve yeni tek memory.py/context.py, ilgili testler ve validate_windows.py; nihai ayrıntı mevcut sözleşmeye göre. **Kapsam dışı:** model tabanlı niyet/tercih çıkarımı, embedding, görev state, ayrı hafıza motoru, otomatik uzak geçmiş aktarımı, dosya açma/yürütme, GoalState. 
 1. Profil başına mevcut data_dir altında stdlib SQLite tek Memory sahibi; normal rollback journal, bağlantı yaşamı kısa, atomik yazım, parametreli SQL, şema sürümü. Request owner/profile kontrolü ve güvenilir yerel giriş; geçmiş ve tercih kayıtları ayrı tipli tablolar, tanımlı kimlik ve UTC; içerik loglanmaz. Tercih açık çağrıyla yaz/düzelt/sil; model kendi kendine yetki/kişilik/tercih değiştiremez. Aynı profil yeniden açıldığında veri kalır; başka profil/owner erişimi reddedilir.
@@ -26,6 +35,8 @@
 **Risk:** SQLite kişisel içerik yerel dosyada; OS kullanıcı erişimi, loglardan ayrı, sır deposu değildir. Geçmiş aktarım ve semantik ilişki henüz bağlı değil; gerçek veri yokken uydurma kaynak oluşturulmaz. **Sonraki kesin işlem:** 03.1-03 exact CI/PC; canlı cevap kalıcılığı ve açık tercih denemesi. 16/154.
 
 ## 3. Checkpoint ve kuruluş kapanışı
+
+- 03.2/03.3: mevcut Memory geçmişi ve `CapabilityHub` üzerinde aday kümesi, referans çözümleme ve kısa katalog; CLI gözlemcisi yalnız gerçek önceki yanıtları aday yapar. Aday varken seçim yoksa tek kısa soru, model çağrısı yok (`reference.question:waiting`), yanıtsız geçmiş uydurma aday üretmez. Canlı deneme (gerçek profil, groq/openai/gpt-oss-20b): bir yanıt sonrası üç istek sırayla tek soruya bağlandı, sonraki turlar için `model.attempt` yok. Yerel tam çalışma 84 test, 1 beklenen skip. Yeni exact CI/PC ve tam doğrulama bekleniyor; 17/154.
 
 - 03.1-03: 03.1-02 exact `0e95e4f7f962e034f5252f7541a2c886b31c9169` [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48652375198), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/5#issuecomment-7601250337), 72 PASS + 1 beklenen skip, exit 0. Mevcut CLI ve profil kilidi üzerinden açık tercih set/list/delete (değer stdin, argv değil) ve seçilmiş konuşmanın son 20 turn'ünü yerel show işlemi. Tek Memory sahibi; ayrı kayıt yolu yok. Model çağrısı/izin değişimi yok; açık yerel görüntüleme dışında içerik loga yazılmaz. Bir gerçek çok süreçli zorunlu test; önceki kullanıcı/yanıt kalıcılık testleri korunuyor. Yeni exact CI/PC ve canlı model cevabı kalıcılığı bekleniyor. 16/154.
 

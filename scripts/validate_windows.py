@@ -21,6 +21,12 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_candidates.CandidateTests.test_observed_candidates_are_the_only_accepted_references",
+    "test_candidates.CandidateTests.test_unknown_or_wrong_identity_never_becomes_a_reference",
+    "test_catalog.CatalogTests.test_cards_stay_short_and_capability_keeps_its_full_schema",
+    "test_catalog.CatalogTests.test_search_is_literal_data_lookup_not_intent_routing",
+    "test_context.ContextTests.test_observed_candidates_must_come_from_the_trusted_origin",
+    "test_application.ApplicationTests.test_observed_history_requires_explicit_selection_no_model_call",
     "test_application.ApplicationTests.test_explicit_memory_management_is_local_and_persistent",
     "test_context.ContextTests.test_current_request_history_and_selected_attachments_remain_separate",
     "test_application.ApplicationTests.test_history_survives_real_process_restart_with_explicit_conversation",

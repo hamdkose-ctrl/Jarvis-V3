@@ -80,6 +80,26 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual(len(memory.conversations()), 2)
         self.assertEqual(len(memory.history(conversation)), 2)
 
+    def test_observed_history_requires_explicit_selection_no_model_call(self):
+        secret = "önceki özel yanıt"
+        first = self.run_app(secret + "\n")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        memory = Memory(ProfilePaths(self.root))
+        conversation, = memory.conversations()
+        # Real absence of a model: the adapter observes only what it truly has. A turn
+        # without an answer is not an observable source, so the honest state is "none".
+        session = subprocess.run([*self.command, "--resume-conversation", conversation],
+                                 input="bunu açıkla\n", capture_output=True, text=True,
+                                 encoding="utf-8", timeout=20, env=self.env)
+        self.assertEqual(session.returncode, 0, session.stderr)
+        self.assertNotIn(secret, session.stdout + session.stderr)
+        events = [event["event"] for event in self.records()]
+        self.assertIn("not_processed", [e["status"] for e in self.records() if e["event"] == "request.received"])
+        self.assertNotIn("model.attempt", events)
+        turns = memory.history(conversation)
+        self.assertEqual([turn.request.text for turn in turns], [secret, "bunu açıkla"])
+        self.assertTrue(all(turn.reply is None for turn in turns))
+
     def test_explicit_memory_management_is_local_and_persistent(self):
         def command(*args, text=""):
             return subprocess.run([*self.command, *args], input=text, capture_output=True,

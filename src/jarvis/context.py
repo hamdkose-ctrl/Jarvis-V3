@@ -6,8 +6,13 @@ No model calls, interpretation, goal state, or authorization live here.
 
 from dataclasses import dataclass, field
 
+from .candidates import CandidateSnapshot, ReferenceResolution, resolve_reference
+from .catalog import Catalog
 from .memory import HistoryTurn, Memory, Preference
-from .request import ContextReference, Request, RequestOrigin, require_identifier
+from .request import ContextReference, Request, RequestOrigin, require_identifier, require_references
+
+
+DEFAULT_HISTORY_LIMIT = 20
 
 
 @dataclass(frozen=True, slots=True)
@@ -16,8 +21,10 @@ class ConversationContext:
     request: Request = field(repr=False)
     history: tuple[HistoryTurn, ...] = field(repr=False)
     preferences: tuple[Preference, ...] = field(repr=False)
+    candidates: CandidateSnapshot | None = field(default=None, repr=False)
+    catalog: Catalog | None = field(default=None, repr=False)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         require_identifier(self.conversation_id, "conversation id")
         if not isinstance(self.request, Request):
             raise ValueError("invalid context request")
@@ -30,17 +37,48 @@ class ConversationContext:
         if type(self.preferences) is not tuple or not all(
                 isinstance(item, Preference) for item in self.preferences):
             raise ValueError("invalid context preferences")
+        if self.candidates is not None and not isinstance(self.candidates, CandidateSnapshot):
+            raise ValueError("invalid context candidates")
+        if self.catalog is not None and not isinstance(self.catalog, Catalog):
+            raise ValueError("invalid context catalog")
 
     @property
     def selected_references(self) -> tuple[ContextReference, ...]:
         # Never promote historical attachments to current trusted references.
         return self.request.context
 
+    @property
+    def available_references(self) -> tuple[ContextReference, ...]:
+        """Current candidates only; history can never become a current reference."""
+        return () if self.candidates is None else self.candidates.references()
+
+    def resolve(self, reference: ContextReference) -> ReferenceResolution:
+        if self.candidates is None:
+            raise ValueError("no trusted candidate snapshot")
+        return resolve_reference(reference, self.candidates)
+
+    def requires_user_question(self) -> bool:
+        """Candidates exist, but nothing is selected yet: ask, do not guess."""
+        return bool(self.available_references) and not self.request.context
+
 
 def build_context(memory: Memory, conversation_id: str, request: Request, *,
-                  origin: RequestOrigin, history_limit=20) -> ConversationContext:
+                  origin: RequestOrigin, history_limit=DEFAULT_HISTORY_LIMIT,
+                  candidates: CandidateSnapshot | None = None,
+                  catalog: Catalog | None = None) -> ConversationContext:
+    """Assemble one package from existing owners; it never creates or infers data."""
     if not isinstance(memory, Memory) or not isinstance(origin, RequestOrigin):
         raise ValueError("trusted context owners required")
     origin.check(request)
+    if candidates is not None:
+        if not isinstance(candidates, CandidateSnapshot):
+            raise ValueError("trusted candidate snapshot required")
+        if (candidates.owner_id, candidates.profile_id) != (request.owner_id, request.profile_id):
+            raise ValueError("candidate profile mismatch")
+        require_references(origin.available_references)
+        if not set(candidates.references()) <= set(origin.available_references):
+            raise ValueError("candidate not observed by trusted origin")
+    if catalog is not None and not isinstance(catalog, Catalog):
+        raise ValueError("trusted catalog required")
     history, preferences = memory.context_data(conversation_id, request, limit=history_limit)
-    return ConversationContext(conversation_id, request, history, preferences)
+    return ConversationContext(conversation_id, request, history, preferences, candidates, catalog)

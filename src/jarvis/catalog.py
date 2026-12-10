@@ -1,0 +1,61 @@
+"""Small developer-owned catalog: short summaries now, literal lookup only by data."""
+
+from dataclasses import dataclass, field
+
+from .capability import Capability, CapabilityHub
+from .candidates import Candidate, CandidateKind
+from .request import require_text
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogEntry:
+    """One short description of an area or expert plus the capabilities it owns."""
+
+    entry_id: str
+    title: str
+    summary: str = field(repr=False)
+
+    def __post_init__(self) -> None:
+        require_text(self.entry_id, "catalog entry id")
+        require_text(self.title, "catalog title")
+        require_text(self.summary, "catalog summary")
+
+
+@dataclass(frozen=True, slots=True)
+class Catalog:
+    """Descriptions of the same CapabilityHub records. Never authority or routing."""
+
+    hub: CapabilityHub
+    entries: tuple[CatalogEntry, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.hub, CapabilityHub) or type(self.entries) is not tuple or not all(
+                isinstance(item, CatalogEntry) for item in self.entries):
+            raise ValueError("invalid catalog")
+        ids = [item.entry_id for item in self.entries]
+        if len(set(ids)) != len(ids):
+            raise ValueError("duplicate catalog entry")
+        capability_ids = {item.capability_id for item in self.hub.capabilities}
+        if not capability_ids <= set(ids):
+            raise ValueError("catalog must describe every capability")
+
+    def cards(self) -> tuple[CatalogEntry, ...]:
+        """Short Brain view: id, title and one-line summary for every area."""
+        return self.entries
+
+    def capability(self, capability_id: str) -> Capability:
+        return self.hub.get(capability_id)
+
+    def search(self, text: str) -> tuple[CatalogEntry, ...]:
+        """Literal data lookup over ids and titles; it does not interpret intent."""
+        require_text(text, "catalog query")
+        needle = text.strip().casefold()
+        return tuple(item for item in self.entries
+                     if needle in item.entry_id.casefold() or needle in item.title.casefold())
+
+    def candidate(self, entry_id: str, *, provenance: str = "catalog", version: int = 1) -> Candidate:
+        entry = next((item for item in self.entries if item.entry_id == entry_id), None)
+        if entry is None:
+            raise ValueError("unknown catalog entry")
+        return Candidate(CandidateKind.CAPABILITY, entry.entry_id, entry.title, provenance, version)
+

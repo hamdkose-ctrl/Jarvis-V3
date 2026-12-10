@@ -15,8 +15,9 @@ from time import perf_counter
 from uuid import uuid4
 
 from .paths import ProfilePaths, development_profile
-from .memory import Memory
-from .context import build_context
+from .memory import HistoryTurn, Memory
+from .candidates import Candidate, CandidateKind, CandidateSnapshot
+from .context import ConversationContext, build_context
 from .credentials import CredentialError, ProfileSecrets
 from .provider import MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage, OutputMode, ProviderError
 from .provider_catalog import provider_hub
@@ -65,6 +66,25 @@ def write_event(log, entry):
     log.flush()
 
 
+def observed_candidates(history: tuple[HistoryTurn, ...], request, conversation_id: str,
+                        *, limit=3) -> CandidateSnapshot:
+    """Only facts this adapter actually knows: the safe local conversation history."""
+    turns = tuple(turn for turn in history if turn.reply is not None)[-limit:]
+    return CandidateSnapshot(
+        request.owner_id, request.profile_id, request.created_at,
+        tuple(Candidate(CandidateKind.LAST_OUTPUT, turn.request.request_id,
+                        conversation_id + ":" + turn.request.created_at.isoformat(),
+                        "local_conversation_history") for turn in turns))
+
+
+def reference_note(context: ConversationContext) -> str:
+    """Describe resolution state without choosing a history entry for the user."""
+    if context.requires_user_question():
+        return ("JARVIS: Önceki yanıtlara atıf yapmak için hangisini kastettiğini belirt; "
+                "tek bir kaynak seçilmeden tahmin etmiyorum.")
+    return ""
+
+
 def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                  output=OutputMode.TEXT, allow_alternative=False, task_class=None,
                  conversation_id=None) -> int:
@@ -102,13 +122,27 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     conversation_id = memory.create_conversation(request.created_at)
                     print(f"JARVIS: Konuşma: {conversation_id}", flush=True)
                 memory.record_request(conversation_id, request, origin=origin)
-                context = build_context(memory, conversation_id, request, origin=origin)
+                # Only answers that already existed when this turn was typed are observable.
+                observed = observed_candidates(memory.context_data(
+                    conversation_id, request)[0], request, conversation_id)
+                origin = RequestOrigin(session_id, "local", profile.root.name,
+                                       RequestSource.TEXT, observed.references())
+                context = build_context(memory, conversation_id, request, origin=origin,
+                                        candidates=observed)
                 request = context.request
                 # History and preferences stay local until the Brain context policy is connected.
                 record(log, request.session_id, "request.received",
                        "not_processed" if route is None else "ok", received, request=request)
+                note = reference_note(context) if observed.candidates else ""
                 if route is None:
                     print(f"JARVIS: İstek alındı ({request.request_id}); henüz işlenemiyor.", flush=True)
+                    if note:
+                        print(note, flush=True)
+                    continue
+                if note:
+                    # An open question is not a new task: no model call and no new context.
+                    record(log, session_id, "reference.question", "waiting", received, request=request)
+                    print(note, flush=True)
                     continue
                 call = ModelCall(request, (
                     ModelMessage(MessageRole.SYSTEM,
@@ -134,6 +168,10 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                         provider_id=reply.provider_id, model_id=reply.model_id,
                                         created_at=datetime.now(timezone.utc))
                     record(log, session_id, "model.replied", "ok", received, request=request)
+                    resolved = [context.resolve(reference).status.value
+                                for reference in context.request.context]
+                    if resolved:
+                        print("JARVIS: Kaynak: " + ",".join(resolved), flush=True)
                     if reply.provider_id != route.provider_id:
                         print(f"JARVIS: Ücretsiz alternatif kullanıldı: {reply.provider_id}/{reply.model_id}.", flush=True)
                     print("JARVIS: " + reply.text, flush=True)

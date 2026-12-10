@@ -40,6 +40,15 @@ $LASTEXITCODE
 
 Bir serbest yazılı girdi gönder; uygulama benzersiz Request ID ile alındığını ama henüz işlenmediğini bildirir. Ctrl+C ile çık (130); stdin EOF normal çıkış (0). Aynı profil açıkken ikinci süreç 2 döndürür; hata 1. Yerel profilin `logs/events.jsonl` dosyası yalnız yapılandırılmış olayları içerir, ham metni içermez. Otomatik kurulum, model çağrısı ve sahte görev başarısı yok. Üretim kabulü değildir.
 
+## 03.1–03.4 bağlam, referans ve katalog (devam eden dilim)
+
+Yazılı oturumda her istek tek `context.build_context` paketine girer: mevcut Request, ilgili konuşmanın geçmişi, açık tercihler ve gerçek yerel gözlemlerden oluşan aday kümesi (`candidates.CandidateSnapshot`). Geçmiş bir kaynak değildir; yalnız gerçek yanıtlar aday olur ve hiçbiri kendiliğinden seçilmez.
+
+- Aday yoksa uydurma yok: model çağrısı yapılır, geçmiş tahmin edilmez.
+- Modele aday varken tek bir kaynak seçilmemişse JARVIS tek kısa soru sorar ("tek bir kaynak seçilmeden tahmin etmiyorum"), model çağrısı ve yeni bağlam oluşmaz (`reference.question` olayı `waiting`).
+- Buz kümesi yalnız `RequestOrigin` tarafından gözlemlenmiş adayları kabul eder; model uydurduğu referansı `resolve` ile geçiremez (`resolved/ambiguous/not_found`).
+- `catalog.Catalog` aynı `CapabilityHub` kayıtlarının kısa kartlarını ve yalnız literal veri aramasını sunar; niyet/uzman seçimi yapmaz.
+
 ## 00.5 ortak Windows kabul koşucusu (aday)
 
 Yetkili, temiz checkout'ta CPython 3.14.11 x64 normal GIL ve uv 0.13.13 executable ayrı olarak sağlanır. Uygulamanın açılması kurulum başlatmaz. Ortak kabul komutu:

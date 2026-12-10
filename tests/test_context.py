@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from uuid import uuid4
 
+from jarvis.candidates import Candidate, CandidateKind, CandidateSnapshot, Resolution
 from jarvis.context import build_context
 from jarvis.memory import Memory
 from jarvis.paths import ProfilePaths
@@ -36,6 +37,7 @@ class ContextTests(unittest.TestCase):
             self.assertEqual(tuple(turn.request for turn in context.history), (first,))
             self.assertEqual(context.preferences, (preference,))
             self.assertEqual(context.selected_references, (current_ref,))
+            self.assertEqual(context.available_references, ())
             self.assertNotIn("private", repr(context))
             with self.assertRaises(ValueError):
                 build_context(memory, conv, current, origin=replace(origin, available_references=()))
@@ -43,3 +45,43 @@ class ContextTests(unittest.TestCase):
                 build_context(memory, memory.create_conversation(now), current, origin=origin)
             with self.assertRaises(ValueError):
                 build_context(memory, conv, replace(current, text="changed"), origin=origin)
+
+    def test_observed_candidates_must_come_from_the_trusted_origin(self):
+        with tempfile.TemporaryDirectory() as directory:
+            profile = ProfilePaths(Path(directory) / "profile-a")
+            memory = Memory(profile)
+            now = datetime.now(timezone.utc)
+            conv = memory.create_conversation(now)
+            observed = Candidate(CandidateKind.LAST_OUTPUT, "turn-1", "previous answer",
+                                 "local_conversation_history")
+            snapshot = CandidateSnapshot("local", profile.root.name, now, (observed,))
+            anonymous = RequestOrigin(uuid4().hex, "local", profile.root.name, RequestSource.TEXT)
+            trusted = replace(anonymous, available_references=snapshot.references())
+            request = trusted.create(uuid4().hex, now + timedelta(seconds=1), text="bunu açıkla")
+            memory.record_request(conv, request, origin=trusted)
+            context = build_context(memory, conv, request, origin=trusted, candidates=snapshot)
+            self.assertEqual(context.available_references, (observed.reference(),))
+            self.assertTrue(context.requires_user_question())
+            self.assertEqual(context.resolve(observed.reference()).status, Resolution.RESOLVED)
+            self.assertEqual(context.resolve(ContextReference("last_output", "invented")).status,
+                             Resolution.AMBIGUOUS)
+            with self.assertRaises(ValueError):
+                build_context(memory, conv, request, origin=anonymous, candidates=snapshot)
+            foreign = CandidateSnapshot("local", "other-profile", now, (observed,))
+            with self.assertRaises(ValueError):
+                build_context(memory, conv, request, origin=replace(trusted, profile_id="other-profile"),
+                              candidates=foreign)
+            explicit = replace(trusted, available_references=snapshot.references())
+            selected = explicit.create(uuid4().hex, now + timedelta(seconds=2), text="öncekini açıkla",
+                                       context=(observed.reference(),))
+            memory.record_request(conv, selected, origin=explicit)
+            resolved = build_context(memory, conv, selected, origin=explicit, candidates=snapshot)
+            self.assertFalse(resolved.requires_user_question())
+            # Selected now because the user stated it, not because history exists.
+            self.assertEqual(resolved.selected_references, (observed.reference(),))
+            unrelated = build_context(memory, conv, request, origin=trusted, candidates=snapshot)
+            self.assertEqual(unrelated.selected_references, ())
+
+
+if __name__ == "__main__":
+    unittest.main()
