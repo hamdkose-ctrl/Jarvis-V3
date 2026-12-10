@@ -20,6 +20,22 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_wire.WireTests.test_request_roundtrip_and_trusted_origin",
+    "test_wire.WireTests.test_strict_version_fields_duplicate_keys_and_nonfinite_values",
+    "test_wire.WireTests.test_brain_expert_bind_original_request_and_validate_known_capability",
+    "test_wire.WireTests.test_worker_result_and_event_reject_stale_or_wrong_scope",
+    "test_runtime.RuntimeTests.test_correlation_preserves_request_and_goal_scope",
+    "test_runtime.RuntimeTests.test_result_requires_evidence_and_preserves_uncertain_effect",
+    "test_runtime.RuntimeTests.test_runtime_event_exposes_only_safe_correlated_diagnostics",
+    "test_capability.CapabilityTests.test_empty_and_single_catalog_views",
+    "test_capability.CapabilityTests.test_same_proposal_validation_rejects_unknown_or_unsupported",
+    "test_capability.CapabilityTests.test_argument_schema_rejects_missing_extra_wrong_type_and_reference",
+    "test_decision.DecisionTests.test_brain_and_expert_share_request_and_action_without_effect",
+    "test_decision.DecisionTests.test_conversation_clarification_and_direct_task_boundaries",
+    "test_decision.DecisionTests.test_argument_shape_is_shared_and_fails_closed",
+    "test_request.RequestTests.test_text_and_context_remain_separate",
+    "test_request.RequestTests.test_typed_ui_is_an_explicit_alternative",
+    "test_request.RequestTests.test_invalid_identity_source_time_and_context_are_rejected",
     "test_application.ApplicationTests.test_empty_input_closes_cleanly",
     "test_application.ApplicationTests.test_invalid_profile_fails_without_creating_profile",
     "test_application.ApplicationTests.test_log_failure_does_not_claim_startup",

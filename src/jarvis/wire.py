@@ -1,0 +1,290 @@
+"""Versioned, strict JSON boundary for the shared contracts.
+
+Inbound identity, reference scope and expected attempts come from trusted callers.
+This is structural validation, not authentication, authorization or result acceptance.
+Wire payloads may be private; never write them to diagnostics.
+"""
+
+from dataclasses import fields
+from datetime import datetime
+from enum import StrEnum
+import json
+
+from .capability import (
+    ArgumentSpec, Capability, CapabilityCard, CapabilityHub, EffectKind, ValueKind,
+)
+from .decision import (
+    ActionProposal, Argument, BrainDecision, DecisionKind, ExpertProposal,
+    GoalRelation, TaskShape,
+)
+from .request import (
+    ContextReference, Request, RequestOrigin, RequestSource, UIInput, check_references,
+    require_references, require_utc,
+)
+from .runtime import (
+    Correlation, EffectState, EventStatus, GoalIdentity, Progress, ResultStatus,
+    RuntimeEvent, RuntimeProblem, WorkerResult,
+)
+
+
+SCHEMA_VERSION = 1
+_MESSAGE_KINDS = {
+    Request: "request",
+    BrainDecision: "brain_decision",
+    ExpertProposal: "expert_proposal",
+    WorkerResult: "worker_result",
+    RuntimeEvent: "runtime_event",
+    CapabilityCard: "capability_card",
+    Capability: "capability_schema",
+}
+_RECORD_TYPES = frozenset((*_MESSAGE_KINDS, ContextReference, UIInput, Argument,
+                          ActionProposal, ArgumentSpec, Correlation, GoalIdentity,
+                          RuntimeProblem, Progress))
+
+
+def _encode(value):
+    if type(value) in _RECORD_TYPES:
+        return {item.name: _encode(getattr(value, item.name)) for item in fields(value)}
+    if isinstance(value, StrEnum):
+        return value.value
+    if isinstance(value, datetime):
+        require_utc(value)
+        return value.isoformat()
+    if type(value) is tuple:
+        return [_encode(item) for item in value]
+    if type(value) in (str, int, float, bool, type(None)):
+        return value
+    raise ValueError("unsupported contract value")
+
+
+def encode_message(message) -> str:
+    """Encode known records only; model proposals carry request id, not a new Request."""
+    kind = _MESSAGE_KINDS.get(type(message))
+    if kind is None:
+        raise ValueError("unsupported contract message")
+    if type(message) in (BrainDecision, ExpertProposal):
+        payload = {item.name: _encode(getattr(message, item.name))
+                   for item in fields(message) if item.name != "request"}
+        payload["request_id"] = message.request.request_id
+    else:
+        payload = _encode(message)
+    return json.dumps({"schema_version": SCHEMA_VERSION, "kind": kind, "payload": payload},
+                      ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+
+
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON key")
+        result[key] = value
+    return result
+
+
+def _reject_constant(_):
+    raise ValueError("invalid JSON constant")
+
+
+def _object(value, names):
+    if type(value) is not dict or set(value) != set(names):
+        raise ValueError("unexpected or missing contract fields")
+    return value
+
+
+def _payload(raw: str, kind: str) -> dict:
+    if type(raw) is not str:
+        raise ValueError("JSON text required")
+    try:
+        envelope = json.loads(raw, object_pairs_hook=_unique_object,
+                              parse_constant=_reject_constant)
+    except (ValueError, RecursionError, OverflowError):
+        raise ValueError("invalid JSON message") from None
+    _object(envelope, ("schema_version", "kind", "payload"))
+    if (type(envelope["schema_version"]) is not int
+            or envelope["schema_version"] != SCHEMA_VERSION
+            or type(envelope["kind"]) is not str or envelope["kind"] != kind):
+        raise ValueError("wrong contract version or kind")
+    return envelope["payload"]
+
+
+def _record(cls, raw_record, **converters):
+    data = _object(raw_record, (item.name for item in fields(cls)))
+    return cls(**{name: converters[name](item) if name in converters else item
+                  for name, item in data.items()})
+
+
+def _enum(cls, value):
+    if type(value) is not str:
+        raise ValueError("invalid enum")
+    try:
+        return cls(value)
+    except ValueError:
+        raise ValueError("invalid enum") from None
+
+
+def _optional(convert):
+    return lambda value: None if value is None else convert(value)
+
+
+def _array(value, convert):
+    if type(value) is not list:
+        raise ValueError("contract array required")
+    return tuple(convert(item) for item in value)
+
+
+def _timestamp(value):
+    if type(value) is not str:
+        raise ValueError("invalid timestamp")
+    try:
+        result = datetime.fromisoformat(value)
+        require_utc(result)
+    except (ValueError, OverflowError):
+        raise ValueError("invalid UTC timestamp") from None
+    return result
+
+
+def _reference(value):
+    return _record(ContextReference, value)
+
+
+def _references(value):
+    return _array(value, _reference)
+
+
+def _value(value):
+    return _reference(value) if type(value) is dict else value
+
+
+def _argument(value):
+    return _record(Argument, value, value=_value)
+
+
+def _action(value):
+    return _record(ActionProposal, value, arguments=lambda items: _array(items, _argument))
+
+
+def _proposal_payload(raw, kind, cls, request):
+    if not isinstance(request, Request):
+        raise ValueError("trusted request required")
+    names = [item.name for item in fields(cls) if item.name != "request"]
+    data = dict(_object(_payload(raw, kind), (*names, "request_id")))
+    if type(data["request_id"]) is not str or data.pop("request_id") != request.request_id:
+        raise ValueError("request correlation mismatch")
+    data["request"] = request
+    return data
+
+
+def _available(request, extra):
+    require_references(extra)
+    return request.context + extra
+
+
+def _validate_action(action, hub, references):
+    entry = hub.validate(action)
+    check_references(tuple(arg.value for arg in action.arguments
+                           if isinstance(arg.value, ContextReference)), references)
+    return entry
+
+
+def decode_request(raw: str, *, origin: RequestOrigin) -> Request:
+    if not isinstance(origin, RequestOrigin):
+        raise ValueError("trusted origin required")
+    request = _record(Request, _payload(raw, "request"),
+                      source=lambda value: _enum(RequestSource, value),
+                      created_at=_timestamp,
+                      ui=_optional(lambda value: _record(UIInput, value)),
+                      context=_references)
+    return origin.check(request)
+
+
+def decode_brain_decision(raw: str, *, request: Request, hub: CapabilityHub,
+                          available_references: tuple[ContextReference, ...] = ()) -> BrainDecision:
+    if not isinstance(hub, CapabilityHub):
+        raise ValueError("trusted catalog required")
+    data = _proposal_payload(raw, "brain_decision", BrainDecision, request)
+    decision = _record(
+        BrainDecision, data,
+        kind=lambda value: _enum(DecisionKind, value),
+        relation=_optional(lambda value: _enum(GoalRelation, value)),
+        task_shape=_optional(lambda value: _enum(TaskShape, value)),
+        references=_references, missing_fields=lambda value: _array(value, lambda item: item),
+        action=_optional(_action),
+    )
+    known = _available(request, available_references)
+    check_references(decision.references, known)
+    if decision.domain_id is not None or decision.expert_id is not None:
+        if not any((decision.domain_id is None or card.domain_id == decision.domain_id)
+                   and (decision.expert_id is None or card.expert_id == decision.expert_id)
+                   for card in hub.cards()):
+            raise ValueError("unknown domain or expert")
+    if decision.action is not None:
+        entry = _validate_action(decision.action, hub, known)
+        if ((decision.domain_id is not None and decision.domain_id != entry.domain_id)
+                or (decision.expert_id is not None and decision.expert_id != entry.expert_id)):
+            raise ValueError("action domain or expert mismatch")
+    return decision
+
+
+def decode_expert_proposal(raw: str, *, request: Request, hub: CapabilityHub,
+                           expected_expert_id: str,
+                           available_references: tuple[ContextReference, ...] = ()) -> ExpertProposal:
+    if not isinstance(hub, CapabilityHub):
+        raise ValueError("trusted catalog required")
+    data = _proposal_payload(raw, "expert_proposal", ExpertProposal, request)
+    proposal = _record(ExpertProposal, data, action=_action, evidence=_references)
+    if proposal.expert_id != expected_expert_id:
+        raise ValueError("expert identity mismatch")
+    known = _available(request, available_references)
+    check_references(proposal.evidence, known)
+    entry = _validate_action(proposal.action, hub, known)
+    if entry.expert_id != proposal.expert_id:
+        raise ValueError("capability owner mismatch")
+    return proposal
+
+
+def _correlation(value):
+    return _record(Correlation, value,
+                   goal=_optional(lambda goal: _record(GoalIdentity, goal)))
+
+
+def _problem(value):
+    return _record(RuntimeProblem, value)
+
+
+def decode_worker_result(raw: str, *, expected: Correlation, capability: Capability,
+                         available_references: tuple[ContextReference, ...] = ()) -> WorkerResult:
+    if not isinstance(expected, Correlation) or not isinstance(capability, Capability):
+        raise ValueError("trusted execution identity required")
+    result = _record(
+        WorkerResult, _payload(raw, "worker_result"), correlation=_correlation,
+        status=lambda value: _enum(ResultStatus, value),
+        effect=lambda value: _enum(EffectState, value),
+        value=_value, evidence=_references, problem=_optional(_problem),
+    )
+    if result.correlation != expected or result.capability_id != capability.capability_id:
+        raise ValueError("worker execution identity mismatch")
+    check_references(result.evidence, available_references)
+    if isinstance(result.value, ContextReference):
+        check_references((result.value,), available_references)
+    if result.status in (ResultStatus.SUCCEEDED, ResultStatus.PARTIAL):
+        if not result.matches_value_kind(capability.result_kind):
+            raise ValueError("worker result type mismatch")
+    if capability.effect_kind is EffectKind.READ_ONLY and result.effect is not EffectState.NONE:
+        raise ValueError("read-only capability cannot report an effect")
+    return result
+
+
+def decode_runtime_event(raw: str, *, expected: Correlation,
+                         expected_source: RequestSource | None = None) -> RuntimeEvent:
+    if not isinstance(expected, Correlation) or (
+            expected_source is not None and not isinstance(expected_source, RequestSource)):
+        raise ValueError("trusted event identity required")
+    event = _record(
+        RuntimeEvent, _payload(raw, "runtime_event"), correlation=_correlation,
+        timestamp=_timestamp, status=lambda value: _enum(EventStatus, value),
+        source=_optional(lambda value: _enum(RequestSource, value)),
+        problem=_optional(_problem), progress=_optional(lambda value: _record(Progress, value)),
+    )
+    if event.correlation != expected or event.source is not expected_source:
+        raise ValueError("event identity mismatch")
+    return event

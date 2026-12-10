@@ -6,11 +6,12 @@ import os
 import sys
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from pathlib import Path
 from time import perf_counter
 from uuid import uuid4
 
 from .paths import ProfilePaths, development_profile
+from .request import RequestOrigin, RequestSource
+from .runtime import Correlation, EventStatus, RuntimeEvent, RuntimeProblem
 
 
 class ProfileInUse(Exception):
@@ -35,26 +36,25 @@ def profile_owner(profile: ProfilePaths):
         yield
 
 
-def record(log, session_id, event, status, started, *, request_id=None, error_code=None):
-    item = {
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-        "component": "application",
-        "session_id": session_id,
-        "event": event,
-        "status": status,
-        "duration_ms": round((perf_counter() - started) * 1000, 3),
-    }
-    if request_id is not None:
-        item["request_id"] = request_id
-    if error_code is not None:
-        item["error_code"] = error_code
-    log.write(json.dumps(item, ensure_ascii=True) + "\n")
+def record(log, session_id, event, status, started, *, request=None, error_code=None):
+    trace = Correlation(session_id) if request is None else Correlation.from_request(request)
+    entry = RuntimeEvent(
+        correlation=trace, component="application", event=event,
+        timestamp=datetime.now(timezone.utc),
+        duration_ms=round((perf_counter() - started) * 1000, 3),
+        status=EventStatus(status),
+        source=None if request is None else request.source,
+        problem=None if error_code is None else RuntimeProblem(error_code),
+    )
+    log.write(json.dumps(entry.log_fields(), ensure_ascii=True) + "\n")
     log.flush()
 
 
 def text_session(profile: ProfilePaths, started: float) -> int:
     profile.log_dir.mkdir(parents=True, exist_ok=True)
     session_id = uuid4().hex
+    # The local OS user's actual profile and text adapter define ingress scope.
+    origin = RequestOrigin(session_id, "local", profile.root.name, RequestSource.TEXT)
     with (profile.log_dir / "events.jsonl").open("a", encoding="utf-8") as log:
         record(log, session_id, "application.started", "ok", started)
         print("JARVIS: Yazılı giriş açık. Anlama ve görev yürütme henüz bağlı değil.", flush=True)
@@ -63,10 +63,15 @@ def text_session(profile: ProfilePaths, started: float) -> int:
                 received = perf_counter()
                 if not line.strip():
                     continue
-                request_id = uuid4().hex
-                record(log, session_id, "request.received", "not_processed", received,
-                       request_id=request_id)
-                print(f"JARVIS: İstek alındı ({request_id}); henüz işlenemiyor.", flush=True)
+                # The existing local OS-user profile is the only input scope.
+                # This label is not remote identity or permission verification.
+                request = origin.create(
+                    request_id=uuid4().hex, created_at=datetime.now(timezone.utc),
+                    text=line.removesuffix("\n"),
+                )
+                record(log, request.session_id, "request.received", "not_processed", received,
+                       request=request)
+                print(f"JARVIS: İstek alındı ({request.request_id}); henüz işlenemiyor.", flush=True)
         except KeyboardInterrupt:
             record(log, session_id, "application.stopped", "cancelled", started)
             print("\nJARVIS: Kapatıldı.", flush=True)
