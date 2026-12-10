@@ -5,7 +5,7 @@ Sıfırdan, bağımsız Windows-first JARVIS. Bağlayıcı mimari ve çalışma 
 ## Geliştirme ortamı (00.3 ev PC doğrulandı; üretim kabulü henüz yok)
 
 - CPython 3.14 x64 (normal GIL), uv 0.13.13. Python 3.14.11, 8 Aralık 2026 bakım sürümü, güncel patch adayıdır; gerçek Windows kurulumu ve SQLite sürümü doğrulanacak. Kurulu 3.15 değiştirilmez.
-- Tek kaynak paketi `src/jarvis`; tek başlangıç `python -m jarvis` 00.4 aday kodunda. Gerçek Windows doğrulaması bekleniyor; henüz anlama ve görev yürütme yok.
+- Tek kaynak paketi `src/jarvis`; tek başlangıç `python -m jarvis` 00.4 kodunda. Ev PC geliştirme doğrulaması ac62a494 üzerinde başarılı; henüz anlama ve görev yürütme yok.
 - 00.3 manifesti runtime bağımlılığı içermez. uv ve beraberindeki sabit uv_build backend geliştirici araçlarıdır. Python otomatik indirme kapalı. Kurulum ve uygulama başlatma ayrı işlemlerdir.
 - Yerel geliştirme profili `%LOCALAPPDATA%\Jarvis-V3\development\profiles\default`; `config.toml`, `data`, `logs` bu kökün altında. Yol çözümü dosya/dizin oluşturmaz. Testler ayrı geçici kök kullanır. Sırlar bu TOML dosyasına yazılmaz; ileride gerçek OS korumalı sır deposu kullanılır.
 - SQLite WAL, düzeltilmiş sürüm ve ihtiyaç doğrulanmadan açılmaz.
@@ -31,7 +31,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Path validation failed' }
 
 İlk sync sırasında sabit uv_build backend önbellekte değilse offline kurulum hata verebilir; yalnız kullanıcı kontrollü resmi paket erişimiyle aynı locked sync'i offline bayrağı olmadan çalıştır, Python otomatik indirme kapalı kalsın. Bu komutlar proje çalışma ortamını oluşturabilir; normal ürün başlatması değildir. Ev PC'de d020aa2c üzerinde kilitli kurulum, import ve 3/3 profil testi doğrulandı. İş PC/Windows CI üretim kabulü henüz yok. Bekleyen işler PROGRESS.md'dedir.
 
-## 00.4 ilk yazılı giriş (aday)
+## 00.4 ilk yazılı giriş (ev PC geliştirme kabulü)
 
 ```powershell
 & .\.venv\Scripts\python.exe -m jarvis

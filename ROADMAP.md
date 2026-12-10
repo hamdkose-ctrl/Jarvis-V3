@@ -2,7 +2,7 @@
 
 **Revizyon 5 · 10 Aralık 2026 — depo başlangıç kaydı**  
 **Depo:** `hamdkose-ctrl/Jarvis-V3`  
-**Durum:** Üretim kodu başlamadı. Aktif sıra 00 — kuruluş. 00.1 başlangıç belgeleri doğrulandı, 00.2 teknoloji kararı kaydedildi; bu PR'ın belge kabulü main'de doğrulandıktan sonra 00.3. Kesin devam noktası PROGRESS.md içindedir.
+**Durum:** Aktif sıra 00 — kuruluş. 00.1–00.2 main'de; 00.3–00.4 geliştirme kabulü PR #2 dalında; 00.5 aktif. Üretim merge ve aşama 00 kabulü henüz yok. Kesin devam noktası PROGRESS.md içindedir.
 
 Bu dosya Brain (BRAIN-00–11), OTONOM (OTO-1–9), SERBEST (SER-1–4), genel ürün yol haritası ve araştırma defterindeki 15 araştırma ile Harness² deneyini **tek uygulama sırasına** bağlar. `ARCHITECTURE.md` mimari sözleşmedir, `AGENTS.md` geliştirme usulüdür, `PROGRESS.md` canlı iş ve devir kaydının tek kaynağıdır. Bunlar ikinci iş kuyruğu değildir. V2 kodu, eski PR durumları, legacy/uyumluluk/göç adımları ve eski başarı etiketleri alınmaz.
 
@@ -52,7 +52,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 | Aşama | Konu | Durum | Önceki bağımlılık | Somut kazanım |
 |---|---|---|---|---|
-| 00 | Kuruluş | AKTİF — teknoloji kararı / proje yapısı | Yok; yeni bağımsız depo, README başlangıcı. | Çalıştırılabilir temiz temel. |
+| 00 | Kuruluş | AKTİF — CI / iş PC Watcher / devir | Yok; yeni bağımsız depo, README başlangıcı. | Çalıştırılabilir temiz temel. |
 | 01 | Ortak veri sözleşmeleri | BAŞLANMADI | 00 | Ortak, test edilebilir dil. |
 | 02 | Model ve sağlayıcı | BAŞLANMADI | 01 | İlk gerçek model yanıtı. |
 | 03 | Bağlam ve referanslar | BAŞLANMADI | 01–02; temel kalıcı geçmiş/tercihler, 08 ve 12'de genişleyecek. | Bağlamlı konuşma ve gerçek referans. |
@@ -90,7 +90,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ### 00 — Kuruluş
 
-**Durum:** AKTİF (00.1–00.2 main kabulü; 00.3 dalda geliştirme kabulü, 00.4 aktif; üretim merge yok)  
+**Durum:** AKTİF (00.1–00.2 main kabulü; 00.3–00.4 dalda geliştirme kabulü, 00.5 aktif; üretim merge yok)  
 **Bağımlılık:** Yok; yeni bağımsız depo, README başlangıcı.  
 **Kazanım:** Çalıştırılabilir temiz temel.
 
@@ -781,4 +781,4 @@ Kaynaklar:
 
 ## 6. Şu an yapılacak tek iş
 
-**00.4:** 00.3 geliştirme kabulü PR #2 dalında exact d020aa2c ile doğrulandı. PROGRESS.md aktif kartına göre tek giriş, gerçek yazılı girdi/durum, sahiplik ve korelasyonlu teşhis oluştur; 00.4 ve 00.5'i sırasıyla tamamla; ilk üretim PR'ı, aynı HEAD için CI ve PC kabul koşulu kurulup sağlanmadan merge edilmez. 00.6 ölçümü ve aşama 00 gerçek kabulü olmadan 01'e geçilmez. İş PC uyumluluğu henüz ölçülmedi.
+**00.5:** 00.4 geliştirme kabulü PR #2 dalında exact ac62a494 ile ev PC'de doğrulandı. PROGRESS.md aktif kartına göre tek ortak gerçek doğrulama, bağımsız Windows CI, sürekli açık iş PC Watcher ve ayrı ajan devir deneyi kur; ilk üretim PR'ı, aynı HEAD için CI ve PC kabul koşulu kurulup sağlanmadan merge edilmez. 00.6 ölçümü ve aşama 00 gerçek kabulü olmadan 01'e geçilmez. İş PC uyumluluğu henüz ölçülmedi.
