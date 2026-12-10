@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 10 Aralık 2026 · 00.5 — ilk CI başlatma hatası giderildi; yeni exact HEAD doğrulaması bekleniyor.
+**Güncelleme:** 10 Aralık 2026 · 00.5 — ikinci CI negatif kontrol adımının çıkış durumu düzeltildi; gerçek test sonucu bekleniyor.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli depo, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek kapsam ve sıra. Bu kayıt canlı durum, aktif iş, kanıt ve devir otoritesidir; runtime hafızası değildir.
 
@@ -35,6 +35,12 @@
 6. Üretim head'i dondur; Windows CI PASS ve iş PC exact SHA passed/exit_code=0 kanıtı, bağımsız devir kabulü ve gerçek diff denetimi. PR'a kanıtı yaz (salt rapor için test edilmiş SHA'yı değiştirme). Sonraki 00.6 gerçek kaynak ölçümü; 00 tam kabul olmadan 01 yok. Kullanıcının PR yetkisi ve kabul koşulları korunur.
 
 **Risk/engel:** İş PC sürekli açık ama erişim, gerçek envanter ve yeni watcher kurulumu ölçülmedi. Ev PC PASS iş PC yerine geçmez. Bağımsız ajan deneyi yapılmadı. Mevcut 3.50.4 SQLite WAL düzeltmesi yok, DB açılmıyor; güncel patch/SQLite ölçümü gerekir. **Kesin sonraki işlem:** 00.5 adım 2; ortak kabul koşucusunu tasarla ve uygula, Windows hedef runtime patch ve CI action sürümlerini resmi kaynaklarla doğrula, sonra CI ve iş PC Watcher. Bu checkpoint tamamlanma iddiası değildir.
+
+### 00.5-05 checkpoint — negatif kontrol CI çıkış durumu
+
+- Exact `b04ba4d60987e0232eb847cd02e46086b9aa251a`, [CI run 48473916237](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48473916237), job 148904701290: FAIL. Checkout/Python/uv kurulum SUCCESS. Negatif kontrol adımı exit 1; asıl kabul SKIPPED, artifact yok. Önceki executable dizi hatası görülmedi. Logda PowerShell exception/throw yok; son negatif native komutun beklenen 1 kodunun GitHub Actions PowerShell shell çıkışına taşınması kaynak kod ve logla uyumlu kök neden adayı. Her iki kontrolün gerçekten geçtiği logda ayrı gösterilmediği için önceki negatif sonucu PASS sayma.
+- Düzeltme yalnız CI: her negatif kontrolün gerçek nonzero exit, JSON exit ve beklenen hata kodu eşleşmesinden sonra açık başarı işareti yazılır. İki kontrol ve marker temizliği başarılıysa explicit exit 0; exception veya beklenmeyen sonuç hâlâ fail. Normal ortak kabulün exit code, test, SHA ve artifact kapıları aynen korunur. Üretim ve test kodu değişmedi. Yeni CI'da iki işaret ve gerçek test raporu aranacak.
+- İş PC Watcher ve devir henüz ÖLÇÜLEMEDİ; 4/154, merge yok.
 
 ### 00.5-04 checkpoint — ilk CI kök neden düzeltmesi
 

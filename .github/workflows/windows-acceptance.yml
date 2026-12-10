@@ -52,6 +52,7 @@ jobs:
           $report = ($text -join [Environment]::NewLine) | ConvertFrom-Json
           if ($code -eq 0 -or $report.validation.exit_code -ne $code -or
               $report.stages[-1].code -ne 'wrong_sha') { throw 'Wrong SHA was not rejected' }
+          Write-Output 'Wrong SHA rejected with expected code'
           $marker = Join-Path $PWD ('acceptance-dirty-' + [guid]::NewGuid().ToString('N'))
           try {
             New-Item -ItemType File -Path $marker -ErrorAction Stop | Out-Null
@@ -60,9 +61,12 @@ jobs:
             $report = ($text -join [Environment]::NewLine) | ConvertFrom-Json
             if ($code -eq 0 -or $report.validation.exit_code -ne $code -or
                 $report.stages[-1].code -ne 'dirty_checkout') { throw 'Dirty checkout was not rejected' }
+            Write-Output 'Dirty checkout rejected with expected code'
           } finally {
             Remove-Item -LiteralPath $marker -ErrorAction Stop
           }
+          # Both expected failures were checked; do not propagate the last negative exit.
+          exit 0
       - name: Run shared acceptance
         shell: pwsh
         run: |
