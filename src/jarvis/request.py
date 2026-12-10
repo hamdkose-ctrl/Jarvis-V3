@@ -13,7 +13,7 @@ class RequestSource(StrEnum):
     PHONE = "phone"
 
 
-def _nonempty(value: str, name: str) -> None:
+def require_text(value: str, name: str) -> None:
     if type(value) is not str or not value.strip():
         raise ValueError(f"invalid {name}")
 
@@ -36,8 +36,14 @@ class ContextReference:
     reference_id: str = field(repr=False)
 
     def __post_init__(self) -> None:
-        _nonempty(self.kind, "reference kind")
-        _nonempty(self.reference_id, "reference id")
+        require_text(self.kind, "reference kind")
+        require_text(self.reference_id, "reference id")
+
+
+def require_references(value: tuple[ContextReference, ...]) -> None:
+    if type(value) is not tuple or not all(
+            isinstance(item, ContextReference) for item in value):
+        raise ValueError("invalid context references")
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,7 +53,7 @@ class UIInput:
     action_id: str
 
     def __post_init__(self) -> None:
-        _nonempty(self.action_id, "UI action id")
+        require_text(self.action_id, "UI action id")
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,8 +71,8 @@ class Request:
     def __post_init__(self) -> None:
         _identifier(self.request_id, "request id")
         _identifier(self.session_id, "session id")
-        _nonempty(self.owner_id, "owner id")
-        _nonempty(self.profile_id, "profile id")
+        require_text(self.owner_id, "owner id")
+        require_text(self.profile_id, "profile id")
         if not isinstance(self.source, RequestSource):
             raise ValueError("invalid request source")
         if (not isinstance(self.created_at, datetime)
@@ -75,9 +81,7 @@ class Request:
         if (self.text is None) == (self.ui is None):
             raise ValueError("request requires exactly one input")
         if self.text is not None:
-            _nonempty(self.text, "request text")
+            require_text(self.text, "request text")
         elif self.source is not RequestSource.UI or not isinstance(self.ui, UIInput):
             raise ValueError("invalid typed UI input")
-        if type(self.context) is not tuple or not all(
-                isinstance(item, ContextReference) for item in self.context):
-            raise ValueError("invalid context references")
+        require_references(self.context)

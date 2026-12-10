@@ -1,0 +1,92 @@
+"""Validate shared proposal data without pretending to have a model or Worker."""
+
+from dataclasses import FrozenInstanceError, replace
+from datetime import datetime, timezone
+import unittest
+from uuid import uuid4
+
+from jarvis.decision import (
+    ActionProposal, Argument, BrainDecision, DecisionKind, ExpertProposal,
+    GoalRelation, TaskShape,
+)
+from jarvis.request import ContextReference, Request, RequestSource, UIInput
+
+
+class DecisionTests(unittest.TestCase):
+    def setUp(self):
+        self.ref = ContextReference("file", "opaque-private-reference")
+        self.request = Request(
+            request_id=uuid4().hex, session_id=uuid4().hex, owner_id="local",
+            profile_id="default", source=RequestSource.TEXT,
+            created_at=datetime.now(timezone.utc), text="Seçtiğim belgeyi aç",
+            context=(self.ref,),
+        )
+        self.action = ActionProposal("files.open", (Argument("target", self.ref),))
+
+    def direct(self, **changes):
+        values = dict(request=self.request, kind=DecisionKind.TASK,
+                      intent="open_file", relation=GoalRelation.NEW,
+                      domain_id="files", task_shape=TaskShape.DIRECT,
+                      references=(self.ref,), action=self.action)
+        values.update(changes)
+        return BrainDecision(**values)
+
+    def test_brain_and_expert_share_request_and_action_without_effect(self):
+        brain = self.direct()
+        expert = ExpertProposal(brain.request, "files", brain.action,
+                                evidence=brain.references, step_hint="open selected file")
+        self.assertIs(brain.request, self.request)
+        self.assertIs(expert.request, self.request)
+        self.assertIs(expert.action, brain.action)
+        self.assertEqual(expert.evidence, self.request.context)
+        self.assertNotIn(self.request.text, repr(brain))
+        self.assertNotIn(self.ref.reference_id, repr(expert))
+        for proposal in (brain, expert, self.action):
+            for name in ("authorized", "executed", "effect", "result"):
+                self.assertFalse(hasattr(proposal, name))
+        with self.assertRaises(FrozenInstanceError):
+            brain.action = None
+
+    def test_conversation_clarification_and_direct_task_boundaries(self):
+        for kind in (DecisionKind.CHAT, DecisionKind.EXPLANATION, DecisionKind.AUDIT):
+            decision = BrainDecision(self.request, kind, "describe")
+            self.assertIsNone(decision.action)
+            with self.assertRaises(ValueError):
+                self.direct(kind=kind)
+        unresolved = self.direct(action=None, relation=None, task_shape=None,
+                                 missing_fields=("target",))
+        self.assertIsNone(unresolved.action)
+        for changes in (
+                {"missing_fields": ("target",)}, {"relation": None},
+                {"task_shape": None}, {"task_shape": TaskShape.BATCH},
+                {"task_shape": TaskShape.LONG}, {"task_shape": TaskShape.SCHEDULED},
+                {"relation": GoalRelation.CANCEL}, {"relation": GoalRelation.PAUSE},
+                {"relation": GoalRelation.RESUME}, {"kind": "task"},
+                {"intent": ""}, {"references": ("invented",)},
+                {"missing_fields": ("target", "target")},
+                {"action": "files.open"}, {"expert_id": 12}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                self.direct(**changes)
+        typed = replace(self.request, source=RequestSource.UI, text=None, ui=UIInput("open"))
+        with self.assertRaises(ValueError):
+            self.direct(request=typed)
+        self.assertIs(ExpertProposal(typed, "files", self.action).request, typed)
+
+    def test_argument_shape_is_shared_and_fails_closed(self):
+        for value in ("text", 1, 1.5, True, None, self.ref):
+            arg = Argument("value", value)
+            self.assertIs(arg.value, value)
+        for value in ([], {}, object(), float("nan"), float("inf")):
+            with self.subTest(value=repr(value)), self.assertRaises(ValueError):
+                Argument("value", value)
+        with self.assertRaises(ValueError):
+            Argument("", 1)
+        for args in ([], ("value",), (Argument("x", 1), Argument("x", 2))):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                ActionProposal("files.open", args)
+        with self.assertRaises(ValueError):
+            ActionProposal("")
+        with self.assertRaises(ValueError):
+            ExpertProposal(self.request, "", self.action)
+        with self.assertRaises(ValueError):
+            ExpertProposal(self.request, "files", self.action, evidence=("fake",))

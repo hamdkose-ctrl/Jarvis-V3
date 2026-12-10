@@ -1,0 +1,132 @@
+"""Brain and expert proposals: immutable data, never an execution or permission."""
+
+from dataclasses import dataclass, field
+from enum import StrEnum
+from math import isfinite
+
+from .request import ContextReference, Request, require_references, require_text
+
+
+class DecisionKind(StrEnum):
+    CHAT = "chat"
+    TASK = "task"
+    EXPLANATION = "explanation"
+    AUDIT = "audit"
+
+
+class GoalRelation(StrEnum):
+    NEW = "new"
+    CONTINUE = "continue"
+    ADD = "add"
+    CHANGE = "change"
+    PAUSE = "pause"
+    RESUME = "resume"
+    CANCEL = "cancel"
+
+
+class TaskShape(StrEnum):
+    DIRECT = "direct"
+    BATCH = "batch"
+    LONG = "long"
+    SCHEDULED = "scheduled"
+
+
+@dataclass(frozen=True, slots=True)
+class Argument:
+    """A proposed scalar value or reference, not a validated domain argument."""
+
+    name: str
+    value: str | int | float | bool | None | ContextReference = field(repr=False)
+
+    def __post_init__(self) -> None:
+        require_text(self.name, "argument name")
+        if (type(self.value) not in (str, int, float, bool, type(None))
+                and not isinstance(self.value, ContextReference)):
+            raise ValueError("invalid argument value")
+        if type(self.value) is float and not isfinite(self.value):
+            raise ValueError("nonfinite argument value")
+
+
+@dataclass(frozen=True, slots=True)
+class ActionProposal:
+    """Shared Brain/expert proposal. Catalog and Core must validate it."""
+
+    capability_id: str
+    arguments: tuple[Argument, ...] = field(default=(), repr=False)
+
+    def __post_init__(self) -> None:
+        require_text(self.capability_id, "capability id")
+        if type(self.arguments) is not tuple or not all(
+                isinstance(item, Argument) for item in self.arguments):
+            raise ValueError("invalid proposed arguments")
+        names = tuple(item.name for item in self.arguments)
+        if len(set(names)) != len(names):
+            raise ValueError("duplicate argument names")
+
+
+@dataclass(frozen=True, slots=True)
+class BrainDecision:
+    """Semantic proposal bound to the original Request, not a new user request."""
+
+    request: Request = field(repr=False)
+    kind: DecisionKind
+    intent: str = field(repr=False)
+    relation: GoalRelation | None = None
+    domain_id: str | None = None
+    expert_id: str | None = None
+    task_shape: TaskShape | None = None
+    references: tuple[ContextReference, ...] = field(default=(), repr=False)
+    missing_fields: tuple[str, ...] = field(default=(), repr=False)
+    action: ActionProposal | None = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.request, Request) or self.request.text is None:
+            raise ValueError("Brain decision requires a text request")
+        if not isinstance(self.kind, DecisionKind):
+            raise ValueError("invalid decision kind")
+        require_text(self.intent, "intent")
+        if self.relation is not None and not isinstance(self.relation, GoalRelation):
+            raise ValueError("invalid goal relation")
+        if self.task_shape is not None and not isinstance(self.task_shape, TaskShape):
+            raise ValueError("invalid task shape")
+        for name, value in (("domain", self.domain_id), ("expert", self.expert_id)):
+            if value is not None:
+                require_text(value, name)
+        if self.kind is DecisionKind.TASK and not self.missing_fields and (
+                self.relation is None or self.task_shape is None):
+            raise ValueError("resolved task requires relation and shape")
+        require_references(self.references)
+        if type(self.missing_fields) is not tuple:
+            raise ValueError("invalid missing fields")
+        for name in self.missing_fields:
+            require_text(name, "missing field")
+        if len(set(self.missing_fields)) != len(self.missing_fields):
+            raise ValueError("duplicate missing fields")
+        if self.action is not None and (
+                not isinstance(self.action, ActionProposal)
+                or self.kind is not DecisionKind.TASK
+                or self.task_shape is not TaskShape.DIRECT
+                or self.missing_fields
+                or self.relation in (GoalRelation.PAUSE, GoalRelation.RESUME, GoalRelation.CANCEL)):
+            raise ValueError("action requires a resolved direct task")
+
+
+@dataclass(frozen=True, slots=True)
+class ExpertProposal:
+    """Domain solution candidate; evidence references are not proof of an effect."""
+
+    request: Request = field(repr=False)
+    expert_id: str
+    action: ActionProposal = field(repr=False)
+    evidence: tuple[ContextReference, ...] = field(default=(), repr=False)
+    step_hint: str | None = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.request, Request):
+            raise ValueError("invalid proposal request")
+        require_text(self.expert_id, "expert id")
+        if not isinstance(self.action, ActionProposal):
+            raise ValueError("invalid action proposal")
+        require_references(self.evidence)
+        if self.step_hint is not None:
+            require_text(self.step_hint, "step hint")
