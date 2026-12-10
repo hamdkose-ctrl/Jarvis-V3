@@ -86,13 +86,19 @@ class ProviderProblem(StrEnum):
     INVALID_RESPONSE = "invalid_model_response"
     TIMEOUT = "provider_timeout"
     RATE_LIMITED = "provider_rate_limited"
+    TRANSIENT = "provider_transient"
+    AUTH_REJECTED = "provider_auth_rejected"
 
 
 class ProviderError(Exception):
-    def __init__(self, problem: ProviderProblem):
+    def __init__(self, problem: ProviderProblem, *, retry_after: int | None = None):
         if not isinstance(problem, ProviderProblem):
             raise ValueError("invalid provider problem")
+        if retry_after is not None and (problem not in (ProviderProblem.RATE_LIMITED, ProviderProblem.TRANSIENT)
+                or type(retry_after) is not int or retry_after < 0):
+            raise ValueError("invalid retry-after")
         self.problem = problem
+        self.retry_after = retry_after
         super().__init__(problem.value)
 
 

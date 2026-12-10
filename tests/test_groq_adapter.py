@@ -19,7 +19,7 @@ from jarvis.provider import (
     ProviderError, ProviderProblem,
 )
 from jarvis.provider_catalog import provider_hub
-from jarvis.provider_http import post_json
+from jarvis.provider_http import post_json, retry_after_seconds, split_http_response
 from jarvis.request import RequestOrigin, RequestSource
 
 
@@ -92,7 +92,7 @@ class GroqAdapterTests(unittest.IsolatedAsyncioTestCase):
                 return self.output, b""
 
         payload = {"message": self.call.request.text}
-        child = Child(b'{"ok":true}\n200')
+        child = Child(b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{"ok":true}\n200')
         launch = AsyncMock(return_value=child)
         with patch("jarvis.provider_http.asyncio.create_subprocess_exec", launch):
             self.assertEqual(await post_json("https://api.groq.com/openai/v1/chat/completions",
@@ -112,9 +112,35 @@ class GroqAdapterTests(unittest.IsolatedAsyncioTestCase):
                 await post_json("https://api.groq.com/openai/v1/chat/completions", payload,
                                 timeout=10, credential="bad\nheader")
             self.assertEqual(launch.await_count, 1)
-            launch.return_value = Child(b'{"error":"private"}\n429')
+            launch.return_value = Child(b'HTTP/2 429\r\nRetry-After: 17\r\n\r\n{"error":"private"}\n429')
             with self.assertRaises(ProviderError) as error:
                 await post_json("https://api.groq.com/openai/v1/chat/completions", payload,
                                 timeout=10, credential=self.secret)
             self.assertIs(error.exception.problem, ProviderProblem.RATE_LIMITED)
             self.assertNotIn("private", str(error.exception))
+            self.assertEqual(error.exception.retry_after, 17)
+            for status, problem in ((401, ProviderProblem.AUTH_REJECTED),
+                                    (403, ProviderProblem.AUTH_REJECTED),
+                                    (503, ProviderProblem.TRANSIENT),
+                                    (404, ProviderProblem.UNAVAILABLE)):
+                launch.return_value = Child(
+                    f"HTTP/2 {status}\r\nRetry-After: 9\r\n\r\nprivate\n{status}".encode())
+                with self.assertRaises(ProviderError) as error:
+                    await post_json("https://api.groq.com/openai/v1/chat/completions",
+                                    payload, timeout=10, credential=self.secret)
+                self.assertIs(error.exception.problem, problem)
+                self.assertEqual(error.exception.retry_after,
+                                 9 if problem is ProviderProblem.TRANSIENT else None)
+
+    def test_retry_after_and_interim_headers(self):
+        now = datetime(2026, 12, 10, 19, 0, tzinfo=timezone.utc)
+        self.assertEqual(retry_after_seconds(b"15"), 15)
+        self.assertEqual(retry_after_seconds(b"Thu, 10 Dec 2026 19:00:30 GMT", now=now), 30)
+        self.assertEqual(retry_after_seconds(b"Thu, 10 Dec 2026 18:00:00 GMT", now=now), 0)
+        for invalid in (b"-1", b"private", b"1.5", b"9" * 129):
+            self.assertIsNone(retry_after_seconds(invalid))
+        raw = (b"HTTP/1.1 100 Continue\r\n\r\n"
+               b"HTTP/2 429\r\nretry-after: 5\r\nRetry-After: 11\r\n\r\n{}")
+        self.assertEqual(split_http_response(raw, b"429"), (b"{}", 11))
+        with self.assertRaises(ProviderError):
+            split_http_response(raw, b"200")

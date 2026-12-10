@@ -23,6 +23,7 @@ UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
     "test_groq_adapter.GroqAdapterTests.test_groq_free_route_works_without_ollama_and_uses_profile_secret",
     "test_groq_adapter.GroqAdapterTests.test_groq_json_and_invalid_response",
+    "test_groq_adapter.GroqAdapterTests.test_retry_after_and_interim_headers",
     "test_groq_adapter.GroqAdapterTests.test_cloud_http_key_is_stdin_only_and_http_errors_are_safe",
     "test_application.ApplicationTests.test_remote_selection_missing_key_is_local_error_without_ollama",
     "test_validation_policy.AcceptancePolicyTests.test_failure_diagnostics_are_actionable_without_private_text",

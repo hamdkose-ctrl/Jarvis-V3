@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 10 Aralık 2026 · 02.2 gerçek Groq kabulü tamamlandı; 02.3 ortak kota ve hata yönetimi aktif.
+**Güncelleme:** 10 Aralık 2026 · 02.3 ortak HTTP hata ve Retry-After kodlandı; exact CI/PC bekliyor.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
@@ -27,6 +27,8 @@
 **Risk:** Gerçek ikinci sağlayıcı hesabı henüz doğrulanmadı; uzun kota beklemesi bu aşamada kalıcı görev otomasyonu değildir. **Sonraki kesin işlem:** ortak HTTP hata ve Retry-After sözleşmesini uygulayıp test et; ardından Hub politikası. Kullanım bulgusu: küçük harf evet kurulum onayında reddedildi; açık onay protokolü sadeleştirmesi ilgili CLI düzeltmesinde.
 
 ## 3. Checkpoint ve kuruluş kapanışı
+
+- 02.3-01: tek provider_http transport HTTP başlıklarını ve 429 Retry-After sayısal/tarih biçimini güvenli ayrıştırır; geçici bağlantı/HTTP, kalıcı yetki ve bilinmeyen hata ayrılır. ProviderError yalnız tipli hata ve güvenli saniye taşır. Curl --include ile ara 1xx blokları ayrılır; ham başlık/yanıt ve anahtar loglanmaz. Sentetik Groq HTTP hata testleri genişletildi, zorunlu Retry-After/ara başlık testi eklendi; gerçek loopback testleri korunur. Henüz Windows CI/PC ölçülmedi. Sonraki adım: exact CI/PC, ardından ProviderHub sınırlı retry ve cooldown. 13/154.
 
 - 02.3-00: 02.2 exact Windows CI ve otomatik iş PC 45 PASS + 1 beklenen skip, exit 0; kullanıcı gerçek Groq Türkçe, matematik, JSON yanıtlarını ve 942.564/1384.600/887.316 ms uçtan uca sürelerini doğruladı. Kullanıcı canlı ortamı Python 3.14.10; fiziksel ortak kabul 3.14.11. [Canlı kanıt](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7597096810), [süre ve sınır](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7597113112). 13/154. 02.3 uygulama kartı açıldı; üretim değişikliği henüz yok.
 

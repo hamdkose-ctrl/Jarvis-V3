@@ -1,6 +1,9 @@
 """Single cancellable JSON transport using the Windows system HTTP client."""
 
 import asyncio
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+import math
 import json
 import os
 from pathlib import Path
@@ -19,6 +22,46 @@ def _quoted(value: str) -> str:
     # Curl config syntax: keep one quoted option per line. JSON already
     # escapes control characters; do not allow config option injection.
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def retry_after_seconds(value: bytes, *, now: datetime | None = None) -> int | None:
+    """HTTP delay-seconds or HTTP-date. Do not retain arbitrary header content."""
+    if len(value) > 128:
+        return None
+    try:
+        value = value.strip()
+        if value.isdigit():
+            return int(value)
+        date = parsedate_to_datetime(value.decode("ascii"))
+        if date.tzinfo is None:
+            return None
+        return max(0, math.ceil((date - (now or datetime.now(timezone.utc))).total_seconds()))
+    except (ValueError, UnicodeError, TypeError, OverflowError):
+        return None
+
+
+def split_http_response(raw: bytes, status: bytes) -> tuple[bytes, int | None]:
+    """Curl --include emits HTTP headers, including any interim 1xx blocks."""
+    while True:
+        header, separator, body = raw.partition(b"\r\n\r\n")
+        lines = header.split(b"\r\n")
+        match = re.fullmatch(rb"HTTP/[0-9.]+ ([0-9]{3})(?: .*)?", lines[0])
+        if not separator or not match:
+            raise ProviderError(ProviderProblem.INVALID_RESPONSE)
+        code = match.group(1)
+        if code.startswith(b"1") and code != b"101":
+            raw = body
+            continue
+        if code != status:
+            raise ProviderError(ProviderProblem.INVALID_RESPONSE)
+        delays = []
+        for line in lines[1:]:
+            name, sep, value = line.partition(b":")
+            if sep and name.lower() == b"retry-after":
+                seconds = retry_after_seconds(value)
+                if seconds is not None:
+                    delays.append(seconds)
+        return body, max(delays, default=None)
 
 
 async def post_json(url: str, payload: dict, *, timeout: float,
@@ -50,7 +93,7 @@ async def post_json(url: str, payload: dict, *, timeout: float,
         str(curl), "--disable", "--silent", "--show-error", "--noproxy", "*",
         "--proto", "=" + target.scheme, "--connect-timeout", "3",
         "--max-time", str(timeout), "--max-filesize", "4194304",
-        "--write-out", "\n%{http_code}", "--config", "-", url,
+        "--include", "--write-out", "\n%{http_code}", "--config", "-", url,
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW,
     )
@@ -65,13 +108,20 @@ async def post_json(url: str, payload: dict, *, timeout: float,
             await process.wait()
     if process.returncode == 28:
         raise ProviderError(ProviderProblem.TIMEOUT)
+    if process.returncode in (6, 7, 18, 52, 55, 56):
+        raise ProviderError(ProviderProblem.TRANSIENT)
     if process.returncode != 0:
         raise ProviderError(ProviderProblem.UNAVAILABLE)
     raw, separator, status = output.rpartition(b"\n")
     if not separator or len(status) != 3 or not status.isdigit():
         raise ProviderError(ProviderProblem.INVALID_RESPONSE)
+    raw, delay = split_http_response(raw, status)
     if status == b"429":
-        raise ProviderError(ProviderProblem.RATE_LIMITED)
+        raise ProviderError(ProviderProblem.RATE_LIMITED, retry_after=delay)
+    if status in (b"408", b"500", b"502", b"503", b"504"):
+        raise ProviderError(ProviderProblem.TRANSIENT, retry_after=delay)
+    if status in (b"401", b"403"):
+        raise ProviderError(ProviderProblem.AUTH_REJECTED)
     if status != b"200":
         raise ProviderError(ProviderProblem.UNAVAILABLE)
     try:
