@@ -9,7 +9,7 @@
 | Alan | Gerçek durum |
 |---|---|
 | Aktif aşama | 00 — Kuruluş (AKTİF) |
-| Aktif alt görev | 00.3 — proje yapısı (AKTİF; gerçek uv.lock ve izole Windows kurulum kanıtı eksik) |
+| Aktif alt görev | 00.3 — proje yapısı (AKTİF; gerçek uv.lock üretildi, izole Windows kurulum kanıtı eksik) |
 | Tamamlanan üretim aşaması | 0/31 |
 | Tamamlanan alt görev | 2/154; 00.3 henüz kabul edilmedi |
 | 00.1 doğrulanmış SHA | `5e96aa5c6ab44f987714061275701c6e9636de05` |
@@ -17,7 +17,7 @@
 | Teknoloji | CPython 3.14 x64, SQLite (stdlib), uv, asyncio. Bağlayıcı karar ARCHITECTURE.md'de. |
 | Cihaz rolleri | Ev PC geliştirme/model deneyleri. Sürekli açık iş PC gerçek Windows kabul ve dayanıklılık ortamı; envanter/erişim/Watcher henüz doğrulanmadı. |
 | Kod/Windows/PC | İlk profil yolu kodu çalışma dalında; 00.4 giriş/çalıştırma henüz yok. Ev PC Python 3.14.7 ve sqlite3 import çalıştı; gerçek proje kurulumu, CI/PC ve bağımsız devir testi yapılmadı. |
-| Kesin sonraki işlem | `build/00-kurulus` kuruluş dalı/PR'ı ve gerçek HEAD'i doğrula; ev PC Git 2.55.0 ve uv 0.13.0 doğrulandı; izole uv 0.13.13 kullanıcı çıktısıyla doğrulandı; temiz yeni checkout'ta CPython 3.14 ile gerçek uv.lock üret/geri oku; kilitli kurulum ve profil testi. 00.4'e geçme. |
+| Kesin sonraki işlem | `build/00-kurulus` kuruluş dalı/PR'ı ve gerçek HEAD'i doğrula; ev PC Git 2.55.0 ve uv 0.13.0 doğrulandı; izole uv 0.13.13 kullanıcı çıktısıyla doğrulandı; ev PC exact HEAD'de gerçek uv.lock üretildi ve kontrol edildi; bu PR'daki kilidi geri oku, ev PC'yi güvenli fast-forward güncelle, kilitli kurulum ve profil testi. 00.4'e geçme. |
 
 00.1: [başlangıç commit'i](https://github.com/hamdkose-ctrl/Jarvis-V3/commit/5e96aa5c6ab44f987714061275701c6e9636de05), dört belge eklendi, README korundu; exact SHA geri okuması PASS.
 
@@ -35,7 +35,7 @@
 
 **Doğrulama:** manifest/kilit gerçek uv komutu, izole Python 3.14 x64 kimliği, gerçek SQLite sürümü, import ve profil izolasyonu; Git diff ve temiz kurulum kontrolü. 00.3 başlamadan önceki bu belge PR'ı için Windows CI/PC UYGULANMAZ; kurulum ve çalıştırma henüz yapılmadı. Kullanıcıya bir sonraki turda gerekirse tek net PowerShell komutu ver. Bu kart tamamlanma iddiası değil.
 
-**Açık risk:** İş PC erişimi yok; minimum donanım/driver/Windows uyumluluğu uydurulmayacak. Ev GPU'su zorunlu değil. SQLite sürümünün WAL düzeltmesi kanıtlanmadı; WAL kapalı. Exact runtime patch henüz kesinleştirilmedi; proje uv 0.13.13 sabit, ev PC global uv 0.13.0. Paketleyici/UI/model kararları sonraki ilgili aşamalarda. **Sonraki kesin işlem:** 00.3 adım 3: sabit uv sürümü doğrulandı; ev PC'de temiz kuruluş dalında gerçek lock üret.
+**Açık risk:** İş PC erişimi yok; minimum donanım/driver/Windows uyumluluğu uydurulmayacak. Ev GPU'su zorunlu değil. SQLite sürümünün WAL düzeltmesi kanıtlanmadı; WAL kapalı. Exact runtime patch henüz kesinleştirilmedi; proje uv 0.13.13 sabit, ev PC global uv 0.13.0. Paketleyici/UI/model kararları sonraki ilgili aşamalarda. **Sonraki kesin işlem:** 00.3 adım 3: gerçek lock üretildi; Git'teki kilidi doğrula, izole uv ile kilitli sync ve Python/profil testlerini çalıştır.
 
 ### 00.3 checkpoint — manifest ve profil yolu
 
@@ -65,6 +65,13 @@
 - Kullanıcının PowerShell çıktısı: `uv tool run --python 3.14 --no-python-downloads --from "uv==0.13.13" uv --version` → Installed 1 package in 21ms; `uv 0.13.13 (f213d1e48 2026-12-04 x86_64-pc-windows-msvc)`. Araç sürümü PASS (kullanıcı çıktısı). Global uv 0.13.0 envanteri farklı; bu işlem onu yükseltme gerektirmedi.
 - Sıradaki işlem ev PC'de ayrı yeni dizine yalnız `build/00-kurulus` dalını Git ile klonlamak, HEAD'i doğrulamak, izole uv 0.13.13 ile `lock --offline --no-python-downloads` ve `lock --check --offline --no-python-downloads` çalıştırmak, gerçek `uv.lock` içeriğini paylaşmak. Mevcut dizinin üstüne yazma, V2'ye dokunma, push isteme. Lock üretimi için mevcut CPython 3.14.7 kullanılabilir; bu, nihai patch seçimi veya üretim uyumluluğu kabulü değildir.
 - Lock Git'e eklendikten sonra aynı sabit araçla kilitli sync ve gerçek import/yol testleri; uv_build ilk indirmede önbellekte yoksa offline sync başarısız olabilir. Sırf offline geçti demek için sahte backend/kilit ekleme; gerekli resmi sabit paket indirmesini kullanıcı kontrolünde yap. İş PC Watcher ve 00.5 kabulü ayrı. 00.3 henüz tamamlanmadı.
+
+### 00.3-05 checkpoint — gerçek bağımlılık kilidi (10 Aralık 2026)
+
+- Kullanıcının ev PC PowerShell çıktısı: yeni Jarvis-V3 checkout'u başarıyla klonlandı; `git rev-parse HEAD` = `7f96b68fbf79f783509f1802fc47f2a31a1752a3`. `uv tool run --python 3.14 --no-python-downloads --from "uv==0.13.13" uv lock --offline --no-python-downloads` CPython 3.14.7 ile 1 paket çözdü (4 ms); `lock --check --offline --no-python-downloads` 1 paket çözdü (0.96 ms). Kullanıcının paylaştığı gerçek kilit içeriği `uv.lock` olarak bu checkpoint'e eklendi; elle tasarlanan kilit değildir. Satır sonları LF olarak kaydedilir.
+- Kilit v1/revision 5, Python ==3.14.*, editable jarvis-v3 0.1.0; mevcut runtime bağımlılığı yok. PEP 517 build backend `uv_build==0.13.13` manifestte ayrıca sabit. Lock üretimi backend kurulumunu veya gerçek uygulama importunu kanıtlamaz.
+- Sonraki işlem: ev PC'de yerel untracked `uv.lock` içeriğini Git'teki yeni blob ile karşılaştır; yalnız bu üretilen kopya eşdeğerse güvenli biçimde yedeğe taşı ve `git pull --ff-only` ile doğru PR dalını güncelle. Kullanıcı/başka ajan değişikliğini silme, push/reset/force yok. Sabit izole uv 0.13.13 ile lock check ve `sync --locked --offline --no-python-downloads`; backend önbellekte yoksa hatayı kaydet, yalnız gereken sabit resmi backend için açık çevrimiçi kurulum yap. .venv Python sürümü, bit, SQLite, jarvis importu ve unittest testlerini çalıştır. README doğrulama sırası. Bu test ev PC geliştirme kanıtıdır, iş PC Watcher kabulü değildir.
+- 00.3-01–04'teki lock bekliyor/engel ifadeleri tarihsel checkpoint'tir; bu kayıt lock engelini kapatır. 00.4 henüz başlamadı, 00.3 kabulü/üretim merge yok.
 
 ### 00.2 kaynak ve cihaz kanıtı (tarihsel)
 
@@ -117,7 +124,8 @@ Ev bilgisayarı olarak etiketlendi; diğer kullanım cihazının donanımı bu �
 | İş PC | ÖLÇÜLEMEDİ | Kullanıcı sürekli açık gerçek test ortamı olarak belirledi; erişim/envanter/Watcher doğrulanmadı. 00.5 kabulü burada. |
 | 00.3 manifest/profil yolu | Hazır (dal) | Kaynak düzeni ve 3 kaynak testi; hedef Windows testi değil |
 | 00.3 sabit uv aracı | PASS (envanter) | Ev PC uv 0.13.13 izole çalıştırıldı |
-| 00.3 gerçek kilit/kurulum | ÖLÇÜLEMEDİ | Ev PC'de gerçek lock üretimi ve kilitli kurulum bekleniyor |
+| 00.3 gerçek uv.lock | PASS (üretim ve kontrol; kullanıcı çıktısı) | 7f96b68f üzerinde uv 0.13.13, CPython 3.14.7; gerçek içerik bu committe |
+| 00.3 kilitli Windows kurulum/profil testi | ÖLÇÜLEMEDİ | Ev PC sync/import/unittest çıktısı bekleniyor |
 | Windows CI/PC | UYGULANMAZ (bu belge PR'ı) | 00.5'te kurulacak; üretim merge kapısı korunur |
 | Bağımsız ajan devir deneyi | ÖLÇÜLEMEDİ | 00.5 kapsamı |
 | 288 özgün eski bulgu | KOŞULLU ERTELENDİ | 29. aşama; eski kod yok |

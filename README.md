@@ -14,13 +14,14 @@ Sıfırdan, bağımsız Windows-first JARVIS. Bağlayıcı mimari ve çalışma 
 
 Önce `git --version`, `uv --version`, `py -3.14 -c "import sys,sqlite3; print(sys.version); print(sqlite3.sqlite_version)"`. Kurulu yorumlayıcı ve uv sürümünü kontrol et; eksikse yalnız açık, kullanıcı kontrollü kurulum. [Python resmi bakım sürümü](https://www.python.org/doc/versions/) ve [uv kurulumu](https://docs.astral.sh/uv/getting-started/installation/).
 
-Geliştirici tarafından ilk gerçek kilit üretimi: `uv lock --offline --no-python-downloads` (mevcut CPython 3.14 ve sabit uv sürümü gerekir). `uv.lock` yalnız gerçek uv çıktısıyla Git'e eklenir; elle yazılmaz.
+`uv.lock` gerçek uv 0.13.13 ile ev PC'de üretildi ve kontrol edildi. Yalnız manifest değiştiğinde geliştirici gerçek uv ile yeniden üretir; elle düzenlenmez. Global uv farklıysa aşağıdaki gibi sabit araç izole çalıştırılır.
 
 Kilit Git'e eklendikten sonra temiz geliştirme ortamında:
 
 ```powershell
-uv lock --check --offline --no-python-downloads
-uv sync --locked --offline --no-python-downloads
+uv tool run --python 3.14 --no-python-downloads --from "uv==0.13.13" uv lock --check --offline --no-python-downloads
+if ($LASTEXITCODE -ne 0) { throw 'Lock check failed' }
+uv tool run --python 3.14 --no-python-downloads --from "uv==0.13.13" uv sync --locked --offline --no-python-downloads
 if ($LASTEXITCODE -ne 0) { throw 'Locked environment setup failed' }
 & .\.venv\Scripts\python.exe -c "import sys, sqlite3, struct; import jarvis; print(sys.version); print(struct.calcsize('P')*8); print(sqlite3.sqlite_version)"
 if ($LASTEXITCODE -ne 0) { throw 'Runtime check failed' }
@@ -28,4 +29,4 @@ if ($LASTEXITCODE -ne 0) { throw 'Runtime check failed' }
 if ($LASTEXITCODE -ne 0) { throw 'Path validation failed' }
 ```
 
-Bu komutlar proje çalışma ortamını oluşturabilir; normal ürün başlatması değildir. İlk kurulum ve gerçek Windows kabulü henüz ölçülmedi. Bekleyen işler PROGRESS.md'dedir.
+İlk sync sırasında sabit uv_build backend önbellekte değilse offline kurulum hata verebilir; yalnız kullanıcı kontrollü resmi paket erişimiyle aynı locked sync'i offline bayrağı olmadan çalıştır, Python otomatik indirme kapalı kalsın. Bu komutlar proje çalışma ortamını oluşturabilir; normal ürün başlatması değildir. İlk kurulum ve gerçek Windows kabulü henüz ölçülmedi. Bekleyen işler PROGRESS.md'dedir.
