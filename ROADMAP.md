@@ -138,7 +138,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 **İş sırası**
 
-- 02.1 Tek provider adaptör arayüzü; yerel ve ücretsiz uzak sağlayıcı adaylarını gerçek donanım ve güncel kullanım koşuluyla incele. Tek geliştirici kontrollü katalog; her profilin anahtarı ayrı.
+- 02.1 Tek provider adaptör arayüzü; yerel ve ücretsiz uzak sağlayıcı adaylarını gerçek donanım ve güncel kullanım koşuluyla incele. Aktif adaylar Ollama, Groq, Gemini ve Cloudflare Workers AI Free; OpenRouter kullanıcı kararıyla kapsam dışı (adaptör veya fallback eklenmez). Tek geliştirici kontrollü katalog; her profilin anahtarı ayrı.
 - 02.2 İlk doğrulanmış sağlayıcıyla streaming/structured output gerekiyorsa destek, normal Türkçe yanıt, iptal ve timeout. Kullanılabilir olmayan özelliği var sayma.
 - 02.3 Kota/429, Retry-After, bağlantı arızası, bozuk çıktı, sınırlı retry/cooldown; yalnız doğrulanmış ve ücretsiz alternatif; başka profil anahtarı, ücretli fallback veya semantik regex fallback yok.
 - 02.4 Model seçimi görev sınıfına göre: Brain, genel araştırma, Hoca/matematik, kod, görsel, embedding. Bu yalnız model seçimi, ikinci niyet router'ı değil. İlk aşamada tek çalışan model yeterli; alan modelleri gerçek ihtiyaçta karşılaştırılır.
