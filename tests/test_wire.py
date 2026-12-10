@@ -15,7 +15,7 @@ from jarvis.decision import (
 from jarvis.request import ContextReference, RequestOrigin, RequestSource, UIInput
 from jarvis.runtime import (
     Correlation, EffectState, EventStatus, GoalIdentity, Progress, ResultStatus,
-    RuntimeEvent, RuntimeProblem, WorkerResult,
+    ModelDiagnostic, ModelUsage, RuntimeEvent, RuntimeProblem, WorkerResult,
 )
 from jarvis.wire import (
     decode_brain_decision, decode_expert_proposal, decode_request, decode_runtime_event,
@@ -160,3 +160,19 @@ class WireTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             decode_runtime_event(change(event, duration_ms=float("inf")), expected=trace,
                                  expected_source=RequestSource.TEXT)
+
+    def test_model_diagnostic_wire_roundtrip_and_validation(self):
+        trace = Correlation.from_request(self.request, attempt_id=uuid4().hex)
+        event = RuntimeEvent(trace, "provider", "model.attempt", self.request.created_at,
+                             3.5, EventStatus.OK, source=RequestSource.TEXT,
+                             model=ModelDiagnostic("cloudflare", "@cf/openai/gpt-oss-20b",
+                                                   ModelUsage(10, 5, 15)))
+        self.assertEqual(decode_runtime_event(encode_message(event), expected=trace,
+                         expected_source=RequestSource.TEXT), event)
+        for model in ({"provider_id": "raw private text", "model_id": "m", "usage": None, "retry_after_s": None},
+                      {"provider_id": "p", "model_id": "m", "usage": {"input_tokens": True,
+                       "output_tokens": None, "total_tokens": None, "reasoning_tokens": None},
+                       "retry_after_s": None}):
+            with self.assertRaises(ValueError):
+                decode_runtime_event(change(event, model=model), expected=trace,
+                                     expected_source=RequestSource.TEXT)

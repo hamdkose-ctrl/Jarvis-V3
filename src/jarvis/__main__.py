@@ -54,6 +54,10 @@ def record(log, session_id, event, status, started, *, request=None, error_code=
         source=None if request is None else request.source,
         problem=None if error_code is None else RuntimeProblem(error_code),
     )
+    write_event(log, entry)
+
+
+def write_event(log, entry):
     log.write(json.dumps(entry.log_fields(), ensure_ascii=True) + "\n")
     log.flush()
 
@@ -99,7 +103,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 try:
                     reply = asyncio.run(hub.generate(
                         call, profile=profile, provider_id=route.provider_id, model_id=route.model_id,
-                        allow_alternative=allow_alternative))
+                        allow_alternative=allow_alternative, on_event=lambda event: write_event(log, event)))
                 except ProviderError as error:
                     record(log, session_id, "model.failed", "error", received,
                            request=request, error_code=error.problem.value)

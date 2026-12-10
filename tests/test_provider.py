@@ -388,3 +388,36 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
                          "total_tokens": 0, "reasoning_tokens": None})
         with self.assertRaises(ValueError):
             ModelUsage(input_tokens=True)
+
+    async def test_attempt_diagnostics_preserve_primary_error_and_blocked_cooldown(self):
+        alternate = ModelRoute("alternate", "alternate-model", ModelAccess.FREE_REMOTE)
+        other_adapter = RecordingAdapter()
+        hub = ProviderHub((ProviderBinding(self.route, self.adapter),
+                           ProviderBinding(alternate, other_adapter)),
+                          alternatives=((self.route, alternate),))
+        secrets = ProfileSecrets(self.profile)
+        secrets.write(self.route.provider_id, "primary-key")
+        secrets.write(alternate.provider_id, "alternate-key")
+        events = []
+        with patch.object(self.adapter, "generate", new_callable=AsyncMock) as primary:
+            primary.side_effect = ProviderError(ProviderProblem.RATE_LIMITED, retry_after=120)
+            kwargs = dict(profile=self.profile, provider_id=self.route.provider_id,
+                          model_id=self.route.model_id, allow_alternative=True, on_event=events.append)
+            await hub.generate(self.call, **kwargs)
+            await hub.generate(self.call, **kwargs)
+        self.assertEqual([e.event for e in events],
+                         ["model.attempt", "model.attempt", "model.blocked", "model.attempt"])
+        self.assertEqual([e.status.value for e in events], ["error", "ok", "error", "ok"])
+        self.assertEqual([e.model.provider_id for e in events],
+                         [self.route.provider_id, alternate.provider_id,
+                          self.route.provider_id, alternate.provider_id])
+        self.assertEqual(events[0].model.retry_after_s, 120)
+        self.assertIsNone(events[2].correlation.attempt_id)
+        self.assertEqual(len({e.correlation.attempt_id for e in events if e.event == "model.attempt"}), 3)
+        for event in events:
+            fields = event.log_fields()
+            self.assertEqual(fields["request_id"], self.call.request.request_id)
+            self.assertNotIn("private prompt", repr(fields))
+            self.assertNotIn("primary-key", repr(fields))
+            self.assertNotIn("test response", repr(fields))
+            self.assertGreaterEqual(event.duration_ms, 0)

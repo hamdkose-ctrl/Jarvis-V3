@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 10 Aralık 2026 · 02.5 gerçek token metadata kodlandı; exact CI/PC bekliyor.
+**Güncelleme:** 10 Aralık 2026 · 02.5 token exact kabul; korelasyonlu model olayları kodlandı.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
@@ -13,7 +13,7 @@
 | Tamamlanan | 15/154 alt görev; 2/31 aşama |
 | 00 kabul | [PR #2](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/2) merged; exact kabul head `e9a0bc882ed3186ed7673c10755a76c0ab9d0103`, merge/main `4cc0debf1b4d60f033e97fb3b490b296ba5117ae` |
 | 01 kabul | [PR #3](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3) merged; exact kabul head `3a418dccf8cfdfb91a5ef202e150ccb4e55caed9`, merge/main `528c51738e8988a37ebc2254d7c9c80b699cea45`, diff boş. |
-| CI/PC | 02.4 exact `4ac1ba2707a880d71195e5f20d3a87e15eda700e`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48644539058), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600120879); 60 PASS + 1 beklenen skip, exit 0; [15 canlı çağrı](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600007986). |
+| CI/PC | 02.5-01 exact `046495b60b3ba2fc8deeccc1692fb9c07caaf0e8`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48645609160), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600273199); 63 PASS + 1 beklenen skip, exit 0. |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
 | Sıradaki | 02.5 gerçek sağlayıcı token ve teşhis görünümü; exact kabul ve canlı ölçüm. |
 
@@ -23,9 +23,11 @@
 1. ModelReply gerçek sağlayıcı sayımları: input/output/total ayrı opsiyonel; Gemini düşünce tokenları ayrı ve total doğrudan bildirim; Ollama prompt_eval_count/eval_count. Eksik/geçersiz metadata bilinmiyor, sıfır uydurma yok; metin/anahtar loglanmaz. Hub ortak doğrulama metadata'yı korur. Gerçek provider/model doğrulanır.
 2. Aynı Hub her rota için korelasyonlu süre/sonuç, hata/cooldown ve retry-after görünümü; mevcut RuntimeEvent ortak teşhisinden yararlan. Alternatif başarılı olsa da önceki gerçek engel görünür. Token ve kota farklı ölçüdür, gerçek hesap kalan kotası bildirilmedikçe bilinmiyor; Cloudflare neuron token değildir. Profil izolasyonu, iptal ve süre sınırı korunur.
 3. Kaynak: uzak model yalnız çağrıda ağ kullanır; Ollama opsiyonel, talep dışı yükleme yok. Yerel boşaltma/keep_alive sözleşmesi ve gerçek cihaz sınırı kontrolü; dinamik yerel model deneyleri 04/29'da, Scheduler kapasite yönetimi ilgili aşamalarda. İhtiyaç olmayan arka plan model süreci yok. Düz/ters/çapraz test ve exact Windows/iş PC; gerçek üç sağlayıcı kullanım ölçümü ayrı. 
-**Risk:** Gerçek kalan günlük hesap kotası API tarafından her zaman bildirilmez. Gerçek kota geçişi ölçülmedi; yerel ağır model ve donanım ölçümü ertelendi. **Sonraki kesin işlem:** token metadata exact CI/PC; sonra korelasyonlu olay/kota ve kaynak görünümü. 15/154.
+**Risk:** Gerçek kalan günlük hesap kotası API tarafından her zaman bildirilmez. Gerçek kota geçişi ölçülmedi; yerel ağır model ve donanım ölçümü ertelendi. **Sonraki kesin işlem:** model olayları exact CI/PC, canlı token/olay denemesi ve kaynak görünümü. 15/154.
 
 ## 3. Checkpoint ve kuruluş kapanışı
+
+- 02.5-02: exact `046495b60b3ba2fc8deeccc1692fb9c07caaf0e8` CI ve iş PC 63 PASS + 1 beklenen skip, exit 0. Tek RuntimeEvent model teşhisi; ModelUsage aynı sınıf ortak runtime sözleşmesine taşındı, JSON wire tipli. Hub gerçek adapter denemesi başına benzersiz attempt_id, süre, katalog model/sağlayıcı, kullanım veya typed error ve retry-after; ağ çağrısı yapılmayan anahtar/cooldown engeli ayrı model.blocked. CLI mevcut events.jsonl yazıcısı; alternatif başarı önceki hatayı gizlemez. Gerçek kalan hesap kotası bilinmiyor. Timeout kaynaklı iç iptal attempt.cancelled olarak görülebilir, terminal model.failed timeout ayırır. İki zorunlu regresyon ve mevcut CLI kontrolü güncellendi. Yeni exact CI/PC ve canlı kayıt bekliyor. 15/154.
 
 - 02.5-01: ModelUsage tek tipli input/output/total/reasoning opsiyonel alanı; bilinmeyen veya yanlış tip None. Groq/Cloudflare ortak chat usage, Gemini usageMetadata (thoughts ayrı), Ollama prompt/eval sayımları; total yalnız sağlayıcı bildirirse, kota olarak yorumlanmaz. Hub ortak doğrulaması metadata'yı korur; ölçüm betiği bildirilen sayıları gösterir. Üç zorunlu regresyon testi. Korelasyonlu olay/kota ve kaynak görünümü sonraki dilim; yeni exact CI/PC ve canlı token ölçümü henüz yok. 15/154.
 

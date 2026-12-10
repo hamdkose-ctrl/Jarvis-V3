@@ -64,7 +64,10 @@ class ApplicationTests(unittest.TestCase):
         self.assertNotIn("Türkçe deneme", result.stdout + result.stderr)
         events = self.records()
         self.assertEqual([e["event"] for e in events],
-                         ["application.started", "request.received", "model.failed", "application.stopped"])
+                         ["application.started", "request.received", "model.blocked", "model.failed", "application.stopped"])
+        self.assertEqual(events[2]["model"]["provider_id"], "groq")
+        self.assertEqual(events[2]["error_code"], "credential_missing")
+        self.assertNotIn("attempt_id", events[2])
 
     def test_task_class_cli_uses_catalog_and_rejects_unsupported(self):
         for task_class in ("vision", "embedding"):

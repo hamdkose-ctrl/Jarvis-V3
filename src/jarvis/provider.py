@@ -5,14 +5,17 @@ from asyncio import sleep
 import json
 from math import ceil
 from pathlib import Path
-from time import monotonic
+from time import monotonic, perf_counter
+from datetime import datetime, timezone
+from uuid import uuid4
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Protocol
+from typing import Callable, Protocol
 
 from .credentials import CredentialError, ProfileSecrets
 from .paths import ProfilePaths
 from .request import Request, require_text
+from .runtime import Correlation, EventStatus, ModelDiagnostic, ModelUsage, RuntimeEvent, RuntimeProblem
 
 
 class ModelAccess(StrEnum):
@@ -84,31 +87,6 @@ class ModelRoute:
         require_text(self.model_id, "model id")
         if not isinstance(self.access, ModelAccess):
             raise ValueError("only local or approved free remote access is permitted")
-
-
-@dataclass(frozen=True, slots=True)
-class ModelUsage:
-    """Provider-reported counters only; unknown is None, never inferred quota."""
-
-    input_tokens: int | None = None
-    output_tokens: int | None = None
-    total_tokens: int | None = None
-    reasoning_tokens: int | None = None
-
-    def __post_init__(self):
-        for value in (self.input_tokens, self.output_tokens, self.total_tokens, self.reasoning_tokens):
-            if value is not None and (type(value) is not int or value < 0):
-                raise ValueError("invalid token count")
-
-    @classmethod
-    def reported(cls, *, input_tokens=None, output_tokens=None, total_tokens=None, reasoning_tokens=None):
-        def count(value):
-            return value if type(value) is int and value >= 0 else None
-        return cls(*(count(value) for value in (input_tokens, output_tokens, total_tokens, reasoning_tokens)))
-
-    def fields(self) -> dict:
-        return {"input_tokens": self.input_tokens, "output_tokens": self.output_tokens,
-                "total_tokens": self.total_tokens, "reasoning_tokens": self.reasoning_tokens}
 
 
 @dataclass(frozen=True, slots=True)
@@ -265,7 +243,8 @@ class ProviderHub:
 
     async def generate(self, call: ModelCall, *, profile: ProfilePaths,
                        provider_id: str | None = None, model_id: str | None = None,
-                       allow_alternative: bool = False) -> ModelReply:
+                       allow_alternative: bool = False,
+                       on_event: Callable[[RuntimeEvent], None] | None = None) -> ModelReply:
         if (not isinstance(call, ModelCall) or not isinstance(profile, ProfilePaths)
                 or call.request.owner_id != "local"
                 or call.request.profile_id != profile.root.name):
@@ -276,7 +255,7 @@ class ProviderHub:
         binding = next((item for item in self.bindings
                         if (item.route.provider_id, item.route.model_id) ==
                            (provider_id, model_id)), None)
-        if binding is None or type(allow_alternative) is not bool:
+        if binding is None or type(allow_alternative) is not bool or (on_event is not None and not callable(on_event)):
             raise ProviderError(ProviderProblem.UNAVAILABLE)
         alternatives = self.alternatives_for(binding.route, call.task_class) if allow_alternative else ()
         if allow_alternative and not alternatives:
@@ -286,7 +265,7 @@ class ProviderHub:
         try:
             async with asyncio.timeout(120):
                 try:
-                    return await self._generate_route(binding, call, profile)
+                    return await self._generate_route(binding, call, profile, on_event)
                 except ProviderError as primary_error:
                     if not alternatives or primary_error.problem not in retryable:
                         raise
@@ -294,7 +273,7 @@ class ProviderHub:
                     for route in alternatives:
                         candidate = next(item for item in self.bindings if item.route == route)
                         try:
-                            return await self._generate_route(candidate, call, profile)
+                            return await self._generate_route(candidate, call, profile, on_event)
                         except ProviderError as error:
                             if error.problem in (ProviderProblem.CREDENTIAL_MISSING, ProviderProblem.CREDENTIAL_STORE):
                                 continue
@@ -306,20 +285,37 @@ class ProviderHub:
             raise ProviderError(ProviderProblem.TIMEOUT) from None
 
     async def _generate_route(self, binding: ProviderBinding, call: ModelCall,
-                              profile: ProfilePaths) -> ModelReply:
+                              profile: ProfilePaths,
+                              on_event: Callable[[RuntimeEvent], None] | None) -> ModelReply:
+        route = binding.route
+        def emit(started, *, attempt_id=None, error=None, usage=None, cancelled=False):
+            if on_event is None:
+                return
+            on_event(RuntimeEvent(
+                Correlation.from_request(call.request, attempt_id=attempt_id),
+                "provider", "model.attempt" if attempt_id is not None else "model.blocked",
+                datetime.now(timezone.utc), round((perf_counter() - started) * 1000, 3),
+                EventStatus.CANCELLED if cancelled else EventStatus.ERROR if error else EventStatus.OK,
+                source=call.request.source,
+                problem=None if error is None else RuntimeProblem(error.problem.value),
+                model=ModelDiagnostic(route.provider_id, route.model_id, usage,
+                                      None if error is None else error.retry_after)))
+
         credential = None
-        if binding.route.access is ModelAccess.FREE_REMOTE:
+        preflight = perf_counter()
+        if route.access is ModelAccess.FREE_REMOTE:
             try:
-                credential = await asyncio.to_thread(
-                    ProfileSecrets(profile).read, binding.route.provider_id)
+                credential = await asyncio.to_thread(ProfileSecrets(profile).read, route.provider_id)
             except (CredentialError, OSError, ValueError):
-                raise ProviderError(ProviderProblem.CREDENTIAL_STORE) from None
+                error = ProviderError(ProviderProblem.CREDENTIAL_STORE)
+                emit(preflight, error=error)
+                raise error from None
             if credential is None:
-                raise ProviderError(ProviderProblem.CREDENTIAL_MISSING)
+                error = ProviderError(ProviderProblem.CREDENTIAL_MISSING)
+                emit(preflight, error=error)
+                raise error
         # One policy at the model boundary. No adapter retry or semantic fallback.
-        # Cooldown is in-process and scoped to the actual profile and provider;
-        # durable waits/restarts belong to the later scheduler lifecycle.
-        key = (profile.root.resolve(), binding.route.provider_id)
+        key = (profile.root.resolve(), route.provider_id)
         deadline = monotonic() + 100
         try:
             async with asyncio.timeout(100):
@@ -329,14 +325,27 @@ class ProviderHub:
                     if pending is not None:
                         until, problem = pending
                         if until > now:
-                            raise ProviderError(problem, retry_after=ceil(until - now))
+                            error = ProviderError(problem, retry_after=ceil(until - now))
+                            emit(perf_counter(), error=error)
+                            raise error
                         self._cooldowns.pop(key, None)
+                    started = perf_counter()
+                    attempt_id = uuid4().hex
                     try:
-                        result = await binding.adapter.generate(
-                            binding.route, call, credential=credential)
+                        try:
+                            result = await binding.adapter.generate(route, call, credential=credential)
+                        except ProviderError:
+                            raise
+                        except Exception:
+                            raise ProviderError(ProviderProblem.ADAPTER_FAILED) from None
+                        if not isinstance(result, ModelReply):
+                            raise ProviderError(ProviderProblem.INVALID_RESPONSE)
+                        result = validated_reply(route, call, result.model_id, result.text, usage=result.usage)
+                    except asyncio.CancelledError:
+                        emit(started, attempt_id=attempt_id, cancelled=True)
+                        raise
                     except ProviderError as error:
-                        if error.problem in (ProviderProblem.RATE_LIMITED,
-                                             ProviderProblem.TRANSIENT):
+                        if error.problem in (ProviderProblem.RATE_LIMITED, ProviderProblem.TRANSIENT):
                             default = 60 if error.problem is ProviderProblem.RATE_LIMITED else 1
                             delay = max(1, error.retry_after if error.retry_after is not None else default)
                             now = monotonic()
@@ -348,21 +357,20 @@ class ProviderHub:
                                 problem = error.problem
                             self._cooldowns[key] = (until, problem)
                             wait = until - now
-                            # Long cooldowns are a typed result, not an unbounded sleep.
+                            blocked = ProviderError(problem, retry_after=ceil(wait))
+                            emit(started, attempt_id=attempt_id, error=blocked)
                             if attempt or wait > 2 or now + wait >= deadline:
-                                raise ProviderError(problem, retry_after=ceil(wait)) from None
+                                raise blocked from None
                             await sleep(wait)
                             continue
+                        emit(started, attempt_id=attempt_id, error=error)
                         if (error.problem is ProviderProblem.TIMEOUT and not attempt
                                 and monotonic() + 1 < deadline):
                             await sleep(1)
                             continue
                         raise
-                    except Exception:
-                        raise ProviderError(ProviderProblem.ADAPTER_FAILED) from None
-                    if not isinstance(result, ModelReply):
-                        raise ProviderError(ProviderProblem.INVALID_RESPONSE)
-                    return validated_reply(binding.route, call, result.model_id, result.text, usage=result.usage)
+                    emit(started, attempt_id=attempt_id, usage=result.usage)
+                    return result
         except TimeoutError:
             raise ProviderError(ProviderProblem.TIMEOUT) from None
         raise AssertionError("bounded attempts exhausted")
