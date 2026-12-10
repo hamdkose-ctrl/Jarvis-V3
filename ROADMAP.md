@@ -48,7 +48,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ## 3. Tek sıra ve ilerleme
 
-**Tamamlanan üretim aşaması: 0/31.** Kuruluş belgeleri hazırlanmıştır; ilk depo kaydının kabulü PROGRESS.md üzerinden gerçek git kanıtıyla doğrulanır. Üretim altyapısı henüz yok. Her aşamanın altında ayrıntılı iş sırası ve kabul vardır.
+**Tamamlanan üretim aşaması: 0/31.** 00.1–00.4 alt görevleri doğrulandı; 00.5 aktif. İlk üretim PR'ı henüz merge edilmedi. Güncel kanıt ve açık engeller PROGRESS.md'dedir. Her aşamanın altında ayrıntılı iş sırası ve kabul vardır.
 
 | Aşama | Konu | Durum | Önceki bağımlılık | Somut kazanım |
 |---|---|---|---|---|
@@ -100,7 +100,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 - 00.2 Windows hedef ortamını, Python/alternatif runtime sürümlerini, lisansları, paketleme ve ses/Windows API desteğini karşılaştır; dil ve temel depolama seçimini kullanıcıya gerekçeli sun. Şimdiden mikroservis, Docker veya veritabanı sunucusu zorunlu kılma.
 - 00.3 Tek uygulama başlangıç noktası, sade dizin, bağımlılık manifesti/lock, profil dizini ve yapılandırma; izole geliştirme/test çalışma alanları (tek kod tabanı, erken günlük kullanım dağıtım kanalı yok); sırları işletim sisteminin güvenli yerel deposunda veya uygun korumalı ortamda tut. Kullanıcı verisi Git'e girmez.
 - 00.4 Minimal çalıştırılabilir uygulama, doğru hata/çıkış kodu, tek süreç sahipliği; ilk yazılı kullanıcı girişi ve durum çıktısı. İlk Request korelasyon kimliği, yapılandırılmış olay/hata ve süre kaydı; özel içerik/sır maskeleme. Henüz sahte Brain/Core üretme.
-- 00.5 Bağımsız Windows CI ve kullanıcının sürekli açık iş PC'sinde gerçek PC kabul koşucusu; exact SHA, test türü, gerçek sonuç, log ve ölçüm. İş PC erişim/envanterini doğrula; yeni watcher'ı eski V2 kodu taşımadan kur. Ev PC geliştirme doğrulaması iş PC kabulü değildir. Kurulumu kullanıcının açık kontrolünde yap; otomatik ücretli servis/indirme yok. AGENTS.md doğrulama ve SHA dondurma kuralını uygula. Bağımsız ajan devir deneyi: ayrı oturum/ajan yalnız dört belge + gerçek git/kanıt ile kesilen 00 işinden doğru devam eder; yanlış kayıt/HEAD ve engel davranışı da sınanır.
+- 00.5 Bağımsız Windows CI ve kullanıcının sürekli açık iş PC'sinde gerçek PC kabul koşucusu; exact SHA, test türü, gerçek sonuç, log ve ölçüm. İş PC erişim/envanterini doğrula; yeni watcher'ı eski V2 kodu taşımadan kur. Ev PC geliştirme doğrulaması iş PC kabulü değildir. Kurulumu kullanıcının açık kontrolünde yap; otomatik ücretli servis/indirme yok. AGENTS.md doğrulama, bağımsız kanıt ve SHA dondurma kuralını uygula; boş/atlanmış zorunlu test, kirli checkout, yanlış/eskimiş SHA, kesinti ve bozuk rapor kabul edilmez. Hedef patch/runtime ve SQLite sürümünü temiz Windows ortamında doğrula. Bağımsız ajan devir deneyi: ayrı oturum/ajan yalnız dört belge + gerçek git/kanıt ile kesilen 00 işinden doğru devam eder; yanlış kayıt/HEAD ve engel davranışı da sınanır.
 - 00.6 İlk başlangıç/boşta kaynak ölçümü; ev PC ve iş PC sonuçları ayrı. İlerleyen her aşama kendi gerçek iş yükünü, standart PC tepkisini ve kaynak kullanımını raporlasın.
 
 **Bu aşamadaki araştırma ve koşullu deneyler**
@@ -108,7 +108,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 - Defterde eğitim donanımı RTX 5070 Ti ve 64 GB RAM; kullanım donanımı MX550 2 GB VRAM ve 16 GB RAM olarak aktarılıyor. Bu defterdeki değerler aday bilgisi; gerçek iş PC envanteri henüz ölçülmedi. Ev PC geliştirme/model deney ortamı, sürekli açık iş PC gerçek kabul ortamıdır. Teknoloji seçimini evde kurulu araçlara değil ürün gereksinimine göre yap; normal PC'yi öncele, eğitim sistemi günlük runtime'ın zorunlu parçası değildir.
 - İlk çalıştırmadan itibaren kaynak, başlangıç süresi ve model çağrısı ölçümünü ekle; 29'da topluca değerlendir. Tek açık PR (gerekçeli kullanıcı istisnası hariç), force push yok, kuruluş belgelerinden sonraki değişiklikler normal PR akışı. Eski V2 SHA/başarıları yeni kabul değildir.
 
-**Gerçek kabul:** Dört belge depoda tutarlı ve erişilebilir; geçmiş sohbeti bilmeyen bağımsız ajan doğru checkpoint'ten devam edebiliyor (ayrı ajan yoksa ÖLÇÜLEMEDİ, kabul değil). Temiz Windows ortamında ilk kurulum/başlatma/kapatma ve hata senaryosu; korelasyonlu gerçek teşhis; CI ve PC aynı SHA; hiçbir gerçek işlev yokken asistan hazır denmez. Dil ve paketleme kararı kaydedilir.
+**Gerçek kabul:** Dört belge depoda tutarlı ve erişilebilir; geçmiş sohbeti bilmeyen bağımsız ajan doğru checkpoint'ten devam edebiliyor (ayrı ajan yoksa ÖLÇÜLEMEDİ, kabul değil). Temiz Windows ortamında ilk kurulum/başlatma/kapatma ve hata senaryosu; korelasyonlu gerçek teşhis; CI ve PC aynı SHA; hiçbir gerçek işlev yokken asistan hazır denmez. Dil/runtime ve geliştirme kurulum kararı kaydedilir; dağıtım paketleyicisi aday olarak belirtilir, nihai kurulum/güncelleme/geri alma seçimi 29'da gerçek ihtiyaç ve kabul ile kesinleşir.
 
 **Kanıt / SHA:** Henüz yok.
 

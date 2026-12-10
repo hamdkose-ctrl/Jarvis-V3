@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 10 Aralık 2026 · 00.4 ev PC geliştirme kabulü tamamlandı; 00.5 CI, iş PC Watcher ve bağımsız devir aktif.
+**Güncelleme:** 10 Aralık 2026 · 00.5 — kuruluş son çapraz denetimi; kabul kuralları netleştirildi, ortak koşucu/CI/Watcher uygulaması sırada.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli depo, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek kapsam ve sıra. Bu kayıt canlı durum, aktif iş, kanıt ve devir otoritesidir; runtime hafızası değildir.
 
@@ -34,7 +34,17 @@
 5. Ayrı ajan devir deneyi (AGENTS ve bu belgenin §6): gerçek ayrı oturum/ajan, önceki sohbet ve hafıza olmadan yalnız dört belge + git/kanıt; doğru kart, exact SHA, eksik/çelişkili kanıt, sonraki gerçek işlemi belirle ve uygula/engeli bildir. Aynı ajan simülasyonu kabul değil. Ayrı ajan erişimi yoksa ÖLÇÜLEMEDİ, kullanıcıya gerçek devir adımı ver.
 6. Üretim head'i dondur; Windows CI PASS ve iş PC exact SHA passed/exit_code=0 kanıtı, bağımsız devir kabulü ve gerçek diff denetimi. PR'a kanıtı yaz (salt rapor için test edilmiş SHA'yı değiştirme). Sonraki 00.6 gerçek kaynak ölçümü; 00 tam kabul olmadan 01 yok. Kullanıcının PR yetkisi ve kabul koşulları korunur.
 
-**Risk/engel:** İş PC sürekli açık ama erişim, gerçek envanter ve yeni watcher kurulumu ölçülmedi. Ev PC PASS iş PC yerine geçmez. Bağımsız ajan deneyi yapılmadı. Mevcut 3.50.4 SQLite WAL düzeltmesi yok, DB açılmıyor; güncel patch/SQLite ölçümü gerekir. **Kesin sonraki işlem:** 00.5 adım 1–2; gerçek ortak kabul komutu ve CI tasarım/uygulaması, sonra iş PC kurulum kartı. Bu checkpoint tamamlanma iddiası değildir.
+**Risk/engel:** İş PC sürekli açık ama erişim, gerçek envanter ve yeni watcher kurulumu ölçülmedi. Ev PC PASS iş PC yerine geçmez. Bağımsız ajan deneyi yapılmadı. Mevcut 3.50.4 SQLite WAL düzeltmesi yok, DB açılmıyor; güncel patch/SQLite ölçümü gerekir. **Kesin sonraki işlem:** 00.5 adım 2; ortak kabul koşucusunu tasarla ve uygula, Windows hedef runtime patch ve CI action sürümlerini resmi kaynaklarla doğrula, sonra CI ve iş PC Watcher. Bu checkpoint tamamlanma iddiası değildir.
+
+### 00.5-01 checkpoint — kuruluş son denetimi (10 Aralık 2026)
+
+Kullanıcının isteğiyle `f415c2a8225b12e7561202ef24833bfe97f65df5` PR #2 üzerinden dört belge, mevcut kaynak giriş/profil yolu, gerçek uygulama testleri, .gitignore, manifest ve lock; 31 aşama/154 eşsiz alt görev ve kritik bağımlılık sırası karşılaştırıldı.
+
+- Mimari: tek uygulama başlangıcı, profil yolu sahibi, Windows OS kilidi ve tek tanılama yazarı mevcut. Şu an Brain/Core/Scheduler vb. henüz oluşturulmadığından bunların gelecekteki mimari uygunluğu veya kullanılabilirliği test edilmiş sayılamaz. Runtime bağımlılığı 0; manifest CPython >=3.14,<3.15 ve uv 0.13.13, gerçek lock tek editable paket. Kodda V2 aktarımı veya ikinci çağrı yolu görülmedi; mevcut kaynak dosyaları küçük ve doğrudan. Kaynak testleri tekrar çalıştırılmadı; ev PC ac62a494 kanıtı tarihsel geliştirme kabulüdür.
+- Belge tutarlılığı: ARCHITECTURE başlığı üretim kodu yok diyordu; mevcut aday uygulamayla çelişen durum metni kaldırıldı. ROADMAP özetindeki eski durum ve 00 kabulünde paketleyicinin kesinleşmesi belirsizliği düzeltildi; 29 kapsamı korunur. 00.3'te 3.14.7 ile kurulum ölçüldü fakat nihai bakım patch'i seçilmedi; 00.5 temiz Windows kabulü öncesinde resmi destek/güvenlik, gerçek bağımlılık ve SQLite doğrulamasıyla kapatılması gereken açık. Sistemde yüklü olanı seçme yok.
+- Kabul güvenilirliği: exact HEAD tek başına yeterli değil; kirli checkout, boş test, beklenmeyen skip, yanlış/eskimiş SHA, timeout, kesinti, bozuk/yarım rapor ve test edilen kodun kendi kendine PC PASS yazması engellenmeli. AGENTS bağlayıcı kriterleri ve 00.5 kartı bu nedenle netleştirildi. CI ve iş PC aynı ortak test kaynağını ayrı çalıştırır. İş PC dış koşucusu test checkout'undan ayrı kontrollü kurulumda, yetkili repo/ref/commit ile ve en düşük gerekli Windows yetkisiyle çalışır. CI sonucu fiziksel PC raporunun yerine geçmez. Rapora yalnız güvenli özet/exit code/kimlik; ham kullanıcı içeriği ve sır yok. Watcher ve test politikası değiştirilirse gerçek dış koşucu kurulumu yeniden doğrulanır.
+- Kaynak/yaşam döngüsü: mevcut JSONL olay kaydı append-only; uzun süreli kullanımda sınırsız büyüme riski var. 00.5 test rapor/log yaşam döngüsü ve 00.6 boşta kaynak ölçümü, 29 gerçek dayanıklılık kapsamı korunur. Olay kaydı rotasyonu/retention mevcut tek tanılama sahibinde gerçek ihtiyaca göre ele alınacak; kullanıcı verisi ve kalıcı effect makbuzu ile karıştırılmayacak. Gereksiz yeni motor açma. Ürün işlevleri henüz yok, standart PC performansı ölçülmedi.
+- Açık: Windows CI yok, yeni iş PC Watcher yok, iş PC erişim/envanteri ölçülmedi, ayrı ajan devri yapılmadı. 00.5 uygulaması ve olumsuz kabul senaryoları bekliyor. 4/154; bu denetim alt görev veya üretim PASS'i artırmaz. Değişiklik yalnız bağlayıcı dört belgede; aynı PR. Sonraki kesin adım ortak doğrulama koşucusu, ardından CI ve Watcher; test edilen HEAD dondurulacak.
 
 ### 00.4 kapanış — ev PC geliştirme kabulü
 
@@ -145,7 +155,7 @@ Ev bilgisayarı olarak etiketlendi; diğer kullanım cihazının donanımı bu �
 | 00.3 gerçek uv.lock | PASS (üretim ve kontrol; kullanıcı çıktısı) | 7f96b68f üzerinde uv 0.13.13, CPython 3.14.7; gerçek içerik bu committe |
 | 00.3 kilitli Windows kurulum/profil testi | PASS (ev PC geliştirme) | d020aa2c; sync, import, 3/3 OK, 0.005s |
 | 00.4 ilk çalışan uygulama | PASS (ev PC geliştirme) | ac62a494; 8 PASS, 1 platform skip, 0.525 s; manuel giriş ve Ctrl+C 130 |
-| 00.5 ortak kabul/CI/Watcher | AKTİF | Kart hazır, uygulama ve gerçek kanıt bekliyor |
+| 00.5 ortak kabul/CI/Watcher | AKTİF | Son çapraz denetim ve kanıt kuralları tamam; koşucu/CI/Watcher uygulaması ve gerçek kanıt bekliyor |
 | Windows CI / iş PC | ÖLÇÜLEMEDİ | Kuruluş üretim PR #2; bağımsız exact SHA kabul koşulu henüz kurulmadı |
 | Bağımsız ajan devir deneyi | ÖLÇÜLEMEDİ | 00.5 kapsamı |
 | 288 özgün eski bulgu | KOŞULLU ERTELENDİ | 29. aşama; eski kod yok |

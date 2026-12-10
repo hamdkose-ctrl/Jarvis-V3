@@ -1,5 +1,5 @@
 # JARVIS — Mimari anayasa
-Sürüm 1.2 • 10 Aralık 2026. Hedef mimari; henüz üretim kodu yoktur. Proje: `hamdkose-ctrl/Jarvis-V3` (gizli, bağımsız depo).
+Sürüm 1.2 • 10 Aralık 2026. Hedef mimari; uygulanmış kapsam ve gerçek kabul PROGRESS.md'de izlenir. Proje: `hamdkose-ctrl/Jarvis-V3` (gizli, bağımsız depo).
 
 ## Ürün
 Türkçe doğal dilde konuşan, kullanıcıyı tanıyan, birden fazla işi anlayıp gerçekleştiren kişisel asistan. Windows, voice-first, tek persona ve tek etkin ses; ücretsiz/yerel seçenekler, ihtiyaca göre dinamik kaynak kullanımı. Ses, yazı, UI ve telefon aynı JARVIS'e bağlanır; işler sürerken iletişim kesilmez.
@@ -98,7 +98,7 @@ Brain, STT, TTS, görsel modeller ve toplam sistem için sabit RAM hedefi, kota 
 
 ## Teknoloji temeli — 00.2 kararı (10 Aralık 2026)
 
-- Tek ana uygulama runtime'ı: CPython 3.14 x64, normal GIL'li sürüm. Proje izole ortamda açıkça 3.14.x kullanır; sistem Python 3.15 kurulumu değiştirilmez. Güncel desteklenen patch sürümü 00.3'te gerçek bağımlılık/SQLite desteğiyle seçilir ve kurulum kanıtına bağlanır.
+- Tek ana uygulama runtime'ı: CPython 3.14 x64, normal GIL'li sürüm. Proje izole ortamda açıkça 3.14.x kullanır; sistem Python 3.15 kurulumu değiştirilmez. Güncel desteklenen patch sürümü gerçek bağımlılık/SQLite desteğine göre seçilir; 00.3'te geliştirme kurulumu ölçüldü, temiz hedef Windows runtime seçimi ve kesin sürüm kanıtı 00.5 kabulünden önce tamamlanır. Ölçülmüş eski ev kurulumu tercih gerekçesi değildir.
 - Tek kaynak kodu, `pyproject.toml` + `uv.lock`, izole `.venv`; açık kullanıcı kontrollü kurulum, kilitli CI. Uygulamanın normal başlatılması kurulum, paket indirme veya sync tetiklemez.
 - Yerel kalıcı veri: Python stdlib `sqlite3` üzerinden profil başına SQLite; dosya sistemi büyük içerik için, OS korumalı depo sırlar için. Core tek görev gerçeği ve işlemsel CAS sahibi olarak kalır; ayrı DB sunucusu veya ikinci görev deposu yok. WAL ancak ölçülmüş ihtiyaç, doğrulanmış düzeltilmiş SQLite sürümü ve yarış/durability testiyle; 3.50.4 gibi düzeltmesiz sürümlerde standart rollback journal kullanılır. Sistem DLL'lerine müdahale yok.
 - Asenkron I/O için asyncio; bloklayan Win32/COM, yoğun CPU ve model işleri gerekli worker thread/process veya native adapter üzerinde. Bunlar ayrı görev otoritesi değildir. Gerçek paralellik, iptal ve ses tepkisi ilgili aşamalarda ölçülür.
