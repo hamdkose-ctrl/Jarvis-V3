@@ -48,8 +48,10 @@ Yetkili, temiz checkout'ta CPython 3.14.11 x64 normal GIL ve uv 0.13.13 executab
 python -I scripts/validate_windows.py --repo . --sha <exact-sha> --uv <absolute-uv-exe>
 ```
 
-Gerçek Windows ortamı, SHA, lock, yeni geçici venv, test keşfi ve beklenmeyen skip/hata denetlenir. JSON özet ve gerçek exit code üretir; dış iş PC Watcher kanıtı ayrıca bağımsız doğrular. İlk sync gerekli sabit build paketini indirebilir; `--offline` önbellek varsa. Henüz gerçek Windows doğrulaması yapılmadı.
+Gerçek Windows ortamı, SHA, lock, yeni geçici venv, test keşfi ve beklenmeyen skip/hata denetlenir. JSON özet ve gerçek exit code üretir; dış iş PC Watcher kanıtı ayrıca bağımsız doğrular. İlk sync gerekli sabit build paketini indirebilir; `--offline` önbellek varsa. Windows CI üzerinde doğrulandı; fiziksel iş PC kabulü henüz yok.
 
-PR'larda `Windows acceptance` iş akışı exact PR head'i test eder, yanlış SHA/kirli checkout'u reddeder ve güvenli JSON artifact'i saklar. İlk CI sonucu henüz doğrulanmadı. İş PC kabulü ayrıdır.
+PR'larda `Windows acceptance` iş akışı exact PR head'i test eder, yanlış SHA/kirli checkout'u reddeder ve güvenli JSON artifact'i saklar. Önceki head'lerde CI başarılı; her yeni SHA yeniden doğrulanır. İş PC kabulü ayrıdır.
 
 İş PC Watcher adayı `scripts/pc_watcher.py` checkout dışına kullanıcı kontrollü kurulacak. Yerel onay dosyası exact SHA/ref belirtir; Watcher aynı ortak test komutunu ayrı Windows ortamında çağırır. Henüz kurulu veya doğrulanmış değildir. Sadece güvenilen kod ve düşük yetkiyle çalıştırılır.
+
+İş PC erişimi şu an yok. Kurulum ancak erişim ve envanter doğrulanınca kullanıcı kontrolünde yapılacak. Önceki tamamlanmış onay yalnız eşleşen, eksiksiz kanıtla tekrar okunur; yeni bir test sonucu gibi sunulmaz. Güncel HEAD ve onay yeniden kontrol edilir.

@@ -35,6 +35,7 @@ REQUIRED_TESTS = frozenset({
     "test_pc_watcher.WatcherPolicyTests.test_wrong_sha_exit_or_incomplete_report_cannot_pass",
     "test_pc_watcher.WatcherPolicyTests.test_request_is_strict_and_atomic",
     "test_pc_watcher.WatcherPolicyTests.test_windows_job_timeout_stops_descendant",
+    "test_pc_watcher.WatcherPolicyTests.test_previous_terminal_record_requires_complete_matching_evidence",
 })
 EXPECTED_SKIP = "test_application.UnsupportedPlatformTests.test_non_windows_fails_explicitly"
 

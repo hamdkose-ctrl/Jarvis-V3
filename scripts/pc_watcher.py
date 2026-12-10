@@ -164,22 +164,63 @@ def check_remote(branch, sha, cwd, env):
 
 
 def accept_report(report, sha, observed_exit):
-    """Check the child envelope; suite policy remains in the common validator."""
+    """Validate the independent envelope, not the suite's semantic policy."""
     if not isinstance(report, dict):
         return False
     validation = report.get("validation")
     tests = report.get("tests")
     stages = report.get("stages")
-    if not isinstance(validation, dict) or not isinstance(tests, dict) or not isinstance(stages, list):
+    runtime = report.get("runtime")
+    if not all(isinstance(item, dict) for item in (validation, tests, runtime)):
         return False
+    if not isinstance(stages, list):
+        return False
+    discovered, skipped = tests.get("discovered"), tests.get("skipped")
+    if (not isinstance(discovered, list) or not isinstance(skipped, list)
+            or not all(isinstance(item, str) and item for item in discovered + skipped)):
+        return False
+    failure_counts = ("failures", "errors", "expected_failures", "unexpected_successes")
     return (type(observed_exit) is int and observed_exit == 0
-            and report.get("schema_version") == 1 and report.get("sha") == sha
+            and type(report.get("schema_version")) is int and report["schema_version"] == 1
+            and report.get("sha") == sha
             and type(validation.get("exit_code")) is int and validation["exit_code"] == observed_exit
             and type(validation.get("test_exit_code")) is int and validation["test_exit_code"] == 0
             and tests.get("successful") is True and "policy_error" in tests
-            and tests["policy_error"] is None and type(tests.get("ran")) is int and tests["ran"] > 0
+            and tests["policy_error"] is None and type(tests.get("ran")) is int
+            and len(set(discovered)) == len(discovered) == tests["ran"]
+            and len(set(skipped)) == len(skipped) < tests["ran"]
+            and set(skipped).issubset(discovered)
+            and all(type(tests.get(key)) is int and tests[key] == 0 for key in failure_counts)
+            and runtime.get("platform") == "win32" and runtime.get("implementation") == "cpython"
+            and runtime.get("bits") == 64 and runtime.get("free_threaded") is False
+            and isinstance(runtime.get("version"), list) and len(runtime["version"]) == 3
+            and all(type(part) is int and part >= 0 for part in runtime["version"])
+            and isinstance(runtime.get("sqlite"), str) and bool(runtime["sqlite"])
+            and report.get("installed_runtime") == runtime
+            and isinstance(report.get("uv_version"), str) and bool(report["uv_version"])
+            and type(report.get("duration_ms")) is int and report["duration_ms"] >= 0
             and all(isinstance(s, dict) and s.get("status") == "ok" for s in stages)
             and tuple(s.get("name") for s in stages) == STAGES)
+
+
+def completed_request_exit(previous, request):
+    """A terminal record is reusable only for the identical authorized request."""
+    if (not isinstance(previous, dict) or previous.get("source") != "physical_pc_watcher"
+            or type(previous.get("schema_version")) is not int or previous["schema_version"] != 1
+            or any(previous.get(key) != request[key] for key in ("sha", "branch", "request_id"))
+            or not isinstance(previous.get("finished_at"), str)
+            or not previous["finished_at"]):
+        return None
+    validation = previous.get("validation")
+    if not isinstance(validation, dict) or type(validation.get("exit_code")) is not int:
+        return None
+    code = validation["exit_code"]
+    if previous.get("status") == "passed" and accept_report(
+            validation.get("report"), request["sha"], code):
+        return 0
+    if previous.get("status") == "failed" and code != 0:
+        return code
+    return None
 
 
 def run(root, uv, offline):
@@ -187,12 +228,25 @@ def run(root, uv, offline):
     request = read_request(request_path)
     sha, branch = request["sha"], request["branch"]
     report_path = root / "reports" / (sha + ".json")
+    env = {k: v for k, v in os.environ.items()
+           if not k.upper().startswith(("GIT_", "PYTHON", "UV_")) and k.upper() != "VIRTUAL_ENV"}
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    env["GCM_INTERACTIVE"] = "Never"
     if report_path.exists():
-        previous = json.loads(report_path.read_text(encoding="utf-8"))
-        if previous.get("request_id") == request["request_id"] and previous.get("status") in (
-                "passed", "failed"):
-            # A new approval ID requests another real run; no old SHA substitution.
-            return 0 if previous["status"] == "passed" else 1
+        try:
+            previous = json.loads(report_path.read_text(encoding="utf-8"))
+        except (ValueError, UnicodeError):
+            previous = None
+        previous_exit = completed_request_exit(previous, request)
+        if previous_exit is not None:
+            # Report a cached terminal record explicitly, never a new test.
+            if previous_exit == 0:
+                check_remote(branch, sha, root, env)
+                if read_request(request_path) != request:
+                    raise WatcherError("approval_changed")
+            print(json.dumps({"sha": sha, "status": "already_completed",
+                              "previous_exit_code": previous_exit}, ensure_ascii=True))
+            return previous_exit
     started = time.monotonic()
     report = {"schema_version": 1, "source": "physical_pc_watcher",
               "sha": sha, "branch": branch, "request_id": request["request_id"],
@@ -201,10 +255,6 @@ def run(root, uv, offline):
     atomic_json(report_path, report)
     exit_code = 1
     stage = "remote"
-    env = {k: v for k, v in os.environ.items()
-           if not k.upper().startswith(("GIT_", "PYTHON", "UV_")) and k.upper() != "VIRTUAL_ENV"}
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    env["GCM_INTERACTIVE"] = "Never"
     try:
         check_remote(branch, sha, root, env)
         stage = "checkout"

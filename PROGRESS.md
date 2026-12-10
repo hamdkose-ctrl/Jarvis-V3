@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 10 Aralık 2026 · 00.5 — Windows CI önceki SHA'da PASS; bağımsız iş PC Watcher adayı eklendi, yeni kabul bekleniyor.
+**Güncelleme:** 10 Aralık 2026 · 00.5 — Watcher son denetiminde kanıt ve kesinti testi güçlendirildi; iş PC erişimi yok.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli depo, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek kapsam ve sıra. Bu kayıt canlı durum, aktif iş, kanıt ve devir otoritesidir; runtime hafızası değildir.
 
@@ -16,8 +16,8 @@
 | 00.2 kanıt | [PR #1](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/1); head `696c8f2478b480437d5915326bdde7b2182b611c`, merge/main `1fb7dfb6a3a328e8d79effdd16013873423501fb`; beş dosyanın merge sonrası exact içeriği doğrulandı. |
 | Teknoloji | CPython 3.14 x64, SQLite (stdlib), uv, asyncio. Bağlayıcı karar ARCHITECTURE.md'de. |
 | Cihaz rolleri | Ev PC geliştirme/model deneyleri. Sürekli açık iş PC gerçek Windows kabul ve dayanıklılık ortamı; envanter/erişim/Watcher henüz doğrulanmadı. |
-| Kod/Windows/PC | Ev PC d020aa2c locked sync/3 profil testi; ac62a494 Windows 8 PASS, 1 platform skip, 0.525 s, manuel gerçek giriş ve Ctrl+C 130. Windows CI, iş PC Watcher ve bağımsız devir henüz yok. |
-| Kesin sonraki işlem | Watcher adayını yeni exact HEAD Windows CI'da doğrula; iş PC envanteri, ayrı kurulum ve onaylı SHA gerçek raporu, bağımsız ajan devri. Aynı SHA geçmeden merge yok. |
+| Kod/Windows/PC | Ev PC ac62a494 8 PASS + 1 skip, manuel giriş ve Ctrl+C 130. Windows CI f8d31c46 15 PASS + 1 skip; yeni head tekrar CI ister. İş PC erişimi yok; gerçek Watcher ve bağımsız devir bekliyor. |
+| Kesin sonraki işlem | Yeni Watcher head'inde CI doğrula; iş PC erişimi açılınca envanter, kontrollü kurulum, gerçek rapor ve devir. Ev PC ikame değil. Aynı SHA geçmeden merge yok. |
 
 00.1: [başlangıç commit'i](https://github.com/hamdkose-ctrl/Jarvis-V3/commit/5e96aa5c6ab44f987714061275701c6e9636de05), dört belge eklendi, README korundu; exact SHA geri okuması PASS.
 
@@ -35,6 +35,13 @@
 6. Üretim head'i dondur; Windows CI PASS ve iş PC exact SHA passed/exit_code=0 kanıtı, bağımsız devir kabulü ve gerçek diff denetimi. PR'a kanıtı yaz (salt rapor için test edilmiş SHA'yı değiştirme). Sonraki 00.6 gerçek kaynak ölçümü; 00 tam kabul olmadan 01 yok. Kullanıcının PR yetkisi ve kabul koşulları korunur.
 
 **Risk/engel:** İş PC sürekli açık ama erişim, gerçek envanter ve yeni watcher kurulumu ölçülmedi. Ev PC PASS iş PC yerine geçmez. Bağımsız ajan deneyi yapılmadı. Mevcut 3.50.4 SQLite WAL düzeltmesi yok, DB açılmıyor; güncel patch/SQLite ölçümü gerekir. **Kesin sonraki işlem:** 00.5 adım 2; ortak kabul koşucusunu tasarla ve uygula, Windows hedef runtime patch ve CI action sürümlerini resmi kaynaklarla doğrula, sonra CI ve iş PC Watcher. Bu checkpoint tamamlanma iddiası değildir.
+
+### 00.5-07 checkpoint — Watcher son denetimi / iş PC erişim engeli
+
+- Kullanıcı 10 Aralık 2026'da iş PC'ye erişemediğini bildirdi; gerçek kurulum, zamanlanmış görev ve fiziksel kabul ÖLÇÜLEMEDİ. Ev PC bunun yerine kullanılmayacak. Aktif aşama 00.5, 4/154; 01'e veya üretim merge'ine geçme.
+- Exact `f8d31c466a6341c5c9fa2ed933692c4a815792dc` [CI 48475081821](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48475081821) SUCCESS; gerçek 15 PASS + 1 platform skip, exit_code=0, 7.887 s, Python 3.14.11 x64, SQLite 3.50.4. Bu eski head kanıtı yeni head yerine geçmez.
+- Çapraz denetimde önceki tamamlanmış raporun yalnız status/request ID ile tekrar kabul edildiği, dış rapor zarfının eksik test/runtime bilgisiyle kabul edilebildiği ve timeout testinde alt sürecin başladığının kanıtlanmadığı görüldü. Kök neden ilgili sahiplerde düzeltildi: bağımsız dış zarf kimlik ve sayaç/tür/runtime/aşama bütünlüğünü doğrular; semantic suite policy ortak koşucuda kalır. Önceki terminal kayıt yalnız aynı SHA/ref/request ID ve eksiksiz kanıtla kullanılabilir; mevcut remote SHA ve onay yeniden kontrol edilir, yeni test gibi sunulmaz. Bozuk kayıt gerçek yeniden çalıştırma gerektirir. Timeout testi alt sürecin gerçek başlangıç marker'ını ve ardından yaşamadığını doğrular. Yeni olumsuz regresyon zorunlu test kimliği olarak eklendi. Aynı kullanıcı hesabı kötü niyetli kod sandbox'ı değildir; yalnız güvenilir açık onaylı kod.
+- Yeni CI ve gerçek PC testi henüz çalışmadı. Kesin sonraki işlem yeni CI sonucu, kontrollü kurulum/kaldırma hazırlığı ve bağımsız devir. İş PC erişimi açılmadan fiziksel kabul veya 00.5 kapanışı yok.
 
 ### 00.5-06 checkpoint — bağımsız PC Watcher adayı
 
