@@ -137,6 +137,10 @@ class Memory:
             return tuple(row[0] for row in db.execute(
                 "SELECT id FROM conversations ORDER BY created_at DESC, id DESC LIMIT ?", (limit,)))
 
+    def require_conversation(self, conversation_id: str):
+        with self._transaction() as db:
+            self._conversation(db, conversation_id)
+
     def _turn(self, row) -> HistoryTurn:
         refs = json.loads(row["references_json"])
         if type(refs) is not list or any(type(ref) is not list or len(ref) != 2 for ref in refs):
@@ -198,6 +202,22 @@ class Memory:
                                  ORDER BY sequence DESC LIMIT ?""", (conversation_id, limit)).fetchall()
             return tuple(self._turn(row) for row in reversed(rows))
 
+    def context_data(self, conversation_id: str, request: Request, *, limit=20):
+        """Read a single historical snapshot strictly before the persisted current turn."""
+        limit = self._limit(limit)
+        if not isinstance(request, Request) or request.owner_id != "local" or request.profile_id != self._profile_id:
+            raise ValueError("memory request scope mismatch")
+        with self._transaction() as db:
+            self._conversation(db, conversation_id)
+            current = db.execute("SELECT * FROM turns WHERE conversation_id=? AND request_id=?",
+                                 (conversation_id, request.request_id)).fetchone()
+            if current is None or self._turn(current).request != request:
+                raise ValueError("unknown or conflicting context request")
+            rows = db.execute("""SELECT * FROM turns WHERE conversation_id=? AND sequence<?
+                                 ORDER BY sequence DESC LIMIT ?""",
+                              (conversation_id, current["sequence"], limit)).fetchall()
+            return tuple(self._turn(row) for row in reversed(rows)), self._preferences(db)
+
     def set_preference(self, key: str, value: str, *, updated_at: datetime) -> Preference:
         require_text(key, "preference key")
         require_text(value, "preference value")
@@ -212,11 +232,15 @@ class Memory:
                        (key, value, version, updated_at.isoformat()))
             return entry
 
+    @staticmethod
+    def _preferences(db) -> tuple[Preference, ...]:
+        return tuple(Preference(row["key"], row["value"], row["version"],
+                                datetime.fromisoformat(row["updated_at"]))
+                     for row in db.execute("SELECT * FROM preferences ORDER BY key"))
+
     def preferences(self) -> tuple[Preference, ...]:
         with self._transaction() as db:
-            return tuple(Preference(row["key"], row["value"], row["version"],
-                                    datetime.fromisoformat(row["updated_at"]))
-                         for row in db.execute("SELECT * FROM preferences ORDER BY key"))
+            return self._preferences(db)
 
     def delete_preference(self, key: str) -> bool:
         require_text(key, "preference key")

@@ -6,6 +6,7 @@ import errno
 import getpass
 import json
 import os
+import sqlite3
 import sys
 import warnings
 from contextlib import contextmanager
@@ -14,6 +15,8 @@ from time import perf_counter
 from uuid import uuid4
 
 from .paths import ProfilePaths, development_profile
+from .memory import Memory
+from .context import build_context
 from .credentials import CredentialError, ProfileSecrets
 from .provider import MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage, OutputMode, ProviderError
 from .provider_catalog import provider_hub
@@ -63,7 +66,11 @@ def write_event(log, entry):
 
 
 def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
-                 output=OutputMode.TEXT, allow_alternative=False, task_class=None) -> int:
+                 output=OutputMode.TEXT, allow_alternative=False, task_class=None,
+                 conversation_id=None) -> int:
+    memory = Memory(profile)
+    if conversation_id is not None:
+        memory.require_conversation(conversation_id)
     profile.log_dir.mkdir(parents=True, exist_ok=True)
     session_id = uuid4().hex
     # The local OS user's actual profile and text adapter define ingress scope.
@@ -73,6 +80,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
         print("JARVIS: Yazılı giriş açık. " + (
             "Model seçilmedi; anlama ve görev yürütme henüz bağlı değil." if route is None
             else f"Model denemesi: {route.provider_id}/{route.model_id}; görev yürütme bağlı değil."), flush=True)
+        if conversation_id is not None:
+            print(f"JARVIS: Konuşma: {conversation_id}", flush=True)
         if allow_alternative:
             alternatives = hub.alternatives_for(route, task_class)
             names = ", ".join(f"{item.provider_id}/{item.model_id}" for item in alternatives)
@@ -89,6 +98,13 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     request_id=uuid4().hex, created_at=datetime.now(timezone.utc),
                     text=line.removesuffix("\n"),
                 )
+                if conversation_id is None:
+                    conversation_id = memory.create_conversation(request.created_at)
+                    print(f"JARVIS: Konuşma: {conversation_id}", flush=True)
+                memory.record_request(conversation_id, request, origin=origin)
+                context = build_context(memory, conversation_id, request, origin=origin)
+                request = context.request
+                # History and preferences stay local until the Brain context policy is connected.
                 record(log, request.session_id, "request.received",
                        "not_processed" if route is None else "ok", received, request=request)
                 if route is None:
@@ -114,6 +130,9 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     record(log, session_id, "model.cancelled", "cancelled", received, request=request)
                     raise
                 else:
+                    memory.record_reply(conversation_id, request.request_id, reply.text,
+                                        provider_id=reply.provider_id, model_id=reply.model_id,
+                                        created_at=datetime.now(timezone.utc))
                     record(log, session_id, "model.replied", "ok", received, request=request)
                     if reply.provider_id != route.provider_id:
                         print(f"JARVIS: Ücretsiz alternatif kullanıldı: {reply.provider_id}/{reply.model_id}.", flush=True)
@@ -122,7 +141,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
             record(log, session_id, "application.stopped", "cancelled", started)
             print("\nJARVIS: Kapatıldı.", flush=True)
             return 130
-        except (OSError, ValueError):
+        except (OSError, ValueError, sqlite3.Error):
             # No raw exception text, paths, or user input in diagnostics.
             record(log, session_id, "application.failed", "error", started,
                    error_code="session_io_error")
@@ -185,6 +204,8 @@ def main() -> int:
     parser.add_argument("--configure-free", choices=sorted({
         route.provider_id for route in routes if route.access is ModelAccess.FREE_REMOTE
     }), help="Free hesap anahtarını yerel profilde şifreli sakla.")
+    parser.add_argument("--resume-conversation", help="Yerel konuşmayı kimliğiyle yeniden aç.")
+    parser.add_argument("--list-conversations", action="store_true", help="Yerel konuşma kimliklerini listele.")
     args = parser.parse_args()
     route = None
     if args.provider is not None or args.model is not None:
@@ -198,7 +219,11 @@ def main() -> int:
             route = hub.route_for(task_class, provider_id=args.provider, model_id=args.model)
         except ProviderError:
             parser.error("Görev sınıfı için uygun model yok.")
-    if args.configure_free is not None and (route is not None or args.json or args.allow_free_alternative):
+    if args.list_conversations and (args.resume_conversation is not None or route is not None
+                                    or args.configure_free is not None or args.json or args.allow_free_alternative):
+        parser.error("Konuşma listeleme ayrı işlemdir.")
+    if args.configure_free is not None and (route is not None or args.json or args.allow_free_alternative
+                                            or args.resume_conversation is not None):
         parser.error("Anahtar kurulumu ve model denemesi ayrı işlemlerdir.")
     if args.json and route is None:
         parser.error("--json requires --provider and --model")
@@ -213,15 +238,20 @@ def main() -> int:
         with profile_owner(profile):
             if args.configure_free is not None:
                 return configure_free(profile, args.configure_free)
+            if args.list_conversations:
+                for conversation_id in Memory(profile).conversations():
+                    print(conversation_id)
+                return 0
             return text_session(profile, started, hub=hub, route=route,
                                 output=OutputMode.JSON if args.json or task_class is ModelClass.BRAIN else OutputMode.TEXT,
-                                allow_alternative=args.allow_free_alternative, task_class=task_class)
+                                allow_alternative=args.allow_free_alternative, task_class=task_class,
+                                conversation_id=args.resume_conversation)
     except ProfileInUse:
         print("JARVIS: Bu profil zaten açık.", file=sys.stderr, flush=True)
         return 2
     except KeyboardInterrupt:
         return 130
-    except (OSError, ValueError, CredentialError, EOFError):
+    except (OSError, ValueError, CredentialError, EOFError, sqlite3.Error):
         print("JARVIS: Profil, giriş veya tanılama erişimi başarısız.", file=sys.stderr, flush=True)
         return 1
 

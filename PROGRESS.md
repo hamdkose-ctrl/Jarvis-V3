@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 11 Aralık 2026 · 03.1 tek SQLite Memory kodlandı; exact kabul bekliyor.
+**Güncelleme:** 11 Aralık 2026 · 03.1 Memory exact kabul; gerçek CLI/Context bağlantısı kodlandı.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
@@ -15,7 +15,7 @@
 | 01 kabul | [PR #3](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3) merged; exact kabul head `3a418dccf8cfdfb91a5ef202e150ccb4e55caed9`, merge/main `528c51738e8988a37ebc2254d7c9c80b699cea45`, diff boş. |
 | 02 kabul | [PR #4](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4) merged; exact head `54a7906dffa91f8c3f407873d17c2fe8831cc7f8`, main `2b7369de99d5bc18679b962a329f1290a91421f6`, ağaç aynı; [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48649230846), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600789897), 66 PASS + 1 beklenen skip, exit 0. |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | 03.1-01 exact kabul; sonra Context paketi ve gerçek CLI bağlantısı. |
+| Sıradaki | 03.1-02 exact CI/PC; gerçek yanıt kalıcılığı ve açık tercih kullanıcı yolu. |
 
 ## 2. Aktif uygulama kartı — 03.1
 
@@ -23,9 +23,11 @@
 1. Profil başına mevcut data_dir altında stdlib SQLite tek Memory sahibi; normal rollback journal, bağlantı yaşamı kısa, atomik yazım, parametreli SQL, şema sürümü. Request owner/profile kontrolü ve güvenilir yerel giriş; geçmiş ve tercih kayıtları ayrı tipli tablolar, tanımlı kimlik ve UTC; içerik loglanmaz. Tercih açık çağrıyla yaz/düzelt/sil; model kendi kendine yetki/kişilik/tercih değiştiremez. Aynı profil yeniden açıldığında veri kalır; başka profil/owner erişimi reddedilir.
 2. Context bağlam paketi: mevcut Request, ilgili konuşmanın geçmişi, açık tercihler, RequestOrigin tarafından doğrulanmış ek referansları; içerik ve kaynak provenance ayrı. İlk sürümde yakın konuşma geçmişi, sınırlı kayıt adedi; semantik karar ve daha ileri token kırpma 03.4/04. Konuşma kimliği süreç session_id ile karıştırılmaz; yeniden açma açık güvenilir seçimle. Yeni konu eski bekleyen soruya otomatik bağlanmaz. Kaynak yoksa uydurma yok; 03.2 aday çözümleme sonraki dilim.
 3. Mevcut yazılı giriş tek Memory sahibinden kullanıcı ve gerçekleşen asistan yanıtı kaydı; model yok/hata durumunda sahte yanıt yok. Uzak sağlayıcıya geçmiş/tercih gönderme 04'te Brain bağlam ve gizlilik sınırıyla; burada özel içeriği örtülü paylaşma yok. Kalıcılık ve tercih işlemleri gerçek SQLite, kapanış/yeniden açma, yanlış profil, bozuk kayıt, yinelenen istek, silme, kaynak/ek ayrımı testleri; exact Windows CI ve iş PC. Kullanıcıya serbest bağlamlı konuşma kabulü 04 ile; 03.1 altyapı doğrulaması ayrı.
-**Risk:** SQLite kişisel içerik yerel dosyada; OS kullanıcı erişimi, loglardan ayrı, sır deposu değildir. Geçmiş aktarım ve semantik ilişki henüz bağlı değil; gerçek veri yokken uydurma kaynak oluşturulmaz. **Sonraki kesin işlem:** 03.1-01 exact CI/PC; ardından Context paketi ve CLI kaydı. 16/154.
+**Risk:** SQLite kişisel içerik yerel dosyada; OS kullanıcı erişimi, loglardan ayrı, sır deposu değildir. Geçmiş aktarım ve semantik ilişki henüz bağlı değil; gerçek veri yokken uydurma kaynak oluşturulmaz. **Sonraki kesin işlem:** 03.1-02 exact CI/PC; gerçek yanıt kalıcılığı ve açık tercih kullanıcı yolu. 16/154.
 
 ## 3. Checkpoint ve kuruluş kapanışı
+
+- 03.1-02: 03.1-01 exact `b307365dc749ff574bdd065ad3090150d1b6da5d` [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48651167863), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/5#issuecomment-7601092231), 70 PASS + 1 beklenen skip, exit 0. Gerçek CLI kullanıcı mesajını önce tek Memory'ye kaydeder; mevcut RequestOrigin doğrulamalı Context paketi seçilmiş konuşmanın yalnız önceki turn'lerini ve tercih snapshot'ını tek transaction içinde okur. Eski referanslar güncel seçime dönüşmez, geçmiş/tercih uzak modele gönderilmez. Gerçek ModelReply kaydedilir, hata/no-model sahte reply oluşturmaz. Açık --resume-conversation ve --list-conversations, varsayılan yeni konuşma; süreç session_id ayrı. SQLite hatası ham içerik olmadan güvenli hata. Context ve gerçek süreç yeniden açma testleri, mevcut eksik anahtar testi genişletildi. Yeni exact CI/PC bekliyor; tercih kullanıcı yolu ve gerçek yanıt kanıtı sonraki dilim. 16/154.
 
 - 03.1-01: tek Memory `src/jarvis/memory.py`, profil data_dir/memory.sqlite3, SQLite rollback journal, kısa işlemsel bağlantılar, şema sürümü/scope, parametreli SQL. Ayrı conversation UUID, RequestOrigin doğrulamalı değişmez kullanıcı kaydı, exact tekrar idempotent; gerçek yanıt model kimliği/UTC, eski yanıt üzerine yazılmaz. Açık tercih yaz/oku/düzelt/sil ve sürüm; geçmişteki referans izin değildir. Dört gerçek SQLite zorunlu testi (yeniden açma, kapsam, çakışma, tercih, yabancı DB ve sürüm). CLI ve Context henüz bağlı değil; gerçek testler bu HEAD üzerinde bekleniyor. 16/154.
 
