@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 10 Aralık 2026 · 02.2 ilk yerel transport kodlandı; gerçek model ve yeni exact kabul henüz yok.
+**Güncelleme:** 10 Aralık 2026 · 02.2 ilk yerel transport CI FAIL; güvenli hata teşhisi ekleniyor.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
@@ -24,9 +24,11 @@
 2. Tek geliştirici kaydı, açık CLI --local-model ile opt-in. Varsayılan mevcut bağlantısız giriş korunur; model seçilmedikçe ağ isteği yok. Loopback IP, sabit API yolları, remote model metadata reddi, yerel GGUF bilgi kontrolü; cloud devre dışı olan güvenilir yerel Ollama şartı. Otomatik model indirme/başlatma yok. Windows sistem curl.exe, shell yok, payload stdin, proxy/redirect yok, toplam timeout, iptalde istemci process kapatılır. Sunucunun inference durması ayrıca ölçülür, istemci iptali başarı sayılmaz. Yeni Python paketi yok.
 3. Model mesajı/yanıtı mevcut ModelCall/Reply; tamamlanmamış/yanlış model/bozuk yanıt açık hata, JSON formatı istenir; asıl Brain strict wire doğrulaması 04'te. Tek CLI request→hub→adapter→reply, yalnız güvenli teşhis; model çıktısı asistan metni, araç yürütmez. 
 4. Gerçek Windows loopback HTTP fixture ile transport, text/JSON, remote reddi, timeout ve cancellation; test double model yanıtı canlı LLM kanıtı değildir. Exact Windows CI/otomatik PC; sonrasında bağımsız ücretsiz uzak rota ve gerçek Türkçe/gecikme ölçümü; kurulu ve uygun yerel model varsa ek canlı deney. Ollama kurulumu kullanıcıdan zorunlu istenmez. 02.3 başlamaz, 02.2 gerçek model erişimi eksikken tamamlanmış sayılmaz.
-**Risk:** Ollama veya yerel model bulunmuyorsa yalnız yerel deney ÖLÇÜLEMEDİ; 02.2 ücretsiz uzak rota ile devam eder. Tüm doğrulanabilir model erişimleri yoksa canlı model kabulü ENGELLİ; yalnız test sonucu PASS sayılır. **Sonraki kesin işlem:** exact CI/otomatik fiziksel PC; ardından uygun ücretsiz uzak sağlayıcıyı aynı sözleşmeye bağla ve gerçek erişimi ölç. Yerel canlı deney yalnız uygun mevcut kurulumda yapılır.
+**Risk:** Ollama veya yerel model bulunmuyorsa yalnız yerel deney ÖLÇÜLEMEDİ; 02.2 ücretsiz uzak rota ile devam eder. Tüm doğrulanabilir model erişimleri yoksa canlı model kabulü ENGELLİ; yalnız test sonucu PASS sayılır. **Sonraki kesin işlem:** 48613446439 CI'da tek hata, 41 ran/1 skip/1 error; mevcut runner hata kimliğini gizliyor. Güvenli test ID, exception türü ve kaynak dosyası/satır teşhisi ile yeniden ölç; kök neden doğrulanmadan 02.2 devamı/kabul yok. Ardından uygun ücretsiz uzak sağlayıcıyı aynı sözleşmeye bağla ve gerçek erişimi ölç. Yerel canlı deney yalnız uygun mevcut kurulumda yapılır.
 
 ## 3. Checkpoint ve kuruluş kapanışı
+
+- 02.2-03: [Windows CI 48613446439](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48613446439), exact `3c6b12e4784e370922aa368808476909aa3cb5a5`: 39 PASS + 1 beklenen skip + 1 error, validation.exit_code 1. Otomatik PC çalışmamalı. Runner yalnız hata adedini verdi, kök neden henüz ölçülmedi. DiagnosticResult yalnız test kimliği, exception sınıfı, en çok 8 kaynak basename/satır kaydeder; ham hata mesajı/özel içerik/yol yok. Yeni test güvenli hata teşhisini doğrular. Kabul politikası, mevcut testler ve üretim adapter davranışı değişmedi. Yeni SHA CI sonucu beklenir; 12/154.
 
 - 02.2-02 kullanıcı kararı: Ollama tamamen isteğe bağlıdır; kurulum/açılış/temel ürün/zorunlu kabul bağımlılığı yok. Uygun yerel modeller yalnız açık seçime bağlı; ilk qwen2.5:3b CLI deney kaydı nihai katalog değil. Yerel erişim yoksa ücretsiz uzak rotanın bağımsız bağlanması 02.2 kapsamında; Bilge veya Ollama beklenmez. ARCHITECTURE/ROADMAP/PROGRESS uyumlu. Yeni bağımlılık yok, mevcut varsayılan giriş ağsız ve tests fixture dışında Ollama gerektirmiyor; canlı bulut bağlantısı henüz yok.
 

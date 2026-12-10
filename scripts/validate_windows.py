@@ -14,12 +14,14 @@ import sys
 import sysconfig
 import tempfile
 import time
+import traceback
 import unittest
 from pathlib import Path
 
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_validation_policy.AcceptancePolicyTests.test_failure_diagnostics_are_actionable_without_private_text",
     "test_ollama_adapter.OllamaTransportTests.test_real_http_text_and_json_contract",
     "test_ollama_adapter.OllamaTransportTests.test_remote_model_and_incomplete_output_rejected",
     "test_ollama_adapter.OllamaTransportTests.test_timeout_and_cancellation_close_client_connection",
@@ -156,6 +158,43 @@ def suite_policy(summary):
     return None
 
 
+class DiagnosticResult(unittest.TextTestResult):
+    """Keep failing test identity and safe stack locations, never messages or source text."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.diagnostics = []
+
+    def _diagnostic(self, test, err, kind):
+        name = err[0].__name__
+        identifier = test.id()
+        # Do not publish arbitrary dynamic subtest arguments or exception text.
+        if not re.fullmatch(r"[A-Za-z0-9_.]{1,240}", identifier):
+            identifier = "unknown_test"
+        if not re.fullmatch(r"[A-Za-z0-9_]{1,80}", name):
+            name = "unknown_error"
+        frames = []
+        for frame in traceback.extract_tb(err[2])[-8:]:
+            filename = Path(frame.filename).name
+            if re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", filename):
+                frames.append({"file": filename, "line": frame.lineno})
+        self.diagnostics.append({"test": identifier, "kind": kind,
+                                 "type": name, "frames": frames})
+
+    def addError(self, test, err):
+        super().addError(test, err)
+        self._diagnostic(test, err, "error")
+
+    def addFailure(self, test, err):
+        super().addFailure(test, err)
+        self._diagnostic(test, err, "failure")
+
+    def addSubTest(self, test, subtest, err):
+        super().addSubTest(test, subtest, err)
+        if err is not None:
+            self._diagnostic(test, err, "failure" if issubclass(err[0], test.failureException) else "error")
+
+
 def run_suite(repo):
     """Child runs in the newly installed venv, not the caller's interpreter."""
     info = runtime()
@@ -169,7 +208,8 @@ def run_suite(repo):
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         suite = unittest.defaultTestLoader.discover(str(repo / "tests"))
         discovered = list(test_ids(suite))
-        result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
+        result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0,
+                                         resultclass=DiagnosticResult).run(suite)
     summary = {
         "discovered": discovered,
         "ran": result.testsRun,
@@ -179,6 +219,7 @@ def run_suite(repo):
         "expected_failures": len(result.expectedFailures),
         "unexpected_successes": len(result.unexpectedSuccesses),
         "successful": result.wasSuccessful(),
+        "diagnostics": result.diagnostics,
     }
     summary["policy_error"] = suite_policy(summary)
     print(json.dumps({"runtime": info, "tests": summary}, ensure_ascii=True))
