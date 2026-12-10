@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 10 Aralık 2026 · 02.4 canlı sınıf ön ölçümü tamamlandı; ölçüme dayalı geçici alternatif sırası exact CI/PC bekliyor.
+**Güncelleme:** 10 Aralık 2026 · 02.4 exact kabul; 02.5 model ölçüm ve kota görünümü aktif.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
@@ -9,23 +9,25 @@
 | Alan | Gerçek durum |
 |---|---|
 | Aktif aşama | 02 — Model ve sağlayıcı |
-| Aktif alt görev | 02.4 — Görev sınıfına göre model seçimi |
-| Tamamlanan | 14/154 alt görev; 2/31 aşama |
+| Aktif alt görev | 02.5 — Model performansı, token ve kota |
+| Tamamlanan | 15/154 alt görev; 2/31 aşama |
 | 00 kabul | [PR #2](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/2) merged; exact kabul head `e9a0bc882ed3186ed7673c10755a76c0ab9d0103`, merge/main `4cc0debf1b4d60f033e97fb3b490b296ba5117ae` |
 | 01 kabul | [PR #3](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3) merged; exact kabul head `3a418dccf8cfdfb91a5ef202e150ccb4e55caed9`, merge/main `528c51738e8988a37ebc2254d7c9c80b699cea45`, diff boş. |
-| CI/PC | 02.4-04 exact `36988d2da91be375ebc34a385380e3ddd94ba997`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48641911608), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7599769362); 60 PASS + 1 beklenen skip, exit 0; [15 canlı çağrı](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600007986). |
+| CI/PC | 02.4 exact `4ac1ba2707a880d71195e5f20d3a87e15eda700e`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48644539058), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600120879); 60 PASS + 1 beklenen skip, exit 0; [15 canlı çağrı](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600007986). |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | Groq → Cloudflare → Gemini sırası exact CI/PC; ardından 02.4 kapanışı ve 02.5. |
+| Sıradaki | 02.5 gerçek sağlayıcı token ve teşhis görünümü; exact kabul ve canlı ölçüm. |
 
-## 2. Aktif uygulama kartı — 02.4
+## 2. Aktif uygulama kartı — 02.5
 
-**Amaç:** Brain, araştırma, Hoca, matematik, kod, görsel ve embedding için tipli model sınıfı. Mevcut ProviderHub ve tek geliştirici kataloğu seçimin sahibi; uzman/Brain görev sınıfını daha sonra verir. **Önkoşul:** 02.3 exact CI ve iş PC PASS; iki gerçek Free uzak model. **Sahip:** ProviderHub, provider_catalog. **Dosyalar:** src/jarvis/provider.py, provider_catalog.py, __main__.py, tests/test_provider.py, tests/test_application.py, scripts/validate_windows.py; Cloudflare adapter, ortak HTTP/OpenAI chat sözleşmesi, iki Cloudflare testi. Yerel deney ertelendi. **Kapsam dışı:** doğal dil niyet router'ı, Brain domain şeması, araç yürütme, uzman implementasyonu, otomatik model kurulum/yükleme, ücretli sağlayıcı.
-1. Tipli görev sınıfı sadece güvenilir çağırandan alınır; serbest metinden görev sınıfı çıkarılmaz. Tek ProviderBinding uygunluk listesi ve geliştirici tercih sırası. Brain JSON zorunlu; görsel/embedding gerçek adaptör olmadan açık desteklenmiyor. Groq ilk geçici metin/JSON deney rotası, Cloudflare ve Gemini açık seçim veya sıralı izinli uygun alternatif; sınıf kalitesi ölçülmeden uzman yeterliliği iddia edilmez. Ollama ilk sabit deney açık seçimde kalır; kullanıcının 10 Aralık kararıyla uygun küçük model bulunmadığından yerel deney/dinamik seçim 04 araştırması ve gerekirse 29'a ertelendi; mevcut opsiyonel adapter korunur.
-2. Mevcut Hub.generate üzerinden açık model veya tipli sınıf seçimi; alternatif aynı sınıfa uygun değilse çağrılmaz. Anahtar/profil/kota/iptal sınırları değişmez. CLI yalnız geliştirme denemesi için --task-class; varsayılan ağsız, model açık seçimi korunur. Modelin söylediği rota veya serbest metin teknik karar değildir.
-3. Düz/ters/çapraz: her sınıfın uygunluğu; Brain JSON, belirsiz/uyumsuz seçim ve görsel/embedding engeli, izinli/izinsiz alternatif, gerçek profil anahtarı. Exact Windows CI ve otomatik PC. Canlı görülmemiş Türkçe/JSON, araştırma, açıklama, matematik ve kod örnekleri ayrı ölçüm; mevcut kısa testler kalite genellemesi değil. Bilge yayımlanması/yerel kapasite olmadan ana model yapılmaz.
-**Risk:** Yerel cihaz ölçümü ve dinamik kurulu model listesi henüz yok; görsel/embedding işlevi yok; görev sınıfı aday listesi geçici. **Sonraki kesin işlem:** ölçüme göre güncellenen sıralamanın exact CI/PC kabulü; model seçimi geçici. 02.5 ayrı aşama.
+**Amaç:** Gerçek kullanılan model, süre, sağlayıcının bildirdiği token, hata ve kota/bekleme görünümü. **Önkoşul:** 02.4 exact CI/iş PC ve 15 canlı çağrı. **Sahip:** ProviderHub ve adapter protokol sınırı, mevcut RuntimeEvent teşhis kaydı. **Dosyalar:** provider.py, openai_chat.py, gemini_adapter.py, ollama_adapter.py, runtime.py/wire.py (ortak sözleşme gerekirse), __main__.py, scripts/measure_models.py, ilgili testler ve validate_windows.py. **Kapsam dışı:** ikinci log motoru, tahmini kota veya ücret, kalıcı Scheduler, yeni yerel model, Brain, otomatik yükleme/kurulum.
+1. ModelReply gerçek sağlayıcı sayımları: input/output/total ayrı opsiyonel; Gemini düşünce tokenları ayrı ve total doğrudan bildirim; Ollama prompt_eval_count/eval_count. Eksik/geçersiz metadata bilinmiyor, sıfır uydurma yok; metin/anahtar loglanmaz. Hub ortak doğrulama metadata'yı korur. Gerçek provider/model doğrulanır.
+2. Aynı Hub her rota için korelasyonlu süre/sonuç, hata/cooldown ve retry-after görünümü; mevcut RuntimeEvent ortak teşhisinden yararlan. Alternatif başarılı olsa da önceki gerçek engel görünür. Token ve kota farklı ölçüdür, gerçek hesap kalan kotası bildirilmedikçe bilinmiyor; Cloudflare neuron token değildir. Profil izolasyonu, iptal ve süre sınırı korunur.
+3. Kaynak: uzak model yalnız çağrıda ağ kullanır; Ollama opsiyonel, talep dışı yükleme yok. Yerel boşaltma/keep_alive sözleşmesi ve gerçek cihaz sınırı kontrolü; dinamik yerel model deneyleri 04/29'da, Scheduler kapasite yönetimi ilgili aşamalarda. İhtiyaç olmayan arka plan model süreci yok. Düz/ters/çapraz test ve exact Windows/iş PC; gerçek üç sağlayıcı kullanım ölçümü ayrı. 
+**Risk:** Gerçek kalan günlük hesap kotası API tarafından her zaman bildirilmez. Gerçek kota geçişi ölçülmedi; yerel ağır model ve donanım ölçümü ertelendi. **Sonraki kesin işlem:** token metadata sözleşmesi ve adaptörler; sonra korelasyonlu olay/kota ve kaynak görünümü. 15/154.
 
 ## 3. Checkpoint ve kuruluş kapanışı
+
+- 02.5-00: 02.4 exact `4ac1ba2707a880d71195e5f20d3a87e15eda700e` [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48644539058), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600120879), 60 PASS + 1 beklenen skip, exit 0. 02.4 kapandı; geçici Groq → Cloudflare → Gemini sıra ölçüme dayalı. 15/154; 02.5 kartı açıldı.
 
 - 02.4-05: `36988d2da91be375ebc34a385380e3ddd94ba997` exact CI/PC PASS, [15 canlı çağrı](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600007986). Groq 5/5, ort. 1230.655 ms; Cloudflare 5/5, 2940.624 ms; Gemini 3/5, 4023.800 ms. Gemini R1/M1 beklenen JSON uyuşmazlığı, ham çıktı yok, kök nedeni ayrıştırılamıyor. Kullanıcı onayıyla geçici sıra Groq → Cloudflare → Gemini; tek katalog, aynı izin/kota/iptal sınırları, CLI açıklaması ve test güncel. Gerçek Brain/uzman kalitesi sonraki ilgili aşamalarda, hesap kotası canlı geçişi henüz ölçülmedi. Yeni exact CI/PC bekleniyor; 14/154. Sonraki 02.5 hazırlığı: mevcut RuntimeEvent ve ProviderHub üzerinde gerçek rota, çağrı süresi, sağlayıcı token ölçümleri ve kota hata/bekleme görünümü; bilinmeyen kota/token tahmin edilmez; ayrı teşhis otoritesi, prompt/yanıt/anahtar logu, zorunlu yerel model yok. Kart 02.4 kabulünden sonra açılır.
 
