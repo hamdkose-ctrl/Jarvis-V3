@@ -66,6 +66,15 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual([e["event"] for e in events],
                          ["application.started", "request.received", "model.failed", "application.stopped"])
 
+    def test_alternative_requires_explicit_supported_primary(self):
+        for args in (["--allow-free-alternative"],
+                     ["--provider", "gemini", "--model", "gemini-3.5-flash-lite", "--allow-free-alternative"]):
+            result = subprocess.run([*self.command, *args], capture_output=True,
+                                    text=True, encoding="utf-8", timeout=20, env=self.env)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("doğrulanmış ücretsiz alternatif yok", result.stderr)
+            self.assertFalse(self.root.exists())
+
     def test_profile_lock_rejects_second_process_and_releases_on_termination(self):
         first = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                  stderr=subprocess.PIPE, text=True, encoding="utf-8", env=self.env)

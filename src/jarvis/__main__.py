@@ -59,7 +59,7 @@ def record(log, session_id, event, status, started, *, request=None, error_code=
 
 
 def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
-                 output=OutputMode.TEXT) -> int:
+                 output=OutputMode.TEXT, allow_alternative=False) -> int:
     profile.log_dir.mkdir(parents=True, exist_ok=True)
     session_id = uuid4().hex
     # The local OS user's actual profile and text adapter define ingress scope.
@@ -69,6 +69,10 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
         print("JARVIS: Yazılı giriş açık. " + (
             "Model seçilmedi; anlama ve görev yürütme henüz bağlı değil." if route is None
             else f"Model denemesi: {route.provider_id}/{route.model_id}; görev yürütme bağlı değil."), flush=True)
+        if allow_alternative:
+            alternate = hub.alternative_for(route)
+            print(f"JARVIS: Ücretsiz alternatif izinli: {alternate.provider_id}/{alternate.model_id}. "
+                  "İstek içeriği bu sağlayıcıya gönderilebilir; özel veri kullanma.", flush=True)
         try:
             for line in sys.stdin:
                 received = perf_counter()
@@ -93,7 +97,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 ), output)
                 try:
                     reply = asyncio.run(hub.generate(
-                        call, profile=profile, provider_id=route.provider_id, model_id=route.model_id))
+                        call, profile=profile, provider_id=route.provider_id, model_id=route.model_id,
+                        allow_alternative=allow_alternative))
                 except ProviderError as error:
                     record(log, session_id, "model.failed", "error", received,
                            request=request, error_code=error.problem.value)
@@ -105,6 +110,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     raise
                 else:
                     record(log, session_id, "model.replied", "ok", received, request=request)
+                    if reply.provider_id != route.provider_id:
+                        print(f"JARVIS: Ücretsiz alternatif kullanıldı: {reply.provider_id}/{reply.model_id}.", flush=True)
                     print("JARVIS: " + reply.text, flush=True)
         except KeyboardInterrupt:
             record(log, session_id, "application.stopped", "cancelled", started)
@@ -158,6 +165,8 @@ def main() -> int:
     parser.add_argument("--provider", choices=sorted({route.provider_id for route in routes}))
     parser.add_argument("--model", choices=sorted({route.model_id for route in routes}))
     parser.add_argument("--json", action="store_true", help="Modelden JSON nesnesi iste.")
+    parser.add_argument("--allow-free-alternative", action="store_true",
+                        help="Groq arızasında aynı isteğin Gemini Free'ye gönderilmesine izin ver; özel veri kullanma.")
     parser.add_argument("--configure-free", choices=sorted({
         route.provider_id for route in routes if route.access is ModelAccess.FREE_REMOTE
     }), help="Free hesap anahtarını yerel profilde şifreli sakla.")
@@ -168,10 +177,12 @@ def main() -> int:
                       and item.model_id == args.model), None)
         if route is None:
             parser.error("Geçerli --provider ve --model çifti gerekli.")
-    if args.configure_free is not None and (route is not None or args.json):
+    if args.configure_free is not None and (route is not None or args.json or args.allow_free_alternative):
         parser.error("Anahtar kurulumu ve model denemesi ayrı işlemlerdir.")
     if args.json and route is None:
         parser.error("--json requires --provider and --model")
+    if args.allow_free_alternative and (route is None or hub.alternative_for(route) is None):
+        parser.error("Seçilen model için doğrulanmış ücretsiz alternatif yok.")
     try:
         profile = development_profile()
     except (RuntimeError, ValueError):
@@ -182,7 +193,8 @@ def main() -> int:
             if args.configure_free is not None:
                 return configure_free(profile, args.configure_free)
             return text_session(profile, started, hub=hub, route=route,
-                                output=OutputMode.JSON if args.json else OutputMode.TEXT)
+                                output=OutputMode.JSON if args.json else OutputMode.TEXT,
+                                allow_alternative=args.allow_free_alternative)
     except ProfileInUse:
         print("JARVIS: Bu profil zaten açık.", file=sys.stderr, flush=True)
         return 2

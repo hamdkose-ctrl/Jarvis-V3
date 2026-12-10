@@ -75,8 +75,11 @@ class ModelRoute:
 class ModelReply:
     model_id: str
     text: str = field(repr=False)
+    provider_id: str | None = None
 
     def __post_init__(self):
+        if self.provider_id is not None:
+            require_text(self.provider_id, "reported provider id")
         require_text(self.model_id, "reported model id")
         require_text(self.text, "model reply")
 
@@ -116,7 +119,7 @@ def validated_reply(route: ModelRoute, call: ModelCall, model_id, text) -> Model
                 raise ValueError("expected JSON object")
         except (ValueError, RecursionError):
             raise ProviderError(ProviderProblem.INVALID_RESPONSE) from None
-    return ModelReply(model_id, text)
+    return ModelReply(model_id, text, route.provider_id)
 
 
 class ModelAdapter(Protocol):
@@ -146,6 +149,8 @@ class ProviderHub:
     """
 
     bindings: tuple[ProviderBinding, ...] = ()
+    # Only developer-approved, live-tested text/JSON pairs, never arbitrary model output.
+    alternatives: tuple[tuple[ModelRoute, ModelRoute], ...] = ()
     _cooldowns: dict[tuple[Path, str], tuple[float, ProviderProblem]] = field(
         default_factory=dict, init=False, repr=False, compare=False)
 
@@ -156,12 +161,31 @@ class ProviderHub:
         identities = {(b.route.provider_id, b.route.model_id) for b in self.bindings}
         if len(identities) != len(self.bindings):
             raise ValueError("duplicate provider route")
+        if type(self.alternatives) is not tuple:
+            raise ValueError("invalid alternative catalog")
+        primaries = set()
+        for pair in self.alternatives:
+            if type(pair) is not tuple or len(pair) != 2:
+                raise ValueError("invalid alternative pair")
+            primary, alternative = pair
+            if (not isinstance(primary, ModelRoute) or not isinstance(alternative, ModelRoute)
+                    or primary not in self.routes() or alternative not in self.routes()
+                    or primary.access is not ModelAccess.FREE_REMOTE
+                    or alternative.access is not ModelAccess.FREE_REMOTE
+                    or primary.provider_id == alternative.provider_id or primary in primaries):
+                raise ValueError("invalid alternative route")
+            primaries.add(primary)
 
     def routes(self) -> tuple[ModelRoute, ...]:
         return tuple(binding.route for binding in self.bindings)
 
+    def alternative_for(self, route: ModelRoute) -> ModelRoute | None:
+        return next((alternative for primary, alternative in self.alternatives
+                     if primary == route), None)
+
     async def generate(self, call: ModelCall, *, profile: ProfilePaths,
-                       provider_id: str, model_id: str) -> ModelReply:
+                       provider_id: str, model_id: str,
+                       allow_alternative: bool = False) -> ModelReply:
         if (not isinstance(call, ModelCall) or not isinstance(profile, ProfilePaths)
                 or call.request.owner_id != "local"
                 or call.request.profile_id != profile.root.name):
@@ -169,8 +193,34 @@ class ProviderHub:
         binding = next((item for item in self.bindings
                         if (item.route.provider_id, item.route.model_id) ==
                            (provider_id, model_id)), None)
-        if binding is None:
+        if binding is None or type(allow_alternative) is not bool:
             raise ProviderError(ProviderProblem.UNAVAILABLE)
+        alternate = self.alternative_for(binding.route) if allow_alternative else None
+        if allow_alternative and alternate is None:
+            raise ProviderError(ProviderProblem.UNAVAILABLE)
+        # Single bounded policy: no recursive chain, and no retry after cancellation.
+        try:
+            async with asyncio.timeout(120):
+                try:
+                    return await self._generate_route(binding, call, profile)
+                except ProviderError as primary_error:
+                    if alternate is None or primary_error.problem not in (
+                            ProviderProblem.RATE_LIMITED, ProviderProblem.TRANSIENT,
+                            ProviderProblem.TIMEOUT):
+                        raise
+                    alternative_binding = next(item for item in self.bindings if item.route == alternate)
+                    try:
+                        return await self._generate_route(alternative_binding, call, profile)
+                    except ProviderError as alternative_error:
+                        if alternative_error.problem in (
+                                ProviderProblem.CREDENTIAL_MISSING, ProviderProblem.CREDENTIAL_STORE):
+                            raise primary_error from None
+                        raise
+        except TimeoutError:
+            raise ProviderError(ProviderProblem.TIMEOUT) from None
+
+    async def _generate_route(self, binding: ProviderBinding, call: ModelCall,
+                              profile: ProfilePaths) -> ModelReply:
         credential = None
         if binding.route.access is ModelAccess.FREE_REMOTE:
             try:
