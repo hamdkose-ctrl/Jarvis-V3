@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 10 Aralık 2026 · 01.2 kabul edildi; 01.3 uygulama kartı.
+**Güncelleme:** 10 Aralık 2026 · 01.3 CapabilityHub kodlandı; exact CI/PC bekliyor.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
@@ -14,7 +14,7 @@
 | 00 kabul | [PR #2](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/2) merged; exact kabul head `e9a0bc882ed3186ed7673c10755a76c0ab9d0103`, merge/main `4cc0debf1b4d60f033e97fb3b490b296ba5117ae` |
 | CI/PC | 01.2 exact `5a58416198fad7cae19463728a7920455db1cd46`; [CI 48592448501](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48592448501), [iş PC PASS](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3#issuecomment-7593015002); 22 PASS + 1 beklenen skip, exit 0. Yeni head tekrar kabul ister. |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | 01.3 CapabilityHub uygula; exact CI/PC. |
+| Sıradaki | 01.3 exact Windows CI ve iş PC kabulü; sonra 01.4. |
 
 ## 2. Aktif uygulama kartı — 01.3
 
@@ -23,9 +23,11 @@
 2. Tek immutable katalog; boş başlangıç gerçek durumu temsil eder. Brain kısa kartı aynı kayıttan türetilir, uzman aynı kaydın şemasını alır; uydurma/çift kimlik ve desteklenmeyen eylem reddi. Test örnekleri yalnız testte, üretim kaydı değil. Gerçek araçlar geldikçe geliştirici kaydı ekler.
 3. Brain/uzman ActionProposal için tek validate metodu; bilinmeyen/eksik/yanlış tipli argüman ve yanlış referans türü reddedilir. İzin, gerçek hedef/provenance, cihaz sağlığı veya başarı iddiası değil; Core ve Worker sonraki aşamalarda.
 4. Gerekli davranış testleri ortak Windows runner'a, exact CI/PC kabulü.
-**Risk:** Statik destek metadata'sı gerçek erişim/sağlık kanıtı değildir; canlı araç olmadığı için katalog boş. **Sonraki kesin işlem:** katalog ve sözleşme testlerini uygula.
+**Risk:** Statik destek metadata'sı gerçek erişim/sağlık kanıtı değildir; canlı araç olmadığı için katalog boş. **Sonraki kesin işlem:** yeni exact HEAD Windows CI ve gerçek iş PC kabulü.
 
 ## 3. Checkpoint ve kuruluş kapanışı
+
+- 01.3-01: CapabilityHub, Capability, ArgumentSpec, CapabilityCard ve tip/destek/etki enumları eklendi. Kısa kart aynı kayıt, ayrıntılı şema get, Brain/uzman ortak ActionProposal validate. Bilinmeyen/kapalı araç ve eksik/yanlış/fazla argüman reddi; integer/bool ayrımı ve referans türü. Varsayılan boş katalog, sahte üretim araçları veya router yok. Statik destek ve şema, gerçek sağlık/izin/başarı kanıtı değil. 3 sözleşme testi zorunlu suite'e eklendi; yeni CI/PC henüz ölçülmedi. 8/154.
 
 - 01.2-03: [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48592448501) ve [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3#issuecomment-7593015002) exact `5a58416198fad7cae19463728a7920455db1cd46`; 22 PASS + 1 beklenen skip, exit 0. 01.2 kabul edildi; 01.3 aktif.
 
