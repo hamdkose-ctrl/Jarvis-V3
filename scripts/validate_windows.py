@@ -21,6 +21,10 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_memory.MemoryTests.test_conversation_survives_reopen_and_deduplicates_exact_request",
+    "test_memory.MemoryTests.test_wrong_scope_unknown_reference_and_conflicting_reply_rejected",
+    "test_memory.MemoryTests.test_explicit_preference_update_delete_and_profile_isolation",
+    "test_memory.MemoryTests.test_foreign_database_and_unknown_schema_fail_without_overwrite",
     "test_groq_adapter.GroqAdapterTests.test_groq_free_route_works_without_ollama_and_uses_profile_secret",
     "test_groq_adapter.GroqAdapterTests.test_groq_json_and_invalid_response",
     "test_gemini_adapter.GeminiAdapterTests.test_gemini_free_route_uses_own_profile_key",
