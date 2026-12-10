@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 10 Aralık 2026 · 00.2 teknoloji seçimi; ev PC envanteri ve Python/SQLite/VRAM ölçümü alındı; diğer hedef cihaz ve kullanıcı kararı bekliyor.
+**Güncelleme:** 10 Aralık 2026 · 00.2 teknoloji kararı ve 00.3 başlangıç kartı.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli depo, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek kapsam ve sıra. Bu kayıt canlı durum, aktif iş, kanıt ve devir otoritesidir; runtime hafızası değildir.
 
@@ -9,35 +9,35 @@
 | Alan | Gerçek durum |
 |---|---|
 | Aktif aşama | 00 — Kuruluş (AKTİF) |
-| Aktif alt görev | 00.2 — teknoloji kararı (öneri hazır; ev PC envanteri ve Python/SQLite/VRAM ölçümü alındı; diğer hedef cihaz ve kullanıcı kararı bekliyor) |
+| Aktif alt görev | 00.3 — proje yapısı (00.2 belge PR'ı main'de doğrulanınca başla) |
 | Tamamlanan üretim aşaması | 0/31 |
-| Tamamlanan alt görev | 1/154 |
-| Son doğrulanmış main | `5e96aa5c6ab44f987714061275701c6e9636de05` — dört başlangıç belgesi |
-| Açık çalışma | `docs/00-02-teknoloji-karari`; bu 00.2 belge PR'ı. Yeni ajan güncel PR/HEAD'i doğrular, aynı işe ikinci PR açmaz. |
-| Kod/Windows/PC | Üretim kodu yok; ev PC Windows ve kurulu Python envanteri kullanıcı çıktısıyla doğrulandı. Diğer hedef cihaz ve kütüphane çalışması ölçülmedi. 00.5 CI/PC koşucusu/devir testi henüz yapılmadı. |
-| Kesin sonraki işlem | Diğer hedef cihaz (iş PC) envanterini uygun zamanda al; Python 3.14 + SQLite + uv önerisine kullanıcı kararını al. SQLite 3.50.4 ile WAL açma; gerçek runtime seçimini 00.3'te doğrula. 00.2 kararını bu PR'da kesinleştir. 00.3'e henüz geçme. |
+| Tamamlanan alt görev | 2/154, 00.2 PR #1 belge kabulü ve main geri okuması sağlandığında; aksi halde 1/154 |
+| 00.1 doğrulanmış SHA | `5e96aa5c6ab44f987714061275701c6e9636de05` |
+| 00.2 kanıt | [PR #1](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/1); bu karar commit'inin gerçek head ve merge SHA'sını GitHub'dan al. Kendi SHA'sını dosyaya yazma. |
+| Teknoloji | CPython 3.14 x64, SQLite (stdlib), uv, asyncio. Bağlayıcı karar ARCHITECTURE.md'de. |
+| İş PC | Erişim olmadı; kullanıcı bekletmeden ev PC ile devam etmeyi onayladı. ÖLÇÜLEMEDİ; uygun zamanda gerçek uyumluluk denenecek. |
+| Kod/Windows/PC | Üretim kodu yok. Ev PC Python 3.14.7 ve sqlite3 import çalıştı; gerçek proje kurulumu, CI/PC ve bağımsız devir testi yapılmadı. |
+| Kesin sonraki işlem | PR #1 merged ve main içerik/diff doğrulaması; başka açık iş yoksa tek kuruluş PR'ında 00.3 kartını uygula. |
 
-00.1 kapanışı: [başlangıç commit'i](https://github.com/hamdkose-ctrl/Jarvis-V3/commit/5e96aa5c6ab44f987714061275701c6e9636de05) main'de doğrulandı. [Parent ile karşılaştırma](https://github.com/hamdkose-ctrl/Jarvis-V3/compare/de38a1583da1af66007c4a3a8260f67bd3894bb3...5e96aa5c6ab44f987714061275701c6e9636de05) yalnız dört Markdown dosyası ekliyor, README değişmedi. Dört dosya exact SHA'dan okundu. 00.1 PASS (belge kabulü); 00 aşamasının tamamı veya üretim kabulü değil.
+00.1: [başlangıç commit'i](https://github.com/hamdkose-ctrl/Jarvis-V3/commit/5e96aa5c6ab44f987714061275701c6e9636de05), dört belge eklendi, README korundu; exact SHA geri okuması PASS.
 
-## 2. Aktif uygulama kartı — 00.2
+00.2: resmi destek/lisans/paket karşılaştırması ve ev PC envanteri yapıldı. Kullanıcı iş PC çıktısı alınamadığında ev PC ile devam kararını onayladı (10 Aralık 2026). Bu kararla CPython 3.14 x64 + SQLite + uv teknoloji temeli seçildi. İş PC uyumluluğu veya gelecekteki cihaz/ürün kabulü onaylanmış değildir. Python patch sürümü, kesin bağımlılıklar ve paketleme adayı gerçek kurulumda doğrulanır. Mevcut 3.50.4 SQLite WAL-reset düzeltme listesinde yok; WAL açılmayacak, uygun düzeltilmiş sürüm ve ihtiyaç kanıtlanana kadar standart rollback journal. [SQLite resmi açıklaması](https://sqlite.org/wal.html#the_wal_reset_bug). Gerekçe: Python ekosistemi, Windows API ve model/ses erişimi; .NET/Node ana runtime seçilmedi, ihtiyaç çıkmadıkça ek runtime yok. 00.2-01–03 tarihsel ayrıntıları PR #1 commit'lerinde korunur.
 
-**Amaç:** Tek Windows uygulaması için doğru, ücretsiz ve sürdürülebilir dil/runtime, depolama ve geliştirme/paketleme yaklaşımı. **Önkoşul:** 00.1 PASS. **Sahip:** Geliştirme ajanı. **Kapsam:** ROADMAP 00.2; dosya yalnız PROGRESS.md (öneri ve kanıt). **Kapsam dışı:** 00.3 iskeleti, kurulum, yeni motor, ücretli hizmet, UI teknolojisini erkenden kilitlemek, V2 kodu. **Durum:** Kaynak incelemesi tamamlandı; ev PC envanteri alındı. Python 3.14.7, SQLite 3.50.4 ve VRAM doğrulandı; diğer hedef PC bilgisi ve kullanıcı kararı bekliyor.
+## 2. Aktif uygulama kartı — 00.3
 
-### Gerekçeli teknoloji önerisi (henüz kesin karar değil)
+**Amaç:** Temiz, tek Python projesi; izole çalışma ortamı, tekrarlanabilir bağımlılıklar ve profil yapılandırması. **Önkoşul:** 00.2 karar PR'ının gerçek main kabulü. **Sahip:** Geliştirme ajanı. **Kapsam:** ROADMAP 00.3. **Kapsam dışı:** Brain/Core/Scheduler uygulaması, model/arayüz kurulumları, sahte yetenek, V2 kodu, ücretli servis.
 
-| Aday | Değerlendirme |
-|---|---|
-| CPython 3.14 x64, normal GIL'li sürüm | Önerilen tek ana runtime. Windows 10+ desteği; 2030'a dek yaşam döngüsü; pywin32 ve ONNX Runtime için 3.14 x64 paketleri mevcut; ses ve model ekosistemi ile uyumlu aday. GIL, yoğun CPU işlerini event loop dışında çalıştırmayı gerektirir. |
-| Python 3.15 | 2031'e dek destek; daha yeni olması tek başına üstünlük kanıtı değil. Gerekli paketlerin tümü için Windows uyumluluğu bu tur doğrulanmadı. Ana runtime olarak şimdilik seçilmedi. |
-| Python 3.13 | 2029'a dek destek; daha kısa kalan ömür ve güvenlik bakım evresi. 3.14'te gerekli bir paketin gerçek engeli çıkarsa yeniden değerlendirilebilir; paralel ikinci runtime zorunluluğu yok. |
-| C# / .NET 10 LTS | Windows API/yerel arayüz ve tip güvenliğinde güçlü; Microsoft desteği 2028'e dek, Windows 10 sürüm/edition koşulları var. Model/ses Python ekosistemiyle ek köprü gereksinimi doğurabilir. Ana runtime için seçilmedi, ileride yalnız kanıtlanmış ihtiyaçta yerel adapter adayı. |
-| TypeScript / Node.js LTS | UI/web için güçlü; ana çalışma motoru olarak model ve native Windows erişimini ek adaptörlerle çözmek gerekir. Şimdilik Node/Electron yüklemeye gerek yok. |
+1. Main, PR, AGENTS, ARCHITECTURE, ROADMAP 00.3 ve bu kartı doğrula; tek kuruluş PR'ını aç, 00.3–00.5 zorunlu sırasını aynı PR'da koru (ilk üretim merge'i için 00.5 CI/PC koşucusu gerekli). Daha önce hazırlanmış başka ajan işi varsa koru.
+2. Kök proje manifesti ve kaynak paketi için sade `pyproject.toml`, `src/jarvis/` düzeni, tek uygulama başlangıç noktası sözleşmesi, gerekli Git ignore kuralları ve geliştirici kurulum talimatı planla. İşlevsiz Brain/Core/uzman klasörleri veya üretim kodu oluşturma; girişin gerçek çalışması 00.4'te. Başlangıçta yalnız fiilen gerekli bağımlılıkları ekle; yükleme/başlatma ayrı.
+3. Ev PC'de mevcut `py -3.14` ve `uv --version` ile runtime/araç erişimini doğrula; eksikse kullanıcıya açık, güvenilir kurulum komutu öner. Sistem Python'larını değiştirme. Güncel CPython 3.14.x x64 patch adayını ve gerçek SQLite sürümünü doğrula. Gerçek uv ile lock üret; uydurma kilit dosyası yok. `uv lock --check` ve kilitli ortamın Python kimliğini ölç. Gerçek lock üretimi yapılamazsa ÖLÇÜLEMEDİ/ENGELLİ ve sıradaki işlem kaydı.
+4. Yerel profil verisi/config/log için Windows LocalAppData temelli, kullanıcı ve test alanları ayrı bir yol sözleşmesi; gerçek sır saklama işletim sistemi korumasına dayanır. Depoya sır, DB, model, günlük veya .venv girmez. Profil yolunun geçici/test alanıyla karışmadığını doğrula; kullanıcının mevcut JARVIS verisine dokunma.
+5. 00.3 gerçek manifest/lock, klasör/yol kuralları ve izole kurulum kanıtı kabul edilince 00.4 minimal çalıştırılabilir uygulama; ardından 00.5 CI/PC/devir kabulü. Üretim merge'i yalnız aynı HEAD Windows CI + PC watcher passed, validation.exit_code=0 ile. Sonra 00.6 ölçümü ve 00 aşaması kabulü.
 
-- **Depolama:** Python stdlib `sqlite3`, profil başına yerel SQLite veritabanı; işlem/transaction, tek mantıksal state sahibi ve Core CAS işlemleri. Tek dosya tabanlı kurulum, ayrı sunucu yok. Büyük belgeler/medya dosya sisteminde, metadata DB'de; sırlar OS korumalı depoda. SQLite açık kaynak/public domain. Ağ/senkron klasöründe aktif DB yok. WAL ve durability ayarları gerçek ihtiyaç ve testle belirlenir; bir yazma işlemi kısıtı, busy timeout, yedek/restore ve restart testleri ileride ilgili aşamada. SQLite resmi WAL-reset hatası 3.51.3+ ve belirtilen backportlarda düzeltilmiştir; runtime SQLite sürümünü kontrol et ve yamalı sürüm olmadan WAL'ı etkinleştirme.
-- **Eşzamanlılık:** stdlib asyncio ile asenkron I/O; bloklayan Win32/COM ve CPU/model işleri uygun worker thread/process ya da onaylı native adapter üzerinde. COM thread sahipliği, iptal ve kaynak yaşam döngüsü ölçülür. Tek mantıksal Scheduler; ayrı servis veya ikinci görev otoritesi yok. 00.2'de bunları kodlama.
-- **Bağımlılık yönetimi:** pyproject.toml + uv.lock, izole .venv. uv MIT/Apache-2.0; kilidi açıkça güncelle, CI'da locked sync, normal uygulama başlatmada otomatik kurulum/sync veya indirme yok. 00.3'te gerçek manifest oluşturulur; şimdilik pywin32, sounddevice, ONNX gibi paketler yalnız aday, yükleme yok.
-- **Paketleme:** Geliştirme aşamasında kilitli ortamdan doğrudan Python modülü; Windows dağıtımında PyInstaller one-dir aday (Windows üzerinde build/test ve lisans incelemesi); kurulum/geri alma 29'da. İlk çalışan arayüz ve 3D maskotun özel UI teknolojisi 07/21/26'da kullanım ve gerçek ölçümlerle belirlenir; PySide6 (LGPL/GPL şartları), WebView2, Electron alternatifleri. Şimdiden ikinci UI/runtime kurma.
-- **Lisans:** Python PSF, SQLite public domain, uv MIT/Apache-2.0. Bağımlılıkların ve modellerin özgün lisansı eklendiği aşamada ayrı doğrulanır. Paket varlığı, cihazda çalıştığı veya tüm modelin ücretsiz olduğu anlamına gelmez.
+**Doğrulama:** manifest/kilit gerçek uv komutu, izole Python 3.14 x64 kimliği, gerçek SQLite sürümü, import ve profil izolasyonu; Git diff ve temiz kurulum kontrolü. 00.3 başlamadan önceki bu belge PR'ı için Windows CI/PC UYGULANMAZ; kurulum ve çalıştırma henüz yapılmadı. Kullanıcıya bir sonraki turda gerekirse tek net PowerShell komutu ver. Bu kart tamamlanma iddiası değil.
+
+**Açık risk:** İş PC erişimi yok; minimum donanım/driver/Windows uyumluluğu uydurulmayacak. Ev GPU'su zorunlu değil. SQLite sürümünün WAL düzeltmesi kanıtlanmadı; WAL kapalı. Exact runtime patch ve uv sürümü henüz seçilmedi. Paketleyici/UI/model kararları sonraki ilgili aşamalarda. **Sonraki kesin işlem:** PR #1'i main'den doğrula, 00.3 adım 1–2.
+
+### 00.2 kaynak ve cihaz kanıtı (tarihsel)
 
 ### Kaynak kanıtları (10 Aralık 2026; canlı PC testi değildir)
 
@@ -62,16 +62,6 @@
 
 Ev bilgisayarı olarak etiketlendi; diğer kullanım cihazının donanımı bu çıktıdan çıkarılamaz. Bu güçlü cihaz geliştirme ve model deneylerine uygun adaydır; gerçek hız, GPU backend ve model uyumu ölçülmedi. Windows build 26300 bilgisi mevcut; servis kanalı/kararlılık durumu ayrıca doğrulanmadı. Ürün güçlü ev GPU'sunu zorunlu bağımlılık yapmayacak; farklı gerçek kapasitelere uyum korunur. Python 3.15 varsayılan kalabilir, proje açıkça 3.14 x64 kullanacak (öneri); sistemdeki Python kurulumlarını kaldırma/değiştirme.
 
-### Ev PC ek ölçümü ve teknik karar adayı (10 Aralık 2026)
-
-Kullanıcının `py -3.14 -c ...` ve `nvidia-smi --query-gpu=name,memory.total --format=csv,noheader` çıktıları: CPython 3.14.7 x64; sqlite3 3.50.4; RTX 5070 Ti Laptop GPU 12227 MiB. Python çalışması ve sqlite3 import doğrulandı; DB işlemi, CUDA/ONNX çalışması, gerçek model hızı henüz test edilmedi.
-
-SQLite resmi [WAL-reset açıklaması, §11](https://sqlite.org/wal.html#the_wal_reset_bug) ve [3.51.3 sürüm notu](https://sqlite.org/releaselog/3_51_3.html): çok nadir eşzamanlı WAL yazma/checkpoint yarışında veri bozulması olasılığı; düzeltme 3.51.3 ve sonraki sürümlerde, ayrıca 3.50.7 ve 3.44.6 backportlarında. Gözlenen 3.50.4 bu düzeltme listesinde yok. Bu, SQLite mimarisini reddetme nedeni değildir; ilk kurulumda gerçek sqlite3 sürümünü ölç, desteklenen güncel Python 3.14.x paketini tercih et ve düzeltme kanıtı olmadan WAL etkinleştirme. Gerekli aşamaya kadar standart rollback journal (DELETE) yeterlidir; WAL gerekip gerekmediğini gerçek iş yüküyle belirle. Sistem DLL'lerini elle değiştirme, paralel DB motoru/yama kurma. Kullanıcının mevcut Python kurulumlarına dokunma; 00.3'te izole proje runtime'ı ve kilitli bağımlılıklar. Bugün kurulum yok.
-
-Diğer hedef cihaz: iş PC envanteri henüz alınmadı; ev PC'nin 61,7 GiB RAM ve 12227 MiB VRAM değerlerini ona atfetme. Aynı salt okunur Windows/CPU/RAM/GPU/Python kontrolünü, mümkünse Python SQLite sürümünü diğer cihazda al. Kullanıcıya uygun zamanda sor; varsayım ile PASS verme. 00.2 seçimi ve kullanıcı kararı henüz kapanmadı.
-
-**Kabul:** Hedef Windows/kurulu runtime bilgisi + resmi kaynaklar ile uygunluk; kullanıcı gerekçeli teknoloji önerisini değerlendirir; seçilen sürüm/varsayım/henüz ölçülmeyen noktalar kaydedilir. 00.2 kabulü olmadan 00.3 açma. Gerçek PC testi ve bağımsız devir 00.5'te; bu belge-only PR için üretim CI/PC UYGULANMAZ. Kaynak incelemesi, gerçek PC uyumluluk PASS'i değildir.
-
 ## 3. Son kararlar ve checkpoint kayıtları
 
 | Tarih / kayıt | Değişiklik ve gerekçe | Kanıt / devam |
@@ -85,19 +75,19 @@ Diğer hedef cihaz: iş PC envanteri henüz alınmadı; ev PC'nin 61,7 GiB RAM v
 | 10 Aralık / 00.2-01 | Resmi destek, paket, lisans ve yerel depolama kaynakları karşılaştırıldı; CPython 3.14 + SQLite + uv önerisi. | Bu PR; kullanıcı kararı bekliyor. |
 | 10 Aralık / 00.2-02 | Kullanıcı ev PC envanterini verdi. Windows 11 x64, 61,7 GiB, Ryzen 9 9955HX3D, RTX 5070 Ti Laptop; Python 3.14 ve 3.15 x64 mevcut. | Yukarıdaki kullanıcı çıktısı; bu kayıt ilk envanter anına ait. |
 | 10 Aralık / 00.2-03 | Ev PC'de CPython 3.14.7 x64, sqlite3 3.50.4 ve RTX 5070 Ti 12227 MiB VRAM ölçüldü; resmi SQLite WAL-reset düzeltmesi kontrol edildi. | Python çalıştı; sqlite3 import başarılı. WAL için düzeltilmiş sürüm şartı; diğer cihaz ve kullanıcı kararı bekliyor. |
+| 10 Aralık / 00.2-04 | İş PC bilgisi alınamadı; kullanıcı ev PC ile devam etmeyi onayladı. CPython 3.14 x64 + SQLite + uv kararı ARCHITECTURE'a işlendi, ROADMAP ve PROGRESS aynı sıraya bağlandı. | PR #1 belge kabulü; iş PC ÖLÇÜLEMEDİ. 00.3 sırada. |
 
 ## 4. Kanıt ve engeller
 
 | Kontrol | Durum | Kanıt / neden |
 |---|---|---|
-| 00.1 depo kaydı | PASS | 5e96aa5c6ab44f987714061275701c6e9636de05; dört dosya geri okundu, diff yalnız dört ekleme |
-| 00.2 resmi kaynak incelemesi | PASS (statik) | Yukarıdaki bağlantılar; paket varlığı gerçek yürütme testi değil |
-| Ev PC Windows/runtime envanteri | PASS (envanter) | Kullanıcının PowerShell çıktısı; 3.14 x64 kurulu, varsayılan 3.15 |
-| Ev PC Python/SQLite/VRAM | PASS (envanter) | 3.14.7 x64, SQLite 3.50.4, 12227 MiB; sqlite3 import başarılı |
-| SQLite WAL düzeltmesi | FAIL (mevcut sürüm) | 3.50.4 düzeltme listesinde yok; WAL kapalı kalacak, güncel runtime seçimi 00.3'te doğrulanacak |
-| Diğer hedef cihaz | ÖLÇÜLEMEDİ | İş PC envanteri bekleniyor |
-| 00.2 kullanıcı kararı | BEKLİYOR | Gerekçeli öneri sunuldu; 00.3'e geçilmedi |
-| Windows CI/PC | UYGULANMAZ (belge-only) | 00.5 koşucusu henüz yok |
+| 00.1 depo kaydı | PASS | 5e96aa5c6ab44f987714061275701c6e9636de05; dört dosya geri okundu |
+| 00.2 teknoloji seçimi | Belge kabulü | PR #1; kullanıcı devam onayı, ev PC envanteri, resmi kaynaklar; merge ve exact geri okuma ile kapanır |
+| Ev PC Python/SQLite/VRAM | PASS (envanter) | 3.14.7 x64, SQLite 3.50.4, 12227 MiB |
+| SQLite WAL düzeltmesi | FAIL (mevcut sürüm) | WAL kapalı; ihtiyaç ve düzeltilmiş sürüm doğrulanmalı |
+| İş PC | ÖLÇÜLEMEDİ — ertelendi | Erişim yok, kullanıcı ev PC ile ilerlemeyi kabul etti |
+| 00.3 kurulum/manifest/kilit | BAŞLANMADI | Sıradaki aktif iş |
+| Windows CI/PC | UYGULANMAZ (bu belge PR'ı) | 00.5'te kurulacak; üretim merge kapısı korunur |
 | Bağımsız ajan devir deneyi | ÖLÇÜLEMEDİ | 00.5 kapsamı |
 | 288 özgün eski bulgu | KOŞULLU ERTELENDİ | 29. aşama; eski kod yok |
 

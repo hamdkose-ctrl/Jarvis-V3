@@ -2,7 +2,7 @@
 
 **Revizyon 5 · 10 Aralık 2026 — depo başlangıç kaydı**  
 **Depo:** `hamdkose-ctrl/Jarvis-V3`  
-**Durum:** Üretim kodu başlamadı. Aktif sıra 00 — kuruluş. Dört belge ilk yetkili depo checkpoint'idir; 00.1 kabulü gerçek git kanıtı ile doğrulanır, kesin devam noktası PROGRESS.md içindedir.
+**Durum:** Üretim kodu başlamadı. Aktif sıra 00 — kuruluş. 00.1 başlangıç belgeleri doğrulandı, 00.2 teknoloji kararı kaydedildi; bu PR'ın belge kabulü main'de doğrulandıktan sonra 00.3. Kesin devam noktası PROGRESS.md içindedir.
 
 Bu dosya Brain (BRAIN-00–11), OTONOM (OTO-1–9), SERBEST (SER-1–4), genel ürün yol haritası ve araştırma defterindeki 15 araştırma ile Harness² deneyini **tek uygulama sırasına** bağlar. `ARCHITECTURE.md` mimari sözleşmedir, `AGENTS.md` geliştirme usulüdür, `PROGRESS.md` canlı iş ve devir kaydının tek kaynağıdır. Bunlar ikinci iş kuyruğu değildir. V2 kodu, eski PR durumları, legacy/uyumluluk/göç adımları ve eski başarı etiketleri alınmaz.
 
@@ -52,7 +52,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 | Aşama | Konu | Durum | Önceki bağımlılık | Somut kazanım |
 |---|---|---|---|---|
-| 00 | Kuruluş | AKTİF — başlangıç belgeleri / teknoloji kararı | Yok; yeni bağımsız depo, README başlangıcı. | Çalıştırılabilir temiz temel. |
+| 00 | Kuruluş | AKTİF — teknoloji kararı / proje yapısı | Yok; yeni bağımsız depo, README başlangıcı. | Çalıştırılabilir temiz temel. |
 | 01 | Ortak veri sözleşmeleri | BAŞLANMADI | 00 | Ortak, test edilebilir dil. |
 | 02 | Model ve sağlayıcı | BAŞLANMADI | 01 | İlk gerçek model yanıtı. |
 | 03 | Bağlam ve referanslar | BAŞLANMADI | 01–02; temel kalıcı geçmiş/tercihler, 08 ve 12'de genişleyecek. | Bağlamlı konuşma ve gerçek referans. |
@@ -90,7 +90,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ### 00 — Kuruluş
 
-**Durum:** AKTİF (00.1 başlangıç kaydı; kabulü doğrulanınca 00.2; üretim henüz yok)  
+**Durum:** AKTİF (00.1–00.2 belge kabulü sonrası 00.3; üretim henüz yok)  
 **Bağımlılık:** Yok; yeni bağımsız depo, README başlangıcı.  
 **Kazanım:** Çalıştırılabilir temiz temel.
 
@@ -777,8 +777,8 @@ Kaynaklar:
 - Özgün 15 araştırmanın tam metinleri, ham sonuçları, bazı kaynak bağlantıları ve eski üç büyük rapor (`JARVIS-v2_10_Bolum_Birlesik_Mimari_Arastirma_2026-11-16.pdf`, `JARVIS-v2_TEK_BIRLESIK_TAM_MIMARI_RAPOR.docx`, `JARVIS_Rapor.pdf`) sağlanmadı. Defterde aktarılan 288 eski bulgunun her birinin birebir eşlemesi yapılmış değildir; ulaşılınca yalnız ilgili aşamalara çapraz eşlenir. Yeni araştırma sonucunu gerçek ölçüm gibi yazma.
 - V2'nin aktif genel planındaki tarihsel hata/PR kayıtlarının her birini birebir yeni göreve çevirmedik. Eski uygulama sorunları gerekli ürün davranışına/regresyona dönüştürülür; eski kod veya uyumluluk borcu alınmaz. Onaylanmamış fikir havuzu otomatik geliştirme emri değildir.
 - V4 mutabakatı: OTONOM/SERBEST ayrı mod değildir; doğal inisiyatif, gerçek doğruluk, otomatik kota/kesinti devamı, dar refleks dışında kelime kalıbı yasağı, ihtiyaç kadar model/plan/lease, erken tek hafıza ve sağlık görünümü, alan kodundan arındırılmış Core. Temel bağımlılık ve aynı SHA kabul kuralı korunur.
-- Bu revizyonun planlama kararları: 00–30 numarası korundu; araştırmalar ilgili aşamaya taşındı; asgari sözleşme önce, gerçek veri sahibi hazır olduğunda bağlantı; erken dikey ses/PC dilimi; canlı mesaj/dış effect öncesinde kalıcı tekrar önleme; tüm RAM hedefleri kaldırıldı. Teknik dil, model, framework, depolama ve sunucu seçimi henüz kesinleşmedi.
+- Bu revizyonun planlama kararları: 00–30 numarası korundu; araştırmalar ilgili aşamaya taşındı; asgari sözleşme önce, gerçek veri sahibi hazır olduğunda bağlantı; erken dikey ses/PC dilimi; canlı mesaj/dış effect öncesinde kalıcı tekrar önleme; tüm RAM hedefleri kaldırıldı. 00.2 kararında ana runtime CPython 3.14 x64, yerel SQLite ve uv seçildi; kesin patch/runtime kurulumu 00.3'te doğrulanacak. Model, UI framework ve paketleyici seçimleri ilgili aşamalara bırakıldı; ayrı veritabanı sunucusu yok.
 
 ## 6. Şu an yapılacak tek iş
 
-**00.1 → 00.2:** Bu dört belgenin ilk main commit'ini gerçek GitHub içeriği ve diff ile doğrula; PROGRESS.md kabul şartı sağlanırsa aktif iş 00.2'dir. 00.2'de dil/runtime ve temel depolama kararını gerçek Windows ortamı, destek ve lisans kanıtıyla kullanıcıya gerekçeli sun. Ardından 00.3–00.6. Henüz üretim kodu veya canlı kabul yok; 00.1 kabulü 00 aşamasının tamamı değildir.
+**00.3:** 00.2 karar PR'ının main'de kabul edildiğini doğrula. ARCHITECTURE.md teknoloji temelini kullanarak sade proje yapısını, izole ortamı, gerçek manifest/kilidi ve profil yapılandırmasını oluştur. 00.4 ve 00.5'i sırasıyla tamamla; ilk üretim PR'ı, aynı HEAD için CI ve PC kabul koşulu kurulup sağlanmadan merge edilmez. 00.6 ölçümü ve aşama 00 gerçek kabulü olmadan 01'e geçilmez. İş PC uyumluluğu henüz ölçülmedi.
