@@ -200,7 +200,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 **Gerçek kabul:** Gerçek modelle niyet/hedef ≥%95 hedefi, kritik yanlış eylem önerisi 0 hedefi; argüman ve çoklu komut ayrı rapor. Effect yürütülmediğinden gerçek yanlış effect ölçümü 05–06/16/30'a aittir.
 
-**Kanıt / SHA:** Henüz yok.
+**Kanıt / SHA:** 04.1 kodlandı — yazılı giriş tek Brain JSON kararına bağlı, eylem yok; exact CI/PC PR #6'da bekleniyor.
 
 ### 05 — Core ve hafif yetki
 

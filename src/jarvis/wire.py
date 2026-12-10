@@ -167,9 +167,17 @@ def _proposal_payload(raw, kind, cls, request):
     if not isinstance(request, Request):
         raise ValueError("trusted request required")
     names = [item.name for item in fields(cls) if item.name != "request"]
-    data = dict(_object(_payload(raw, kind), (*names, "request_id")))
-    if type(data["request_id"]) is not str or data.pop("request_id") != request.request_id:
-        raise ValueError("request correlation mismatch")
+    payload = _payload(raw, kind)
+    # Correlation is the trusted caller's binding, not model evidence: an echoed id
+    # is optional, and a wrong one is still rejected instead of being rewritten.
+    expected = set(names)
+    got = set(payload)
+    if got not in (expected, expected | {"request_id"}):
+        raise ValueError("unexpected or missing contract fields")
+    data = dict(payload)
+    if "request_id" in data:
+        if type(data["request_id"]) is not str or data.pop("request_id") != request.request_id:
+            raise ValueError("request correlation mismatch")
     data["request"] = request
     return data
 

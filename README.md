@@ -40,7 +40,17 @@ $LASTEXITCODE
 
 Bir serbest yazılı girdi gönder; uygulama benzersiz Request ID ile alındığını ama henüz işlenmediğini bildirir. Ctrl+C ile çık (130); stdin EOF normal çıkış (0). Aynı profil açıkken ikinci süreç 2 döndürür; hata 1. Yerel profilin `logs/events.jsonl` dosyası yalnız yapılandırılmış olayları içerir, ham metni içermez. Otomatik kurulum, model çağrısı ve sahte görev başarısı yok. Üretim kabulü değildir.
 
-## 03.1–03.4 bağlam, referans ve katalog (devam eden dilim)
+## 04.1 tek semantik Brain (devam eden dilim)
+
+Yazılı girişte her istek tek bir Brain çağrısına gider: `brain.system_prompt` kısa katalog kartlarını, kırpılmış geçmişi, açık tercihleri, seçili referansları ve gözlenen adayları tek sınırlı istemde birleştirir; kullanıcı metni ayrı kullanıcı mesajı olarak gider. Model yalnız `brain_decision` JSON zarfı döndürür ve `wire.decode_brain_decision` bunu katı biçimde çözer.
+
+- Karar sohbet/açıklama/görev/denetim ayrımını, hedef ilişkisini (`new|continue|add|change|pause|resume|cancel`), görev şeklini ve uzman seçimini taşır; `reply` tek sesin metnidir.
+- Brain hiçbir eylem yürütmez ve hiçbir işi yaptığını iddia etmez; öneri yalnız `Yürütülmedi: …` satırıyla raporlanır.
+- Sözleşmeye uymayan çıktı (düz metin, eksik alan, uydurma referans/uzman) karar sayılmaz: `brain.invalid` kaydı düşer, kullanıcıya kısa açıklama yapılır, model çağrısı tekrarlanmaz.
+- İstek kimliği modelden istenmez; yerel taraf `Request`i kendisi bağlar, model yine de yanlış kimlik gönderirse reddedilir.
+- Gerçek modelle (groq/openai/gpt-oss-20b) ölçülen istem 864 karakter; yanıt `Karar: chat` + doğal Türkçe metin, eylem yok.
+
+## 03.1–03.4 bağlam, referans ve katalog (03 kapandı)
 
 Yazılı oturumda her istek tek `context.build_context` paketine girer: mevcut Request, ilgili konuşmanın geçmişi, açık tercihler ve gerçek yerel gözlemlerden oluşan aday kümesi (`candidates.CandidateSnapshot`). Geçmiş bir kaynak değildir; yalnız gerçek yanıtlar aday olur ve hiçbiri kendiliğinden seçilmez.
 

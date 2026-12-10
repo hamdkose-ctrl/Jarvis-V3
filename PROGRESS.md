@@ -9,7 +9,7 @@
 | Alan | Gerçek durum |
 |---|---|
 | Aktif aşama | 03 kapanışı (merge onaylı) → 04 — Tek Brain |
-| Aktif alt görev | 04.1 — tek semantik Brain'in gerçek yazılı girişe bağlanması |
+| Aktif alt görev | 04.2 — sınırlı düzeltme turu ve WAIT yolu (04.1 kodlandı) |
 | Tamamlanan | 16/154 alt görev; 3/31 main aşama |
 | 03 kabul | [PR #5](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/5) açık; 03.2–03.4 exact head `89a806dd2cdb08f29a12f4cda87e5b4d76f27008` [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48669393719) SUCCESS, [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/5#issuecomment-7603586655) PASSED, 87 PASS + 1 beklenen skip, `validation.exit_code=0`. Önceki 03.1 exact `fe1ce41`, 74 PASS + 1 skip. |
 | 00 kabul | [PR #2](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/2) merged; exact kabul head `e9a0bc882ed3186ed7673c10755a76c0ab9d0103`, merge/main `4cc0debf1b4d60f033e97fb3b490b296ba5117ae` |
@@ -20,10 +20,13 @@
 
 ## 2. Aktif uygulama kartı — 04.1
 
-**Amaç:** Tek Brain'in gerçek yazılı girişte sohbet/açıklama/eylem ayrımını, hedef ilişkisini ve uzman seçimini katı JSON öneri olarak üretmesi; hiçbir eylemi yürütmemesi. **Başlangıç durumu:** yeni iş; ilk dilim.
-**Sonraki kesin işlem:** 04.1 sözleşme bağlantısı + gerçek model ölçümü (04.3 holdout ayrı).
+**Amaç:** Tek Brain'in gerçek yazılı girişte sohbet/açıklama/eylem ayrımını, hedef ilişkisini, görev şeklini ve uzman seçimini katı JSON öneri olarak üretmesi; hiçbir eylemi yürütmemesi. **Sahip:** Brain karar+yanıt üretir (tek ses); Core/uzman 05+'te yürütür. **Dosyalar:** `brain.py` (istem + `decide`), `decision.py` (`reply` + `REPLY_LIMIT`), `wire.py` (`request_id` modelden istenmez, yanlışsa reddedilir), `__main__.py` (yazılı giriş Brain'e bağlı, `--json` kaldırıldı), `tests/test_brain.py`, `validate_windows.py`. **Kapsam dışı:** eylem yürütme, Core izni (05), ikinci semantik router, anahtar kelime tablosu, sınırlı düzeltme turu (04.2).
+1. `brain.system_prompt`: kısa katalog kartları (24 sınır), kırpılmış geçmiş (6 tur, alan başına 160 karakter), seçili referanslar, gözlenen adaylar "seçim değil" etiketiyle, bekleyen soru notu. Kullanıcı metni isteme kopyalanmaz, ayrı kullanıcı mesajı olarak gider.
+2. `brain.decide`: tek model çağrısı `ModelClass.BRAIN` + `OutputMode.JSON`; yanıt `wire.decode_brain_decision` ile çözülür. Uydurma referans/uzman/capability reddedilir; düz metin sağlayıcı sınırında reddedilir.
+3. CLI: karar `chat|task|explanation|audit` olarak yazılır, yanıt tek sesin metnidir; `task` kararında yalnız `Yürütülmedi: …` özeti basılır, hiçbir etki yapılmaz. Sözleşme hatasında `brain.invalid` + kısa açıklama, otomatik onarım yok (04.2).
+4. Canlı doğrulama (gerçek profil, groq/openai/gpt-oss-20b): istem 864 karakter; `Karar: chat` + doğal Türkçe yanıt, eylem yok, çıkış 0. **Risk:** ücretsiz model JSON zarfını bozabilir; şimdilik tek deneme (04.2 sınırlı düzeltme/WAIT ekleyecek). **Sonraki kesin işlem:** 04.2 sınırlı düzeltme turu + WAIT yolu.
 
-## 2b. Önceki uygulama kartı — 03.4
+## 2b. Kart — 03.4 (kapandı)
 
 **Amaç:** Bağlamın kırpılması, kaynak metni ile kullanıcı isteğinin ayrı kalması ve açık uçlu bekleyen sorunun ilgisiz yeni isteği tüketmemesi; bağlam kopya state veya izin deposuna dönüşmez. **Sahip:** Memory bekleyen soru kaydı; Context salt okunur görünüm; Brain 04'te yanıt üretimi. **Dosyalar:** `memory.py` (şema v2 + `questions`), `context.py` (`model_history`, `awaiting_answer`, `open_question`), `__main__.py`, testler, `validate_windows.py`. **Kapsam dışı:** token sayacıyla dinamik bütçe, model tarafı bağlam politikası (04), eski soruyu kendiliğinden kapatma, sorudan izin/izin üretme.
 1. `Memory.ask/open_question/answer_question`: açık soru gerçek satırdır; aynı istek için idempotent, farklı tür çakışma reddi. `answer_question` kendini kapatamaz, zaten kapatılmışı yeniden kapatamaz, bilinmeyen yanıt kaydını kabul etmez. v1 veritabanı kayıpsız v2'ye geçer.

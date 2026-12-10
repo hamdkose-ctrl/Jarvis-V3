@@ -16,10 +16,13 @@ from uuid import uuid4
 
 from .paths import ProfilePaths, development_profile
 from .memory import HistoryTurn, Memory
+from .brain import decide as brain_decide, system_prompt, task_preview
 from .candidates import Candidate, CandidateKind, CandidateSnapshot
+from .catalog import Catalog
+from .capability import CapabilityHub
 from .context import ConversationContext, build_context
 from .credentials import CredentialError, ProfileSecrets
-from .provider import MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage, OutputMode, ProviderError
+from .provider import ModelAccess, ModelClass, ProviderError
 from .provider_catalog import provider_hub
 from .provider_http import valid_bearer, valid_cloudflare_account
 from .request import RequestOrigin, RequestSource
@@ -86,8 +89,7 @@ def reference_note(context: ConversationContext) -> str:
 
 
 def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
-                 output=OutputMode.TEXT, allow_alternative=False, task_class=None,
-                 conversation_id=None) -> int:
+                 allow_alternative=False, task_class=None, conversation_id=None) -> int:
     memory = Memory(profile)
     if conversation_id is not None:
         memory.require_conversation(conversation_id)
@@ -157,16 +159,11 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     record(log, session_id, "reference.question", "waiting", received, request=request)
                     print(note, flush=True)
                     continue
-                call = ModelCall(request, (
-                    ModelMessage(MessageRole.SYSTEM,
-                                 "Sen JARVIS'sin. Kullanıcıya Türkçe, açık ve kısa yanıt ver. "
-                                 "Herhangi bir araç veya bilgisayar işlemi yaptığını iddia etme."),
-                    ModelMessage(MessageRole.USER, request.text),
-                ), output, task_class)
                 try:
-                    reply = asyncio.run(hub.generate(
-                        call, profile=profile, provider_id=route.provider_id, model_id=route.model_id,
-                        allow_alternative=allow_alternative, on_event=lambda event: write_event(log, event)))
+                    turn = asyncio.run(brain_decide(
+                        hub, profile, context, Catalog(CapabilityHub()), route=route,
+                        allow_alternative=allow_alternative,
+                        on_event=lambda event: write_event(log, event)))
                 except ProviderError as error:
                     record(log, session_id, "model.failed", "error", received,
                            request=request, error_code=error.problem.value)
@@ -176,18 +173,28 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 except KeyboardInterrupt:
                     record(log, session_id, "model.cancelled", "cancelled", received, request=request)
                     raise
+                except ValueError:
+                    # A proposal outside the contract is explained, never repaired by guessing.
+                    record(log, session_id, "brain.invalid", "error", received,
+                           request=request, error_code="contract_mismatch")
+                    print("JARVIS: Kararı sözleşmeye uymadı; hiçbir eylem yapılmadı. "
+                          "Soruyu daha açık yazar mısınız?", flush=True)
                 else:
-                    memory.record_reply(conversation_id, request.request_id, reply.text,
-                                        provider_id=reply.provider_id, model_id=reply.model_id,
+                    decision = turn.decision
+                    memory.record_reply(conversation_id, request.request_id, turn.reply_text,
+                                        provider_id=route.provider_id, model_id=route.model_id,
                                         created_at=datetime.now(timezone.utc))
-                    record(log, session_id, "model.replied", "ok", received, request=request)
+                    record(log, session_id, "brain.decided", "ok", received, request=request)
                     resolved = [context.resolve(reference).status.value
                                 for reference in context.request.context]
                     if resolved:
                         print("JARVIS: Kaynak: " + ",".join(resolved), flush=True)
-                    if reply.provider_id != route.provider_id:
-                        print(f"JARVIS: Ücretsiz alternatif kullanıldı: {reply.provider_id}/{reply.model_id}.", flush=True)
-                    print("JARVIS: " + reply.text, flush=True)
+                    print(f"JARVIS: Karar: {decision.kind.value}; istem={turn.prompt_chars} karakter.", flush=True)
+                    preview = task_preview(decision)
+                    if preview:
+                        print("JARVIS: " + preview, flush=True)
+                    if turn.reply_text:
+                        print("JARVIS: " + turn.reply_text, flush=True)
         except KeyboardInterrupt:
             record(log, session_id, "application.stopped", "cancelled", started)
             print("\nJARVIS: Kapatıldı.", flush=True)
@@ -247,7 +254,6 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="JARVIS — model denemesi")
     parser.add_argument("--provider", choices=sorted({route.provider_id for route in routes}))
     parser.add_argument("--model", choices=sorted({route.model_id for route in routes}))
-    parser.add_argument("--json", action="store_true", help="Modelden JSON nesnesi iste.")
     parser.add_argument("--task-class", choices=[item.value for item in ModelClass],
                         help="Geliştirme denemesi: güvenilir tipli model kullanım sınıfı; niyet çözmez.")
     parser.add_argument("--allow-free-alternative", action="store_true",
@@ -280,13 +286,11 @@ def main() -> int:
                        or args.set_preference is not None or args.list_preferences
                        or args.delete_preference is not None)
     if managing_memory and (args.resume_conversation is not None or route is not None
-                            or args.configure_free is not None or args.json or args.allow_free_alternative):
+                            or args.configure_free is not None or args.allow_free_alternative):
         parser.error("Yerel hafıza yönetimi ayrı işlemdir.")
-    if args.configure_free is not None and (route is not None or args.json or args.allow_free_alternative
+    if args.configure_free is not None and (route is not None or args.allow_free_alternative
                                             or args.resume_conversation is not None):
         parser.error("Anahtar kurulumu ve model denemesi ayrı işlemlerdir.")
-    if args.json and route is None:
-        parser.error("--json requires --provider and --model")
     if args.allow_free_alternative and (route is None or not hub.alternatives_for(route, task_class)):
         parser.error("Seçilen model için doğrulanmış ücretsiz alternatif yok.")
     try:
@@ -335,7 +339,6 @@ def main() -> int:
                     print("JARVIS: Tercih silindi.")
                 return 0
             return text_session(profile, started, hub=hub, route=route,
-                                output=OutputMode.JSON if args.json or task_class is ModelClass.BRAIN else OutputMode.TEXT,
                                 allow_alternative=args.allow_free_alternative, task_class=task_class,
                                 conversation_id=args.resume_conversation)
     except ProfileInUse:
