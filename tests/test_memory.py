@@ -77,6 +77,44 @@ class MemoryTests(unittest.TestCase):
                                      provider_id="groq", model_id="m", created_at=self.now)
         self.assertEqual(self.memory.history(conv)[0].reply, "real")
 
+    def test_open_question_waits_until_exact_explicit_answer_and_survives_reopen(self):
+        conv = self.memory.create_conversation(self.now)
+        self.memory.record_request(conv, self.request, origin=self.origin)
+        question = self.memory.ask(conv, self.request.request_id, reference_kind="last_output",
+                                   asked_at=self.now)
+        self.assertIsNone(question.answered_by)
+        self.assertEqual(self.memory.ask(conv, self.request.request_id,
+                                         reference_kind="last_output", asked_at=self.now), question)
+        with self.assertRaises(ValueError):
+            self.memory.ask(conv, self.request.request_id, reference_kind="person", asked_at=self.now)
+        reopened = Memory(self.profile)
+        self.assertEqual(reopened.open_question(conv), question)
+        # An unrelated later request must not close the pending question.
+        later = RequestOrigin(self.origin.session_id, "local", self.profile.root.name,
+                              RequestSource.TEXT, (self.ref,)).create(
+            uuid4().hex, self.now + timedelta(seconds=1), text="ilgisiz yeni istek", context=(self.ref,))
+        reopened.record_request(conv, later, origin=replace(self.origin, available_references=(self.ref,)))
+        self.assertEqual(reopened.open_question(conv), question)
+        with self.assertRaises(ValueError):
+            reopened.answer_question(conv, "f" * 32, answered_by=later.request_id)
+        reopened.answer_question(conv, self.request.request_id, answered_by=later.request_id)
+        self.assertIsNone(reopened.open_question(conv))
+        with self.assertRaises(ValueError):
+            reopened.answer_question(conv, self.request.request_id, answered_by=later.request_id)
+
+    def test_v1_database_is_migrated_without_losing_turns(self):
+        conv = self.memory.create_conversation(self.now)
+        self.memory.record_request(conv, self.request, origin=self.origin)
+        with closing(sqlite3.connect(self.memory._path)) as db:
+            db.execute("DROP TABLE questions")
+            db.execute("PRAGMA user_version = 1")
+            db.commit()
+        migrated = Memory(self.profile)
+        self.assertIsNone(migrated.open_question(conv))
+        self.assertEqual([turn.request for turn in migrated.history(conv)], [self.request])
+        with closing(sqlite3.connect(migrated._path)) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
+
     def test_explicit_preference_update_delete_and_profile_isolation(self):
         first = self.memory.set_preference("yanıt_uzunluğu", "kısa", updated_at=self.now)
         self.assertEqual(first.version, 1)

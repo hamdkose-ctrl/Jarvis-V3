@@ -52,6 +52,25 @@ class Preference:
             raise ValueError("invalid preference version")
 
 
+@dataclass(frozen=True, slots=True)
+class OpenQuestion:
+    """A pending reference question; it is not a request, a task or a source."""
+
+    conversation_id: str
+    request_id: str
+    reference_kind: str
+    asked_at: datetime
+    answered_by: str | None = None
+
+    def __post_init__(self):
+        require_identifier(self.conversation_id, "conversation id")
+        require_identifier(self.request_id, "request id")
+        require_text(self.reference_kind, "reference kind")
+        require_utc(self.asked_at)
+        if self.answered_by is not None:
+            require_identifier(self.answered_by, "answering request id")
+
+
 class Memory:
     """Local SQLite only; the trusted caller supplies the actual profile.
 
@@ -100,8 +119,26 @@ class Memory:
                     db.execute("""CREATE TABLE preferences (
                         key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL,
                         version INTEGER NOT NULL CHECK(version > 0), updated_at TEXT NOT NULL)""")
-                    db.execute("PRAGMA user_version = 1")
-                elif version != 1:
+                    db.execute("""CREATE TABLE questions (
+                        sequence INTEGER PRIMARY KEY,
+                        conversation_id TEXT NOT NULL REFERENCES conversations(id),
+                        request_id TEXT NOT NULL,
+                        reference_kind TEXT NOT NULL,
+                        asked_at TEXT NOT NULL,
+                        answered_by TEXT,
+                        UNIQUE (conversation_id, request_id))""")
+                    db.execute("PRAGMA user_version = 2")
+                elif version == 1:
+                    db.execute("""CREATE TABLE questions (
+                        sequence INTEGER PRIMARY KEY,
+                        conversation_id TEXT NOT NULL REFERENCES conversations(id),
+                        request_id TEXT NOT NULL,
+                        reference_kind TEXT NOT NULL,
+                        asked_at TEXT NOT NULL,
+                        answered_by TEXT,
+                        UNIQUE (conversation_id, request_id))""")
+                    db.execute("PRAGMA user_version = 2")
+                elif version != 2:
                     raise ValueError("unsupported memory schema version")
                 scope = db.execute("SELECT owner_id, profile_id FROM scope").fetchall()
                 if len(scope) != 1 or tuple(scope[0]) != ("local", self._profile_id):
@@ -193,6 +230,62 @@ class Memory:
             db.execute("""UPDATE turns SET reply=?, reply_provider=?, reply_model=?, reply_at=?
                           WHERE conversation_id=? AND request_id=?""",
                        (text, provider_id, model_id, created_at.isoformat(), conversation_id, request_id))
+
+    def ask(self, conversation_id: str, request_id: str, *, reference_kind: str,
+            asked_at: datetime) -> OpenQuestion:
+        """Record one open question. It never becomes context, permission or a task."""
+        require_identifier(request_id, "request id")
+        require_text(reference_kind, "reference kind")
+        require_utc(asked_at)
+        with self._transaction(write=True) as db:
+            self._conversation(db, conversation_id)
+            previous = db.execute(
+                "SELECT * FROM questions WHERE conversation_id=? AND request_id=?",
+                (conversation_id, request_id)).fetchone()
+            if previous is not None:
+                entry = self._question(previous)
+                if entry.reference_kind != reference_kind:
+                    raise ValueError("conflicting open question")
+                return entry
+            cursor = db.execute(
+                "INSERT INTO questions (conversation_id, request_id, reference_kind, asked_at) "
+                "VALUES (?, ?, ?, ?)", (conversation_id, request_id, reference_kind, asked_at.isoformat()))
+            return OpenQuestion(conversation_id, request_id, reference_kind, asked_at, None)
+
+    def open_question(self, conversation_id: str) -> OpenQuestion | None:
+        """The newest unanswered question; only an explicit answer may close it."""
+        with self._transaction() as db:
+            self._conversation(db, conversation_id)
+            row = db.execute(
+                "SELECT * FROM questions WHERE conversation_id=? AND answered_by IS NULL "
+                "ORDER BY sequence DESC LIMIT 1", (conversation_id,)).fetchone()
+            return None if row is None else self._question(row)
+
+    def answer_question(self, conversation_id: str, request_id: str, *, answered_by: str):
+        """Close the question by the exact request that answered it; nothing else closes it."""
+        require_identifier(request_id, "request id")
+        require_identifier(answered_by, "answering request id")
+        with self._transaction(write=True) as db:
+            self._conversation(db, conversation_id)
+            row = db.execute(
+                "SELECT * FROM questions WHERE conversation_id=? AND request_id=?",
+                (conversation_id, request_id)).fetchone()
+            if row is None:
+                raise ValueError("unknown open question")
+            if row["answered_by"] is not None:
+                raise ValueError("question already answered")
+            if answered_by == request_id:
+                raise ValueError("question cannot answer itself")
+            if db.execute("SELECT 1 FROM turns WHERE conversation_id=? AND request_id=?",
+                          (conversation_id, answered_by)).fetchone() is None:
+                raise ValueError("unknown answering request")
+            db.execute("UPDATE questions SET answered_by=? WHERE conversation_id=? AND request_id=?",
+                       (answered_by, conversation_id, request_id))
+
+    @staticmethod
+    def _question(row) -> OpenQuestion:
+        return OpenQuestion(row["conversation_id"], row["request_id"], row["reference_kind"],
+                            datetime.fromisoformat(row["asked_at"]), row["answered_by"])
 
     def history(self, conversation_id: str, *, limit=20) -> tuple[HistoryTurn, ...]:
         limit = self._limit(limit)

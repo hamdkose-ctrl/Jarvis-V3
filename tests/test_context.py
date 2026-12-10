@@ -8,7 +8,7 @@ import unittest
 from uuid import uuid4
 
 from jarvis.candidates import Candidate, CandidateKind, CandidateSnapshot, Resolution
-from jarvis.context import build_context
+from jarvis.context import SHORT_FIELD_LIMIT, build_context
 from jarvis.memory import Memory
 from jarvis.paths import ProfilePaths
 from jarvis.request import ContextReference, RequestOrigin, RequestSource
@@ -81,6 +81,37 @@ class ContextTests(unittest.TestCase):
             self.assertEqual(resolved.selected_references, (observed.reference(),))
             unrelated = build_context(memory, conv, request, origin=trusted, candidates=snapshot)
             self.assertEqual(unrelated.selected_references, ())
+
+    def test_trimmed_model_history_is_bounded_and_keeps_the_request_separate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            profile = ProfilePaths(Path(directory) / "profile-a")
+            memory = Memory(profile)
+            now = datetime.now(timezone.utc)
+            conv = memory.create_conversation(now)
+            origin = RequestOrigin(uuid4().hex, "local", profile.root.name, RequestSource.TEXT)
+            long_text = "k" * 900
+            first = origin.create(uuid4().hex, now, text=long_text)
+            memory.record_request(conv, first, origin=origin)
+            memory.record_reply(conv, first.request_id, long_text, provider_id="groq",
+                                model_id="m", created_at=now)
+            current = origin.create(uuid4().hex, now + timedelta(seconds=1), text="kısa yeni istek")
+            memory.record_request(conv, current, origin=origin)
+            context = build_context(memory, conv, current, origin=origin, history_limit=1)
+            turn, = context.model_history
+            self.assertEqual(len(turn.request.text), SHORT_FIELD_LIMIT)
+            self.assertEqual(len(turn.reply), SHORT_FIELD_LIMIT)
+            self.assertEqual(context.request.text, "kısa yeni istek")
+            self.assertEqual(context.request.context, ())
+            # Stored history is not rewritten by the bounded view.
+            self.assertEqual(memory.history(conv)[0].reply, long_text)
+            # An open question only appears when it belongs to this conversation.
+            memory.ask(conv, first.request_id, reference_kind="last_output", asked_at=now)
+            reopened = build_context(memory, conv, current, origin=origin)
+            self.assertIsNotNone(reopened.open_question)
+            self.assertTrue(reopened.awaiting_answer)
+            other = memory.create_conversation(now + timedelta(seconds=2))
+            with self.assertRaises(ValueError):
+                build_context(memory, other, current, origin=origin)
 
 
 if __name__ == "__main__":

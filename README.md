@@ -48,6 +48,8 @@ Yazılı oturumda her istek tek `context.build_context` paketine girer: mevcut R
 - Modele aday varken tek bir kaynak seçilmemişse JARVIS tek kısa soru sorar ("tek bir kaynak seçilmeden tahmin etmiyorum"), model çağrısı ve yeni bağlam oluşmaz (`reference.question` olayı `waiting`).
 - Buz kümesi yalnız `RequestOrigin` tarafından gözlemlenmiş adayları kabul eder; model uydurduğu referansı `resolve` ile geçiremez (`resolved/ambiguous/not_found`).
 - `catalog.Catalog` aynı `CapabilityHub` kayıtlarının kısa kartlarını ve yalnız literal veri aramasını sunar; niyet/uzman seçimi yapmaz.
+- Bekleyen soru tek Memory'de gerçek kayıttır (`Memory.ask/open_question/answer_question`, şema v2). Yalnız açık yanıt kapatır; ilgisiz yeni istekler soruyu tüketmez, kendi işlerine devam eder ve hiçbiri bağlam/izin kaydına dönüşmez.
+- Model görünümü kırpılmıştır (`SHORT_FIELD_LIMIT`): kaynak metin ile kullanıcı isteği ayrı alanlarda kalır, kayıtların kendisi değiştirilmez.
 
 ## 00.5 ortak Windows kabul koşucusu (aday)
 

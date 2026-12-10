@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 11 Aralık 2026 · 03.2 aday/referans çözümleme ve 03.3 kısa katalog + literal arama kodlandı; exact CI/PC bekliyor.
+**Güncelleme:** 11 Aralık 2026 · 03.2 aday/referans çözümleme, 03.3 kısa katalog + literal arama, 03.4 kırpma ve bekleyen soru ayrımı kodlandı; exact CI/PC bekliyor.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
@@ -9,16 +9,24 @@
 | Alan | Gerçek durum |
 |---|---|
 | Aktif aşama | 03 — Bağlam ve referanslar |
-| Aktif alt görev | 03.2 — Aday kataloğu ve referans çözümleme (03.3 kodlandı) |
+| Aktif alt görev | 03.4 — Bağlam kırpma, kaynak/istek ayrımı, bekleyen soru (03.2/03.3 kodlandı) |
 | Tamamlanan | 16/154 alt görev; 3/31 main aşama |
 | 03 kabul | [PR #5](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/5) açık; son kabul edilen exact head `fe1ce41e1a601d33b0b8f8740a409548c9bb8d16` [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48656549219), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/5#issuecomment-7602759483), 74 PASS + 1 beklenen skip, exit 0. |
 | 00 kabul | [PR #2](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/2) merged; exact kabul head `e9a0bc882ed3186ed7673c10755a76c0ab9d0103`, merge/main `4cc0debf1b4d60f033e97fb3b490b296ba5117ae` |
 | 01 kabul | [PR #3](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3) merged; exact kabul head `3a418dccf8cfdfb91a5ef202e150ccb4e55caed9`, merge/main `528c51738e8988a37ebc2254d7c9c80b699cea45`, diff boş. |
 | 02 kabul | [PR #4](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4) merged; exact head `54a7906dffa91f8c3f407873d17c2fe8831cc7f8`, main `2b7369de99d5bc18679b962a329f1290a91421f6`, ağaç aynı; [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48649230846), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600789897), 66 PASS + 1 beklenen skip, exit 0. |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | 03.2/03.3 exact CI/PC; ardından 03.4 bağlam kırpma ve bekleyen soru ayrımı. |
+| Sıradaki | 03.2–03.4 exact CI/PC tam doğrulama; ardından 04 Brain bağlam kullanımı. 03.5 12'de. |
 
-## 2. Aktif uygulama kartı — 03.2 / 03.3
+## 2. Aktif uygulama kartı — 03.4
+
+**Amaç:** Bağlamın kırpılması, kaynak metni ile kullanıcı isteğinin ayrı kalması ve açık uçlu bekleyen sorunun ilgisiz yeni isteği tüketmemesi; bağlam kopya state veya izin deposuna dönüşmez. **Sahip:** Memory bekleyen soru kaydı; Context salt okunur görünüm; Brain 04'te yanıt üretimi. **Dosyalar:** `memory.py` (şema v2 + `questions`), `context.py` (`model_history`, `awaiting_answer`, `open_question`), `__main__.py`, testler, `validate_windows.py`. **Kapsam dışı:** token sayacıyla dinamik bütçe, model tarafı bağlam politikası (04), eski soruyu kendiliğinden kapatma, sorudan izin/izin üretme.
+1. `Memory.ask/open_question/answer_question`: açık soru gerçek satırdır; aynı istek için idempotent, farklı tür çakışma reddi. `answer_question` kendini kapatamaz, zaten kapatılmışı yeniden kapatamaz, bilinmeyen yanıt kaydını kabul etmez. v1 veritabanı kayıpsız v2'ye geçer.
+2. `ConversationContext.model_history` yalnız model görünümü için alan metnini `SHORT_FIELD_LIMIT` ile kırpar; saklanan kayıt değişmez, istek ve kaynak ayrı alanlarda kalır.
+3. `awaiting_answer` yalnız açık yanıtla (`request.context`) kapanır. CLI'de açık yanıt tam o soruyu kapatır; aksi hâlde yeni ilgisiz istek model çağrısına normal devam eder, soru beklemede kalır (`reference.question:not_processed`). Yeni oturum/açılış soruyu kapatmaz.
+4. Canlı deneme (gerçek profil, groq/openai/gpt-oss-20b): bir yanıt + bir soru sonrası iki ilgisiz istek tüketilmedi; olaylar `reference.question:waiting` → `reference.question:not_processed` ×2, `model.attempt` yalnız ilk istekte. **Risk:** kırpma sabit karakter sınırı; token bütçesi 04'te Brain politiğiyle. Bekleyen soru yalnız açık yanıtla kapanır, kullanıcı yeni konuya geçerse soru kalıcı açık kalabilir ve her turda kısa soru tekrar gösterilmez (yalnız aday varken ve seçim yokken sorulur). **Sonraki kesin işlem:** 03.2–03.4 exact CI/PC; ardından 04.
+
+## 2a. Önceki uygulama kartı — 03.2 / 03.3
 
 **Amaç:** Gerçek yerel gözlemlerden oluşan heterojen aday kümesi (seçili dosya, son üretilen çıktı, kişi, açık uygulama, katalog yeteneği) üzerinde referans çözümleme; model yalnız gözlenmiş adayı seçebilir, uyduramaz, aday yokken tahmin yok, aday varken seçim yoksa tek kısa soru. Ayrıca aynı `CapabilityHub` kayıtlarından kısa yetenek/uzman özetleri ve küçük literatür araması. **Sahip:** Context salt okunur paket; Memory gerçek kayıt; Brain niyet/uzman seçimi 04'te; Core yürütme/izin. **Dosyalar:** yeni `src/jarvis/candidates.py`, `src/jarvis/catalog.py`; `context.py`, `__main__.py`, `tests/test_candidates.py`, `tests/test_catalog.py`, `tests/test_context.py`, `tests/test_application.py`, `scripts/validate_windows.py`. **Kapsam dışı:** serbest metin/kural tabanlı referans çıkarımı, ikinci semantik router, embedding/vektör arama, aktif hedef kartı (08), geçmişin otomatik güncel referans sayılması, model çağrısıyla aday üretimi.
 1. `CandidateSnapshot` tek güvenilir sahip + profil + UTC zaman; aday kimliği/etiketi/provenance/sürüm ayrı; etiket repr'de yok. `resolve_reference` yalnız tam eşleşmeyi `resolved` sayar; aynı türde bilinmeyen kimlik `ambiguous`, türü olmayan `not_found`; hiçbiri referansa dönüşmez.
@@ -35,6 +43,8 @@
 **Risk:** SQLite kişisel içerik yerel dosyada; OS kullanıcı erişimi, loglardan ayrı, sır deposu değildir. Geçmiş aktarım ve semantik ilişki henüz bağlı değil; gerçek veri yokken uydurma kaynak oluşturulmaz. **Sonraki kesin işlem:** 03.1-03 exact CI/PC; canlı cevap kalıcılığı ve açık tercih denemesi. 16/154.
 
 ## 3. Checkpoint ve kuruluş kapanışı
+
+- 03.4: gerçek `questions` tablosu (şema v2, v1 kayıpsız geçiş); açık soruyu yalnız açık yanıt kapatır, ilgisiz yeni istek tüketilmez. `model_history` alan metnini kırpar, saklanan kayıt ve istek/kaynak ayrımı korunur. Canlı CLI: bir yanıt + soru sonrası iki ilgisiz istek işlendi (model.attempt yok, reference.question:not_processed), soru açık kaldı. Yerel tam çalışma 87 test, 1 beklenen skip. Yeni exact CI/PC bekleniyor; 18/154.
 
 - 03.2/03.3: mevcut Memory geçmişi ve `CapabilityHub` üzerinde aday kümesi, referans çözümleme ve kısa katalog; CLI gözlemcisi yalnız gerçek önceki yanıtları aday yapar. Aday varken seçim yoksa tek kısa soru, model çağrısı yok (`reference.question:waiting`), yanıtsız geçmiş uydurma aday üretmez. Canlı deneme (gerçek profil, groq/openai/gpt-oss-20b): bir yanıt sonrası üç istek sırayla tek soruya bağlandı, sonraki turlar için `model.attempt` yok. Yerel tam çalışma 84 test, 1 beklenen skip. Yeni exact CI/PC ve tam doğrulama bekleniyor; 17/154.
 

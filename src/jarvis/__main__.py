@@ -133,14 +133,27 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 # History and preferences stay local until the Brain context policy is connected.
                 record(log, request.session_id, "request.received",
                        "not_processed" if route is None else "ok", received, request=request)
-                note = reference_note(context) if observed.candidates else ""
+                if request.context:
+                    # An explicit answer closes exactly this question; nothing else does.
+                    if context.open_question is not None:
+                        memory.answer_question(conversation_id, context.open_question.request_id,
+                                               answered_by=request.request_id)
+                note = reference_note(context) if (
+                    observed.candidates and not context.awaiting_answer) else ""
+                if not note and context.awaiting_answer:
+                    # A pending question never consumes a new request: the old question waits.
+                    record(log, session_id, "reference.question", "not_processed", received, request=request)
+                    continue
                 if route is None:
                     print(f"JARVIS: İstek alındı ({request.request_id}); henüz işlenemiyor.", flush=True)
                     if note:
                         print(note, flush=True)
                     continue
                 if note:
-                    # An open question is not a new task: no model call and no new context.
+                    # Asking is not answering: no model call and no new context for this turn.
+                    memory.ask(conversation_id, request.request_id,
+                               reference_kind=observed.candidates[0].kind.value,
+                               asked_at=datetime.now(timezone.utc))
                     record(log, session_id, "reference.question", "waiting", received, request=request)
                     print(note, flush=True)
                     continue
