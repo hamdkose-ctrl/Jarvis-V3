@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 10 Aralık 2026 · 00.5 — ortak Windows doğrulama koşucusu adayı hazır; CI ve iş PC dış Watcher sırada.
+**Güncelleme:** 10 Aralık 2026 · 00.5 — ortak koşucu çapraz kontrolü ve Windows CI aday akışı hazır; ilk CI çalışması bekleniyor.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli depo, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek kapsam ve sıra. Bu kayıt canlı durum, aktif iş, kanıt ve devir otoritesidir; runtime hafızası değildir.
 
@@ -17,7 +17,7 @@
 | Teknoloji | CPython 3.14 x64, SQLite (stdlib), uv, asyncio. Bağlayıcı karar ARCHITECTURE.md'de. |
 | Cihaz rolleri | Ev PC geliştirme/model deneyleri. Sürekli açık iş PC gerçek Windows kabul ve dayanıklılık ortamı; envanter/erişim/Watcher henüz doğrulanmadı. |
 | Kod/Windows/PC | Ev PC d020aa2c locked sync/3 profil testi; ac62a494 Windows 8 PASS, 1 platform skip, 0.525 s, manuel gerçek giriş ve Ctrl+C 130. Windows CI, iş PC Watcher ve bağımsız devir henüz yok. |
-| Kesin sonraki işlem | 00.5 ortak koşucunun kaynak/olumsuz testlerini doğrula, exact HEAD Windows CI kur; dış iş PC Watcher kurulumunu ve gerçek kanıtı bağımsız doğrula. Aynı SHA geçmeden merge yok. |
+| Kesin sonraki işlem | Windows CI exact aday HEAD çalışmasını doğrula; hata varsa kök nedeni çöz. Ardından dış iş PC Watcher ve bağımsız ajan devri. Aynı SHA geçmeden merge yok. |
 
 00.1: [başlangıç commit'i](https://github.com/hamdkose-ctrl/Jarvis-V3/commit/5e96aa5c6ab44f987714061275701c6e9636de05), dört belge eklendi, README korundu; exact SHA geri okuması PASS.
 
@@ -35,6 +35,13 @@
 6. Üretim head'i dondur; Windows CI PASS ve iş PC exact SHA passed/exit_code=0 kanıtı, bağımsız devir kabulü ve gerçek diff denetimi. PR'a kanıtı yaz (salt rapor için test edilmiş SHA'yı değiştirme). Sonraki 00.6 gerçek kaynak ölçümü; 00 tam kabul olmadan 01 yok. Kullanıcının PR yetkisi ve kabul koşulları korunur.
 
 **Risk/engel:** İş PC sürekli açık ama erişim, gerçek envanter ve yeni watcher kurulumu ölçülmedi. Ev PC PASS iş PC yerine geçmez. Bağımsız ajan deneyi yapılmadı. Mevcut 3.50.4 SQLite WAL düzeltmesi yok, DB açılmıyor; güncel patch/SQLite ölçümü gerekir. **Kesin sonraki işlem:** 00.5 adım 2; ortak kabul koşucusunu tasarla ve uygula, Windows hedef runtime patch ve CI action sürümlerini resmi kaynaklarla doğrula, sonra CI ve iş PC Watcher. Bu checkpoint tamamlanma iddiası değildir.
+
+### 00.5-03 checkpoint — Windows CI aday akışı ve fail-closed denetimi
+
+- Ortak koşucu bozuk rapor türü/sayı/başarı alanlarını katı kontrol eder; dört politika testi zorunlu kimliktir. Eksik alan, string başarı, negatif hata, boolean test sayısı reddedilir. Toplam test sayısı sabitlenmedi. Kaynak statik denetimi yapıldı; gerçek test henüz çalıştırılmadı.
+- `.github/workflows/windows-acceptance.yml`: aynı depo PR exact head, read-only contents, checkout credential saklamaz, Windows 2025, 12 dk üst süre. Action tanımları ve commitleri GitHub'dan okundu: [checkout](https://github.com/actions/checkout/commit/d23441a48e516b6c34aea4fa41551a30e30af803), [setup-python](https://github.com/actions/setup-python/commit/6d4fd22b20465ccc0f7354476588e8df7c9ca0e0), [setup-uv](https://github.com/astral-sh/setup-uv/commit/36300bab3f61b84e19f32b6bd26b7897f3c7e951), [upload-artifact](https://github.com/actions/upload-artifact/commit/cf430e030ddbb5b0abf93d22962f4752f3646cd9). Python 3.14.11/uv 0.13.13 sabit. Cache paylaşımı kapalı. Yanlış SHA ve kirli checkout gerçek negatif test; sonra ortak koşucu. Exit code, SHA, eksiksiz kapanış ve JSON artifact zorunlu; 14 gün saklama. Fork çalışmaz. Ürün başlatmasında indirme yok.
+- CI/SQLite/negatif testler henüz ÖLÇÜLEMEDİ. Beklenen 12 PASS ve 1 platform skip; gerçek sayı rapordan. Workflow yazma yetkisi ve run kontrol edilecek; engel varsa izin atlatma yok.
+- Sonraki kesin işlem: CI run ID/head/conclusion ve güvenli rapor. Ardından yetkili ayrı iş PC dış Watcher, süreç ağacı timeout/atomik rapor ve bağımsız devir. 4/154; merge yok.
 
 ### 00.5-02 checkpoint — ortak Windows doğrulama koşucusu adayı (10 Aralık 2026)
 

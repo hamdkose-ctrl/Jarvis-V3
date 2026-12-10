@@ -28,6 +28,10 @@ REQUIRED_TESTS = frozenset({
     "test_paths.ProfilePathsTests.test_development_and_test_roots_are_separate_without_side_effects",
     "test_paths.ProfilePathsTests.test_missing_local_app_data_fails_explicitly",
     "test_paths.ProfilePathsTests.test_relative_profile_root_is_rejected",
+    "test_validation_policy.AcceptancePolicyTests.test_expected_platform_skip_only",
+    "test_validation_policy.AcceptancePolicyTests.test_empty_missing_or_unrun_suite_cannot_pass",
+    "test_validation_policy.AcceptancePolicyTests.test_failed_and_expected_failure_cannot_pass",
+    "test_validation_policy.AcceptancePolicyTests.test_malformed_report_cannot_pass",
 })
 EXPECTED_SKIP = "test_application.UnsupportedPlatformTests.test_non_windows_fails_explicitly"
 
@@ -100,6 +104,15 @@ def test_ids(suite):
 
 
 def suite_policy(summary):
+    if not isinstance(summary, dict):
+        return "invalid_test_report"
+    counts = ("ran", "failures", "errors", "expected_failures", "unexpected_successes")
+    if (any(type(summary.get(key)) is not int or summary[key] < 0 for key in counts)
+            or type(summary.get("successful")) is not bool
+            or any(not isinstance(summary.get(key), list)
+                   or any(not isinstance(item, str) for item in summary[key])
+                   for key in ("discovered", "skipped"))):
+        return "invalid_test_report"
     discovered = summary["discovered"]
     skipped = summary["skipped"]
     if (not discovered or len(discovered) != len(set(discovered))

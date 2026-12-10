@@ -34,3 +34,12 @@ class AcceptancePolicyTests(unittest.TestCase):
                 report = copy.deepcopy(self.summary)
                 report[key] = 1
                 self.assertEqual(policy(report), "test_failure")
+
+    def test_malformed_report_cannot_pass(self):
+        for key, value in (("ran", True), ("errors", -1), ("successful", "true"),
+                           ("discovered", "tests"), ("skipped", [None])):
+            with self.subTest(key=key):
+                report = copy.deepcopy(self.summary)
+                report[key] = value
+                self.assertEqual(policy(report), "invalid_test_report")
+        self.assertEqual(policy({}), "invalid_test_report")

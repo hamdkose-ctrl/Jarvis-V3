@@ -1,0 +1,93 @@
+name: Windows acceptance
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-acceptance-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows exact HEAD
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-2025
+    timeout-minutes: 12
+    env:
+      EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+      PYTHONUTF8: '1'
+    steps:
+      - name: Checkout exact PR head
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Install acceptance Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.14.11'
+          architecture: x64
+      - name: Install pinned uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.13.13'
+          enable-cache: false
+      - name: Reject wrong SHA and dirty checkout
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $python = (Get-Command python.exe -CommandType Application).Source
+          $uv = (Get-Command uv.exe -CommandType Application).Source
+          $wrong = '0' * 40
+          $text = & $python -I scripts/validate_windows.py --repo . --sha $wrong --uv $uv --offline
+          $code = $LASTEXITCODE
+          $report = ($text -join [Environment]::NewLine) | ConvertFrom-Json
+          if ($code -eq 0 -or $report.validation.exit_code -ne $code -or
+              $report.stages[-1].code -ne 'wrong_sha') { throw 'Wrong SHA was not rejected' }
+          $marker = Join-Path $PWD ('acceptance-dirty-' + [guid]::NewGuid().ToString('N'))
+          try {
+            New-Item -ItemType File -Path $marker -ErrorAction Stop | Out-Null
+            $text = & $python -I scripts/validate_windows.py --repo . --sha $env:EXPECTED_SHA --uv $uv --offline
+            $code = $LASTEXITCODE
+            $report = ($text -join [Environment]::NewLine) | ConvertFrom-Json
+            if ($code -eq 0 -or $report.validation.exit_code -ne $code -or
+                $report.stages[-1].code -ne 'dirty_checkout') { throw 'Dirty checkout was not rejected' }
+          } finally {
+            Remove-Item -LiteralPath $marker -ErrorAction Stop
+          }
+      - name: Run shared acceptance
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $python = (Get-Command python.exe -CommandType Application).Source
+          $uv = (Get-Command uv.exe -CommandType Application).Source
+          $path = Join-Path $env:RUNNER_TEMP 'jarvis-windows-validation.json'
+          $text = & $python -I scripts/validate_windows.py --repo . --sha $env:EXPECTED_SHA --uv $uv
+          $code = $LASTEXITCODE
+          $json = $text -join [Environment]::NewLine
+          $report = $json | ConvertFrom-Json
+          if ($report.sha -ne $env:EXPECTED_SHA -or $report.validation.exit_code -ne $code) {
+            throw 'Invalid validation report'
+          }
+          $json | Set-Content -LiteralPath $path -Encoding utf8
+          Write-Output $json
+          if ($code -ne 0) { exit $code }
+          if ($report.validation.test_exit_code -ne 0 -or $report.tests.policy_error -ne $null -or
+              $report.stages[-1].name -ne 'cleanup' -or $report.stages[-1].status -ne 'ok') {
+            throw 'Incomplete successful report'
+          }
+      - name: Preserve validation report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-validation-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/jarvis-windows-validation.json
+          if-no-files-found: error
+          retention-days: 14

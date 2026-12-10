@@ -49,3 +49,5 @@ python -I scripts/validate_windows.py --repo . --sha <exact-sha> --uv <absolute-
 ```
 
 Gerçek Windows ortamı, SHA, lock, yeni geçici venv, test keşfi ve beklenmeyen skip/hata denetlenir. JSON özet ve gerçek exit code üretir; dış iş PC Watcher kanıtı ayrıca bağımsız doğrular. İlk sync gerekli sabit build paketini indirebilir; `--offline` önbellek varsa. Henüz gerçek Windows doğrulaması yapılmadı.
+
+PR'larda `Windows acceptance` iş akışı exact PR head'i test eder, yanlış SHA/kirli checkout'u reddeder ve güvenli JSON artifact'i saklar. İlk CI sonucu henüz doğrulanmadı. İş PC kabulü ayrıdır.
