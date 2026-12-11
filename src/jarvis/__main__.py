@@ -22,7 +22,7 @@ from .catalog import Catalog
 from .capability import CapabilityHub
 from .context import ConversationContext, build_context
 from .core import Refused, TrustedScope, describe as core_describe
-from .core import authorize as core_authorize
+from .permission import apply as permission_apply
 from .credentials import CredentialError, ProfileSecrets
 from .provider import ModelAccess, ModelClass, ProviderError
 from .provider_catalog import provider_hub
@@ -202,7 +202,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         print("JARVIS: Kaynak: " + ",".join(resolved), flush=True)
                     print(f"JARVIS: Karar: {decision.kind.value}; istem={turn.prompt_chars} karakter.", flush=True)
                     if decision.kind.value == "task":
-                        verdict = core_authorize(
+                        verdict = permission_apply(
                             decision, Catalog(CapabilityHub()),
                             TrustedScope(profile.root.name, session_id))
                         record(log, session_id, "core.verdict", "ok", received,

@@ -1,0 +1,98 @@
+"""05.2 - explicit instruction is permission; Core asks only for a real gap."""
+
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from uuid import uuid4
+
+from jarvis.capability import (ArgumentSpec, Capability, CapabilityHub, EffectKind, Support,
+                               ValueKind)
+from jarvis.catalog import Catalog, CatalogEntry
+from jarvis.core import Authorization, PendingConfirmation, Refusal, Refused, TrustedScope
+from jarvis.decision import (ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation,
+                             TaskShape)
+from jarvis.paths import ProfilePaths
+from jarvis.permission import Instruction, apply, from_request, is_explicit_single_scope
+from jarvis.request import RequestOrigin, RequestSource
+
+
+def mail_capability():
+    return Capability("mail.send", "mail", "mail", "Mail gönder", Support.SUPPORTED,
+                      (ArgumentSpec("target", ValueKind.TEXT, required=True),),
+                      ValueKind.TEXT, EffectKind.EXTERNAL_CHANGE)
+
+
+def read_capability():
+    return Capability("files.open", "files", "files", "Dosya aç", Support.SUPPORTED,
+                      (ArgumentSpec("target", ValueKind.TEXT, required=True),),
+                      ValueKind.TEXT, EffectKind.READ_ONLY)
+
+
+def build_catalog(*items):
+    return Catalog(CapabilityHub(tuple(items)),
+                   tuple(CatalogEntry(item.capability_id, item.summary, item.summary)
+                         for item in items))
+
+
+class PermissionTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        profile = ProfilePaths(Path(self.directory.name) / "profile-a")
+        self.origin = RequestOrigin(uuid4().hex, "local", profile.root.name, RequestSource.TEXT)
+        self.scope = TrustedScope(profile.root.name, self.origin.session_id)
+
+    def decision(self, *, text="a.txt dosyasını aç", intent="aç", kind=DecisionKind.TASK,
+                 action=None, expert="files", domain="files", missing=()):
+        request = self.origin.create(uuid4().hex, datetime.now(timezone.utc), text=text)
+        return BrainDecision(request, kind, intent, GoalRelation.NEW, domain, expert,
+                             TaskShape.DIRECT, (), missing, action, "Hazırım.")
+
+    def test_explicit_addressed_instruction_needs_no_second_confirmation(self):
+        decision = self.decision(text="Ali'ye mail ile 'toplantı iptal' yaz ve gönder",
+                                 intent="mail gönder",
+                                 action=ActionProposal("mail.send", (Argument("target", "ali"),)),
+                                 expert="mail", domain="mail")
+        instruction = Instruction(decision.request.text, True, True, True)
+        verdict = apply(decision, build_catalog(mail_capability()), self.scope,
+                        instruction=instruction)
+        self.assertIsInstance(verdict, Authorization)
+        self.assertEqual(str(verdict.risk), "external")
+
+    def test_ambiguous_send_asks_only_the_missing_field(self):
+        decision = self.decision(text="Ali'ye haber ver", intent="mail gönder",
+                                 action=ActionProposal("mail.send", (Argument("target", "ali"),)),
+                                 expert="mail", domain="mail")
+        verdict = apply(decision, build_catalog(mail_capability()), self.scope,
+                        instruction=Instruction(decision.request.text, True, False, False))
+        self.assertIsInstance(verdict, Refused)
+        self.assertIs(verdict.reason, Refusal.MISSING_DATA)
+        self.assertIn("kanal", verdict.detail)
+        self.assertIn("içerik", verdict.detail)
+        self.assertNotIn("alıcı", verdict.detail)
+
+    def test_read_scope_is_not_reopened_as_a_question(self):
+        decision = self.decision(action=ActionProposal("files.open",
+                                                       (Argument("target", "a.txt"),)))
+        verdict = apply(decision, build_catalog(read_capability()), self.scope)
+        self.assertIsInstance(verdict, Authorization)
+        self.assertTrue(is_explicit_single_scope(decision, from_request(decision)))
+
+    def test_draft_is_not_widened_into_a_send(self):
+        decision = self.decision(text="Ali'ye taslak hazırla", intent="taslak",
+                                 action=ActionProposal("mail.send", (Argument("target", "ali"),)),
+                                 expert="mail", domain="mail")
+        verdict = apply(decision, build_catalog(mail_capability()), self.scope,
+                        instruction=Instruction(decision.request.text, True, True, True))
+        # No explicit send intent: it still parks for confirmation, never sends.
+        self.assertIsInstance(verdict, PendingConfirmation)
+
+    def test_gap_flag_from_brain_alone_never_grants_or_denies_authority(self):
+        decision = self.decision(action=ActionProposal("files.open",
+                                                       (Argument("target", "a.txt"),)))
+        narrowed = self.decision(missing=("target",))
+        self.assertIs(apply(narrowed, build_catalog(read_capability()), self.scope).reason,
+                      Refusal.MISSING_DATA)
+        # The instruction is always the bound request, never model text.
+        self.assertEqual(from_request(decision).text, "a.txt dosyasını aç")

@@ -9,8 +9,9 @@
 | Alan | Gerçek durum |
 |---|---|
 | Aktif aşama | 05 — Core ve hafif yetki |
-| Aktif alt görev | 05.1 — tek Core giriş/doğrulama (kodlandı, PR #7'de kapı bekliyor) |
+| Aktif alt görev | 05.2 — açık talimat yeterli yetki (kodlandı) |
 | Tamamlanan | 21/154 alt görev; 4/31 main aşama |
+| 05.1 kabul | [PR #7](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/7) merged; exact kabul head `7a4b204338b7a11094bd586a3db6f9137a2b1ad6`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48680157052) SUCCESS, iş PC PASSED (`validation.exit_code=0`, 111 test), merge/main `75bb0fc`. |
 | 04 kabul | [PR #6](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/6) merged; exact kabul head `b7b39b79bf927346d25172e82450a5a7f345a13d`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48678658753) SUCCESS, [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/6#issuecomment-7604896979) PASSED (`validation.exit_code=0`, 104 test), merge/main `5698423`. |
 | 03 kabul | [PR #5](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/5) açık; 03.2–03.4 exact head `89a806dd2cdb08f29a12f4cda87e5b4d76f27008` [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48669393719) SUCCESS, [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/5#issuecomment-7603586655) PASSED, 87 PASS + 1 beklenen skip, `validation.exit_code=0`. Önceki 03.1 exact `fe1ce41`, 74 PASS + 1 skip. |
 | 00 kabul | [PR #2](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/2) merged; exact kabul head `e9a0bc882ed3186ed7673c10755a76c0ab9d0103`, merge/main `4cc0debf1b4d60f033e97fb3b490b296ba5117ae` |
