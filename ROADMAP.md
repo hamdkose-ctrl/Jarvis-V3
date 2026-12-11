@@ -179,7 +179,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ### 04 — Tek Brain
 
-**Durum:** AKTİF — 04.5 (04.1–04.4 kodlandı)  
+**Durum:** TAMAMLANDI — 04.1–04.5  
 **Bağımlılık:** 01–03  
 **Kazanım:** Doğal Türkçe anlayan ilk Brain.
 
@@ -204,8 +204,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ### 05 — Core ve hafif yetki
 
-**Durum:** BAŞLANMADI  
-**Bağımlılık:** 01–04  
+**Durum:** AKTİF — 05.1  
 **Kazanım:** Kullanıcıyı yormayan gerçek yürütme sınırı.
 
 **İş sırası**

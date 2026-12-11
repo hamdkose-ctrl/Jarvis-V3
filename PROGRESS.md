@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 11 Aralık 2026 · 03 kapanış temizliği; provider cooldown yuvarlama hatası kök nedenden düzeltildi (uydurma 1 sn fazla bekleme), ROADMAP durum satırları gerçek duruma hizalandı; PR #5 exact kanıt sonrası kullanıcı onayıyla merge edilir.
+**Güncelleme:** 11 Aralık 2026 · 03 kapanış temizliği ve 04 (Tek Brain) PR #6 ile main'de; 05.1 Core yetki doğrulaması PR #7'de (exact CI/PC bekliyor).
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
@@ -8,17 +8,28 @@
 
 | Alan | Gerçek durum |
 |---|---|
-| Aktif aşama | 03 kapanışı (merge onaylı) → 04 — Tek Brain |
-| Aktif alt görev | 04.5 — canlı semantik baseline kaydı (04.1–04.4 kodlandı) |
-| Tamamlanan | 16/154 alt görev; 3/31 main aşama |
+| Aktif aşama | 05 — Core ve hafif yetki |
+| Aktif alt görev | 05.1 — tek Core giriş/doğrulama (kodlandı, PR #7'de kapı bekliyor) |
+| Tamamlanan | 21/154 alt görev; 4/31 main aşama |
+| 04 kabul | [PR #6](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/6) merged; exact kabul head `b7b39b79bf927346d25172e82450a5a7f345a13d`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48678658753) SUCCESS, [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/6#issuecomment-7604896979) PASSED (`validation.exit_code=0`, 104 test), merge/main `5698423`. |
 | 03 kabul | [PR #5](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/5) açık; 03.2–03.4 exact head `89a806dd2cdb08f29a12f4cda87e5b4d76f27008` [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48669393719) SUCCESS, [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/5#issuecomment-7603586655) PASSED, 87 PASS + 1 beklenen skip, `validation.exit_code=0`. Önceki 03.1 exact `fe1ce41`, 74 PASS + 1 skip. |
 | 00 kabul | [PR #2](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/2) merged; exact kabul head `e9a0bc882ed3186ed7673c10755a76c0ab9d0103`, merge/main `4cc0debf1b4d60f033e97fb3b490b296ba5117ae` |
 | 01 kabul | [PR #3](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3) merged; exact kabul head `3a418dccf8cfdfb91a5ef202e150ccb4e55caed9`, merge/main `528c51738e8988a37ebc2254d7c9c80b699cea45`, diff boş. |
 | 02 kabul | [PR #4](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4) merged; exact head `54a7906dffa91f8c3f407873d17c2fe8831cc7f8`, main `2b7369de99d5bc18679b962a329f1290a91421f6`, ağaç aynı; [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48649230846), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600789897), 66 PASS + 1 beklenen skip, exit 0. |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | 04.1 Brain kararı (katı JSON, eylem yürütmez); 03.5 12'de. |
+| Sıradaki | 05.2 açık talimat yeterli yetki; 03.5 12'de. |
 
-## 2. Aktif uygulama kartı — 04.5 (04.1–04.4 kodlandı)
+## 2. Aktif uygulama kartı — 05.1
+
+**Amaç:** Tek Core yetki sınırı: Brain/uzman önerisi yetki değildir; yapısal doğrulama, kapsam, katalog ve argüman kontrolü tek yerde. **Dosyalar:** `core.py` (yeni: `authorize`, `TrustedScope`, `Authorization|PendingConfirmation|Refused`, `describe`, `is_unverified_claim`), `__main__.py` (`core.verdict` olayı + tek satır karar), `tests/test_core.py` (7 test), `validate_windows.py`. **Kapsam dışı:** gerçek Worker çağrısı (05.4), kalıcı GoalState (08), dış gönderim.
+1. Red gerekçeleri sınırlı ve makine-okunur: `not_a_task, missing_action, missing_data, unknown_capability, unsupported_capability, owner_mismatch, invalid_arguments, external_needs_confirmation`.
+2. Risk: `read | local_change | external`; dış etki onaysız yürütülmez, **Onay bekliyor** olarak park edilir.
+3. Hiçbir karar kanıtsız etki iddia etmez: `is_unverified_claim` chat/açıklamada geçmiş zamanlı iş iddiasını yakalar ve CLI `Etki yok: hiçbir işlem yürütülmedi.` basar; task kararında Core kararı + `Yürütülmedi` özeti basılır.
+4. Canlı (groq/openai/gpt-oss-20b): "Sesi yüzde 30'a düşür." → `Karar: task` → `Yürütülmedi: Eksik alanlar: device, channel`; hiçbir etki yok.
+5. **Bilinen boşluk:** katalog boş olduğu için gerçek bir okuma/yazma yetkisi hâlâ katalog girdisi ister; gerçek yetenekler 06'da gelir, o zaman Core aynı kodla gerçek yetki verir.
+**Sonraki kesin işlem:** PR #7 exact CI/PC yeşilse merge, ardından 05.2.
+
+## 2b. Kart — 04 Tek Brain (kapandı)
 
 **Amaç:** Tek Brain'in gerçek yazılı girişte sohbet/açıklama/eylem ayrımını, hedef ilişkisini, görev şeklini ve uzman seçimini katı JSON öneri olarak üretmesi; hiçbir eylemi yürütmemesi. **Sahip:** Brain karar+yanıt üretir (tek ses); Core/uzman 05+'te yürütür. **Dosyalar:** `brain.py` (istem + `decide`), `decision.py` (`reply` + `REPLY_LIMIT`), `wire.py` (`request_id` modelden istenmez, yanlışsa reddedilir), `__main__.py` (yazılı giriş Brain'e bağlı, `--json` kaldırıldı), `tests/test_brain.py`, `validate_windows.py`. **Kapsam dışı:** eylem yürütme, Core izni (05), ikinci semantik router, anahtar kelime tablosu, sınırlı düzeltme turu (04.2).
 1. `brain.system_prompt`: kısa katalog kartları (24 sınır), kırpılmış geçmiş (6 tur, alan başına 160 karakter), seçili referanslar, gözlenen adaylar "seçim değil" etiketiyle, bekleyen soru notu. Kullanıcı metni isteme kopyalanmaz, ayrı kullanıcı mesajı olarak gider.

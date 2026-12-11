@@ -40,7 +40,17 @@ $LASTEXITCODE
 
 Bir serbest yazılı girdi gönder; uygulama benzersiz Request ID ile alındığını ama henüz işlenmediğini bildirir. Ctrl+C ile çık (130); stdin EOF normal çıkış (0). Aynı profil açıkken ikinci süreç 2 döndürür; hata 1. Yerel profilin `logs/events.jsonl` dosyası yalnız yapılandırılmış olayları içerir, ham metni içermez. Otomatik kurulum, model çağrısı ve sahte görev başarısı yok. Üretim kabulü değildir.
 
-## 04.1 tek semantik Brain (devam eden dilim)
+## 05.1 tek Core yetki sınırı (devam eden dilim)
+
+`core.authorize(decision, catalog, TrustedScope)` tek yetki girişidir; yalnız `Authorization`, `PendingConfirmation` veya `Refused` döner, hiçbir etki yürütmez.
+
+- Brain/uzman önerisi yetki değildir; Core istek metnini değil güvenilir `Request`i ve aynı kataloğu okur.
+- Red gerekçeleri makine-okunur ve sınırlıdır (katalog dışı yetenek, desteklenmeyen yetenek, yanlış uzman/alan, eksik/fazla/yanlış tip argüman, eksik alan).
+- Risk `read | local_change | external`; dış etki onaysız **park edilir**, af/geçici onay yok.
+- Kanıtsız etki iddiası yasak: chat/açıklama yanıtında geçmiş zamanlı iş iddiası varsa CLI `Etki yok: hiçbir işlem yürütülmedi.` basar.
+- Canlı: "Sesi yüzde 30'a düşür." → `Karar: task` → `Yürütülmedi: Eksik alanlar: device, channel`.
+
+## 04.1–04.5 tek semantik Brain (04 kapandı)
 
 Yazılı girişte her istek tek bir Brain çağrısına gider: `brain.system_prompt` kısa katalog kartlarını, kırpılmış geçmişi, açık tercihleri, seçili referansları ve gözlenen adayları tek sınırlı istemde birleştirir; kullanıcı metni ayrı kullanıcı mesajı olarak gider. Model yalnız `brain_decision` JSON zarfı döndürür ve `wire.decode_brain_decision` bunu katı biçimde çözer.
 
