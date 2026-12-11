@@ -204,7 +204,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ### 05 — Core ve hafif yetki
 
-**Durum:** AKTİF — 05.5  
+**Durum:** TAMAMLANDI — 05.1–05.5  
 **Kazanım:** Kullanıcıyı yormayan gerçek yürütme sınırı.
 
 **İş sırası**
@@ -217,7 +217,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 **Gerçek kabul:** Açık ve belirli yerel iş tek seferde; sahte dış talimat, yanlış hesap ve uydurulmuş hedef reddedilir. Açıklama yalnız gerçekten eksik bilgide. Gönderim örneği bu aşamada sözleşme testi, gerçek WhatsApp 16'da.
 
-**Kanıt / SHA:** Henüz yok.
+**Kanıt / SHA:** 05.1 PR #7 (exact `7a4b204`), 05.2 PR #8 (exact `02146be`), 05.3 PR #9 (exact `56500f7`), 05.4 PR #10 (exact `bc39a74`), 05.5 PR #11 (exact `ee99560`) — her biri Windows CI SUCCESS + iş PC `passed` + `validation.exit_code=0`. Canlı: "Sesi yüzde 30'a düşür." → `Karar: task` → `Yürütülmedi: Eksik alanlar: capability, domain_id, expert_id` (katalogda gerçek kart yok, etki yok). Gönderim sözleşmesi testle sabitlendi; gerçek WhatsApp 16'da. **Açık risk:** gerçek Worker ve gerçek yetenek kartları 06'da geliyor, o yüzden şu an hiçbir görev gerçekten yürütülemez — bu bilinçli ve dürüst sınır.
 
 ### 06 — Refleks ve ilk Windows araçları
 
