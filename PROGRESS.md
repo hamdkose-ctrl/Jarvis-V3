@@ -9,8 +9,9 @@
 | Alan | Gerçek durum |
 |---|---|
 | Aktif aşama | 05 — Core ve hafif yetki |
-| Aktif alt görev | 05.3 — risk ve veri çıkışı politikası (kodlandı) |
+| Aktif alt görev | 05.4 — tipli Worker çağrısı ve gerçek sonuç kabulü (kodlandı) |
 | Tamamlanan | 21/154 alt görev; 4/31 main aşama |
+| 05.3 kabul | [PR #9](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/9) merged; exact kabul head `56500f77d5d0dd8948bdd6b700cdfef59e8b747f`, CI SUCCESS, iş PC PASSED (`validation.exit_code=0`, 122 test), merge/main `1236f62`. |
 | 05.2 kabul | [PR #8](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/8) merged; exact kabul head `02146be689106321c082ac4c0b15fdc97c6428d0`, CI SUCCESS, iş PC PASSED (`validation.exit_code=0`, 116 test), merge/main `421dc42`. |
 | 05.1 kabul | [PR #7](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/7) merged; exact kabul head `7a4b204338b7a11094bd586a3db6f9137a2b1ad6`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48680157052) SUCCESS, iş PC PASSED (`validation.exit_code=0`, 111 test), merge/main `75bb0fc`. |
 | 04 kabul | [PR #6](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/6) merged; exact kabul head `b7b39b79bf927346d25172e82450a5a7f345a13d`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48678658753) SUCCESS, [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/6#issuecomment-7604896979) PASSED (`validation.exit_code=0`, 104 test), merge/main `5698423`. |
