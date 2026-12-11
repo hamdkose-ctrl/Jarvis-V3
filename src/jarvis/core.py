@@ -22,6 +22,7 @@ class Refusal(StrEnum):
     OWNER_MISMATCH = "owner_mismatch"
     INVALID_ARGUMENTS = "invalid_arguments"
     EXTERNAL_NEEDS_CONFIRMATION = "external_needs_confirmation"
+    DATA_POLICY = "data_policy"
 
 
 UNTRUSTED_PROPOSAL = "Brain önerisi yetki değildir; hiçbir eylem yürütülmedi."

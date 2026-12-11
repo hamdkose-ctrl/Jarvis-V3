@@ -143,7 +143,6 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 context = build_context(memory, conversation_id, request, origin=origin,
                                         candidates=observed)
                 request = context.request
-                # History and preferences stay local until the Brain context policy is connected.
                 record(log, request.session_id, "request.received",
                        "not_processed" if route is None else "ok", received, request=request)
                 if request.context:

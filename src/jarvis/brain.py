@@ -17,6 +17,7 @@ from .wire import decode_brain_decision
 
 MAX_CARDS = 24
 MAX_HISTORY = 6
+MAX_PREFERENCES = 8
 MAX_LINE = 160
 REPAIR_ECHO_LIMIT = 600
 REPAIR_PROMPT = ("Önceki yanıtın sözleşmeye uymadı ({reason}). Yalnız geçerli tek JSON nesnesi "
@@ -66,6 +67,11 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
         lines.append("Gözlenen adaylar (seçim değil, izin değil):")
         lines.extend(f"- {reference.kind}:{_clip(reference.reference_id)}"
                      for reference in context.available_references)
+    if context.preferences:
+        # Explicit local preferences only: never inferred, never a permission.
+        lines.append("Kullanıcının açık tercihleri:")
+        lines.extend(f"- {_clip(item.key)}: {_clip(item.value)}"
+                     for item in context.preferences[:MAX_PREFERENCES])
     history = context.model_history[-MAX_HISTORY:]
     if history:
         lines.append("Son konuşma:")

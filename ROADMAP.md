@@ -48,17 +48,17 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ## 3. Tek sıra ve ilerleme
 
-**Tamamlanan üretim aşaması: 3/31.** 00, 01, 02 ve 03 kapandı; 03.1–03.4 kabul edildi (03.5 12. aşamaya bağlı). Sıradaki: 04. Güncel kanıt ve açık engeller PROGRESS.md'dedir. Her aşamanın altında ayrıntılı iş sırası ve kabul vardır.
+**Tamamlanan üretim aşaması: 2/31 (00, 01).** 02, 03 ve 05 kod yönünden büyük ölçüde var ama gerçek üretim çağrı zincirine tam bağlanmadığı için KABULDE. 04'ün canlı Türkçe ölçümü kendi kabul hedefinin (%95) altında kaldığı için KABULDE. 06 aktif. Güncel kanıt ve açık engeller PROGRESS.md'dedir. Her aşamanın altında ayrıntılı iş sırası ve kabul vardır.
 
 | Aşama | Konu | Durum | Önceki bağımlılık | Somut kazanım |
 |---|---|---|---|---|
 | 00 | Kuruluş | TAMAMLANDI | Yok; yeni bağımsız depo, README başlangıcı. | Çalıştırılabilir temiz temel. |
 | 01 | Ortak veri sözleşmeleri | TAMAMLANDI | 00 | Ortak, test edilebilir dil. |
-| 02 | Model ve sağlayıcı | TAMAMLANDI | 01 | İlk gerçek model yanıtı. |
-| 03 | Bağlam ve referanslar | TAMAMLANDI — 03.1–03.4; 03.5 12'de | 01–02; temel kalıcı geçmiş/tercihler, 08 ve 12'de genişleyecek. | Bağlamlı konuşma ve gerçek referans. |
-| 04 | Tek Brain | BAŞLANMADI | 01–03 | Doğal Türkçe anlayan ilk Brain. |
-| 05 | Core ve hafif yetki | BAŞLANMADI | 01–04 | Kullanıcıyı yormayan gerçek yürütme sınırı. |
-| 06 | Refleks ve ilk Windows araçları | BAŞLANMADI | 05 | İlk kullanılabilir yazılı PC asistanı. |
+| 02 | Model ve sağlayıcı | KABULDE — 02.3 kota geçişi ve 02.4 uzman model seçimi eksik | 01 | İlk gerçek model yanıtı. |
+| 03 | Bağlam ve referanslar | KABULDE — 03.1–03.5; 03.5 12'de | 01–02; temel kalıcı geçmiş/tercihler, 08 ve 12'de genişleyecek. | Bağlamlı konuşma ve gerçek referans. |
+| 04 | Tek Brain | KABULDE — 04.1–04.2; 04.3 canlı ölçüm %76,5 (hedef %95), 04.4–04.5 kısmi | 01–03 | Doğal Türkçe anlayan ilk Brain. |
+| 05 | Core ve hafif yetki | KABULDE — 05.1–05.5; gerçek Windows yeteneği yok, 06'ya bağlı | 01–04 | Kullanıcıyı yormayan gerçek yürütme sınırı. |
+| 06 | Refleks ve ilk Windows araçları | AKTİF | 05 | İlk kullanılabilir yazılı PC asistanı. |
 | 07 | Ses ve persona | BAŞLANMADI | 06; ses olayları 01'de tanımlanan aynı girişten gider. | İlk gerçek voice-first JARVIS. |
 | 08 | Hedef ve yaşam döngüsü | BAŞLANMADI | 05–07 | Tek kalıcı görev gerçeği. |
 | 09 | Planlama | BAŞLANMADI | 08 | Tek planlama sözleşmesi. |
@@ -179,7 +179,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ### 04 — Tek Brain
 
-**Durum:** TAMAMLANDI — 04.1–04.5  
+**Durum:** KABULDE — 04.1–04.2 çalışıyor; 04.3 canlı Türkçe ölçümü kendi kabul hedefinin altında, 04.4–04.5 kısmi. TAMAMLANDI sayılmaz.  
 **Bağımlılık:** 01–03  
 **Kazanım:** Doğal Türkçe anlayan ilk Brain.
 
@@ -204,7 +204,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ### 05 — Core ve hafif yetki
 
-**Durum:** TAMAMLANDI — 05.1–05.5  
+**Durum:** KABULDE — 05.1–05.5 kodu ve testleri var; gerçek Windows yeteneği olmadığı için üretimde yürütülecek iş yok. Gerçek bağlantı 06'da kurulur.  
 **Kazanım:** Kullanıcıyı yormayan gerçek yürütme sınırı.
 
 **İş sırası**

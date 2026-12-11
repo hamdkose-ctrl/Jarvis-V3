@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 11 Aralık 2026 · 04 (Tek Brain) PR #6, 05.1–05.4 PR #7–#10 ile main'de; 05.5 sınırlar PR #11'de (exact CI/PC bekliyor).
+**Güncelleme:** 11 Aralık 2026 · 04 PR #6, 05.1–05.5 PR #7–#11 ve 05 kapanışı PR #13 main'de (`bb08a61`). Aşama durumları gerçek kod denetimine göre düzeltildi: yalnız 00 ve 01 TAMAMLANDI; 02–05 KABULDE; 06 AKTİF.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
@@ -8,16 +8,17 @@
 
 | Alan | Gerçek durum |
 |---|---|
-| Aktif aşama | 06 — Refleks ve ilk Windows araçları (sırada) |
-| Aktif alt görev | — (05.1–05.5 kapatıldı) |
-| Tamamlanan | 26/154 alt görev; 5/31 main aşama |
+| Aktif aşama | 06 — Refleks ve ilk Windows araçları |
+| Aktif alt görev | 06.1 — L1 kesin refleks (henüz commit/PR yok) |
+| Tamamlanan | 2/31 aşama TAMAMLANDI (00, 01). 02–05 KABULDE: kod var, gerçek üretim zinciri eksik. |
+| Açık gerçek eksikler | (1) Brain tercihleri artık kullanıyor, (2) DataPolicy artık Core zincirinde, (3) üretim kataloğu boş — 06'da doluyor, (4) 04.3 canlı Türkçe ölçümü %76,5 < %95 hedefi, (5) Core–Worker gerçek Windows yeteneğine bağlı değil. |
 | 05.5 kabul | [PR #11](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/11) merged; exact kabul head `ee99560f438c315abc957346f74470c20856971a`, CI SUCCESS, iş PC PASSED (`validation.exit_code=0`, 132 test), merge/main `330cbb1`. |
 | 05.4 kabul | [PR #10](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/10) merged; exact kabul head `bc39a74d19a9ab2d04c236f24422fa08979a8c30`, CI SUCCESS, iş PC PASSED (`validation.exit_code=0`, 127 test), merge/main `43dda84`. |
 | 05.3 kabul | [PR #9](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/9) merged; exact kabul head `56500f77d5d0dd8948bdd6b700cdfef59e8b747f`, CI SUCCESS, iş PC PASSED (`validation.exit_code=0`, 122 test), merge/main `1236f62`. |
 | 05.2 kabul | [PR #8](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/8) merged; exact kabul head `02146be689106321c082ac4c0b15fdc97c6428d0`, CI SUCCESS, iş PC PASSED (`validation.exit_code=0`, 116 test), merge/main `421dc42`. |
 | 05.1 kabul | [PR #7](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/7) merged; exact kabul head `7a4b204338b7a11094bd586a3db6f9137a2b1ad6`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48680157052) SUCCESS, iş PC PASSED (`validation.exit_code=0`, 111 test), merge/main `75bb0fc`. |
 | 04 kabul | [PR #6](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/6) merged; exact kabul head `b7b39b79bf927346d25172e82450a5a7f345a13d`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48678658753) SUCCESS, [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/6#issuecomment-7604896979) PASSED (`validation.exit_code=0`, 104 test), merge/main `5698423`. |
-| 03 kabul | [PR #5](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/5) açık; 03.2–03.4 exact head `89a806dd2cdb08f29a12f4cda87e5b4d76f27008` [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48669393719) SUCCESS, [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/5#issuecomment-7603586655) PASSED, 87 PASS + 1 beklenen skip, `validation.exit_code=0`. Önceki 03.1 exact `fe1ce41`, 74 PASS + 1 skip. |
+| 03 kabul | [PR #5](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/5) merged; 03.2–03.4 exact head `89a806dd2cdb08f29a12f4cda87e5b4d76f27008` [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48669393719) SUCCESS, [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/5#issuecomment-7603586655) PASSED, 87 PASS + 1 beklenen skip, `validation.exit_code=0`. Önceki 03.1 exact `fe1ce41`, 74 PASS + 1 skip. |
 | 00 kabul | [PR #2](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/2) merged; exact kabul head `e9a0bc882ed3186ed7673c10755a76c0ab9d0103`, merge/main `4cc0debf1b4d60f033e97fb3b490b296ba5117ae` |
 | 01 kabul | [PR #3](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3) merged; exact kabul head `3a418dccf8cfdfb91a5ef202e150ccb4e55caed9`, merge/main `528c51738e8988a37ebc2254d7c9c80b699cea45`, diff boş. |
 | 02 kabul | [PR #4](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4) merged; exact head `54a7906dffa91f8c3f407873d17c2fe8831cc7f8`, main `2b7369de99d5bc18679b962a329f1290a91421f6`, ağaç aynı; [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48649230846), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600789897), 66 PASS + 1 beklenen skip, exit 0. |
