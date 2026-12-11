@@ -204,7 +204,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ### 05 — Core ve hafif yetki
 
-**Durum:** AKTİF — 05.2  
+**Durum:** AKTİF — 05.3  
 **Kazanım:** Kullanıcıyı yormayan gerçek yürütme sınırı.
 
 **İş sırası**
