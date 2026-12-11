@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 11 Aralık 2026 · 03 kapanış temizliği ve 04 (Tek Brain) PR #6 ile main'de; 05.1 Core yetki doğrulaması PR #7'de (exact CI/PC bekliyor).
+**Güncelleme:** 11 Aralık 2026 · 04 (Tek Brain) PR #6, 05.1–05.4 PR #7–#10 ile main'de; 05.5 sınırlar PR #11'de (exact CI/PC bekliyor).
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
@@ -21,9 +21,19 @@
 | 01 kabul | [PR #3](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3) merged; exact kabul head `3a418dccf8cfdfb91a5ef202e150ccb4e55caed9`, merge/main `528c51738e8988a37ebc2254d7c9c80b699cea45`, diff boş. |
 | 02 kabul | [PR #4](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4) merged; exact head `54a7906dffa91f8c3f407873d17c2fe8831cc7f8`, main `2b7369de99d5bc18679b962a329f1290a91421f6`, ağaç aynı; [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48649230846), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600789897), 66 PASS + 1 beklenen skip, exit 0. |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | 05.2 açık talimat yeterli yetki; 03.5 12'de. |
+| Sıradaki | 05.5 merge sonrası 06 — gerçek yetenekler (Windows Worker + katalog kartları); 03.5 12'de. |
 
-## 2. Aktif uygulama kartı — 05.1
+## 2. Aktif uygulama kartı — 05.5
+
+**Amaç:** Core katmanının 08 (GoalState/Reducer/CAS) ve 11 (kalıcı etki günlüğü) otoritelerini kendine çekmemesi. **Dosyalar:** `tests/test_boundaries.py` (5 test). **Kapsam dışı:** GoalState'in kendisi (08), kalıcı etki günlüğü (11), gerçek Worker'lar (06).
+1. Core katmanı (`core.py`, `permission.py`, `datapolicy.py`, `worker.py`) planlama/etki/ağ modüllerini import etmez.
+2. `GoalState`, `Reducer`, `compare_and_swap`, `journal`, `scheduler` adları geçmez; bunlar 08/11'in işi.
+3. Tek soru sahibi ilkesi: `authorize`/`apply`/`evaluate`/`execute` — her biri tek soru, ikinci onay kapısı yok.
+4. Hafıza/geçmiş yetki vermez; tek kapsam kaynağı `TrustedScope`; profil verisi ikinci izin kaynağı değil.
+5. Etki, gözlenen değer olmadan (05.4 receipt) tamam sayılmaz.
+**Sonraki kesin işlem:** PR #11 exact CI/PC yeşilse merge; ardından 06 gerçek yetenekler.
+
+## 2b. Kart — 05.1
 
 **Amaç:** Tek Core yetki sınırı: Brain/uzman önerisi yetki değildir; yapısal doğrulama, kapsam, katalog ve argüman kontrolü tek yerde. **Dosyalar:** `core.py` (yeni: `authorize`, `TrustedScope`, `Authorization|PendingConfirmation|Refused`, `describe`, `is_unverified_claim`), `__main__.py` (`core.verdict` olayı + tek satır karar), `tests/test_core.py` (7 test), `validate_windows.py`. **Kapsam dışı:** gerçek Worker çağrısı (05.4), kalıcı GoalState (08), dış gönderim.
 1. Red gerekçeleri sınırlı ve makine-okunur: `not_a_task, missing_action, missing_data, unknown_capability, unsupported_capability, owner_mismatch, invalid_arguments, external_needs_confirmation`.
