@@ -21,6 +21,8 @@ from .candidates import Candidate, CandidateKind, CandidateSnapshot
 from .catalog import Catalog
 from .capability import CapabilityHub
 from .context import ConversationContext, build_context
+from .core import Refused, TrustedScope, describe as core_describe
+from .core import authorize as core_authorize
 from .credentials import CredentialError, ProfileSecrets
 from .provider import ModelAccess, ModelClass, ProviderError
 from .provider_catalog import provider_hub
@@ -78,6 +80,15 @@ def observed_candidates(history: tuple[HistoryTurn, ...], request, conversation_
         tuple(Candidate(CandidateKind.LAST_OUTPUT, turn.request.request_id,
                         conversation_id + ":" + turn.request.created_at.isoformat(),
                         "local_conversation_history") for turn in turns))
+
+
+def core_reason(verdict) -> str:
+    """Stable event code only: no argument values, no user text."""
+    if isinstance(verdict, Refused):
+        return "core.refused." + verdict.reason.value
+    if hasattr(verdict, "risk"):
+        return "core.authorized"
+    return "core.pending_confirmation"
 
 
 def reference_note(context: ConversationContext) -> str:
@@ -190,6 +201,16 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     if resolved:
                         print("JARVIS: Kaynak: " + ",".join(resolved), flush=True)
                     print(f"JARVIS: Karar: {decision.kind.value}; istem={turn.prompt_chars} karakter.", flush=True)
+                    if decision.kind.value == "task":
+                        verdict = core_authorize(
+                            decision, Catalog(CapabilityHub()),
+                            TrustedScope(profile.root.name, session_id))
+                        record(log, session_id, "core.verdict", "ok", received,
+                               request=request, error_code=core_reason(verdict))
+                        print("JARVIS: " + core_describe(verdict), flush=True)
+                    elif is_unverified_claim(decision.kind, turn.reply_text):
+                        # Neither a claim nor a denial: no effect was attempted.
+                        print("JARVIS: Etki yok: hiçbir işlem yürütülmedi.", flush=True)
                     preview = task_preview(decision)
                     if preview:
                         print("JARVIS: " + preview, flush=True)
