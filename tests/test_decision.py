@@ -49,10 +49,18 @@ class DecisionTests(unittest.TestCase):
 
     def test_conversation_clarification_and_direct_task_boundaries(self):
         for kind in (DecisionKind.CHAT, DecisionKind.EXPLANATION, DecisionKind.AUDIT):
-            decision = BrainDecision(self.request, kind, "describe")
+            decision = BrainDecision(self.request, kind, "describe", reply="Anladım.")
             self.assertIsNone(decision.action)
+            self.assertEqual(decision.reply, "Anladım.")
             with self.assertRaises(ValueError):
                 self.direct(kind=kind)
+            # The one voice: a conversational decision without text is not a decision.
+            with self.assertRaises(ValueError):
+                BrainDecision(self.request, kind, "describe")
+            with self.assertRaises(ValueError):
+                BrainDecision(self.request, kind, "describe", reply="   ")
+        with self.assertRaises(ValueError):
+            BrainDecision(self.request, DecisionKind.CHAT, "describe", reply="x" * 4001)
         unresolved = self.direct(action=None, relation=None, task_shape=None,
                                  missing_fields=("target",))
         self.assertIsNone(unresolved.action)

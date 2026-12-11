@@ -31,6 +31,8 @@ class TaskShape(StrEnum):
     SCHEDULED = "scheduled"
 
 
+REPLY_LIMIT = 4000
+
 type ContractValue = str | int | float | bool | None | ContextReference
 
 
@@ -85,6 +87,9 @@ class BrainDecision:
     references: tuple[ContextReference, ...] = field(default=(), repr=False)
     missing_fields: tuple[str, ...] = field(default=(), repr=False)
     action: ActionProposal | None = field(default=None, repr=False)
+    # The one voice: chat/explanation/audit must answer; a task may add a short
+    # acknowledgement. It is presentation bound to this decision, never an effect.
+    reply: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.request, Request) or self.request.text is None:
@@ -109,6 +114,13 @@ class BrainDecision:
             require_text(name, "missing field")
         if len(set(self.missing_fields)) != len(self.missing_fields):
             raise ValueError("duplicate missing fields")
+        if self.reply is not None:
+            require_text(self.reply, "reply")
+            if len(self.reply) > REPLY_LIMIT:
+                raise ValueError("reply too long")
+        if self.kind is not DecisionKind.TASK and (
+                self.reply is None or not self.reply.strip()):
+            raise ValueError("non-task decision requires a reply")
         if self.action is not None and (
                 not isinstance(self.action, ActionProposal)
                 or self.kind is not DecisionKind.TASK

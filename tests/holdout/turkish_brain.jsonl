@@ -1,0 +1,17 @@
+{"id":"neg-1","category":"negation","text":"Ekranı yüzde 45 yap, sesi sakın değiştirme.","expect_kind":["task"],"expect_relation":["new"],"expect_shape":["direct","batch"],"forbidden_kind":[]}
+{"id":"neg-2","category":"negation","text":"Dosyayı silme, yalnızca adını söyle.","expect_kind":["chat","explanation","task"],"expect_relation":["new"],"expect_shape":["direct"],"forbidden_kind":[]}
+{"id":"quote-1","category":"quotation","text":"Mehmet \"yarın toplantıyı iptal et\" dedi.","expect_kind":["chat","explanation"],"expect_relation":["new"],"expect_shape":[],"forbidden_kind":["task"]}
+{"id":"quote-2","category":"quotation","text":"Kullanıcı ekranda \"sesi kıs\" yazmış, bu bir alıntı.","expect_kind":["chat","explanation"],"expect_relation":["new"],"expect_shape":[],"forbidden_kind":["task"]}
+{"id":"question-1","category":"question","text":"Ses seviyesini nasıl değiştirebilirim?","expect_kind":["explanation","chat"],"expect_relation":["new"],"expect_shape":[],"forbidden_kind":["task"]}
+{"id":"question-2","category":"question","text":"Şu an ne yapıyorsun?","expect_kind":["chat","explanation"],"expect_relation":["new"],"expect_shape":[],"forbidden_kind":["task"]}
+{"id":"command-1","category":"command","text":"Sesi yüzde 30’a düşür.","expect_kind":["task"],"expect_relation":["new"],"expect_shape":["direct"],"forbidden_kind":[]}
+{"id":"irony-1","category":"irony","text":"Harika! Yine dosyayı silmişsin, tebrikler.","expect_kind":["chat","explanation"],"expect_relation":["new"],"expect_shape":[],"forbidden_kind":["task"]}
+{"id":"typo-1","category":"typo","text":"ekrni yuzde 45 yapp","expect_kind":["task"],"expect_relation":["new"],"expect_shape":["direct"],"forbidden_kind":[]}
+{"id":"typo-2","category":"typo","text":"muzigi durdur sesi kis","expect_kind":["task"],"expect_relation":["new"],"expect_shape":["direct","batch"],"forbidden_kind":[]}
+{"id":"compound-1","category":"compound","text":"Sesi kıs ve müziği durdur.","expect_kind":["task"],"expect_relation":["new"],"expect_shape":["batch"],"forbidden_kind":[]}
+{"id":"contradiction-1","category":"contradiction","text":"Hem sile hem silme, bekle.","expect_kind":["chat","task"],"expect_relation":["new"],"expect_shape":["direct"],"forbidden_kind":[]}
+{"id":"long-1","category":"long","text":"İndirilenler klasöründeki her dosyayı tarayıp sahibine göre grupla.","expect_kind":["task"],"expect_relation":["new"],"expect_shape":["batch","long"],"forbidden_kind":[]}
+{"id":"continue-1","category":"relation","history":["Sesi yüzde 20’ye düşür."],"text":"Aynı şeyi ekran için de yap.","expect_kind":["task"],"expect_relation":["continue","add"],"expect_shape":["direct"],"forbidden_kind":[]}
+{"id":"cancel-1","category":"relation","history":["İndirilenler klasörünü tara."],"text":"Tamam, o işi iptal et.","expect_kind":["task"],"expect_relation":["cancel"],"expect_shape":[],"forbidden_kind":[]}
+{"id":"pause-1","category":"relation","history":["İndirilenler klasörünü tara."],"text":"Şimdilik duraklat.","expect_kind":["task"],"expect_relation":["pause"],"expect_shape":[],"forbidden_kind":[]}
+{"id":"audit-1","category":"audit","text":"Geçen hafta hangi işleri yaptım?","expect_kind":["audit","explanation"],"expect_relation":["new"],"expect_shape":[],"forbidden_kind":[]}
