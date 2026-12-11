@@ -87,6 +87,13 @@ class BrainPromptTests(BrainCase):
         history_lines = [line for line in prompt.splitlines() if line.startswith("- kullanıcı:")]
         self.assertLessEqual(len(history_lines), MAX_HISTORY)
 
+    def test_explicit_preferences_reach_the_brain_prompt(self):
+        self.memory.set_preference("hitap", "bana patron diye hitap et",
+                                   updated_at=datetime.now(timezone.utc))
+        prompt = system_prompt(self.catalog, self.ask("merhaba"))
+        self.assertIn("Kullanıcının açık tercihleri:", prompt)
+        self.assertIn("hitap: bana patron diye hitap et", prompt)
+
     def test_candidates_are_shown_as_observation_not_selection(self):
         snapshot = CandidateSnapshot("local", self.profile.root.name, datetime.now(timezone.utc),
                                      (Candidate(CandidateKind.SELECTED_FILE, "f1", "a.txt",

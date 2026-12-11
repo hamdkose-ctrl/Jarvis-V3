@@ -7,6 +7,8 @@ confirmation for an explicit, addressed, single-scope instruction.
 from dataclasses import dataclass, field, replace
 
 from .core import PendingConfirmation, Refusal, Refused, TrustedScope, Verdict, authorize
+from .capability import EffectKind
+from .datapolicy import DataPolicy, DataSource, Payload, evaluate
 from .decision import BrainDecision, DecisionKind
 
 
@@ -37,16 +39,36 @@ def _is_send_like(decision: BrainDecision) -> bool:
     return any(word in intent for word in ("gönder", "send", "paylaş", "email", "mail"))
 
 
+def _external_recipient(action, catalog) -> bool:
+    """Content that leaves the user's world: a known external-effect card with a target."""
+    if action is None or not action.arguments:
+        return False
+    try:
+        capability = catalog.capability(action.capability_id)
+    except (KeyError, ValueError):
+        return False
+    return capability.effect_kind is EffectKind.EXTERNAL_CHANGE
+
+
 def apply(decision: BrainDecision, catalog, scope: TrustedScope, *,
-          instruction: Instruction | None = None, allow_external: bool = False) -> Verdict:
-    """Core verdict, extended with the one honest question a gap deserves."""
+          instruction: Instruction | None = None, allow_external: bool = False,
+          target_profile: str | None = None) -> Verdict:
+    """Core verdict, extended with the one honest data-policy answer."""
     instruction = from_request(decision) if instruction is None else instruction
     if not isinstance(instruction, Instruction):
         raise ValueError("a trusted instruction is required")
-    explicit_send = (not allow_external and _is_send_like(decision)
+    external = _external_recipient(decision.action, catalog)
+    explicit_send = (not allow_external and _is_send_like(decision) and external
                      and instruction.explicit_recipient and instruction.explicit_channel
                      and instruction.explicit_content)
-    if explicit_send:
+    policy: DataPolicy = evaluate(
+        (Payload(DataSource.USER, instruction.text),),
+        scope_profile=scope.profile_id, target_profile=target_profile,
+        external_recipient=external, explicit_user_instruction=explicit_send)
+    if not policy.allowed and not policy.asks_user:
+        # A secret or another profile's record is data that never leaves at all.
+        return Refused(Refusal.DATA_POLICY, policy.reason, decision.action)
+    if policy.allowed and explicit_send:
         # The instruction itself is the permission for this one explicit send.
         allow_external = True
     verdict = authorize(decision, catalog, scope, allow_external=allow_external)
@@ -62,6 +84,9 @@ def apply(decision: BrainDecision, catalog, scope: TrustedScope, *,
             return Refused(Refusal.MISSING_DATA,
                            "Yalnızca şu eksik bilgi sorulur: " + ", ".join(missing),
                            decision.action)
+        if not policy.allowed:
+            # A real data exit without the user's explicit instruction: ask, never widen.
+            return Refused(Refusal.EXTERNAL_NEEDS_CONFIRMATION, policy.reason, decision.action)
     return verdict
 
 

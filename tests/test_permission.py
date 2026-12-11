@@ -72,6 +72,28 @@ class PermissionTests(unittest.TestCase):
         self.assertIn("içerik", verdict.detail)
         self.assertNotIn("alıcı", verdict.detail)
 
+    def test_an_unasked_external_send_is_never_widened_into_authority(self):
+        decision = self.decision(text="Ali'ye mail ile 'toplantı iptal' yaz ve gönder",
+                                 intent="mail gönder",
+                                 action=ActionProposal("mail.send", (Argument("target", "ali"),)),
+                                 expert="mail", domain="mail")
+        # Without the runtime's explicit instruction: the named fields are asked,
+        # and nothing is treated as the user having already said yes.
+        verdict = apply(decision, build_catalog(mail_capability()), self.scope)
+        self.assertIsInstance(verdict, Refused)
+        self.assertIs(verdict.reason, Refusal.MISSING_DATA)
+        self.assertNotIsInstance(verdict, Authorization)
+
+    def test_secret_shaped_instruction_never_reaches_an_external_target(self):
+        decision = self.decision(text="Ali'ye mail ile 'sk-abcdefghijklmnop1234' gönder",
+                                 intent="mail gönder",
+                                 action=ActionProposal("mail.send", (Argument("target", "ali"),)),
+                                 expert="mail", domain="mail")
+        verdict = apply(decision, build_catalog(mail_capability()), self.scope,
+                        instruction=Instruction(decision.request.text, True, True, True))
+        self.assertIsInstance(verdict, Refused)
+        self.assertIs(verdict.reason, Refusal.DATA_POLICY)
+
     def test_read_scope_is_not_reopened_as_a_question(self):
         decision = self.decision(action=ActionProposal("files.open",
                                                        (Argument("target", "a.txt"),)))
