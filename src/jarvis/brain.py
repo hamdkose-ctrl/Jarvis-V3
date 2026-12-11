@@ -44,9 +44,16 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
         "Şema: " + JSON_SHAPE,
         "chat/explanation/audit için reply zorunlu; kısa ve doğal Türkçe olmalı.",
         "Hiçbir aracı çalıştırmazsın, hiçbir işi yaptığını iddia etmezsin.",
+        "kind isteğin türüdür: iş yapılması isteniyorsa task, sohbet/yorum chat, "
+        "nasıl-neden açıklaması explanation, geçmiş iş kaydı audit.",
+        "Kullanıcı emir kipinde iş istiyorsa kind=task kalır; katalogda uygun kart yoksa "
+        "action=null olur ve reply ne yapılamadığını dürüstçe söyler. Emri explanation'a çevirme.",
+        "relation her zaman dolu olsun: yeni iş new, önceki işe ekleme add, değişiklik change, "
+        "aynı işin devamı continue, duraklatma pause, sürdürme resume, iptal cancel.",
+        "task_shape task için dolu olsun: tek komut direct, birkaç komut batch, uzun/çok adımlı long.",
         "Yalnız aşağıdaki katalog kartlarındaki capability/domain/expert kimliklerini kullan.",
         "Yalnız aşağıdaki referans kimliklerini kullan; başka kaynak uydurma.",
-        "Emin değilsen kind=explanation seç ve neyi bilmediğini reply ile söyle.",
+        "Emin değilsen uydurma; belirsizliği reply ile söyle ve eksik alanları yaz.",
     ]
     lines.append("Katalog:")
     lines.extend(f"- {_clip(item.entry_id)} | {_clip(item.title)} | {_clip(item.summary)}"

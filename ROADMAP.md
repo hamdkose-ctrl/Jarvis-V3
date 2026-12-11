@@ -179,7 +179,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ### 04 — Tek Brain
 
-**Durum:** AKTİF — 04.1  
+**Durum:** AKTİF — 04.5 (04.1–04.4 kodlandı)  
 **Bağımlılık:** 01–03  
 **Kazanım:** Doğal Türkçe anlayan ilk Brain.
 
@@ -200,7 +200,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 **Gerçek kabul:** Gerçek modelle niyet/hedef ≥%95 hedefi, kritik yanlış eylem önerisi 0 hedefi; argüman ve çoklu komut ayrı rapor. Effect yürütülmediğinden gerçek yanlış effect ölçümü 05–06/16/30'a aittir.
 
-**Kanıt / SHA:** 04.1 kodlandı — yazılı giriş tek Brain JSON kararına bağlı, eylem yok; exact CI/PC PR #6'da bekleniyor.
+**Kanıt / SHA:** 04.1–04.2 PR #6'da (tek Brain JSON kararı, sınırlı tek düzeltme sonrası dürüst WAIT, eylem yok). 04.3 canlı ölçüm (groq/openai/gpt-oss-20b, 17 Türkçe holdout): ayrıştırılan 15/17, kind %76,5, relation %88,2, shape %76,5, yasak tür 1 (alıntı cümlesi task'a kaçtı), 2 vaka kota nedeniyle ölçülemedi; istem düzeltmesi öncesi kind %47. 04.4 istem bütçesi ölçüldü: 0 yetenek/0 tur 1.422 karakter, 200 yetenek/30 tur 4.709 karakter (24 kart + 6 tur sabit tavan; eski 49.483 karakterlik dönemin ~%10'u). Araç retrieval karşılaştırması gerçek yetenek kalmadığı için 05–06'ya ertelendi; Harness² benimsenmedi (ölçülmüş iyileştirme hipotezi yok). Exact CI/PC PR #6'da bekleniyor.
 
 ### 05 — Core ve hafif yetki
 

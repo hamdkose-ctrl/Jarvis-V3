@@ -9,7 +9,7 @@
 | Alan | Gerçek durum |
 |---|---|
 | Aktif aşama | 03 kapanışı (merge onaylı) → 04 — Tek Brain |
-| Aktif alt görev | 04.2 — sınırlı düzeltme turu ve WAIT yolu (04.1 kodlandı) |
+| Aktif alt görev | 04.5 — canlı semantik baseline kaydı (04.1–04.4 kodlandı) |
 | Tamamlanan | 16/154 alt görev; 3/31 main aşama |
 | 03 kabul | [PR #5](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/5) açık; 03.2–03.4 exact head `89a806dd2cdb08f29a12f4cda87e5b4d76f27008` [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48669393719) SUCCESS, [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/5#issuecomment-7603586655) PASSED, 87 PASS + 1 beklenen skip, `validation.exit_code=0`. Önceki 03.1 exact `fe1ce41`, 74 PASS + 1 skip. |
 | 00 kabul | [PR #2](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/2) merged; exact kabul head `e9a0bc882ed3186ed7673c10755a76c0ab9d0103`, merge/main `4cc0debf1b4d60f033e97fb3b490b296ba5117ae` |
@@ -18,13 +18,20 @@
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
 | Sıradaki | 04.1 Brain kararı (katı JSON, eylem yürütmez); 03.5 12'de. |
 
-## 2. Aktif uygulama kartı — 04.1
+## 2. Aktif uygulama kartı — 04.5 (04.1–04.4 kodlandı)
 
 **Amaç:** Tek Brain'in gerçek yazılı girişte sohbet/açıklama/eylem ayrımını, hedef ilişkisini, görev şeklini ve uzman seçimini katı JSON öneri olarak üretmesi; hiçbir eylemi yürütmemesi. **Sahip:** Brain karar+yanıt üretir (tek ses); Core/uzman 05+'te yürütür. **Dosyalar:** `brain.py` (istem + `decide`), `decision.py` (`reply` + `REPLY_LIMIT`), `wire.py` (`request_id` modelden istenmez, yanlışsa reddedilir), `__main__.py` (yazılı giriş Brain'e bağlı, `--json` kaldırıldı), `tests/test_brain.py`, `validate_windows.py`. **Kapsam dışı:** eylem yürütme, Core izni (05), ikinci semantik router, anahtar kelime tablosu, sınırlı düzeltme turu (04.2).
 1. `brain.system_prompt`: kısa katalog kartları (24 sınır), kırpılmış geçmiş (6 tur, alan başına 160 karakter), seçili referanslar, gözlenen adaylar "seçim değil" etiketiyle, bekleyen soru notu. Kullanıcı metni isteme kopyalanmaz, ayrı kullanıcı mesajı olarak gider.
 2. `brain.decide`: tek model çağrısı `ModelClass.BRAIN` + `OutputMode.JSON`; yanıt `wire.decode_brain_decision` ile çözülür. Uydurma referans/uzman/capability reddedilir; düz metin sağlayıcı sınırında reddedilir.
 3. CLI: karar `chat|task|explanation|audit` olarak yazılır, yanıt tek sesin metnidir; `task` kararında yalnız `Yürütülmedi: …` özeti basılır, hiçbir etki yapılmaz. Sözleşme hatasında `brain.invalid` + kısa açıklama, otomatik onarım yok (04.2).
-4. Canlı doğrulama (gerçek profil, groq/openai/gpt-oss-20b): istem 864 karakter; `Karar: chat` + doğal Türkçe yanıt, eylem yok, çıkış 0. **Risk:** ücretsiz model JSON zarfını bozabilir; şimdilik tek deneme (04.2 sınırlı düzeltme/WAIT ekleyecek). **Sonraki kesin işlem:** 04.2 sınırlı düzeltme turu + WAIT yolu.
+4. Canlı doğrulama (gerçek profil, groq/openai/gpt-oss-20b): istem 864 karakter; `Karar: chat` + doğal Türkçe yanıt, eylem yok, çıkış 0. **Risk:** ücretsiz model JSON zarfını bozabilir; şimdilik tek deneme (04.2 sınırlı düzeltme/WAIT ekleyecek). **Ölçülen (04.3/04.4, gerçek model groq/openai/gpt-oss-20b):**
+- Türkçe holdout: 17 vaka / 11 kategori (olumsuzlama, alıntı, soru-komut, ironi, yazım, birleşik, çelişki, uzun, ilişki, denetim). Ayrıştırılan 15/17; kind %76,5, relation %88,2, shape %76,5, yasak tür 1 (alıntı → task), 2 vaka kota nedeniyle ölçülemedi.
+- İstem yönlendirmesi düzeltilmeden önce kind %47 (komutları explanation'a kaçırıyordu); düzeltme tek gerçek hata sınıfına dayanır, bu yüzden korpus artık "hiç görülmemiş" sayılmaz — sınır olarak kayıtlı.
+- İstem bütçesi: 0 yetenek/0 tur 1.422 karakter; 200 yetenek/30 tur 4.709 karakter; kart 24, geçmiş 6 tur sabit.
+- Holdout isteme kopyalanmaz: korpus yalnız `tests/holdout/`, üretim kaynağında "holdout" geçmiyor, 4 sızıntı testi var.
+- Araç retrieval karşılaştırması gerçek yetenek olmadığı için 05–06'ya ertelendi; Harness² benimsenmedi.
+
+**Sonraki kesin işlem:** PR #6 exact CI/PC kapıları yeşilse merge; ardından 05 (Core ve hafif yetki).
 
 ## 2b. Kart — 03.4 (kapandı)
 
