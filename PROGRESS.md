@@ -8,9 +8,10 @@
 
 | Alan | Gerçek durum |
 |---|---|
-| Aktif aşama | 05 — Core ve hafif yetki |
-| Aktif alt görev | 05.5 — 08/11 sınırlarının korunması (kodlandı) |
-| Tamamlanan | 21/154 alt görev; 4/31 main aşama |
+| Aktif aşama | 06 — Refleks ve ilk Windows araçları (sırada) |
+| Aktif alt görev | — (05.1–05.5 kapatıldı) |
+| Tamamlanan | 26/154 alt görev; 5/31 main aşama |
+| 05.5 kabul | [PR #11](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/11) merged; exact kabul head `ee99560f438c315abc957346f74470c20856971a`, CI SUCCESS, iş PC PASSED (`validation.exit_code=0`, 132 test), merge/main `330cbb1`. |
 | 05.4 kabul | [PR #10](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/10) merged; exact kabul head `bc39a74d19a9ab2d04c236f24422fa08979a8c30`, CI SUCCESS, iş PC PASSED (`validation.exit_code=0`, 127 test), merge/main `43dda84`. |
 | 05.3 kabul | [PR #9](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/9) merged; exact kabul head `56500f77d5d0dd8948bdd6b700cdfef59e8b747f`, CI SUCCESS, iş PC PASSED (`validation.exit_code=0`, 122 test), merge/main `1236f62`. |
 | 05.2 kabul | [PR #8](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/8) merged; exact kabul head `02146be689106321c082ac4c0b15fdc97c6428d0`, CI SUCCESS, iş PC PASSED (`validation.exit_code=0`, 116 test), merge/main `421dc42`. |
@@ -21,7 +22,7 @@
 | 01 kabul | [PR #3](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3) merged; exact kabul head `3a418dccf8cfdfb91a5ef202e150ccb4e55caed9`, merge/main `528c51738e8988a37ebc2254d7c9c80b699cea45`, diff boş. |
 | 02 kabul | [PR #4](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4) merged; exact head `54a7906dffa91f8c3f407873d17c2fe8831cc7f8`, main `2b7369de99d5bc18679b962a329f1290a91421f6`, ağaç aynı; [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48649230846), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600789897), 66 PASS + 1 beklenen skip, exit 0. |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | 05.5 merge sonrası 06 — gerçek yetenekler (Windows Worker + katalog kartları); 03.5 12'de. |
+| Sıradaki | 06 — refleks ve ilk gerçek Windows araçları (katalog kartları + Worker); 03.5 12'de. |
 
 ## 2. Aktif uygulama kartı — 05.5
 
@@ -31,7 +32,7 @@
 3. Tek soru sahibi ilkesi: `authorize`/`apply`/`evaluate`/`execute` — her biri tek soru, ikinci onay kapısı yok.
 4. Hafıza/geçmiş yetki vermez; tek kapsam kaynağı `TrustedScope`; profil verisi ikinci izin kaynağı değil.
 5. Etki, gözlenen değer olmadan (05.4 receipt) tamam sayılmaz.
-**Sonraki kesin işlem:** PR #11 exact CI/PC yeşilse merge; ardından 06 gerçek yetenekler.
+**Durum:** PR #11 merged (main `330cbb1`). **Sonraki kesin işlem:** 06.1 — ilk gerçek Windows yeteneği (katalog kartı + Worker), 05 Core yetkisi ve Worker kabulüyle uçtan uca.
 
 ## 2b. Kart — 05.1
 
