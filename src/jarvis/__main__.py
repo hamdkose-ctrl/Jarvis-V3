@@ -21,12 +21,14 @@ from .candidates import Candidate, CandidateKind, CandidateSnapshot
 from .catalog import Catalog
 from .capability import CapabilityHub
 from .context import ConversationContext, build_context
-from .core import Refused, TrustedScope, describe as core_describe
+from .core import Refused, TrustedScope, describe as core_describe, is_unverified_claim
+from .decision import BrainDecision, DecisionKind, GoalRelation, TaskShape
 from .permission import apply as permission_apply
 from .credentials import CredentialError, ProfileSecrets
 from .provider import ModelAccess, ModelClass, ProviderError
 from .provider_catalog import provider_hub
 from .provider_http import valid_bearer, valid_cloudflare_account
+from .reflex import propose_reflex
 from .request import RequestOrigin, RequestSource
 from .runtime import Correlation, EventStatus, RuntimeEvent, RuntimeProblem
 
@@ -91,6 +93,13 @@ def core_reason(verdict) -> str:
     return "core.pending_confirmation"
 
 
+def report_core_verdict(log, decision, catalog, scope, received):
+    verdict = permission_apply(decision, catalog, scope)
+    record(log, decision.request.session_id, "core.verdict", "ok", received,
+           request=decision.request, error_code=core_reason(verdict))
+    print("JARVIS: " + core_describe(verdict), flush=True)
+
+
 def reference_note(context: ConversationContext) -> str:
     """Describe resolution state without choosing a history entry for the user."""
     if context.requires_user_question():
@@ -108,6 +117,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
     session_id = uuid4().hex
     # The local OS user's actual profile and text adapter define ingress scope.
     origin = RequestOrigin(session_id, "local", profile.root.name, RequestSource.TEXT)
+    scope = TrustedScope(profile.root.name, session_id)
+    catalog = Catalog(CapabilityHub())
     with (profile.log_dir / "events.jsonl").open("a", encoding="utf-8") as log:
         record(log, session_id, "application.started", "ok", started)
         print("JARVIS: Yazılı giriş açık. " + (
@@ -135,6 +146,16 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     conversation_id = memory.create_conversation(request.created_at)
                     print(f"JARVIS: Konuşma: {conversation_id}", flush=True)
                 memory.record_request(conversation_id, request, origin=origin)
+                # A context-free protocol command cannot consume a pending question.
+                proposal = propose_reflex(request)
+                if proposal is not None:
+                    record(log, session_id, "request.received", "ok", received, request=request)
+                    record(log, session_id, "reflex.matched", "ok", received, request=request)
+                    decision = BrainDecision(
+                        request, DecisionKind.TASK, "exact_reflex", relation=GoalRelation.NEW,
+                        task_shape=TaskShape.DIRECT, action=proposal)
+                    report_core_verdict(log, decision, catalog, scope, received)
+                    continue
                 # Only answers that already existed when this turn was typed are observable.
                 observed = observed_candidates(memory.context_data(
                     conversation_id, request)[0], request, conversation_id)
@@ -171,7 +192,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     continue
                 try:
                     turn = asyncio.run(brain_decide(
-                        hub, profile, context, Catalog(CapabilityHub()), route=route,
+                        hub, profile, context, catalog, route=route,
                         allow_alternative=allow_alternative,
                         on_event=lambda event: write_event(log, event)))
                 except ProviderError as error:
@@ -201,12 +222,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         print("JARVIS: Kaynak: " + ",".join(resolved), flush=True)
                     print(f"JARVIS: Karar: {decision.kind.value}; istem={turn.prompt_chars} karakter.", flush=True)
                     if decision.kind.value == "task":
-                        verdict = permission_apply(
-                            decision, Catalog(CapabilityHub()),
-                            TrustedScope(profile.root.name, session_id))
-                        record(log, session_id, "core.verdict", "ok", received,
-                               request=request, error_code=core_reason(verdict))
-                        print("JARVIS: " + core_describe(verdict), flush=True)
+                        report_core_verdict(log, decision, catalog, scope, received)
                     elif is_unverified_claim(decision.kind, turn.reply_text):
                         # Neither a claim nor a denial: no effect was attempted.
                         print("JARVIS: Etki yok: hiçbir işlem yürütülmedi.", flush=True)

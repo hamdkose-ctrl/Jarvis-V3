@@ -11,7 +11,7 @@
 | Alan | Gerçek durum |
 |---|---|
 | Aktif aşama | 06 — Refleks ve ilk Windows araçları |
-| Aktif alt görev | 06.1 öncesi 02–05 kabul denetimi, 05.4 sonuç sözleşmesi düzeltmesi. 06.1 henüz başlamadı. |
+| Aktif alt görev | 06.2 — Gerçek Windows Worker (yalnız yerel, gerçek etki kabulü açık) |
 | Tamamlanan | 2/31 aşama TAMAMLANDI (00, 01). 02–05 KABULDE: kod var, gerçek üretim zinciri eksik. |
 | Açık gerçek eksikler | (1) Brain tercihleri artık kullanıyor, (2) DataPolicy artık Core zincirinde, (3) üretim kataloğu boş — 06'da doluyor, (4) 04.3 canlı Türkçe ölçümü %76,5 < %95 hedefi, (5) Core–Worker gerçek Windows yeteneğine bağlı değil. |
 | 05.5 kabul | [PR #11](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/11) merged; exact kabul head `ee99560f438c315abc957346f74470c20856971a`, CI SUCCESS, iş PC PASSED (`validation.exit_code=0`, 132 test), merge/main `330cbb1`. |
@@ -27,7 +27,23 @@
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
 | Sıradaki | 06 — refleks ve ilk gerçek Windows araçları (katalog kartları + Worker); 03.5 12'de. |
 
-## 2. Aktif kart — 05.4 sonuç kabulü
+## 2. Aktif uygulama kartı — 06.2
+
+- Amaç ve sahip: Windows Worker yalnız Core yetkisiyle tek işlem yapar. Saat/tarih, varsayılan çıkış sesi, tek destekli panel parlaklığı, doğrulanmış uygulama aç/kapat. Doğru hedef ve istenen durum tekrar okunmadan makbuz yok.
+- 12 Aralık 2026 · 1. Temiz `work/dot-jarvis`, main/#17 `3c3acaf1492c5d923176e71348c72d183fce5c88` ve tek açık taslak #16 `50bc45ae978c259fa07a5c1e56546b681e5bfa27` doğrulandı. Tek çatışma bu kayıttı. Diğer oturum 04.3, başka etkin 06.2 görülmedi. İki geçmiş yerel dalda korunuyor. 05 KABULDE.
+- Giriş: `src/jarvis/__main__.py` kesin refleks → boş katalog → permission.apply → karar metni. Önce `tests/test_application.py` içinde gerçek saat/tarih çıktısının eksikliğini göster. Sonra `windows_worker.py` katalog ve alan kontrolü → `worker.execute` sözleşmesiyle `windows_device.py` cihaz erişimi, yeniden okuma ve kabul. `tests/test_windows_worker.py` ile hatalı tip, yanlış hedef, destek ve başarısız etkiyi sınayıp `scripts/validate_windows.py` zorunlu senaryolarını güncelle. README'de gerçek etkileri belirt.
+- Sınır: Yeni dil kuralı, izin kapısı, sağlayıcı, Brain eylemi, UI, 06.3/06.4/07 yok. Cihaz değişimi ve pencere yarışı riski var. Yazma yalnız test ikizinde, gerçek Windows'ta salt okuma ve ayrı profil. Kullanıcı gözetimli fiziksel kabul bekleyecek.
+- Doğrulama: Windows .venv Python 3.14.11 ile `-m unittest discover -s tests`, temiz yerel SHA üzerinde `scripts/validate_windows.py --repo . --sha <HEAD> --uv <uv.exe> --offline` (0.13.13), beklenen çıkış 0. Push, PR ve Actions yok.
+
+## 2a. Geçmiş uygulama kartı — 06.1
+
+- Amaç: yazılı girişte kesin ve bağlamsız komutu model olmadan tipli öneriye çevir; aynı Core yetki sınırından geçir. Genel doğal dil için tek yorumlayıcı Brain olarak kalır.
+- Önkoşul: 05.1–05.5 Core ve Worker sözleşmeleri main'de ve doğrulanmış. 05'in üretim kabulü açık; gerçek yürütme ve okunan cihaz sonucu 06.2–06.3'te ölçülecek. 06.1 yalnız bu sözleşmeleri kullanır; 05'i kapatmaz.
+- Kapsam: `src/jarvis/reflex.py`, yazılı giriş ve testleri. Kesin girdiler: sus/mute, yerel saat/tarih ve açık 0–100 ses seviyesi. Olumsuzluk, alıntı, birleşik istek, referans ve aralık dışı girdiler refleks değildir. `sus` işi iptal etmez.
+- Doğrulama: eski yazılı giriş, model olmadan kesin komutu ve açık referans sorusu varken refleksi işleyemedi (beklenen RED). Odaklı testler artık gerçek giriş, ortak Core reddi, bekleyen referans sorusunun açık kalması, sahte başarı olmaması ve normal Brain yolunu kapsar. Gerçek Windows Worker, cihaz değişikliği, görev iptali ve performans kabulü kapsam dışı.
+- Son altyapı tabanı: [PR #15](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/15) birleşti; [Windows Actions](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/49021903453) başarılı. Main `296b88d` yerel doğrulamada 128 geçti ve 1 beklenen atlama var.
+
+## 2a. Geçmiş kart — 05.4 sonuç kabulü
 
 12 Aralık 2026 · 1. Temiz main `296b88dc29b6324932434996dcf01f37eb4e2932`, açık PR yok. Windows yerel `scripts/validate_windows.py --repo . --sha <HEAD> --uv <uv.exe>` sistem uv 0.13.0 ile sürüm kontrolünde durdu. İzole uv 0.13.13 ile 129 test, yalnız Windows dışı senaryo atlandı, exit 0. Bu PR kanıtı değildir.
 

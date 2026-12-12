@@ -21,6 +21,13 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_reflex.ReflexTests.test_exact_commands_only_propose_typed_actions",
+    "test_reflex.ReflexTests.test_no_reflex_for_ambiguous_quoted_compound_or_invalid_input",
+    "test_reflex.ReflexTests.test_selected_context_and_other_origins_never_use_text_reflex",
+    "test_application.ApplicationTests.test_exact_reflex_reaches_core_without_model_or_effect",
+    "test_application.ApplicationTests.test_non_exact_reflex_keeps_brain_route",
+    "test_application.ApplicationTests.test_reflex_does_not_open_configured_model_or_consume_brain_fallback",
+    "test_application.ApplicationTests.test_exact_reflex_leaves_pending_reference_unanswered",
     "test_candidates.CandidateTests.test_observed_candidates_are_the_only_accepted_references",
     "test_candidates.CandidateTests.test_unknown_or_wrong_identity_never_becomes_a_reference",
     "test_catalog.CatalogTests.test_cards_stay_short_and_capability_keeps_its_full_schema",

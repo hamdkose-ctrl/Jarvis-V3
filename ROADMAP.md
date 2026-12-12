@@ -221,8 +221,10 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ### 06 — Refleks ve ilk Windows araçları
 
-**Durum:** BAŞLANMADI  
-**Bağımlılık:** 05  
+**Durum:** AKTİF — 06.1 kesin refleks.
+
+**Bağımlılık:** 05'in doğrulanmış Core/Worker sözleşmesi; 05'in gerçek Windows yürütme kabulü 06.2–06.3'te ayrıca ölçülür.
+
 **Kazanım:** İlk kullanılabilir yazılı PC asistanı.
 
 **İş sırası**
