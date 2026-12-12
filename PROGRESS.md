@@ -25,7 +25,7 @@
 | 01 kabul | [PR #3](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3) merged; exact kabul head `3a418dccf8cfdfb91a5ef202e150ccb4e55caed9`, merge/main `528c51738e8988a37ebc2254d7c9c80b699cea45`, diff boş. |
 | 02 kabul | [PR #4](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4) merged; exact head `54a7906dffa91f8c3f407873d17c2fe8831cc7f8`, main `2b7369de99d5bc18679b962a329f1290a91421f6`, ağaç aynı; [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48649230846), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600789897), 66 PASS + 1 beklenen skip, exit 0. |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | 06 — refleks ve ilk gerçek Windows araçları (katalog kartları + Worker); 03.5 12'de. |
+| Sıradaki | Bu dalda 04.3 kataloglu alıntı ve hedef doğruluğu. 06 ayrı ajanda. |
 
 ## 2. Aktif kart — 04.3 Türkçe karar kabulü
 
@@ -53,7 +53,7 @@ Her rotada yasak tür 0. Üçü de long-1 beklentisini kaçırdı. İstem sonras
 
 6. 13 Aralık · e2cc666 --catalog-check ilk tur FAIL. Üç sağlayıcıda sözleşme hataları, Groq tekrarı karar ile eylem uyuşmazlığını gösterdi. Kart görünümünde eylem kuralları netleştirildi. 00 bağımsız ajan geçmiş sohbet olmadan 04.3'ü seçti, payda hatasını doğruladı. 00/01 tarihî raporları 16405309029 ve 16428768074 doğru SHA, exit 0 ve ağaç eşitliği, 16 ve 32 başarılı test. Kesik JSON, yanlış SHA, eksik doğrulama bellekte reddedildi. Bu fiziksel restart testi değildir.
 
-### Aktif kabul düzeltmesi 05.1–05.3
+### 05.1–05.3 denetim kaydı
 
 Salt okunur inceleme yanlış oturum ve ilgisiz talimatla Authorization, yabancı profil kaydıyla allowed üretti. tests/test_core.py, test_permission.py, test_datapolicy.py ile önce olumsuz örnekler. src/jarvis/permission.py → core.py → datapolicy.py sınırında tek katalog doğrulaması ve isteğe bağlı açık gönderim kapsamı. İzin için doğal dil eşleme ve mükerrer bayraklar kalkacak. Geçerli açık talimat, taslak ve eksik alan ayrımı korunacak. Windows unittest ve validate_windows, ardından PR raporu. Dış gönderim, 06 ve cihaz yok.
 
@@ -66,6 +66,12 @@ Salt okunur inceleme yanlış oturum ve ilgisiz talimatla Authorization, yabanc�
 10. 13 Aralık · Sentetik gizli mesaj RED ardından ProviderHub uzak çıkış kontrolüyle 16 sağlayıcı testi geçti. Groq gerçek kota sınırı gözlendi, sonraki altı ölçümde kota açılmıştı, otomatik geçiş kanıtı henüz yok. Ortak giriş dosyasında yalnız bu dalda 02–05 düzeltmelerine kullanıcı onay verdi. #16 ayrı ajana ait. İlk adım tests/test_application.py yerine bağımsız tests/test_text_session.py ile src/jarvis/__main__.py text_session üzerinde sohbet, açık soru, yeni istek ve yedek kimlik regresyonu. Model yanıtı ile gerçek işlem sonucu ayrılacak, kelime listesi kalkacak. Sınır testleri gerçek davranışı koruyacak. Ortak Windows doğrulaması ve CI, cihaz etkisi yok.
 
 11. 13 Aralık · 02–05 yazılı döngüde NameError, boş görev yanıtının kaydı ve açık sorunun yeni isteği yutması RED. Artık tek katalog kullanılıyor. Sohbet yanıtı işlem kanıtı olarak gösterilmiyor. Modelin görev başarısı metni yerine Core kararı saklanıyor. Gerçek yanıt sağlayıcısı kaydediliyor. Önceki çıktının varlığı kendiliğinden soru açmıyor. 4 metin oturumu, 19 Brain, 34 Core/izin/veri/Worker/sınır testi geçti. Eski sözcük kontrolü ve tekrarlanan alternatif testi kaldırıldı, kapsam gerçek metin döngüsü üzerinden sınandı. Sırada temiz HEAD ortak doğrulaması ve canlı tekrar var.
+
+12. 13 Aralık · [Taslak #18](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/18), üretim başı `af55099ffe30f7746f0a148d010e711d62806729`. Yerel ve [Windows CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/49028302600) CPython 3.14.11 x64 uv 0.13.13 exit 0, 139 geçti, yalnız Windows dışı senaryo atlandı. Sonraki belge başı ayrıca doğrulanacak. 02 özel bağlantı kullanıcı kararıyla ileriye bırakıldı.
+
+- 02.3 kontrollü Groq 429 + gerçek Cloudflare yanıtı doğru sağlayıcıyla geçti. Gerçek kota ve otomatik geçiş aynı istekte henüz ölçülmedi. 03 iki bağımsız istek, açık sorunun korunması ve doğru kaynak kontrollü oturumda geçti. Gerçek cihaz ve ses denenmedi.
+- 04.3 FAIL. Alternatife izinli canlı 31 vakada Groq iki istekte erişilemedi, aktarılan sözde yanlış task ve sayı hedefi hatası sürdü. Gemini ayrı yedi vakada iki aktarımı görev sandı. Salt okuma kataloğu sentetik, hiçbir Worker çalıştırılmadı. Deneysel ek istem yeni alıntı hatasını gidermedi, üretime alınmadı.
+- Kesin devam: önce PR başı ve kanıtı karşılaştır. Aktarılan ileti ile kullanıcının ondan bağımsız talimatını ayırma başarısını aynı katalogda, yeni karşıt örneklerde ölç. Sözleşme ve yürütme yetkisini gevşetme. Gerçek kullanıcıdan farklı doğal örnekler bekleniyor. 05 gerçek cihaz kabulü 06 sahibinde. #16 ayrı dal, ortak giriş ve kayıtların birleşme sırasına göre uzlaştırılması gerekli. Yetkisiz merge yok.
 
 ## 2.1 Geçmiş kart — 05.4 sonuç kabulü
 
