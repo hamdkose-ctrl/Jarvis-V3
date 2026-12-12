@@ -47,7 +47,7 @@ Windows 3.14.11: önce yeni örneklerde mevcut kararı kaydet, sonra aynı örne
 
 Her rotada yasak tür 0. Üçü de long-1 beklentisini kaçırdı. İstem sonrası ayrı altı yeni sentetik aktarım/istek örneğinde Groq ve Cloudflare tür 6/6, tümü 5/6 ve 6/6. Keşif ölçümü, kullanıcı kabulü sayılmaz. Önceki 17 vakada Cloudflare tür 16'dan 13'e geriledi. Sabit rota değişmedi. Boş katalogla gerçek hedef, argüman ve etki ÖLÇÜLEMEDİ. 04.3 KABULDE.
 
-Sonraki işlem: aynı katalogda tek eylem, birden çok bağımsız işlem ve çok adımlı hedefi yeni örneklerle karşılaştır. Sözleşme hatasını ham içerik olmadan alan düzeyinde yeniden üret. 06 ve ortak yürütmeye dokunma. Belgeler için sonraki commit ölçülen üretim başından ayrı tutulacak.
+4. 13 Aralık · Kullanıcı 06 açıkken 00–05 için ayrı PR'a izin verdi. Merge yetkisi yok. 04.3 ölçüm kartı: sistem istemi action biçimini veya katalog argümanlarını göstermiyor. Ölçüm betiği kişisel tercihleri alabiliyor, boş biçim beklentisini doğru sayıyor, sağlayıcı bekleme alanı hatalı. İlk adım tests/test_brain.py ve tests/test_brain_holdout.py ile bu boşlukları göster. src/jarvis/brain.py içinde mevcut yeteneklerden sınırlı şema üret. scripts/measure_brain_holdout.py ile geçici sentetik hafıza, yalnız geliştirme profilinin sağlayıcı erişimi, doğru payda ve güvenli hata kodu kullan. Gerçek decide → wire zincirinde sentetik salt okuma kataloglu Türkçe argümanlar, tek/çok/uzun görev ve iptal ölç. Gerçek kullanıcı metni Git'e girmez. Üstteki Windows testleri ve PR CI zorunlu. 05'te kapsam ve yetki denetimi bu ölçümden sonra. 06 kapsam dışı.
 
 ## 2.1 Geçmiş kart — 05.4 sonuç kabulü
 
