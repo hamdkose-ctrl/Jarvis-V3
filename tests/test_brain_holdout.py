@@ -25,8 +25,9 @@ SHAPES = {"direct", "batch", "long"}
 
 
 def cases():
-    with HOLDOUT.open(encoding="utf-8") as handle:
-        return [json.loads(line) for line in handle if line.strip()]
+    for path in (HOLDOUT, HOLDOUT.with_name("library.jsonl")):
+        with path.open(encoding="utf-8") as handle:
+            yield from (json.loads(line) for line in handle if line.strip())
 
 
 class HoldoutCorpusTests(unittest.TestCase):

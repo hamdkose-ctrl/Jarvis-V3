@@ -64,7 +64,7 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
     ]
     lines.append("Katalog:")
     if catalog.entries:
-        lines.append('Karttaki kayıttan bilgi okuma da task. Kullanıcı işlem istemiyorsa '
+        lines.append('Kullanıcının bizzat istediği kayıt sorgusu da task. Kullanıcı işlem istemiyorsa '
                      'veya iş çok adımlıysa action=null. Eylem önerisinin şartları birlikte: '
                      'kind="task", task_shape="direct", missing_fields=[], relation yeni veya '
                      'devam eden işi belirtir. domain_id ve expert_id için null kullan. '
@@ -89,6 +89,11 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
             lines.append(f"- {schema} | {description}")
         else:
             lines.append(f"- {description} (şema sığmadı, action=null)")
+    if catalog.entries:
+        lines.append("Bir kartla eşleşmek kullanıcının istek yaptığı anlamına gelmez. Önce "
+                     "aktarılan içeriği ayır. Kullanıcı yalnızca bir başkasından duyduğunu "
+                     "bildiriyorsa kind=chat, action=null. Kullanıcının kendi talebi varsa "
+                     "o talebi esas al. Sayıları alanın gerektirdiği türde ve eksiksiz aktar.")
     if context.request.context:
         lines.append("Seçili referanslar:")
         lines.extend(f"- {reference.kind}:{_clip(reference.reference_id)}"
