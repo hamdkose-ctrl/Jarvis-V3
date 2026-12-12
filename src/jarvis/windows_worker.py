@@ -14,7 +14,7 @@ from .worker import WorkerResult
 
 WINDOW_WAIT = 5.0
 _ZONE = ArgumentSpec("zone", ValueKind.TEXT)
-_LEVEL = ArgumentSpec("level", ValueKind.INTEGER)
+_LEVEL = ArgumentSpec("level", ValueKind.INTEGER, requires_request_percent=True)
 _APP = ArgumentSpec("app", ValueKind.TEXT)
 
 

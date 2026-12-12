@@ -10,7 +10,8 @@ from enum import StrEnum
 
 from .capability import Capability, EffectKind
 from .decision import ActionProposal, BrainDecision, DecisionKind
-from .request import Request, require_text
+from .level_evidence import requested_percent
+from .request import Request, RequestSource, require_text
 
 
 class Refusal(StrEnum):
@@ -131,6 +132,14 @@ def authorize(decision: BrainDecision, catalog, scope: TrustedScope, *,
         reason = (Refusal.UNSUPPORTED_CAPABILITY if str(error) == "unsupported capability"
                   else Refusal.INVALID_ARGUMENTS)
         return Refused(reason, "Argüman veya yetenek doğrulanmadı: " + str(error), proposal)
+    values = {argument.name: argument.value for argument in proposal.arguments}
+    for spec in capability.arguments:
+        if spec.requires_request_percent and spec.name in values:
+            level = (requested_percent(decision.request.text)
+                     if decision.request.source is RequestSource.TEXT and decision.request.text else None)
+            if level is None or level != values[spec.name]:
+                return Refused(Refusal.INVALID_ARGUMENTS,
+                               "Önerilen seviye istekteki tek açık tam yüzdeyle eşleşmedi.", proposal)
     risk = _risk_for(capability)
     if risk is Risk.EXTERNAL and not allow_external:
         return PendingConfirmation(capability, proposal,

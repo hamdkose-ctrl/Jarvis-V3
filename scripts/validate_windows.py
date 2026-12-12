@@ -21,6 +21,9 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_level_evidence.LevelEvidenceTests.test_live_counterexample_rejects_25_and_accepts_explicit_26",
+    "test_level_evidence.LevelEvidenceTests.test_signed_decimal_ambiguous_or_quoted_levels_never_reach_worker",
+    "test_level_evidence.LevelEvidenceTests.test_unique_literal_levels_keep_the_existing_text_flows",
     "test_windows_device.PanelAdapterTests.test_numeric_success_and_provider_result_without_numeric_status",
     "test_windows_device.PanelAdapterTests.test_cim_exception_nonzero_status_or_unexpected_type_fails",
     "test_windows_device.PanelAdapterTests.test_wrong_panel_and_unsupported_level_cannot_write",

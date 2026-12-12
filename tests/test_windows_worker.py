@@ -27,7 +27,8 @@ class WindowsWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.worker = WindowsWorker(self.device)
 
     async def run_action(self, capability, name, value, scope=None):
-        request = self.origin.create(uuid4().hex, datetime.now(timezone.utc), text="istek")
+        request = self.origin.create(uuid4().hex, datetime.now(timezone.utc),
+                                     text=f"Seviye %{value} yap" if name == "level" else "istek")
         decision = BrainDecision(request, DecisionKind.TASK, "test", GoalRelation.NEW,
                                  task_shape=TaskShape.DIRECT,
                                  action=ActionProposal(capability, (Argument(name, value),)))

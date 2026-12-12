@@ -53,11 +53,15 @@ class ArgumentSpec:
     kind: ValueKind
     required: bool = True
     reference_kind: str | None = None
+    requires_request_percent: bool = False
 
     def __post_init__(self) -> None:
         require_text(self.name, "argument name")
         if not isinstance(self.kind, ValueKind) or type(self.required) is not bool:
             raise ValueError("invalid argument specification")
+        if (type(self.requires_request_percent) is not bool
+                or (self.requires_request_percent and self.kind is not ValueKind.INTEGER)):
+            raise ValueError("request percentage requires an integer argument")
         if self.reference_kind is not None:
             require_text(self.reference_kind, "reference kind")
             if self.kind is not ValueKind.REFERENCE:
