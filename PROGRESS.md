@@ -1,15 +1,17 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 11 Aralık 2026 · 04 PR #6, 05.1–05.5 PR #7–#11 ve 05 kapanışı PR #13 main'de (`bb08a61`). Aşama durumları gerçek kod denetimine göre düzeltildi: yalnız 00 ve 01 TAMAMLANDI; 02–05 KABULDE; 06 AKTİF.
+**Güncelleme:** 12 Aralık 2026 · Kullanıcı kararı: otomatik PR doğrulaması GitHub Actions üzerinden; ayrı iş PC koşucusu devreden çıkarıldı. Aşama durumları değişmedi: 00–01 TAMAMLANDI, 02–05 KABULDE, 06 AKTİF.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
 ## 1. İlk okunacak özet
 
+**Güncel kabul:** GitHub Actions `Windows acceptance` güncel PR başının tam SHA'sında başarılı olmalı ve doğrulama raporu `validation.exit_code=0` göstermeli. Aşağıdaki eski iş PC sonuçları tarihî kanıttır; yeni PR için zorunluluk veya güncel PASS değildir. Ürüne özel gerçek cihaz/model senaryoları ayrıca kanıtlanır.
+
 | Alan | Gerçek durum |
 |---|---|
 | Aktif aşama | 06 — Refleks ve ilk Windows araçları |
-| Aktif alt görev | 06.1 — L1 kesin refleks (henüz commit/PR yok) |
+| Aktif alt görev | 06.1 — L1 kesin refleks (henüz commit/PR yok; doğrulama altyapısı temizliği ayrı) |
 | Tamamlanan | 2/31 aşama TAMAMLANDI (00, 01). 02–05 KABULDE: kod var, gerçek üretim zinciri eksik. |
 | Açık gerçek eksikler | (1) Brain tercihleri artık kullanıyor, (2) DataPolicy artık Core zincirinde, (3) üretim kataloğu boş — 06'da doluyor, (4) 04.3 canlı Türkçe ölçümü %76,5 < %95 hedefi, (5) Core–Worker gerçek Windows yeteneğine bağlı değil. |
 | 05.5 kabul | [PR #11](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/11) merged; exact kabul head `ee99560f438c315abc957346f74470c20856971a`, CI SUCCESS, iş PC PASSED (`validation.exit_code=0`, 132 test), merge/main `330cbb1`. |
@@ -25,7 +27,13 @@
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
 | Sıradaki | 06 — refleks ve ilk gerçek Windows araçları (katalog kartları + Worker); 03.5 12'de. |
 
-## 2. Aktif uygulama kartı — 05.5
+## 2. Doğrulama altyapısı — GitHub Actions
+
+- Bu dilim: kullanımdan kaldırılan dış koşucuyu, yalnız ona ait testleri ve zorunlu test kimliklerini temizle; yerleşik doğrulama komutunu ve Windows iş akışını koru.
+- Kontrol: kalan zorunlu senaryolar keşfedilmeli; aynı SHA için yerel doğrulama ve PR üzerinden GitHub Actions sonucu ayrı raporlanmalı. Bu dal 06.1 üretim kodu içermez.
+- Devam: altyapı PR'ı incelenip kapandıktan sonra `ROADMAP.md` 06.1'den başla. Gerçek Windows Worker 06.2'ye aittir.
+
+## 2a. Geçmiş uygulama kartı — 05.5
 
 **Amaç:** Core katmanının 08 (GoalState/Reducer/CAS) ve 11 (kalıcı etki günlüğü) otoritelerini kendine çekmemesi. **Dosyalar:** `tests/test_boundaries.py` (5 test). **Kapsam dışı:** GoalState'in kendisi (08), kalıcı etki günlüğü (11), gerçek Worker'lar (06).
 1. Core katmanı (`core.py`, `permission.py`, `datapolicy.py`, `worker.py`) planlama/etki/ağ modüllerini import etmez.
@@ -33,7 +41,7 @@
 3. Tek soru sahibi ilkesi: `authorize`/`apply`/`evaluate`/`execute` — her biri tek soru, ikinci onay kapısı yok.
 4. Hafıza/geçmiş yetki vermez; tek kapsam kaynağı `TrustedScope`; profil verisi ikinci izin kaynağı değil.
 5. Etki, gözlenen değer olmadan (05.4 receipt) tamam sayılmaz.
-**Durum:** PR #11 merged (main `330cbb1`). **Sonraki kesin işlem:** 06.1 — ilk gerçek Windows yeteneği (katalog kartı + Worker), 05 Core yetkisi ve Worker kabulüyle uçtan uca.
+**Durum:** PR #11 merged (main `330cbb1`). **Sonraki kesin işlem:** 06.1 — dar ve modelsiz kesin refleks. Gerçek Windows yeteneği ve Worker 06.2'de.
 
 ## 2b. Kart — 05.1
 

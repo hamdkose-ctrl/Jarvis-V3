@@ -1,4 +1,4 @@
-"""Shared Windows acceptance command. No user profile, raw log, or PC PASS authority."""
+"""Shared Windows acceptance command. No user profile or raw log."""
 
 import argparse
 import contextlib
@@ -50,8 +50,6 @@ REQUIRED_TESTS = frozenset({
     "test_ollama_adapter.OllamaTransportTests.test_real_http_text_and_json_contract",
     "test_ollama_adapter.OllamaTransportTests.test_remote_model_and_incomplete_output_rejected",
     "test_ollama_adapter.OllamaTransportTests.test_timeout_and_cancellation_close_client_connection",
-    "test_pc_watcher.WatcherPolicyTests.test_auto_discovery_only_approved_exact_success",
-    "test_pc_watcher.WatcherPolicyTests.test_auto_request_and_publish_retry_preserve_one_attempt",
     "test_provider.ProviderTests.test_one_catalog_and_local_route_needs_no_secret",
     "test_provider.ProviderTests.test_windows_protected_credentials_and_profile_isolation",
     "test_provider.ProviderTests.test_missing_secret_and_adapter_failure_do_not_fallback",
@@ -143,10 +141,6 @@ REQUIRED_TESTS = frozenset({
     "test_validation_policy.AcceptancePolicyTests.test_empty_missing_or_unrun_suite_cannot_pass",
     "test_validation_policy.AcceptancePolicyTests.test_failed_and_expected_failure_cannot_pass",
     "test_validation_policy.AcceptancePolicyTests.test_malformed_report_cannot_pass",
-    "test_pc_watcher.WatcherPolicyTests.test_wrong_sha_exit_or_incomplete_report_cannot_pass",
-    "test_pc_watcher.WatcherPolicyTests.test_request_is_strict_and_atomic",
-    "test_pc_watcher.WatcherPolicyTests.test_windows_job_timeout_stops_descendant",
-    "test_pc_watcher.WatcherPolicyTests.test_previous_terminal_record_requires_complete_matching_evidence",
 })
 EXPECTED_SKIP = "test_application.UnsupportedPlatformTests.test_non_windows_fails_explicitly"
 
