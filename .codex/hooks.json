@@ -1,0 +1,18 @@
+{
+  "description": "Jarvis-V3: low-cost, read-only Git checkpoint advisory.",
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I \"$(git rev-parse --show-toplevel)/.codex/hooks/stop_check.py\"",
+            "commandWindows": "py -3.14 -I \"$(git rev-parse --show-toplevel)/.codex/hooks/stop_check.py\"",
+            "timeout": 8,
+            "statusMessage": "Checking local Git checkpoint"
+          }
+        ]
+      }
+    ]
+  }
+}
