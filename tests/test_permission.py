@@ -13,7 +13,7 @@ from jarvis.core import Authorization, PendingConfirmation, Refusal, Refused, Tr
 from jarvis.decision import (ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation,
                              TaskShape)
 from jarvis.paths import ProfilePaths
-from jarvis.permission import Instruction, apply, from_request, is_explicit_single_scope
+from jarvis.permission import Instruction, apply
 from jarvis.request import RequestOrigin, RequestSource
 
 
@@ -36,6 +36,14 @@ def build_catalog(*items):
 
 
 class PermissionTests(unittest.TestCase):
+    def test_other_request_cannot_authorize_an_external_action(self):
+        action = ActionProposal("mail.send", (Argument("target", "ali"),))
+        decision = self.decision(text="taslak", intent="send", action=action,
+                                 expert="mail", domain="mail")
+        verdict = apply(decision, build_catalog(mail_capability()), self.scope,
+                        instruction=Instruction(self.decision(text="taslak").request, action))
+        self.assertIsInstance(verdict, Refused)
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
@@ -54,18 +62,28 @@ class PermissionTests(unittest.TestCase):
                                  intent="mail gönder",
                                  action=ActionProposal("mail.send", (Argument("target", "ali"),)),
                                  expert="mail", domain="mail")
-        instruction = Instruction(decision.request.text, True, True, True)
+        instruction = Instruction(decision.request, ActionProposal("mail.send", (Argument("target", "ali"),)))
         verdict = apply(decision, build_catalog(mail_capability()), self.scope,
                         instruction=instruction)
         self.assertIsInstance(verdict, Authorization)
         self.assertEqual(str(verdict.risk), "external")
+
+    def test_external_scope_binds_target_and_ignores_model_words(self):
+        expected = ActionProposal("mail.send", (Argument("target", "ali"),))
+        for target, result in (("ali", Authorization), ("ayşe", Refused)):
+            decision = self.decision(text="Ali’ye mail ile merhaba yaz", intent="haberleş",
+                                     action=ActionProposal("mail.send", (Argument("target", target),)),
+                                     expert="mail", domain="mail")
+            verdict = apply(decision, build_catalog(mail_capability()), self.scope,
+                            instruction=Instruction(decision.request, expected))
+            self.assertIsInstance(verdict, result)
 
     def test_ambiguous_send_asks_only_the_missing_field(self):
         decision = self.decision(text="Ali'ye haber ver", intent="mail gönder",
                                  action=ActionProposal("mail.send", (Argument("target", "ali"),)),
                                  expert="mail", domain="mail")
         verdict = apply(decision, build_catalog(mail_capability()), self.scope,
-                        instruction=Instruction(decision.request.text, True, False, False))
+                        instruction=Instruction(decision.request, missing=("kanal", "içerik")))
         self.assertIsInstance(verdict, Refused)
         self.assertIs(verdict.reason, Refusal.MISSING_DATA)
         self.assertIn("kanal", verdict.detail)
@@ -90,7 +108,7 @@ class PermissionTests(unittest.TestCase):
                                  action=ActionProposal("mail.send", (Argument("target", "ali"),)),
                                  expert="mail", domain="mail")
         verdict = apply(decision, build_catalog(mail_capability()), self.scope,
-                        instruction=Instruction(decision.request.text, True, True, True))
+                        instruction=Instruction(decision.request, ActionProposal("mail.send", (Argument("target", "ali"),))))
         self.assertIsInstance(verdict, Refused)
         self.assertIs(verdict.reason, Refusal.DATA_POLICY)
 
@@ -99,14 +117,14 @@ class PermissionTests(unittest.TestCase):
                                                        (Argument("target", "a.txt"),)))
         verdict = apply(decision, build_catalog(read_capability()), self.scope)
         self.assertIsInstance(verdict, Authorization)
-        self.assertTrue(is_explicit_single_scope(decision, from_request(decision)))
+        self.assertEqual(verdict.request, decision.request)
 
     def test_draft_is_not_widened_into_a_send(self):
-        decision = self.decision(text="Ali'ye taslak hazırla", intent="taslak",
+        decision = self.decision(text="Ali'ye taslak hazırla", intent="mail gönder",
                                  action=ActionProposal("mail.send", (Argument("target", "ali"),)),
                                  expert="mail", domain="mail")
         verdict = apply(decision, build_catalog(mail_capability()), self.scope,
-                        instruction=Instruction(decision.request.text, True, True, True))
+                        instruction=Instruction(decision.request))
         # No explicit send intent: it still parks for confirmation, never sends.
         self.assertIsInstance(verdict, PendingConfirmation)
 
@@ -117,4 +135,4 @@ class PermissionTests(unittest.TestCase):
         self.assertIs(apply(narrowed, build_catalog(read_capability()), self.scope).reason,
                       Refusal.MISSING_DATA)
         # The instruction is always the bound request, never model text.
-        self.assertEqual(from_request(decision).text, "a.txt dosyasını aç")
+        self.assertEqual(Instruction(decision.request).request.text, "a.txt dosyasını aç")

@@ -53,9 +53,11 @@ Her rotada yasak tür 0. Üçü de long-1 beklentisini kaçırdı. İstem sonras
 
 6. 13 Aralık · e2cc666 --catalog-check ilk tur FAIL. Üç sağlayıcıda sözleşme hataları, Groq tekrarı karar ile eylem uyuşmazlığını gösterdi. Kart görünümünde eylem kuralları netleştirildi. 00 bağımsız ajan geçmiş sohbet olmadan 04.3'ü seçti, payda hatasını doğruladı. 00/01 tarihî raporları 16405309029 ve 16428768074 doğru SHA, exit 0 ve ağaç eşitliği, 16 ve 32 başarılı test. Kesik JSON, yanlış SHA, eksik doğrulama bellekte reddedildi. Bu fiziksel restart testi değildir.
 
-### Sıradaki kabul düzeltmesi 05.1–05.3
+### Aktif kabul düzeltmesi 05.1–05.3
 
 Salt okunur inceleme yanlış oturum ve ilgisiz talimatla Authorization, yabancı profil kaydıyla allowed üretti. tests/test_core.py, test_permission.py, test_datapolicy.py ile önce olumsuz örnekler. src/jarvis/permission.py → core.py → datapolicy.py sınırında tek katalog doğrulaması ve isteğe bağlı açık gönderim kapsamı. İzin için doğal dil eşleme ve mükerrer bayraklar kalkacak. Geçerli açık talimat, taslak ve eksik alan ayrımı korunacak. Windows unittest ve validate_windows, ardından PR raporu. Dış gönderim, 06 ve cihaz yok.
+
+7. 13 Aralık · 3 RED sonrası Core/izin/veri/Worker/sınır 34/34 geçti. Kapsam kullanıcı, profil ve oturuma bağlandı. Serbest niyet sözcükleri ve allow_external bayrağı kaldırıldı. Gönderim için güvenilir istek ve eylem aynı olmalı. Core tek katalog doğrulaması yapar, Worker ile aynı tipli argüman karşılaştırmasını kullanır. Yabancı kaydın profilini hedef profilden bağımsız denetler. Dış gönderim yapılmadı. 24c2b7d katalog deneyinde tüm sağlayıcılar aktarılan talimatı görev saydı, katalog kartının talimat olmadığını netleştirip iki kümeyi tekrar ölç.
 
 ## 2.1 Geçmiş kart — 05.4 sonuç kabulü
 

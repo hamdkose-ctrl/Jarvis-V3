@@ -106,7 +106,8 @@ class CoreTests(unittest.TestCase):
         verdict = authorize(decision, catalog(mail), self.scope)
         self.assertIsInstance(verdict, PendingConfirmation)
         self.assertIn("Onay bekliyor", describe(verdict))
-        allowed = authorize(decision, catalog(mail), self.scope, allow_external=True)
+        allowed = authorize(decision, catalog(mail), self.scope,
+                            external_request=self.request, external_action=decision.action)
         self.assertIsInstance(allowed, Authorization)
         self.assertEqual(str(allowed.risk), "external")
 
@@ -120,6 +121,11 @@ class CoreTests(unittest.TestCase):
         self.assertFalse(is_unverified_claim(Kind.CHAT, None))
 
     def test_scope_must_come_from_the_runtime_and_be_complete(self):
+        for scope in (TrustedScope("other", self.origin.session_id),
+                      TrustedScope(self.scope.profile_id, uuid4().hex),
+                      TrustedScope(self.scope.profile_id, self.origin.session_id, "other")):
+            verdict = authorize(self.decision(action=self.open_action()), catalog(capability()), scope)
+            self.assertIsInstance(verdict, Refused)
         with self.assertRaises(ValueError):
             TrustedScope("", self.origin.session_id)
         with self.assertRaises(ValueError):
