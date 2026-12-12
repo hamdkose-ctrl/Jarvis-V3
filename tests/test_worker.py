@@ -10,7 +10,7 @@ from uuid import uuid4
 from jarvis.capability import (ArgumentSpec, Capability, CapabilityHub, EffectKind, Support,
                                ValueKind)
 from jarvis.catalog import Catalog, CatalogEntry
-from jarvis.core import Authorization, Refused, Risk, TrustedScope, authorize
+from jarvis.core import Authorization, Refusal, Refused, Risk, TrustedScope, authorize
 from jarvis.decision import (ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation,
                              TaskShape)
 from jarvis.paths import ProfilePaths
@@ -118,13 +118,18 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(worker.calls, 0)
 
     async def test_request_must_belong_to_the_authorized_scope(self):
-        for scope in (TrustedScope("other", self.origin.session_id),
-                      TrustedScope(self.scope.profile_id, uuid4().hex)):
-            worker = ClockWorker()
-            verdict = authorize(self.decision(), self.catalog, scope)
-            result = await execute(verdict, {"clock.read": worker}, scope)
-            self.assertIsInstance(result, NotAuthorized)
-            self.assertEqual(worker.calls, 0)
+        decision = self.decision()
+        for mismatch in ({"profile_id": "other"}, {"session_id": uuid4().hex},
+                         {"owner_id": "different-owner"}):
+            with self.subTest(mismatch=mismatch):
+                worker = ClockWorker()
+                wrong = replace(decision, request=replace(decision.request, **mismatch))
+                verdict = authorize(wrong, self.catalog, self.scope)
+                self.assertIsInstance(verdict, Refused)
+                self.assertIs(verdict.reason, Refusal.SCOPE_MISMATCH)
+                result = await execute(verdict, {"clock.read": worker}, self.scope)
+                self.assertIsInstance(result, NotAuthorized)
+                self.assertEqual(worker.calls, 0)
 
     async def test_capability_and_action_cannot_diverge_before_execution(self):
         worker = ClockWorker()

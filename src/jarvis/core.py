@@ -21,6 +21,7 @@ class Refusal(StrEnum):
     UNKNOWN_CAPABILITY = "unknown_capability"
     UNSUPPORTED_CAPABILITY = "unsupported_capability"
     OWNER_MISMATCH = "owner_mismatch"
+    SCOPE_MISMATCH = "scope_mismatch"
     INVALID_ARGUMENTS = "invalid_arguments"
     UNVERIFIED_LOCAL_CONTROL = "unverified_local_control"
     EXTERNAL_NEEDS_CONFIRMATION = "external_needs_confirmation"
@@ -56,10 +57,17 @@ class TrustedScope:
 
     profile_id: str
     session_id: str
+    owner_id: str = "local"
 
     def __post_init__(self) -> None:
         require_text(self.profile_id, "profile id")
         require_text(self.session_id, "session id")
+        require_text(self.owner_id, "owner id")
+
+    def matches(self, request: Request) -> bool:
+        return isinstance(request, Request) and (
+            request.profile_id, request.session_id, request.owner_id
+        ) == (self.profile_id, self.session_id, self.owner_id)
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,6 +130,8 @@ def authorize(decision: BrainDecision, catalog, scope: TrustedScope, *,
         raise ValueError("a trusted scope is required")
     if type(allow_external) is not bool:
         raise ValueError("invalid external decision")
+    if not scope.matches(decision.request):
+        return Refused(Refusal.SCOPE_MISMATCH, "İstek bu kullanıcı, profil ve oturuma ait değil.")
     if decision.kind is not DecisionKind.TASK:
         return Refused(Refusal.NOT_A_TASK, "Sohbet/açıklama kararı eylem değildir.")
     if decision.missing_fields:

@@ -120,7 +120,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
     session_id = uuid4().hex
     # The local OS user's actual profile and text adapter define ingress scope.
     origin = RequestOrigin(session_id, "local", profile.root.name, RequestSource.TEXT)
-    scope = TrustedScope(profile.root.name, session_id)
+    scope = TrustedScope(origin.profile_id, origin.session_id, origin.owner_id)
     worker = WindowsWorker(WindowsDevice())
     catalog = worker.catalog
     with (profile.log_dir / "events.jsonl").open("a", encoding="utf-8") as log:

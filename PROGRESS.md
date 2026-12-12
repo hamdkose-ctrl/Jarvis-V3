@@ -73,6 +73,16 @@
 
 - Sonuç (yerel, 13 Aralık TRT): gerçek Windows metin oturumu sohbetten sonra “Bunu özetler misin?” sorusunu açık bırakıp iki bağımsız doğal saat/tarih isteğini aynı Worker'dan gerçek gözlemle yanıtlıyor. Eski CLI ile aynı regresyon RED; tek giriş düzeltmesiyle 162 PASS + 1 beklenen atlama. Model kararları bu testte kontrollü; aynı oturum için canlı ücretsiz model ayrıca ölçülecek. Serbest dille cihaz yazımı ve 05/06.3 kabulü açık; 06.4 başladı sayılmaz. Sonraki iş: #18'in Core/sahiplik farkını ayrı doğrula ve doğal yazmanın gerçek izin kanıtını çöz; yeni PR/Actions yok.
 
+- Doğrulanmış yerel baş `414ad6b588f799264a43e8b77244e2c92158635b`: exact çevrimdışı Windows doğrulaması 8/8, çıkış 0, 162 PASS + 1 beklenen atlama. Aynı temiz başta tek oturum, mevcut Cloudflare Free, yapay geçmiş ve açık soru: doğal saat/tarih için iki gerçek Windows makbuzu, soru açık kaldı, aktarılan ekran talebi Core'da reddedildi, cihaz yazımı 0.
+
+### Aktif 06.3 kartı — Core yetkisini gerçek istek sahibine bağla
+
+- Saptanan fark: Core, istek sahibi/profil/oturum eşleşmeden yetki verebiliyor; Worker profil/oturumu durduruyor ama sahibi gözlemlemiyor. #18'in aynı tek Core kimlik koşulu 06 dalında eksik. Tek `TrustedScope` eşleştirmesi, yetki ve son çalıştırma kapsamının aynı sahibi, profili ve oturumu göstermesini sağlar; ek kullanıcı onayı, dil kuralı veya doğal cihaz yazma açılmaz.
+- İlk adım RED: `tests/test_worker.py` üzerinden üç farklı uyuşmazlıkta yanlış Core yetkisini görünür yap; ardından `src/jarvis/{core,worker,__main__}.py` temel bağlamı tek kaynaktan kontrol etsin. Güvenilir kapsam ve doğru istek için mevcut gerçek okuma/regresyon korunur. Test: odaklı Worker/Core → tam Windows → exact yerel baş. Ayrı #18 ve uzak Git'e dokunma.
+
+- Sonuç (yerel): RED'de yanlış sahip, profil ve oturumun üçü de Core'dan yetki alabildi; GREEN'de üçü de `scope_mismatch` ve 0 Worker çağrısı. Yerel metin girişi kapsamı kendi güvenilir istek kökeninden alır; aynı eşleştirme Worker'ın güncel bağlam denetiminde de kullanılır. 162 PASS + 1 beklenen atlama, cihaz yazımı veya dış işlem yok. Ayrı #18 taslağı, #16 ve main değişmedi.
+- Açık kabul: Modelin gerçek Türkçe talimatı aktarılan/olumsuzlanan cümleden sürdürülebilir biçimde ayırması. Sonraki kesin adım: mevcut ücretsiz model ve etkisiz aygıtla yol haritasındaki düz/olumsuz/aktarılan eşleri karşılaştır; yanlış etkiyi engelleyen sınırı koru ve #18'in doğal dil kabulünü aynı kanıtla değerlendir. Sırf testler yeşil diye üretim cihaz yazımını açma veya 06.4'e geçme.
+
 ## 2a. Geçmiş uygulama kartı — 06.1
 
 - Amaç: yazılı girişte kesin ve bağlamsız komutu model olmadan tipli öneriye çevir; aynı Core yetki sınırından geçir. Genel doğal dil için tek yorumlayıcı Brain olarak kalır.

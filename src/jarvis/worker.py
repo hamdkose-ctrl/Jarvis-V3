@@ -73,9 +73,7 @@ async def execute(verdict: object, workers, scope: TrustedScope) -> Step:
     """One typed call. Core's verdict is required; nothing else is permission."""
     if not isinstance(verdict, Authorization):
         return NotAuthorized("Core yetki vermedi; hiçbir Worker çağrılmadı.")
-    if (not isinstance(scope, TrustedScope) or verdict.scope != scope
-            or verdict.request.profile_id != scope.profile_id
-            or verdict.request.session_id != scope.session_id):
+    if not isinstance(scope, TrustedScope) or verdict.scope != scope or not scope.matches(verdict.request):
         return NotAuthorized("Kapsam Core kararıyla aynı değil.")
     capability_id = verdict.capability.capability_id
     if verdict.proposal.capability_id != capability_id:
