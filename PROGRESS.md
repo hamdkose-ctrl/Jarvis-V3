@@ -35,6 +35,8 @@
 
 3. Amaç: yanlış tipte gözlem veya argümanla başarı verilmesin. Core authorize → src/jarvis/worker.py execute → Receipt. Metin bekleyen saat Worker'ında False ile Receipt üretildi (FAIL). İlk adım tests/test_worker.py ile hatayı ve 1/True eşitliği riskini göster. Ardından mevcut katalog tip kontrolünü kullan, geçerli False ve 0 değerlerini koru. Yeni yetenek, model, yönlendirme veya yetki kapısı yok. Windows'ta unittest discover -s tests -p test_worker.py ve ortak doğrulamayı çalıştır, güncel PR başında Windows acceptance raporunu kontrol et. Gerçek Windows yeteneği 06.2 kapsamında kalır.
 
+4. 12 Aralık 2026 · 05.4 dalı. İki regresyon düzeltme öncesi Receipt üretti. worker.py artık argüman tiplerini eşitlikten önce karşılaştırıyor ve gözlemi yeteneğin result_kind.accepts kontrolünden geçiriyor. tests/test_worker.py 7/7 geçti. Yetki, yanlış kapsam, eksik gözlem ve tek çağrı kontrolleri korundu. Üretim CLI hâlâ Worker çağırmıyor. Sonraki işlem bu commit için ortak yerel doğrulama ve PR Windows acceptance raporunu karşılaştırmak. HEAD değişmeden kanıt PR'da tutulacak. Merge kullanıcı yetkisinde.
+
 ## 2a. Geçmiş doğrulama altyapısı — GitHub Actions
 
 - Bu dilim: kullanımdan kaldırılan dış koşucuyu, yalnız ona ait testleri ve zorunlu test kimliklerini temizle; yerleşik doğrulama komutunu ve Windows iş akışını koru.
