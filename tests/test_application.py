@@ -66,26 +66,48 @@ class ApplicationTests(unittest.TestCase):
         self.assertNotIn(secret, result.stdout + result.stderr + json.dumps(events, ensure_ascii=False))
         self.assertNotIn("ikinci istek", json.dumps(events, ensure_ascii=False))
 
-    def test_exact_reflex_reaches_core_without_model_or_effect(self):
-        result = self.run_app("Sus\nSaat kaç?\nTarih ne\nSesi 20 yap\n")
+    def test_clock_and_date_reach_worker_without_model(self):
+        result = self.run_app("Sus\nSaat kaç?\nTarih ne\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         events = self.records()
         received = [event for event in events if event["event"] == "request.received"]
         expected_ids = [event["request_id"] for event in received]
-        self.assertEqual([event["status"] for event in received], ["ok"] * 4)
+        self.assertEqual([event["status"] for event in received], ["ok"] * 3)
         for name in ("reflex.matched", "core.verdict"):
             selected = [event for event in events if event["event"] == name]
             self.assertEqual([event["request_id"] for event in selected], expected_ids)
         self.assertEqual([event["error_code"] for event in events if event["event"] == "core.verdict"],
-                         ["core.refused.unknown_capability"] * 4)
+                         ["core.refused.unknown_capability", "core.authorized", "core.authorized"])
         self.assertFalse(any(event["event"].startswith(("model.", "brain.")) for event in events))
-        self.assertEqual(result.stdout.count("Yürütülmedi:"), 4)
-        self.assertNotIn("Sesi 20 yap", result.stdout + json.dumps(events, ensure_ascii=False))
+        self.assertEqual(result.stdout.count("Yürütülmedi:"), 1)
+        self.assertRegex(result.stdout, r"clock.read; gözlenen=\d\d:\d\d:\d\d")
+        self.assertRegex(result.stdout, r"date.read; gözlenen=\d{4}-\d\d-\d\d")
+        accepted = [e["request_id"] for e in events
+                    if e["event"] == "worker.result" and e["status"] == "ok"]
+        self.assertEqual(accepted, expected_ids[1:])
+
+    def test_exact_volume_reports_only_verified_readback(self):
+        from jarvis.windows_device import Level, WindowsDevice
+
+        stdout = StringIO()
+        with patch("sys.stdin", StringIO("Sesi 20 yap\nSesi 25 yap\n")), redirect_stdout(stdout), \
+                patch.object(WindowsDevice, "read_level", side_effect=[
+                    Level("speakers", 40), Level("speakers", 20),
+                    Level("speakers", 20), Level("headset", 25)]), \
+                patch.object(WindowsDevice, "write_level"):
+            self.assertEqual(text_session(ProfilePaths(self.root), 0, hub=None), 0)
+        self.assertIn("pc.set_volume; gözlenen=20", stdout.getvalue())
+        self.assertEqual(stdout.getvalue().count("Yapıldı:"), 1)
+        self.assertIn("Sonuç kabul edilmedi", stdout.getvalue())
+        events = self.records()
+        self.assertEqual([e["status"] for e in events if e["event"] == "worker.result"],
+                         ["ok", "error"])
+        self.assertNotIn("Sesi 20 yap", stdout.getvalue() + json.dumps(events, ensure_ascii=False))
 
     def test_non_exact_reflex_keeps_brain_route(self):
         result = subprocess.run(
             [*self.command, "--provider", "groq", "--model", "openai/gpt-oss-20b"],
-            input="Sesi kapatma\n\"sus\" ne demek?\nSesi 20 yap ve Chrome'u aç\nSesi 101 yap\n",
+            input="Sesi kapatma\n\"sus\" ne demek?\nSaat kaç ve Chrome'u aç\nSesi 101 yap\n",
             capture_output=True, text=True, encoding="utf-8", timeout=20, env=self.env)
         self.assertEqual(result.returncode, 0, result.stderr)
         events = self.records()

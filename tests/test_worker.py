@@ -117,6 +117,22 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
                               NotAuthorized)
         self.assertEqual(worker.calls, 0)
 
+    async def test_request_must_belong_to_the_authorized_scope(self):
+        for scope in (TrustedScope("other", self.origin.session_id),
+                      TrustedScope(self.scope.profile_id, uuid4().hex)):
+            worker = ClockWorker()
+            verdict = authorize(self.decision(), self.catalog, scope)
+            result = await execute(verdict, {"clock.read": worker}, scope)
+            self.assertIsInstance(result, NotAuthorized)
+            self.assertEqual(worker.calls, 0)
+
+    async def test_capability_and_action_cannot_diverge_before_execution(self):
+        worker = ClockWorker()
+        verdict = replace(self.authorization(), proposal=ActionProposal("pc.close_app"))
+        step = await execute(verdict, {"clock.read": worker}, self.scope)
+        self.assertIsInstance(step, NotAuthorized)
+        self.assertEqual(worker.calls, 0)
+
     async def test_executor_adds_no_second_approval_step(self):
         worker = ClockWorker()
         step = await execute(self.authorization(), {"clock.read": worker}, self.scope)

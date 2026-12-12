@@ -13,7 +13,7 @@
 | Aktif aşama | 06 — Refleks ve ilk Windows araçları |
 | Aktif alt görev | 06.2 — Gerçek Windows Worker (yalnız yerel, gerçek etki kabulü açık) |
 | Tamamlanan | 2/31 aşama TAMAMLANDI (00, 01). 02–05 KABULDE: kod var, gerçek üretim zinciri eksik. |
-| Açık gerçek eksikler | (1) Brain tercihleri artık kullanıyor, (2) DataPolicy artık Core zincirinde, (3) üretim kataloğu boş — 06'da doluyor, (4) 04.3 canlı Türkçe ölçümü %76,5 < %95 hedefi, (5) Core–Worker gerçek Windows yeteneğine bağlı değil. |
+| Açık gerçek eksikler | (1) Brain tercihleri artık kullanıyor, (2) DataPolicy artık Core zincirinde, 04.3 son ana dal ölçümü %76,5 < %95 hedefi. Yerel Windows kataloğu dolu, fiziksel değişiklik ve 05 üretim kabulü açık. |
 | 05.5 kabul | [PR #11](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/11) merged; exact kabul head `ee99560f438c315abc957346f74470c20856971a`, CI SUCCESS, iş PC PASSED (`validation.exit_code=0`, 132 test), merge/main `330cbb1`. |
 | 05.4 kabul | [PR #10](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/10) merged; exact kabul head `bc39a74d19a9ab2d04c236f24422fa08979a8c30`, CI SUCCESS, iş PC PASSED (`validation.exit_code=0`, 127 test), merge/main `43dda84`. |
 | 05.3 kabul | [PR #9](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/9) merged; exact kabul head `56500f77d5d0dd8948bdd6b700cdfef59e8b747f`, CI SUCCESS, iş PC PASSED (`validation.exit_code=0`, 122 test), merge/main `1236f62`. |
@@ -25,15 +25,24 @@
 | 01 kabul | [PR #3](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3) merged; exact kabul head `3a418dccf8cfdfb91a5ef202e150ccb4e55caed9`, merge/main `528c51738e8988a37ebc2254d7c9c80b699cea45`, diff boş. |
 | 02 kabul | [PR #4](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4) merged; exact head `54a7906dffa91f8c3f407873d17c2fe8831cc7f8`, main `2b7369de99d5bc18679b962a329f1290a91421f6`, ağaç aynı; [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48649230846), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600789897), 66 PASS + 1 beklenen skip, exit 0. |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | 06 — refleks ve ilk gerçek Windows araçları (katalog kartları + Worker); 03.5 12'de. |
+| Sıradaki | 06.2 fiziksel etki kabulü. 06.3, 06.4 ve 07 başlamadı. |
 
 ## 2. Aktif uygulama kartı — 06.2
 
 - Amaç ve sahip: Windows Worker yalnız Core yetkisiyle tek işlem yapar. Saat/tarih, varsayılan çıkış sesi, tek destekli panel parlaklığı, doğrulanmış uygulama aç/kapat. Doğru hedef ve istenen durum tekrar okunmadan makbuz yok.
 - 12 Aralık 2026 · 1. Temiz `work/dot-jarvis`, main/#17 `3c3acaf1492c5d923176e71348c72d183fce5c88` ve tek açık taslak #16 `50bc45ae978c259fa07a5c1e56546b681e5bfa27` doğrulandı. Tek çatışma bu kayıttı. Diğer oturum 04.3, başka etkin 06.2 görülmedi. İki geçmiş yerel dalda korunuyor. 05 KABULDE.
-- Giriş: `src/jarvis/__main__.py` kesin refleks → boş katalog → permission.apply → karar metni. Önce `tests/test_application.py` içinde gerçek saat/tarih çıktısının eksikliğini göster. Sonra `windows_worker.py` katalog ve alan kontrolü → `worker.execute` sözleşmesiyle `windows_device.py` cihaz erişimi, yeniden okuma ve kabul. `tests/test_windows_worker.py` ile hatalı tip, yanlış hedef, destek ve başarısız etkiyi sınayıp `scripts/validate_windows.py` zorunlu senaryolarını güncelle. README'de gerçek etkileri belirt.
+- Başlangıçtaki giriş ve plan: `src/jarvis/__main__.py` kesin refleks → boş katalog → permission.apply → karar metni. Önce `tests/test_application.py` içinde gerçek saat/tarih çıktısının eksikliğini göster. Sonra `windows_worker.py` katalog ve alan kontrolü → `worker.execute` sözleşmesiyle `windows_device.py` cihaz erişimi, yeniden okuma ve kabul. `tests/test_windows_worker.py` ile hatalı tip, yanlış hedef, destek ve başarısız etkiyi sınayıp `scripts/validate_windows.py` zorunlu senaryolarını güncelle. README'de gerçek etkileri belirt.
 - Sınır: Yeni dil kuralı, izin kapısı, sağlayıcı, Brain eylemi, UI, 06.3/06.4/07 yok. Cihaz değişimi ve pencere yarışı riski var. Yazma yalnız test ikizinde, gerçek Windows'ta salt okuma ve ayrı profil. Kullanıcı gözetimli fiziksel kabul bekleyecek.
 - Doğrulama: Windows .venv Python 3.14.11 ile `-m unittest discover -s tests`, temiz yerel SHA üzerinde `scripts/validate_windows.py --repo . --sha <HEAD> --uv <uv.exe> --offline` (0.13.13), beklenen çıkış 0. Push, PR ve Actions yok.
+
+- 2. RED · Gerçek `python -m jarvis` alt süreci, geçici profilde saat ve tarih için `core.refused.unknown_capability` döndürdü. `test_clock_and_date_reach_worker_without_model` beklenen nedenle başarısız. Gerçek yazma yapan girdi test ikizine taşındı. Sıradaki adım katalog ve Windows Worker.
+
+- 3. RED · `test_request_must_belong_to_the_authorized_scope` başka profilde Receipt üretti. Var olan execute kapsam karşılaştırmasına istek profilini ve oturumunu dahil ettik. Windows ses erişimi `windows_audio.py` içinde, panel ve pencere erişimi `windows_device.py` içinde. İlk doğrulama yazmaların tamamını ikizle sınar.
+
+- 4. İlk odaklı Windows doğrulaması 13 Worker ve 16 giriş testi geçti, 1 beklenen atlama. Ayrı profilde `python -m jarvis` saat ve tarih Windows ile eşleşti, `sus` reddedildi, birleşik ifade yürütülmedi. Gerçek ses, panel ve iki standart tarayıcı kurulumu salt okunur bulundu. Fiziksel yazma yok. Ters denetimde uygulama yolu ve işlem öncesi hata ayrımını ayrıca sınayacağız.
+
+- 5. RED → GREEN · Yanlış uygulama yolu, yetki–eylem uyuşmazlığı ve yazma öncesi hata ayrımı için üç hata yeniden üretildi ve düzeltildi. `permission.apply → worker.execute → WindowsWorker → WindowsDevice → WorkerResult → Receipt/Mismatch` tek yürütme yolu. Serbest Brain çıktısı önizleme. Yerel tam keşif 147 geçti + 1 beklenen atlama. İptal, pencere yarışları ve değişmeyen seviyeye eklenen senaryolarla odaklı Worker 19/19. Sıradaki doğrulama temiz commit üzerinde ortak Windows komutu.
+- Bekleyen 06.2 kabulü (ÖLÇÜLEMEDİ) · Kullanıcı gözetiminde ayrı test profilinde `python -m jarvis` ile `Sesi 20 yap` gönder, Windows çıkış cihazı ve seviye göstergesini makbuzla karşılaştır. Tek destekli panelde geçerli bir diğer kademeyi ve kullanıcı belgesi olmayan tek Chrome/Edge penceresini aynı Core üzerinden tipli aç/kapat ile sınayıp Windows gözlemiyle karşılaştır. Başlangıç ayarlarını geri yükle. Burada hiçbir fiziksel yazma yapılmadı. 05 açık, uzak işlem yok.
 
 ## 2a. Geçmiş uygulama kartı — 06.1
 

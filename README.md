@@ -5,7 +5,7 @@ Sıfırdan, bağımsız Windows-first JARVIS. Bağlayıcı mimari ve çalışma 
 ## Geliştirme ortamı (00.3 ev PC doğrulandı; üretim kabulü henüz yok)
 
 - CPython 3.14 x64 (normal GIL), uv 0.13.13. Python 3.14.11, 8 Aralık 2026 bakım sürümü, güncel patch adayıdır; gerçek Windows kurulumu ve SQLite sürümü doğrulanacak. Kurulu 3.15 değiştirilmez.
-- Tek kaynak paketi `src/jarvis`; tek başlangıç `python -m jarvis` 00.4 kodunda. Ev PC geliştirme doğrulaması ac62a494 üzerinde başarılı; henüz anlama ve görev yürütme yok.
+- Tek kaynak paketi `src/jarvis`; tek başlangıç `python -m jarvis` 00.4 kodunda. Ev PC geliştirme doğrulaması ac62a494 üzerinde başarılı; o sürümde henüz anlama ve görev yürütme yoktu.
 - 00.3 manifesti runtime bağımlılığı içermez. uv ve beraberindeki sabit uv_build backend geliştirici araçlarıdır. Python otomatik indirme kapalı. Kurulum ve uygulama başlatma ayrı işlemlerdir.
 - Yerel geliştirme profili `%LOCALAPPDATA%\Jarvis-V3\development\profiles\default`; `config.toml`, `data`, `logs` bu kökün altında. Yol çözümü dosya/dizin oluşturmaz. Testler ayrı geçici kök kullanır. Sırlar bu TOML dosyasına yazılmaz; ileride gerçek OS korumalı sır deposu kullanılır.
 - SQLite WAL, düzeltilmiş sürüm ve ihtiyaç doğrulanmadan açılmaz.
@@ -52,7 +52,7 @@ Bir serbest yazılı girdi gönder; uygulama benzersiz Request ID ile alındığ
 
 ## 04.1–04.5 tek semantik Brain (04 kapandı)
 
-Yazılı girişte her istek tek bir Brain çağrısına gider: `brain.system_prompt` kısa katalog kartlarını, kırpılmış geçmişi, açık tercihleri, seçili referansları ve gözlenen adayları tek sınırlı istemde birleştirir; kullanıcı metni ayrı kullanıcı mesajı olarak gider. Model yalnız `brain_decision` JSON zarfı döndürür ve `wire.decode_brain_decision` bunu katı biçimde çözer.
+Kesin refleks dışındaki model destekli yazılı istekte `brain.system_prompt` kısa katalog kartlarını, kırpılmış geçmişi, açık tercihleri, seçili referansları ve gözlenen adayları tek sınırlı istemde birleştirir; kullanıcı metni ayrı kullanıcı mesajı olarak gider. Model yalnız `brain_decision` JSON zarfı döndürür ve `wire.decode_brain_decision` bunu katı biçimde çözer.
 
 - Karar sohbet/açıklama/görev/denetim ayrımını, hedef ilişkisini (`new|continue|add|change|pause|resume|cancel`), görev şeklini ve uzman seçimini taşır; `reply` tek sesin metnidir.
 - Brain hiçbir eylem yürütmez ve hiçbir işi yaptığını iddia etmez; öneri yalnız `Yürütülmedi: …` satırıyla raporlanır.
@@ -73,7 +73,7 @@ Yazılı oturumda her istek tek `context.build_context` paketine girer: mevcut R
 
 ## 06.1 — kesin yazılı refleks
 
-`sus` / `mute` (Jarvis'in sesi, görev iptali değil), `saat kaç`, `tarih ne` ve `sesi 20 yap` gibi 0–100 arası açık tam komutlar model çağrısı yapmadan Core'a tipli öneri olarak gider. Alıntı, olumsuzluk, birleşik istek, bağlamsal atıf ve aralık dışı değerler bu yola girmez. 06.1 Windows ayarını değiştirmez veya cihazdan sonuç okumaz; gerçek Worker 06.2'nin işidir. Kayıtlı yetenek yoksa sonuç açıkça `Yürütülmedi` olur.
+`sus` / `mute` (Jarvis'in sesi, görev iptali değil), `saat kaç`, `tarih ne` ve `sesi 20 yap` gibi 0–100 arası açık tam komutlar model çağrısı yapmadan Core'a tipli öneri olarak gider. Alıntı, olumsuzluk, birleşik istek, bağlamsal atıf ve aralık dışı değerler bu yola girmez. 06.2 ile bu giriş gerçek Windows Worker'a bağlandı. Kayıtlı yetenek yoksa sonuç açıkça `Yürütülmedi` olur.
 
 ## Windows PR doğrulaması
 
@@ -86,3 +86,11 @@ python -I scripts/validate_windows.py --repo . --sha <exact-sha> --uv <absolute-
 ```
 
 Kilitli derleme paketi önbellekteyse `--offline` eklenebilir. Yerel sonuç GitHub Actions kanıtı değildir. Canlı model, gerçek cihaz etkisi ve kullanıcı kabulü gereken aşamalarda bu kanıtlar ayrıca doğrulanır.
+
+## 06.2 — Windows Worker
+
+`python -m jarvis` içinde `Saat kaç?` ve `Tarih ne?` yerel değerleri okur. **`Sesi 20 yap` gerçek varsayılan multimedya çıkışını değiştirir.** Sessiz durumu değişmez. `sus` ve `mute` için Jarvis ses yeteneği henüz yoktur.
+
+Tek tipli Worker, Core kararıyla WMI üzerinden tek etkin ve desteklenen paneli ve standart Program Files kurulumlarındaki Chrome veya Edge'i de denetler. Açık bir pencere varsa yenisini başlatmaz. Kapatma yalnız tek doğrulanmış görünür pencereye normal kapatma isteği gönderir. Süreç zorla sonlandırılmaz. Doğrulanan durum pencere görünürlüğüdür. Arka plan süreçleri çalışabilir.
+
+Parlaklık ve uygulama işlemleri bu aşamada yalnız tipli Worker üzerinden sınanır. Serbest metinle üretilen Brain önerileri hâlâ önizlemedir. Testlerde ayar yazma ve pencere işlemleri cihaz ikizi üzerinden yapılır. Fiziksel kabul ayrıca gerekir.

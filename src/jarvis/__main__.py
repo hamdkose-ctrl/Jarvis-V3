@@ -18,10 +18,11 @@ from .paths import ProfilePaths, development_profile
 from .memory import HistoryTurn, Memory
 from .brain import BrainContractError, decide as brain_decide, task_preview
 from .candidates import Candidate, CandidateKind, CandidateSnapshot
-from .catalog import Catalog
-from .capability import CapabilityHub
+from .windows_device import WindowsDevice
+from .windows_worker import WindowsWorker
+from .worker import Receipt, describe as step_describe, execute
 from .context import ConversationContext, build_context
-from .core import Refused, TrustedScope, describe as core_describe, is_unverified_claim
+from .core import Authorization, Refused, TrustedScope, describe as core_describe, is_unverified_claim
 from .decision import BrainDecision, DecisionKind, GoalRelation, TaskShape
 from .permission import apply as permission_apply
 from .credentials import CredentialError, ProfileSecrets
@@ -93,11 +94,19 @@ def core_reason(verdict) -> str:
     return "core.pending_confirmation"
 
 
-def report_core_verdict(log, decision, catalog, scope, received):
+def report_core_verdict(log, decision, catalog, scope, received, *, workers=None):
     verdict = permission_apply(decision, catalog, scope)
     record(log, decision.request.session_id, "core.verdict", "ok", received,
            request=decision.request, error_code=core_reason(verdict))
-    print("JARVIS: " + core_describe(verdict), flush=True)
+    if workers is None or not isinstance(verdict, Authorization):
+        print("JARVIS: " + core_describe(verdict), flush=True)
+        return
+    started = perf_counter()
+    step = asyncio.run(execute(verdict, workers, scope))
+    accepted = isinstance(step, Receipt)
+    record(log, decision.request.session_id, "worker.result", "ok" if accepted else "error",
+           started, request=decision.request, error_code=None if accepted else "worker.unverified")
+    print("JARVIS: " + step_describe(step), flush=True)
 
 
 def reference_note(context: ConversationContext) -> str:
@@ -118,12 +127,13 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
     # The local OS user's actual profile and text adapter define ingress scope.
     origin = RequestOrigin(session_id, "local", profile.root.name, RequestSource.TEXT)
     scope = TrustedScope(profile.root.name, session_id)
-    catalog = Catalog(CapabilityHub())
+    worker = WindowsWorker(WindowsDevice())
+    catalog = worker.catalog
     with (profile.log_dir / "events.jsonl").open("a", encoding="utf-8") as log:
         record(log, session_id, "application.started", "ok", started)
         print("JARVIS: Yazılı giriş açık. " + (
-            "Model seçilmedi; anlama ve görev yürütme henüz bağlı değil." if route is None
-            else f"Model denemesi: {route.provider_id}/{route.model_id}; görev yürütme bağlı değil."), flush=True)
+            "Model seçilmedi. Kesin saat, tarih ve ses komutları etkin." if route is None
+            else f"Model denemesi: {route.provider_id}/{route.model_id}. Yalnız kesin refleksler yürütülür."), flush=True)
         if conversation_id is not None:
             print(f"JARVIS: Konuşma: {conversation_id}", flush=True)
         if allow_alternative:
@@ -154,7 +164,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     decision = BrainDecision(
                         request, DecisionKind.TASK, "exact_reflex", relation=GoalRelation.NEW,
                         task_shape=TaskShape.DIRECT, action=proposal)
-                    report_core_verdict(log, decision, catalog, scope, received)
+                    report_core_verdict(log, decision, catalog, scope, received, workers=worker.registry)
                     continue
                 # Only answers that already existed when this turn was typed are observable.
                 observed = observed_candidates(memory.context_data(

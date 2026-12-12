@@ -80,9 +80,13 @@ async def execute(verdict: object, workers, scope: TrustedScope) -> Step:
     """One typed call. Core's verdict is required; nothing else is permission."""
     if not isinstance(verdict, Authorization):
         return NotAuthorized("Core yetki vermedi; hiçbir Worker çağrılmadı.")
-    if not isinstance(scope, TrustedScope) or verdict.scope != scope:
+    if (not isinstance(scope, TrustedScope) or verdict.scope != scope
+            or verdict.request.profile_id != scope.profile_id
+            or verdict.request.session_id != scope.session_id):
         return NotAuthorized("Kapsam Core kararıyla aynı değil.")
     capability_id = verdict.capability.capability_id
+    if verdict.proposal.capability_id != capability_id:
+        return NotAuthorized("Core kararı ve eylem farklı yeteneklere ait.")
     worker = workers.get(capability_id) if hasattr(workers, "get") else None
     if worker is None:
         return NotAuthorized("Bu yetenek için kayıtlı Worker yok.")
@@ -96,7 +100,7 @@ async def execute(verdict: object, workers, scope: TrustedScope) -> Step:
     if not _same_arguments(verdict.proposal, result.arguments):
         return Mismatch("Sonuç farklı argümanlarla yapıldı.", result)
     if result.observed is None:
-        return Mismatch("Gözlenen değer yok; etki kanıtlanmadı.", result)
+        return Mismatch(result.detail or "Gözlenen değer yok; etki kanıtlanmadı.", result)
     if not verdict.capability.result_kind.accepts(result.observed):
         return Mismatch("Gözlenen değer katalogdaki sonuç türüne uymuyor.", result)
     return Receipt(verdict, result.observed)
