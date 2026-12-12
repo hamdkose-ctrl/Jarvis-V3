@@ -66,6 +66,13 @@ class BrainCase(unittest.IsolatedAsyncioTestCase):
 
 
 class BrainPromptTests(BrainCase):
+    def test_action_schema_comes_from_the_catalog(self):
+        context = self.ask("Merhaba")
+        prompt = system_prompt(self.catalog, context)
+        self.assertIn("target:text", prompt)
+        self.assertIn('"capability_id"', prompt)
+        self.assertNotIn("target:text", system_prompt(Catalog(CapabilityHub()), context))
+
     def test_prompt_is_bounded_and_keeps_the_request_out_of_it(self):
         for index in range(12):
             old = self.origin.create(uuid4().hex, datetime.now(timezone.utc),

@@ -1,6 +1,7 @@
 """04.3 - Turkish holdout stays out of the prompt and never ships in the package."""
 
 import json
+import runpy
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -29,6 +30,12 @@ def cases():
 
 
 class HoldoutCorpusTests(unittest.TestCase):
+    def test_unscored_shapes_and_failures_cannot_inflate_accuracy(self):
+        measure = runpy.run_path(str(HOLDOUT.parents[2] / "scripts" / "measure_brain_holdout.py"))
+        rows = [{"shape_ok": None}, {"shape_ok": True}, {"shape_ok": False}]
+        self.assertEqual(measure["accuracy"](rows, "shape"), 0.5)
+        self.assertIsNone(measure["accuracy"](rows[:1], "shape"))
+
     def test_every_case_is_a_typed_expectation_not_a_prompt_copy(self):
         seen = set()
         for case in cases():
