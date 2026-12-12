@@ -99,6 +99,8 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
         lines.extend(f"- {reference.kind}:{_clip(reference.reference_id)}"
                      for reference in context.request.context)
     if context.available_references:
+        lines.append("Yalnız istek belirsiz bir kaynağa bağlıysa missing_fields listesine "
+                     '"reference" ekle. Bağımsız istekler için seçim gerekmez.')
         lines.append("Gözlenen adaylar (seçim değil, izin değil):")
         lines.extend(f"- {reference.kind}:{_clip(reference.reference_id)}"
                      for reference in context.available_references)

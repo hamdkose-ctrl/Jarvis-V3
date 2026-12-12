@@ -20,7 +20,8 @@ from .brain import BrainContractError, decide as brain_decide, task_preview
 from .candidates import Candidate, CandidateKind, CandidateSnapshot
 from .catalog import Catalog
 from .capability import CapabilityHub
-from .context import ConversationContext, build_context
+from .context import build_context
+from .decision import DecisionKind
 from .core import Refused, TrustedScope, describe as core_describe
 from .permission import apply as permission_apply
 from .credentials import CredentialError, ProfileSecrets
@@ -91,17 +92,10 @@ def core_reason(verdict) -> str:
     return "core.pending_confirmation"
 
 
-def reference_note(context: ConversationContext) -> str:
-    """Describe resolution state without choosing a history entry for the user."""
-    if context.requires_user_question():
-        return ("JARVIS: Önceki yanıtlara atıf yapmak için hangisini kastettiğini belirt; "
-                "tek bir kaynak seçilmeden tahmin etmiyorum.")
-    return ""
-
-
 def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                  allow_alternative=False, task_class=None, conversation_id=None) -> int:
     memory = Memory(profile)
+    catalog = Catalog(CapabilityHub())
     if conversation_id is not None:
         memory.require_conversation(conversation_id)
     profile.log_dir.mkdir(parents=True, exist_ok=True)
@@ -150,28 +144,12 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     if context.open_question is not None:
                         memory.answer_question(conversation_id, context.open_question.request_id,
                                                answered_by=request.request_id)
-                note = reference_note(context) if (
-                    observed.candidates and not context.awaiting_answer) else ""
-                if not note and context.awaiting_answer:
-                    # A pending question never consumes a new request: the old question waits.
-                    record(log, session_id, "reference.question", "not_processed", received, request=request)
-                    continue
                 if route is None:
                     print(f"JARVIS: İstek alındı ({request.request_id}); henüz işlenemiyor.", flush=True)
-                    if note:
-                        print(note, flush=True)
-                    continue
-                if note:
-                    # Asking is not answering: no model call and no new context for this turn.
-                    memory.ask(conversation_id, request.request_id,
-                               reference_kind=observed.candidates[0].kind.value,
-                               asked_at=datetime.now(timezone.utc))
-                    record(log, session_id, "reference.question", "waiting", received, request=request)
-                    print(note, flush=True)
                     continue
                 try:
                     turn = asyncio.run(brain_decide(
-                        hub, profile, context, Catalog(CapabilityHub()), route=route,
+                        hub, profile, context, catalog, route=route,
                         allow_alternative=allow_alternative,
                         on_event=lambda event: write_event(log, event)))
                 except ProviderError as error:
@@ -191,30 +169,35 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                           "Soruyu daha açık yazar mısınız?", flush=True)
                 else:
                     decision = turn.decision
-                    memory.record_reply(conversation_id, request.request_id, turn.reply_text,
-                                        provider_id=route.provider_id, model_id=route.model_id,
-                                        created_at=datetime.now(timezone.utc))
                     record(log, session_id, "brain.decided", "ok", received, request=request)
                     resolved = [context.resolve(reference).status.value
                                 for reference in context.request.context]
                     if resolved:
                         print("JARVIS: Kaynak: " + ",".join(resolved), flush=True)
                     print(f"JARVIS: Karar: {decision.kind.value}; istem={turn.prompt_chars} karakter.", flush=True)
-                    if decision.kind.value == "task":
-                        verdict = permission_apply(
-                            decision, Catalog(CapabilityHub()),
-                            TrustedScope(profile.root.name, session_id))
+                    if decision.kind is DecisionKind.TASK:
+                        verdict = permission_apply(decision, catalog,
+                                                   TrustedScope(profile.root.name, session_id))
                         record(log, session_id, "core.verdict", "ok", received,
                                request=request, error_code=core_reason(verdict))
-                        print("JARVIS: " + core_describe(verdict), flush=True)
-                    elif is_unverified_claim(decision.kind, turn.reply_text):
-                        # Neither a claim nor a denial: no effect was attempted.
-                        print("JARVIS: Etki yok: hiçbir işlem yürütülmedi.", flush=True)
-                    preview = task_preview(decision)
-                    if preview:
-                        print("JARVIS: " + preview, flush=True)
-                    if turn.reply_text:
-                        print("JARVIS: " + turn.reply_text, flush=True)
+                        # This entry point has no execution receipt. A proposal is not a result.
+                        response = core_describe(verdict) + " " + task_preview(decision)
+                    else:
+                        response = turn.reply_text
+                    if "reference" in decision.missing_fields and context.requires_user_question():
+                        if context.open_question is None:
+                            memory.ask(conversation_id, request.request_id,
+                                       reference_kind=observed.candidates[0].kind.value,
+                                       asked_at=datetime.now(timezone.utc))
+                            record(log, session_id, "reference.question", "waiting", received,
+                                   request=request)
+                        response = "Hangi önceki yanıtı kastediyorsun?"
+                    memory.record_reply(conversation_id, request.request_id, response,
+                                        provider_id=turn.provider_id, model_id=turn.model_id,
+                                        created_at=datetime.now(timezone.utc))
+                    label = ("JARVIS: " if decision.kind is DecisionKind.TASK
+                             else "JARVIS (model yanıtı, işlem yürütülmedi): ")
+                    print(label + response, flush=True)
         except KeyboardInterrupt:
             record(log, session_id, "application.stopped", "cancelled", started)
             print("\nJARVIS: Kapatıldı.", flush=True)

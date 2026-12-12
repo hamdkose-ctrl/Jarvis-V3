@@ -65,6 +65,8 @@ Salt okunur inceleme yanlış oturum ve ilgisiz talimatla Authorization, yabanc�
 
 10. 13 Aralık · Sentetik gizli mesaj RED ardından ProviderHub uzak çıkış kontrolüyle 16 sağlayıcı testi geçti. Groq gerçek kota sınırı gözlendi, sonraki altı ölçümde kota açılmıştı, otomatik geçiş kanıtı henüz yok. Ortak giriş dosyasında yalnız bu dalda 02–05 düzeltmelerine kullanıcı onay verdi. #16 ayrı ajana ait. İlk adım tests/test_application.py yerine bağımsız tests/test_text_session.py ile src/jarvis/__main__.py text_session üzerinde sohbet, açık soru, yeni istek ve yedek kimlik regresyonu. Model yanıtı ile gerçek işlem sonucu ayrılacak, kelime listesi kalkacak. Sınır testleri gerçek davranışı koruyacak. Ortak Windows doğrulaması ve CI, cihaz etkisi yok.
 
+11. 13 Aralık · 02–05 yazılı döngüde NameError, boş görev yanıtının kaydı ve açık sorunun yeni isteği yutması RED. Artık tek katalog kullanılıyor. Sohbet yanıtı işlem kanıtı olarak gösterilmiyor. Modelin görev başarısı metni yerine Core kararı saklanıyor. Gerçek yanıt sağlayıcısı kaydediliyor. Önceki çıktının varlığı kendiliğinden soru açmıyor. 4 metin oturumu, 19 Brain, 34 Core/izin/veri/Worker/sınır testi geçti. Eski sözcük kontrolü ve tekrarlanan alternatif testi kaldırıldı, kapsam gerçek metin döngüsü üzerinden sınandı. Sırada temiz HEAD ortak doğrulaması ve canlı tekrar var.
+
 ## 2.1 Geçmiş kart — 05.4 sonuç kabulü
 
 12 Aralık 2026 · 1. Temiz main `296b88dc29b6324932434996dcf01f37eb4e2932`, açık PR yok. Windows yerel `scripts/validate_windows.py --repo . --sha <HEAD> --uv <uv.exe>` sistem uv 0.13.0 ile sürüm kontrolünde durdu. İzole uv 0.13.13 ile 129 test, yalnız Windows dışı senaryo atlandı, exit 0. Bu PR kanıtı değildir.

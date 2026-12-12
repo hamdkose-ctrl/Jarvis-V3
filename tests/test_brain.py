@@ -14,7 +14,6 @@ from jarvis.capability import (ArgumentSpec, Capability, CapabilityHub, EffectKi
                                ValueKind)
 from jarvis.catalog import Catalog, CatalogEntry
 from jarvis.context import build_context
-from jarvis.credentials import ProfileSecrets
 from jarvis.decision import DecisionKind
 from jarvis.memory import Memory
 from jarvis.paths import ProfilePaths
@@ -115,26 +114,6 @@ class BrainPromptTests(BrainCase):
 
 
 class BrainDecideTests(BrainCase):
-    async def test_fallback_turn_reports_the_answering_route(self):
-        class Limited:
-            async def generate(self, route, call, *, credential):
-                raise ProviderError(ProviderProblem.RATE_LIMITED, retry_after=90)
-
-        primary = ModelRoute("first", "one", ModelAccess.FREE_REMOTE)
-        secondary = ModelRoute("second", "two", ModelAccess.FREE_REMOTE)
-        for route in (primary, secondary):
-            ProfileSecrets(self.profile).write(route.provider_id, "synthetic")
-        providers = ProviderHub((
-            ProviderBinding(primary, Limited(), (ModelClass.BRAIN,)),
-            ProviderBinding(secondary, self.adapter, (ModelClass.BRAIN,))),
-            alternatives=((primary, secondary),))
-        context = self.ask("Merhaba")
-        self.adapter.answer = self.decision(context.request)
-        turn = await decide(providers, self.profile, context, self.catalog,
-                            route=primary, allow_alternative=True)
-        self.assertEqual((turn.provider_id, turn.model_id), ("second", "two"))
-        self.assertEqual(len(self.adapter.calls), 1)
-
     def decision(self, request, **payload):
         values = {"reply": "Anladım.", "kind": "chat", "intent": "sohbet", "relation": None,
                   "domain_id": None, "expert_id": None, "task_shape": None,

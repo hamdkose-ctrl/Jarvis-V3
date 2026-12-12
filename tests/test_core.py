@@ -10,7 +10,7 @@ from jarvis.capability import (ArgumentSpec, Capability, CapabilityHub, EffectKi
                                ValueKind)
 from jarvis.catalog import Catalog, CatalogEntry
 from jarvis.core import (Authorization, PendingConfirmation, Refusal, Refused, TrustedScope,
-                         authorize, describe, is_unverified_claim)
+                         authorize, describe)
 from jarvis.decision import (ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation,
                              TaskShape)
 from jarvis.paths import ProfilePaths
@@ -112,13 +112,11 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(str(allowed.risk), "external")
 
     def test_chat_answer_cannot_report_work_it_never_did(self):
-        from jarvis.decision import DecisionKind as Kind
-        self.assertTrue(is_unverified_claim(Kind.CHAT, "Sesi 30'a düşürdüm."))
-        self.assertTrue(is_unverified_claim(Kind.EXPLANATION, "Dosyayı açtım ve kapattım."))
-        self.assertFalse(is_unverified_claim(Kind.CHAT, "Sesi şu an düşüremem; yetkim yok."))
-        self.assertFalse(is_unverified_claim(Kind.CHAT, "Düşüreceğim."))
-        self.assertFalse(is_unverified_claim(Kind.TASK, "Hazırım, düşürdüm diyemem."))
-        self.assertFalse(is_unverified_claim(Kind.CHAT, None))
+        for kind in (DecisionKind.CHAT, DecisionKind.EXPLANATION, DecisionKind.AUDIT):
+            decision = BrainDecision(self.request, kind, "bilgi", reply="İşlem tamamlandı.")
+            verdict = authorize(decision, catalog(capability()), self.scope)
+            self.assertIs(verdict.reason, Refusal.NOT_A_TASK)
+            self.assertNotIn(decision.reply, describe(verdict))
 
     def test_scope_must_come_from_the_runtime_and_be_complete(self):
         for scope in (TrustedScope("other", self.origin.session_id),

@@ -28,21 +28,6 @@ class Refusal(StrEnum):
 
 UNTRUSTED_PROPOSAL = "Brain önerisi yetki değildir; hiçbir eylem yürütülmedi."
 
-# A chat/explanation/audit answer may describe, but never report, completed work.
-# Any effect claim belongs to a real Core receipt, which the CLI does not have yet.
-_PAST_CLAIM = ("düşürdüm", "açtım", "kapattım", "sildim", "kıstım", "artırdım", "değiştirdim",
-               "gönderdim", "yaptım", "ayarladım", "başlattım", "durdurdum", "kaydettim",
-               "tamamlandı", "tamamladım", "yükledim", "indirdim", "oluşturdum", "taşıdım")
-
-
-def is_unverified_claim(kind, reply: str | None) -> bool:
-    """True only for a heard effect claim outside a task decision."""
-    if reply is None or getattr(kind, "value", kind) == "task":
-        return False
-    flat = " ".join(reply.casefold().split())
-    return any(claim in flat for claim in _PAST_CLAIM)
-
-
 class Risk(StrEnum):
     READ = "read"
     LOCAL_CHANGE = "local_change"
