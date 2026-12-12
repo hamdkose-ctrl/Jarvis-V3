@@ -49,6 +49,14 @@
 - 9. Gerçek Windows kabulü — kod başı `60732375d0f12e60881a4b20d6190300c52fe60f`, yerel çevrimdışı doğrulama 8/8, 153 PASS + 1 beklenen atlama, `validation.exit_code=0`. Ses önceki `bb430a7` başında 28→26→28 ve makbuz eşleşti; panel düzeltmesi ses koduna dokunmadı. Güncel kod başında aynı dahili panel 100→99→100: geçerli makbuz, işlem ve geri yükleme doğrulandı. Chrome kapalıyken yalnız testin açtığı tek yeni pencere doğrulanıp normal kapatıldı, iki makbuz ve sıfır kalan görünür Chrome penceresi. Edge açılmadı; şu kabul Chrome senaryosudur. Ayarlar eski hâlinde; GitHub Actions ve uzak yazma yapılmadı.
 - Sıradaki 06.3 — Aynı yazılı girişi gerçek tipli Windows işlerine bağlamadan önce [taslak #18](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/18) Brain/Core/Worker ve ortak CLI değişikliklerini uzlaştır. Olası yanlış hedef ve aktarılan sözler gerçek yazmaya ulaşmamalı. Doğal Türkçe kabulü ve yanlış etki kanıtı ayrı; 05 genel kabul açık, 06.4 başlamadı. 06 tamamlandığında tek taslak #16 güncellenir ve exact-head Windows Actions çalışır.
 
+## 2b. 06.3 ön kabul — doğal Türkçe, cihaz etkisi kapalı
+
+- Girdi, aday eylem ve yetki ayrı ölçüldü: `#18 9b61d0a62e99a052dd9cc737a6814b5455c95d66` Brain/Core + `6073237` Windows katalog tanımları. 10 yapay Türkçe cümle; kişisel veri, komut yürütme ve cihaz çağrısı yok.
+- Groq Free: ölçülebilen 6/6 doğru; 1 sözleşme hatası, 1 kota hatası ve 2 çalıştırılmamış örnek. Bu, tam kabul değildir.
+- Cloudflare Free: 9/10. Olumsuzlama, alıntı ve birden çok eylem senaryoları etki önermedi. Ancak “yüzde yirmi altıya” isteğinde ses için 25 önerildi ve Core bu sayıyı yetkilendirecekti. Geçerli tür/aralık, kullanıcının verdiği sayıyla aynı olmak demek değildir.
+- Yerel etkisiz tekrar: doğru 26, yanlış 25 ve aktarılan söz için sentetik öneriler mevcut yapısal yetki denetiminden geçti. Gerçek cihaz etkisi sıfır. Ön kabul **FAIL**; doğal dil yolunu ayarlara bağlama.
+- Sonraki kesin iş: ayrı #18 giriş/yetki değişikliğiyle koordineli, aynı yetki yolunda tipli hedef ve değerin kullanıcı isteğine dayandığını kanıtla; doğrulanamayan öneri yürütülmez. Doğru 26 ile yanlış 25’i ayrı regresyona koy; alıntı ve olumsuzlamanın etkisiz kaldığı görülmemiş vakaları tekrarla. Yeni anahtar kelime yönlendirmesi, ikinci Core/Brain, cihaz yazımı, push veya Actions yok.
+
 ## 2a. Geçmiş uygulama kartı — 06.1
 
 - Amaç: yazılı girişte kesin ve bağlamsız komutu model olmadan tipli öneriye çevir; aynı Core yetki sınırından geçir. Genel doğal dil için tek yorumlayıcı Brain olarak kalır.
