@@ -11,7 +11,7 @@
 | Alan | Gerçek durum |
 |---|---|
 | Aktif aşama | 06 — Refleks ve ilk Windows araçları |
-| Aktif alt görev | 06.1 — L1 kesin refleks (henüz commit/PR yok; doğrulama altyapısı temizliği ayrı) |
+| Aktif alt görev | 06.1 — L1 kesin refleks (aktif; Windows Worker 06.2'de) |
 | Tamamlanan | 2/31 aşama TAMAMLANDI (00, 01). 02–05 KABULDE: kod var, gerçek üretim zinciri eksik. |
 | Açık gerçek eksikler | (1) Brain tercihleri artık kullanıyor, (2) DataPolicy artık Core zincirinde, (3) üretim kataloğu boş — 06'da doluyor, (4) 04.3 canlı Türkçe ölçümü %76,5 < %95 hedefi, (5) Core–Worker gerçek Windows yeteneğine bağlı değil. |
 | 05.5 kabul | [PR #11](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/11) merged; exact kabul head `ee99560f438c315abc957346f74470c20856971a`, CI SUCCESS, iş PC PASSED (`validation.exit_code=0`, 132 test), merge/main `330cbb1`. |
@@ -27,11 +27,13 @@
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
 | Sıradaki | 06 — refleks ve ilk gerçek Windows araçları (katalog kartları + Worker); 03.5 12'de. |
 
-## 2. Doğrulama altyapısı — GitHub Actions
+## 2. Aktif uygulama kartı — 06.1
 
-- Bu dilim: kullanımdan kaldırılan dış koşucuyu, yalnız ona ait testleri ve zorunlu test kimliklerini temizle; yerleşik doğrulama komutunu ve Windows iş akışını koru.
-- Kontrol: kalan zorunlu senaryolar keşfedilmeli; aynı SHA için yerel doğrulama ve PR üzerinden GitHub Actions sonucu ayrı raporlanmalı. Bu dal 06.1 üretim kodu içermez.
-- Devam: altyapı PR'ı incelenip kapandıktan sonra `ROADMAP.md` 06.1'den başla. Gerçek Windows Worker 06.2'ye aittir.
+- Amaç: yazılı girişte kesin ve bağlamsız komutu model olmadan tipli öneriye çevir; aynı Core yetki sınırından geçir. Genel doğal dil için tek yorumlayıcı Brain olarak kalır.
+- Önkoşul: 05.1–05.5 Core ve Worker sözleşmeleri main'de ve doğrulanmış. 05'in üretim kabulü açık; gerçek yürütme ve okunan cihaz sonucu 06.2–06.3'te ölçülecek. 06.1 yalnız bu sözleşmeleri kullanır; 05'i kapatmaz.
+- Kapsam: `src/jarvis/reflex.py`, yazılı giriş ve testleri. Kesin girdiler: sus/mute, yerel saat/tarih ve açık 0–100 ses seviyesi. Olumsuzluk, alıntı, birleşik istek, referans ve aralık dışı girdiler refleks değildir. `sus` işi iptal etmez.
+- Doğrulama: eski yazılı giriş, model olmadan kesin komutu ve açık referans sorusu varken refleksi işleyemedi (beklenen RED). Odaklı testler artık gerçek giriş, ortak Core reddi, bekleyen referans sorusunun açık kalması, sahte başarı olmaması ve normal Brain yolunu kapsar. Gerçek Windows Worker, cihaz değişikliği, görev iptali ve performans kabulü kapsam dışı.
+- Son altyapı tabanı: [PR #15](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/15) birleşti; [Windows Actions](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/49021903453) başarılı. Main `296b88d` yerel doğrulamada 128 geçti ve 1 beklenen atlama var.
 
 ## 2a. Geçmiş uygulama kartı — 05.5
 

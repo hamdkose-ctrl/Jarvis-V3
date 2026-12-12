@@ -1,6 +1,8 @@
 """Exercise the real module entry and Windows profile ownership."""
 
 import json
+from contextlib import redirect_stdout
+from io import StringIO
 import os
 import queue
 import subprocess
@@ -8,7 +10,14 @@ import sys
 import tempfile
 import threading
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from jarvis.__main__ import text_session
+from jarvis.brain import BrainTurn
+from jarvis.decision import BrainDecision, DecisionKind
 
 from jarvis.memory import Memory
 from jarvis.paths import ProfilePaths
@@ -56,6 +65,66 @@ class ApplicationTests(unittest.TestCase):
             self.assertIn(event["request_id"], result.stdout)
         self.assertNotIn(secret, result.stdout + result.stderr + json.dumps(events, ensure_ascii=False))
         self.assertNotIn("ikinci istek", json.dumps(events, ensure_ascii=False))
+
+    def test_exact_reflex_reaches_core_without_model_or_effect(self):
+        result = self.run_app("Sus\nSaat kaç?\nTarih ne\nSesi 20 yap\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        events = self.records()
+        received = [event for event in events if event["event"] == "request.received"]
+        expected_ids = [event["request_id"] for event in received]
+        self.assertEqual([event["status"] for event in received], ["ok"] * 4)
+        for name in ("reflex.matched", "core.verdict"):
+            selected = [event for event in events if event["event"] == name]
+            self.assertEqual([event["request_id"] for event in selected], expected_ids)
+        self.assertEqual([event["error_code"] for event in events if event["event"] == "core.verdict"],
+                         ["core.refused.unknown_capability"] * 4)
+        self.assertFalse(any(event["event"].startswith(("model.", "brain.")) for event in events))
+        self.assertEqual(result.stdout.count("Yürütülmedi:"), 4)
+        self.assertNotIn("Sesi 20 yap", result.stdout + json.dumps(events, ensure_ascii=False))
+
+    def test_non_exact_reflex_keeps_brain_route(self):
+        result = subprocess.run(
+            [*self.command, "--provider", "groq", "--model", "openai/gpt-oss-20b"],
+            input="Sesi kapatma\n\"sus\" ne demek?\nSesi 20 yap ve Chrome'u aç\nSesi 101 yap\n",
+            capture_output=True, text=True, encoding="utf-8", timeout=20, env=self.env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        events = self.records()
+        self.assertNotIn("reflex.matched", [event["event"] for event in events])
+        self.assertEqual(
+            [event["error_code"] for event in events if event["event"] == "model.blocked"],
+            ["credential_missing"] * 4)
+
+    def test_reflex_does_not_open_configured_model_or_consume_brain_fallback(self):
+        calls = []
+
+        async def answer(hub, profile, context, catalog, *, route, allow_alternative, on_event):
+            calls.append(context.request.text)
+            return BrainTurn(BrainDecision(
+                context.request, DecisionKind.CHAT, "chat", reply="Anladım."), 0)
+
+        stdout = StringIO()
+        route = SimpleNamespace(provider_id="fake", model_id="model")
+        with patch("sys.stdin", StringIO("Sus\nSesi kapatma\n")), redirect_stdout(stdout), \
+                patch("jarvis.__main__.brain_decide", new=answer):
+            result = text_session(ProfilePaths(self.root), 0, hub=None, route=route)
+        self.assertEqual(result, 0)
+        self.assertEqual(calls, ["Sesi kapatma"])
+        self.assertIn("Yürütülmedi:", stdout.getvalue())
+        self.assertIn("Anladım.", stdout.getvalue())
+
+    def test_exact_reflex_leaves_pending_reference_unanswered(self):
+        self.assertEqual(self.run_app("önceki istek\n").returncode, 0)
+        memory = Memory(ProfilePaths(self.root))
+        conversation, = memory.conversations()
+        turn, = memory.history(conversation)
+        pending = memory.ask(conversation, turn.request.request_id, reference_kind="last_output",
+                             asked_at=datetime.now(timezone.utc))
+        result = subprocess.run([*self.command, "--resume-conversation", conversation],
+                                input="sus\n", capture_output=True, text=True,
+                                encoding="utf-8", timeout=20, env=self.env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("reflex.matched", [event["event"] for event in self.records()])
+        self.assertEqual(memory.open_question(conversation), pending)
 
     def test_history_survives_real_process_restart_with_explicit_conversation(self):
         first = self.run_app("önceki özel mesaj\n")

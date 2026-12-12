@@ -71,6 +71,10 @@ Yazılı oturumda her istek tek `context.build_context` paketine girer: mevcut R
 - Bekleyen soru tek Memory'de gerçek kayıttır (`Memory.ask/open_question/answer_question`, şema v2). Yalnız açık yanıt kapatır; ilgisiz yeni istekler soruyu tüketmez, kendi işlerine devam eder ve hiçbiri bağlam/izin kaydına dönüşmez.
 - Model görünümü kırpılmıştır (`SHORT_FIELD_LIMIT`): kaynak metin ile kullanıcı isteği ayrı alanlarda kalır, kayıtların kendisi değiştirilmez.
 
+## 06.1 — kesin yazılı refleks
+
+`sus` / `mute` (Jarvis'in sesi, görev iptali değil), `saat kaç`, `tarih ne` ve `sesi 20 yap` gibi 0–100 arası açık tam komutlar model çağrısı yapmadan Core'a tipli öneri olarak gider. Alıntı, olumsuzluk, birleşik istek, bağlamsal atıf ve aralık dışı değerler bu yola girmez. 06.1 Windows ayarını değiştirmez veya cihazdan sonuç okumaz; gerçek Worker 06.2'nin işidir. Kayıtlı yetenek yoksa sonuç açıkça `Yürütülmedi` olur.
+
 ## Windows PR doğrulaması
 
 PR'larda `Windows acceptance` GitHub Actions iş akışı aynı depodaki güncel PR başının tam SHA'sını Windows ortamında test eder. Yanlış SHA ve kirli checkout reddedilir; geçici ortamda kilit ve zorunlu testler doğrulanır. Başarılı çalışma için `validation.exit_code=0` ve tamamlanmış JSON raporu gerekir. Her yeni SHA yeniden test edilir.
