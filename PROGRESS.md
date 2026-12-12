@@ -65,6 +65,14 @@
 
 - Tipli model sözleşmesi: Eski istem gerçek salt okunur komut için şemayı göstermediği için canlı denemede saat/tarih çıktısı doğrulanamadı. #18’deki aynı katalog argüman şeması ve istem yapısı yerel tek Brain yoluna alındı. Geçici exact #18 Brain + yerel CLI provasında gerçek ücretsiz modelle saat/tarih Worker gözlemi alındı; aktarılan ekran komutu Core tarafından reddedildi, cihaz yazımı sıfır. Bu model şeması eylem yetkisi değildir. Şimdi asıl yerel baş aynı canlı okumayı ve üretim doğrulamasını tekrar sınar.
 
+### Aktif 06.3 kartı — açık referans sorusu doğal komutu yutmasın
+
+- Önkoşul: aynı yerel dalda `4aa3116`; canlı saat/tarih Worker sonucu, aktarım reddi ve 161 yerel Windows PASS + 1 beklenen atlama. [#18](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/18) ayrı taslak ve birleşmemiş.
+- Sorun: CLI önceki bir yanıtın varlığını yeni isteğin o yanıta bağlı olması sanıyor; doğal okumalar ilk yanıttan sonra aynı oturumda duruyor. Bekleyen soru da yeni, bağımsız isteği Brain'e ulaşmadan durduruyor. Kök neden `text_session` içindeki iki erken çıkış. #18'deki ortak giriş kuralıyla aynı şekilde önce Brain güncel amacı belirler; CLI yalnız gerçekten eksik seçili referans için soru açar/korur. Core ve Windows Worker yetkisi değişmez.
+- Adım: gerçek metin döngüsü ve Memory'de RED (sohbet → referans boşluğu → bağımsız saat/tarih), sonra `src/jarvis/__main__.py` erken çıkışlarının yerine tek referans sorusu, ardından `tests/test_application.py` ve mevcut Windows doğrulaması. Yeni komut, ikinci dil motoru, cihaz yazma, #18 merge, push ve Actions kapsam dışı.
+
+- Sonuç (yerel, 13 Aralık TRT): gerçek Windows metin oturumu sohbetten sonra “Bunu özetler misin?” sorusunu açık bırakıp iki bağımsız doğal saat/tarih isteğini aynı Worker'dan gerçek gözlemle yanıtlıyor. Eski CLI ile aynı regresyon RED; tek giriş düzeltmesiyle 162 PASS + 1 beklenen atlama. Model kararları bu testte kontrollü; aynı oturum için canlı ücretsiz model ayrıca ölçülecek. Serbest dille cihaz yazımı ve 05/06.3 kabulü açık; 06.4 başladı sayılmaz. Sonraki iş: #18'in Core/sahiplik farkını ayrı doğrula ve doğal yazmanın gerçek izin kanıtını çöz; yeni PR/Actions yok.
+
 ## 2a. Geçmiş uygulama kartı — 06.1
 
 - Amaç: yazılı girişte kesin ve bağlamsız komutu model olmadan tipli öneriye çevir; aynı Core yetki sınırından geçir. Genel doğal dil için tek yorumlayıcı Brain olarak kalır.

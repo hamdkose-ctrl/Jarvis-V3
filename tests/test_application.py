@@ -186,6 +186,50 @@ class ApplicationTests(unittest.TestCase):
         self.assertIn("Yürütülmedi:", turn.reply)
         self.assertNotIn("Ekranı 48 yaptım.", turn.reply)
 
+    def test_natural_reads_keep_working_when_a_reference_is_pending(self):
+        from jarvis.decision import ActionProposal, Argument, GoalRelation, TaskShape
+
+        def clock(request):
+            return BrainDecision(request, DecisionKind.TASK, "clock", GoalRelation.NEW,
+                                 task_shape=TaskShape.DIRECT,
+                                 action=ActionProposal("clock.read", (Argument("zone", "local"),)))
+
+        def date(request):
+            return BrainDecision(request, DecisionKind.TASK, "date", GoalRelation.NEW,
+                                 task_shape=TaskShape.DIRECT,
+                                 action=ActionProposal("date.read", (Argument("zone", "local"),)))
+
+        outputs = iter((
+            lambda request: BrainDecision(request, DecisionKind.CHAT, "chat", reply="Merhaba."),
+            lambda request: BrainDecision(request, DecisionKind.TASK, "summary",
+                                          missing_fields=("reference",)),
+            clock,
+            date,
+        ))
+
+        async def answer(hub, profile, context, catalog, *, route, allow_alternative, on_event):
+            return BrainTurn(next(outputs)(context.request), 5)
+
+        stdout = StringIO()
+        route = SimpleNamespace(provider_id="fake", model_id="model")
+        text = ("Selam.\nBunu özetler misin?\n"
+                "Şu an yerel saat nedir?\nBugünün tam tarihini söyler misin?\n")
+        with patch("sys.stdin", StringIO(text)), redirect_stdout(stdout), \
+                patch("jarvis.__main__.brain_decide", new=answer):
+            self.assertEqual(text_session(ProfilePaths(self.root), 0, hub=None, route=route), 0)
+
+        result = stdout.getvalue()
+        self.assertEqual(result.count("Hangi önceki yanıtı kastediyorsun?"), 1)
+        self.assertRegex(result, r"clock.read; gözlenen=\d\d:\d\d:\d\d")
+        self.assertRegex(result, r"date.read; gözlenen=\d{4}-\d\d-\d\d")
+        memory = Memory(ProfilePaths(self.root))
+        conversation, = memory.conversations()
+        turns = memory.history(conversation)
+        self.assertEqual(memory.open_question(conversation).request_id, turns[1].request.request_id)
+        observed = [e["request_id"] for e in self.records()
+                    if e["event"] == "worker.result" and e["status"] == "ok"]
+        self.assertEqual(observed, [turn.request.request_id for turn in turns[2:]])
+
     def test_exact_reflex_leaves_pending_reference_unanswered(self):
         self.assertEqual(self.run_app("önceki istek\n").returncode, 0)
         memory = Memory(ProfilePaths(self.root))

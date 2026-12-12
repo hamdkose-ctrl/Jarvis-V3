@@ -21,7 +21,7 @@ from .candidates import Candidate, CandidateKind, CandidateSnapshot
 from .windows_device import WindowsDevice
 from .windows_worker import WindowsWorker
 from .worker import Receipt, describe as step_describe, execute
-from .context import ConversationContext, build_context
+from .context import build_context
 from .core import Authorization, Refused, TrustedLocalControl, TrustedScope, describe as core_describe, is_unverified_claim
 from .decision import BrainDecision, DecisionKind, GoalRelation, TaskShape
 from .permission import apply as permission_apply
@@ -111,14 +111,6 @@ def report_core_verdict(log, decision, catalog, scope, received, *, workers, tru
     return response
 
 
-def reference_note(context: ConversationContext) -> str:
-    """Describe resolution state without choosing a history entry for the user."""
-    if context.requires_user_question():
-        return ("JARVIS: Önceki yanıtlara atıf yapmak için hangisini kastettiğini belirt; "
-                "tek bir kaynak seçilmeden tahmin etmiyorum.")
-    return ""
-
-
 def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                  allow_alternative=False, task_class=None, conversation_id=None) -> int:
     memory = Memory(profile)
@@ -185,24 +177,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     if context.open_question is not None:
                         memory.answer_question(conversation_id, context.open_question.request_id,
                                                answered_by=request.request_id)
-                note = reference_note(context) if (
-                    observed.candidates and not context.awaiting_answer) else ""
-                if not note and context.awaiting_answer:
-                    # A pending question never consumes a new request: the old question waits.
-                    record(log, session_id, "reference.question", "not_processed", received, request=request)
-                    continue
                 if route is None:
                     print(f"JARVIS: İstek alındı ({request.request_id}); henüz işlenemiyor.", flush=True)
-                    if note:
-                        print(note, flush=True)
-                    continue
-                if note:
-                    # Asking is not answering: no model call and no new context for this turn.
-                    memory.ask(conversation_id, request.request_id,
-                               reference_kind=observed.candidates[0].kind.value,
-                               asked_at=datetime.now(timezone.utc))
-                    record(log, session_id, "reference.question", "waiting", received, request=request)
-                    print(note, flush=True)
                     continue
                 try:
                     turn = asyncio.run(brain_decide(
@@ -232,7 +208,17 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     if resolved:
                         print("JARVIS: Kaynak: " + ",".join(resolved), flush=True)
                     print(f"JARVIS: Karar: {decision.kind.value}; istem={turn.prompt_chars} karakter.", flush=True)
-                    if decision.kind is DecisionKind.TASK:
+                    if "reference" in decision.missing_fields and context.requires_user_question():
+                        # Candidates and an older question do not block an independent turn.
+                        if context.open_question is None:
+                            memory.ask(conversation_id, request.request_id,
+                                       reference_kind=observed.candidates[0].kind.value,
+                                       asked_at=datetime.now(timezone.utc))
+                            record(log, session_id, "reference.question", "waiting", received,
+                                   request=request)
+                        response = "Hangi önceki yanıtı kastediyorsun?"
+                        print("JARVIS: " + response, flush=True)
+                    elif decision.kind is DecisionKind.TASK:
                         response = report_core_verdict(log, decision, catalog, scope, received,
                                                        workers=worker.registry)
                     else:
