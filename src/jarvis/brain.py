@@ -64,10 +64,15 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
     ]
     lines.append("Katalog:")
     if catalog.entries:
-        lines.append('Yalnız eksiksiz direct istekte uygun kart varsa action alanını '
+        lines.append('Karttaki kayıttan bilgi okuma da task. Kullanıcı işlem istemiyorsa '
+                     'veya iş çok adımlıysa action=null. Eylem önerisinin şartları birlikte: '
+                     'kind="task", task_shape="direct", missing_fields=[], relation yeni veya '
+                     'devam eden işi belirtir. domain_id ve expert_id için null kullan. '
+                     'Uygun kart varsa action alanını '
                      '{"capability_id":"kart kimliği","arguments":[{"name":"alan","value":0}]} '
                      'biçiminde doldur. Değeri istekten kendi türünde al. ? isteğe bağlıdır. '
-                     'Eksik bilgiyi tahmin etme. Diğer durumlarda action=null.')
+                     'Eksik bilgiyi tahmin etme. arguments yalnız şemadaki alanları içerir. '
+                     'references sadece gözlenmiş referanslardır, kart kimlikleri buraya girmez.')
     capabilities = {cap.capability_id: cap for cap in catalog.hub.capabilities}
     for item in catalog.cards()[:MAX_CARDS]:
         cap = capabilities.get(item.entry_id)
@@ -79,7 +84,7 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
             continue
         fields = ", ".join(f"{arg.name}:{arg.kind.value}{'' if arg.required else '?'}"
                            for arg in cap.arguments)
-        schema = f"{cap.capability_id} | {cap.domain_id}/{cap.expert_id} | ({fields})"
+        schema = f"{cap.capability_id} | ({fields})"
         if len(schema) <= MAX_LINE:
             lines.append(f"- {schema} | {description}")
         else:

@@ -51,6 +51,12 @@ Her rotada yasak tür 0. Üçü de long-1 beklentisini kaçırdı. İstem sonras
 
 5. 13 Aralık · İki yeni ölçüm testi önce başarısız, ardından 19/19 Brain testi geçti. Şema, tür ve araçlar tek katalogdan geliyor. Ölçümde ayrı geçici hafıza, güvenli hata kodu ve beklentisi olan vakalara göre payda var. Betikte ikinci retry kaldırıldı, süre ve kota ProviderHub'da. İlk serbest kullanıcı örneğini üç rota da yanlış biçimde sınıflandırdı. Genel iş bağımlılığı açıklaması sadeleşince Groq ve Cloudflare doğru, Gemini hâlâ direct. Kullanıcı metni kaydedilmedi. Sırada aynı başta scripts/measure_brain_holdout.py --catalog-check ile sekiz sentetik vaka ve normal küme var.
 
+6. 13 Aralık · e2cc666 --catalog-check ilk tur FAIL. Üç sağlayıcıda sözleşme hataları, Groq tekrarı karar ile eylem uyuşmazlığını gösterdi. Kart görünümünde eylem kuralları netleştirildi. 00 bağımsız ajan geçmiş sohbet olmadan 04.3'ü seçti, payda hatasını doğruladı. 00/01 tarihî raporları 16405309029 ve 16428768074 doğru SHA, exit 0 ve ağaç eşitliği, 16 ve 32 başarılı test. Kesik JSON, yanlış SHA, eksik doğrulama bellekte reddedildi. Bu fiziksel restart testi değildir.
+
+### Sıradaki kabul düzeltmesi 05.1–05.3
+
+Salt okunur inceleme yanlış oturum ve ilgisiz talimatla Authorization, yabancı profil kaydıyla allowed üretti. tests/test_core.py, test_permission.py, test_datapolicy.py ile önce olumsuz örnekler. src/jarvis/permission.py → core.py → datapolicy.py sınırında tek katalog doğrulaması ve isteğe bağlı açık gönderim kapsamı. İzin için doğal dil eşleme ve mükerrer bayraklar kalkacak. Geçerli açık talimat, taslak ve eksik alan ayrımı korunacak. Windows unittest ve validate_windows, ardından PR raporu. Dış gönderim, 06 ve cihaz yok.
+
 ## 2.1 Geçmiş kart — 05.4 sonuç kabulü
 
 12 Aralık 2026 · 1. Temiz main `296b88dc29b6324932434996dcf01f37eb4e2932`, açık PR yok. Windows yerel `scripts/validate_windows.py --repo . --sha <HEAD> --uv <uv.exe>` sistem uv 0.13.0 ile sürüm kontrolünde durdu. İzole uv 0.13.13 ile 129 test, yalnız Windows dışı senaryo atlandı, exit 0. Bu PR kanıtı değildir.
