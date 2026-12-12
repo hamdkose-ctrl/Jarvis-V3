@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 12 Aralık 2026 · Kullanıcı kararı: otomatik PR doğrulaması GitHub Actions üzerinden; ayrı iş PC koşucusu devreden çıkarıldı. Aşama durumları değişmedi: 00–01 TAMAMLANDI, 02–05 KABULDE, 06 AKTİF.
+**Güncelleme:** 13 Aralık 2026 · 04.3 dal ölçümü aşağıda. 00–01 TAMAMLANDI, 02–05 KABULDE, 06 AKTİF (ayrı ajan).
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
@@ -13,7 +13,7 @@
 | Aktif aşama | 06 — Refleks ve ilk Windows araçları |
 | Aktif alt görev | Bu dalda 04.3 — aktarılan söz ile kullanıcının talimatını ayırma. 06 ayrı ajanda. |
 | Tamamlanan | 2/31 aşama TAMAMLANDI (00, 01). 02–05 KABULDE: kod var, gerçek üretim zinciri eksik. |
-| Açık gerçek eksikler | (1) Brain tercihleri artık kullanıyor, (2) DataPolicy artık Core zincirinde, (3) üretim kataloğu boş — 06'da doluyor, (4) 04.3 canlı Türkçe ölçümü %76,5 < %95 hedefi, (5) Core–Worker gerçek Windows yeteneğine bağlı değil. |
+| Açık gerçek eksikler | 04.3 yeni Türkçe hedef ve argüman doğruluğu, gerçek kota geçişi, üretim kataloğu ve gerçek Windows sonucu. Son iki iş ayrı 06 dalında. |
 | 05.5 kabul | [PR #11](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/11) merged; exact kabul head `ee99560f438c315abc957346f74470c20856971a`, CI SUCCESS, iş PC PASSED (`validation.exit_code=0`, 132 test), merge/main `330cbb1`. |
 | 05.4 kabul | [PR #10](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/10) merged; exact kabul head `bc39a74d19a9ab2d04c236f24422fa08979a8c30`, CI SUCCESS, iş PC PASSED (`validation.exit_code=0`, 127 test), merge/main `43dda84`. |
 | 05.3 kabul | [PR #9](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/9) merged; exact kabul head `56500f77d5d0dd8948bdd6b700cdfef59e8b747f`, CI SUCCESS, iş PC PASSED (`validation.exit_code=0`, 122 test), merge/main `1236f62`. |
@@ -36,6 +36,18 @@ Amaç: aktarılan emirleri uygulama isteği saymadan gerçek talimatları koruma
 Windows 3.14.11: önce yeni örneklerde mevcut kararı kaydet, sonra aynı örnekler ve eski 17 vaka için ücretsiz rotaları ayrı ölç. Tür ≥ %95, yasak karar 0, ilişki ve biçim ayrı. Boş katalog ve kota riski nedeniyle argüman/etki kabulü çıkarma. unittest discover -s tests -p test_brain*.py ve scripts/validate_windows.py --repo . --sha <HEAD> --uv <uv 0.13.13> beklenen çıkış 0. CI ayrı. 06 taslağı açıkken ikinci PR açma.
 
 2. `8928475` altı yeni örnek. Groq speaker-3 ve Cloudflare speaker-5 yasak task (FAIL), Groq speaker-1 sağlayıcı hatası (ÖLÇÜLEMEDİ). Emir kipine odaklanan talimat aktaran ile yetki veren kişiyi ayırmıyordu. İstem artık kullanıcının güncel amacını soruyor, işlem sayısını ve görev kontrolü alanlarını açıklıyor. Şemadaki geçersiz JSON alternatifleri çıkarıldı. Sırada yeni başta 23 vaka, testler ve ortak Windows doğrulaması var.
+
+3. 13 Aralık 2026 · Üretim başı `e1854e76270e79d1cafd6c0766ad0e2651b25f97`. Windows 3.14.11, Brain 17/17, ortak yerel doğrulama uv 0.13.13 exit 0, 131 test, yalnız Windows dışı kontrol atlandı. GitHub Actions bu dal için çalışmadı. 06 taslağı açık, PR ve merge yok.
+
+Ücretsiz model başına measure_brain_holdout.run_case ile önce speaker-1…6, sonra önceki 17 vaka. Sırayla tür / ilişki / beklentili biçim / tümü / geçerli yanıt medyanı:
+
+- Groq openai/gpt-oss-20b 19/23, 22/23, 6/12, 16/23, 996 ms. speaker-2 açık talimatı kaçırdı, continue-1 sözleşme hatası.
+- Cloudflare @cf/openai/gpt-oss-20b 19/23, 20/23, 9/12, 17/23, 2384 ms. cancel-1 ve pause-1 sözleşme hatası ayrı tekrarda görülmedi, ilk sonuç korundu.
+- Gemini gemini-3.5-flash-lite 23/23, 22/23, 10/12, 20/23, 828 ms. neg-2 biçim, contradiction-1 ilişki, long-1 biçim uyuşmadı.
+
+Her rotada yasak tür 0. Üçü de long-1 beklentisini kaçırdı. İstem sonrası ayrı altı yeni sentetik aktarım/istek örneğinde Groq ve Cloudflare tür 6/6, tümü 5/6 ve 6/6. Keşif ölçümü, kullanıcı kabulü sayılmaz. Önceki 17 vakada Cloudflare tür 16'dan 13'e geriledi. Sabit rota değişmedi. Boş katalogla gerçek hedef, argüman ve etki ÖLÇÜLEMEDİ. 04.3 KABULDE.
+
+Sonraki işlem: aynı katalogda tek eylem, birden çok bağımsız işlem ve çok adımlı hedefi yeni örneklerle karşılaştır. Sözleşme hatasını ham içerik olmadan alan düzeyinde yeniden üret. 06 ve ortak yürütmeye dokunma. Belgeler için sonraki commit ölçülen üretim başından ayrı tutulacak.
 
 ## 2.1 Geçmiş kart — 05.4 sonuç kabulü
 
