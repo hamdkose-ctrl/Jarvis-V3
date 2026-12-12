@@ -1,12 +1,11 @@
 # Jarvis-V3 developer-agent defaults (trusted project only).
-# Preserve existing skills/MCP and local approval/sandbox policy.
-# Use Astra explicitly for difficult work; do not make it the routine model.
+# Plus: standard speed, economical delegation. AGENTS.md caps reasoning at high.
 model = "gpt-6.2-sol"
 model_reasoning_effort = "medium"
 service_tier = "default"
 
 [agents]
 enabled = true
-max_concurrent_threads_per_session = 3
-default_subagent_model = "gpt-6.2-sol"
-default_subagent_reasoning_effort = "medium"
+max_concurrent_threads_per_session = 2
+default_subagent_model = "gpt-6-luna"
+default_subagent_reasoning_effort = "high"
