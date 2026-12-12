@@ -19,7 +19,8 @@ _APP = ArgumentSpec("app", ValueKind.TEXT)
 
 
 def _capability(key, summary, argument, result, effect):
-    return Capability(key, "pc", "pc", summary, Support.SUPPORTED, (argument,), result, effect)
+    return Capability(key, "pc", "pc", summary, Support.SUPPORTED, (argument,), result, effect,
+                      requires_trusted_control=effect is EffectKind.LOCAL_CHANGE)
 
 
 _CAPABILITIES = (

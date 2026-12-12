@@ -22,6 +22,7 @@ class Refusal(StrEnum):
     UNSUPPORTED_CAPABILITY = "unsupported_capability"
     OWNER_MISMATCH = "owner_mismatch"
     INVALID_ARGUMENTS = "invalid_arguments"
+    UNVERIFIED_LOCAL_CONTROL = "unverified_local_control"
     EXTERNAL_NEEDS_CONFIRMATION = "external_needs_confirmation"
     DATA_POLICY = "data_policy"
 
@@ -59,6 +60,18 @@ class TrustedScope:
     def __post_init__(self) -> None:
         require_text(self.profile_id, "profile id")
         require_text(self.session_id, "session id")
+
+
+@dataclass(frozen=True, slots=True)
+class TrustedLocalControl:
+    """An independently typed command from the trusted input adapter, never the model."""
+
+    request: Request = field(repr=False)
+    action: ActionProposal = field(repr=False)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.request, Request) or not isinstance(self.action, ActionProposal):
+            raise ValueError("trusted local control requires a request and action")
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,7 +113,8 @@ def _risk_for(capability: Capability) -> Risk:
 
 
 def authorize(decision: BrainDecision, catalog, scope: TrustedScope, *,
-              allow_external: bool = False) -> Verdict:
+              allow_external: bool = False,
+              trusted_control: TrustedLocalControl | None = None) -> Verdict:
     """The single Core entry: structural scope + catalog + argument validation."""
     if not isinstance(decision, BrainDecision):
         raise ValueError("a decision is required")
@@ -140,6 +154,13 @@ def authorize(decision: BrainDecision, catalog, scope: TrustedScope, *,
             if level is None or level != values[spec.name]:
                 return Refused(Refusal.INVALID_ARGUMENTS,
                                "Önerilen seviye istekteki tek açık tam yüzdeyle eşleşmedi.", proposal)
+    if capability.requires_trusted_control and (
+            not isinstance(trusted_control, TrustedLocalControl)
+            or trusted_control.request != decision.request
+            or trusted_control.action.capability_id != proposal.capability_id
+            or not trusted_control.action.matches_arguments(proposal.arguments)):
+        return Refused(Refusal.UNVERIFIED_LOCAL_CONTROL,
+                       "Cihaz işlemi için kullanıcıdan doğrudan doğrulanmış komut gerekir.", proposal)
     risk = _risk_for(capability)
     if risk is Risk.EXTERNAL and not allow_external:
         return PendingConfirmation(capability, proposal,

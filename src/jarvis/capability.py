@@ -88,6 +88,7 @@ class Capability:
     arguments: tuple[ArgumentSpec, ...]
     result_kind: ValueKind
     effect_kind: EffectKind
+    requires_trusted_control: bool = False
 
     def __post_init__(self) -> None:
         for name, value in (("capability id", self.capability_id),
@@ -99,6 +100,9 @@ class Capability:
                 or not isinstance(self.result_kind, ValueKind)
                 or not isinstance(self.effect_kind, EffectKind)):
             raise ValueError("invalid capability metadata")
+        if (type(self.requires_trusted_control) is not bool
+                or (self.requires_trusted_control and self.effect_kind is not EffectKind.LOCAL_CHANGE)):
+            raise ValueError("trusted control requires a local change")
         if type(self.arguments) is not tuple or not all(
                 isinstance(item, ArgumentSpec) for item in self.arguments):
             raise ValueError("invalid argument schema")

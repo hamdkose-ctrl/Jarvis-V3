@@ -134,6 +134,58 @@ class ApplicationTests(unittest.TestCase):
         self.assertIn("Yürütülmedi:", stdout.getvalue())
         self.assertIn("Anladım.", stdout.getvalue())
 
+    def test_natural_read_uses_worker_receipt_instead_of_model_claim(self):
+        from jarvis.decision import ActionProposal, Argument, GoalRelation, TaskShape
+
+        async def answer(hub, profile, context, catalog, *, route, allow_alternative, on_event):
+            decision = BrainDecision(context.request, DecisionKind.TASK, "clock",
+                                     relation=GoalRelation.NEW, task_shape=TaskShape.DIRECT,
+                                     action=ActionProposal("clock.read", (Argument("zone", "local"),)),
+                                     reply="Sahte model sonucu 99:99")
+            return BrainTurn(decision, 5)
+
+        stdout = StringIO()
+        route = SimpleNamespace(provider_id="fake", model_id="model")
+        with patch("sys.stdin", StringIO("Şu anda yerel saat nedir?\n")), redirect_stdout(stdout), \
+                patch("jarvis.__main__.brain_decide", new=answer):
+            self.assertEqual(text_session(ProfilePaths(self.root), 0, hub=None, route=route), 0)
+        self.assertRegex(stdout.getvalue(), r"clock.read; gözlenen=\d\d:\d\d:\d\d")
+        self.assertNotIn("99:99", stdout.getvalue())
+        events = self.records()
+        self.assertFalse(any(e["event"] == "reflex.matched" for e in events))
+        self.assertEqual([e["status"] for e in events if e["event"] == "worker.result"], ["ok"])
+        memory = Memory(ProfilePaths(self.root))
+        turn, = memory.history(memory.conversations()[0])
+        self.assertRegex(turn.reply, r"clock.read; gözlenen=\d\d:\d\d:\d\d")
+
+    def test_written_model_report_cannot_execute_or_store_a_success_claim(self):
+        from jarvis.decision import ActionProposal, Argument, GoalRelation, TaskShape
+        from jarvis.windows_device import WindowsDevice
+
+        async def answer(hub, profile, context, catalog, *, route, allow_alternative, on_event):
+            decision = BrainDecision(context.request, DecisionKind.TASK, "device",
+                                     relation=GoalRelation.NEW, task_shape=TaskShape.DIRECT,
+                                     action=ActionProposal("pc.set_brightness", (Argument("level", 48),)),
+                                     reply="Ekranı 48 yaptım.")
+            return BrainTurn(decision, 5)
+
+        stdout = StringIO()
+        route = SimpleNamespace(provider_id="fake", model_id="model")
+        text = "Kardeşim ekranı yüzde 48 yap demiş galiba.\n"
+        with patch("sys.stdin", StringIO(text)), redirect_stdout(stdout), \
+                patch("jarvis.__main__.brain_decide", new=answer), \
+                patch.object(WindowsDevice, "read_level") as read, \
+                patch.object(WindowsDevice, "write_level") as write:
+            self.assertEqual(text_session(ProfilePaths(self.root), 0, hub=None, route=route), 0)
+        read.assert_not_called()
+        write.assert_not_called()
+        self.assertNotIn("Ekranı 48 yaptım.", stdout.getvalue())
+        self.assertFalse(any(e["event"] == "worker.result" for e in self.records()))
+        memory = Memory(ProfilePaths(self.root))
+        turn, = memory.history(memory.conversations()[0])
+        self.assertIn("Yürütülmedi:", turn.reply)
+        self.assertNotIn("Ekranı 48 yaptım.", turn.reply)
+
     def test_exact_reflex_leaves_pending_reference_unanswered(self):
         self.assertEqual(self.run_app("önceki istek\n").returncode, 0)
         memory = Memory(ProfilePaths(self.root))

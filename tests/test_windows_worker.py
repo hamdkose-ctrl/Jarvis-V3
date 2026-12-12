@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from jarvis.core import TrustedScope
+from jarvis.core import TrustedLocalControl, TrustedScope
 from jarvis.decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape
 from jarvis.permission import apply
 from jarvis.request import RequestOrigin, RequestSource
@@ -33,7 +33,8 @@ class WindowsWorkerTests(unittest.IsolatedAsyncioTestCase):
                                  task_shape=TaskShape.DIRECT,
                                  action=ActionProposal(capability, (Argument(name, value),)))
         scope = scope or self.scope
-        verdict = apply(decision, self.worker.catalog, scope)
+        verdict = apply(decision, self.worker.catalog, scope,
+                        trusted_control=TrustedLocalControl(request, decision.action))
         return await execute(verdict, self.worker.registry, scope)
 
     async def test_scope_and_invalid_targets_never_reach_device(self):

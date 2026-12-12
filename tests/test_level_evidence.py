@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from unittest.mock import Mock
 from uuid import uuid4
 
-from jarvis.core import Authorization, Refused, TrustedScope
+from jarvis.core import Authorization, Refused, TrustedLocalControl, TrustedScope
 from jarvis.decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape
 from jarvis.permission import apply
 from jarvis.request import RequestOrigin, RequestSource
@@ -22,7 +22,9 @@ class LevelEvidenceTests(unittest.IsolatedAsyncioTestCase):
         action = ActionProposal(capability, (Argument("level", proposed),))
         decision = BrainDecision(request, DecisionKind.TASK, "test", GoalRelation.NEW,
                                  task_shape=TaskShape.DIRECT, action=action)
-        return apply(decision, WindowsWorker.catalog, scope), scope
+        verdict = apply(decision, WindowsWorker.catalog, scope,
+                        trusted_control=TrustedLocalControl(request, action))
+        return verdict, scope
 
     async def test_signed_decimal_ambiguous_or_quoted_levels_never_reach_worker(self):
         cases = (

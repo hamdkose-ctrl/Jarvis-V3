@@ -16,13 +16,13 @@ from uuid import uuid4
 
 from .paths import ProfilePaths, development_profile
 from .memory import HistoryTurn, Memory
-from .brain import BrainContractError, decide as brain_decide, task_preview
+from .brain import BrainContractError, decide as brain_decide
 from .candidates import Candidate, CandidateKind, CandidateSnapshot
 from .windows_device import WindowsDevice
 from .windows_worker import WindowsWorker
 from .worker import Receipt, describe as step_describe, execute
 from .context import ConversationContext, build_context
-from .core import Authorization, Refused, TrustedScope, describe as core_describe, is_unverified_claim
+from .core import Authorization, Refused, TrustedLocalControl, TrustedScope, describe as core_describe, is_unverified_claim
 from .decision import BrainDecision, DecisionKind, GoalRelation, TaskShape
 from .permission import apply as permission_apply
 from .credentials import CredentialError, ProfileSecrets
@@ -94,19 +94,21 @@ def core_reason(verdict) -> str:
     return "core.pending_confirmation"
 
 
-def report_core_verdict(log, decision, catalog, scope, received, *, workers=None):
-    verdict = permission_apply(decision, catalog, scope)
+def report_core_verdict(log, decision, catalog, scope, received, *, workers, trusted_control=None):
+    verdict = permission_apply(decision, catalog, scope, trusted_control=trusted_control)
     record(log, decision.request.session_id, "core.verdict", "ok", received,
            request=decision.request, error_code=core_reason(verdict))
-    if workers is None or not isinstance(verdict, Authorization):
-        print("JARVIS: " + core_describe(verdict), flush=True)
-        return
-    started = perf_counter()
-    step = asyncio.run(execute(verdict, workers, scope))
-    accepted = isinstance(step, Receipt)
-    record(log, decision.request.session_id, "worker.result", "ok" if accepted else "error",
-           started, request=decision.request, error_code=None if accepted else "worker.unverified")
-    print("JARVIS: " + step_describe(step), flush=True)
+    if not isinstance(verdict, Authorization):
+        response = core_describe(verdict)
+    else:
+        started = perf_counter()
+        step = asyncio.run(execute(verdict, workers, scope))
+        accepted = isinstance(step, Receipt)
+        record(log, decision.request.session_id, "worker.result", "ok" if accepted else "error",
+               started, request=decision.request, error_code=None if accepted else "worker.unverified")
+        response = step_describe(step)
+    print("JARVIS: " + response, flush=True)
+    return response
 
 
 def reference_note(context: ConversationContext) -> str:
@@ -133,7 +135,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
         record(log, session_id, "application.started", "ok", started)
         print("JARVIS: Yazılı giriş açık. " + (
             "Model seçilmedi. Kesin saat, tarih ve ses komutları etkin." if route is None
-            else f"Model denemesi: {route.provider_id}/{route.model_id}. Yalnız kesin refleksler yürütülür."), flush=True)
+            else f"Model denemesi: {route.provider_id}/{route.model_id}. "
+                 "Yalnız doğrulanmış kesin komutlar ve salt okunur işlemler yürütülür."), flush=True)
         if conversation_id is not None:
             print(f"JARVIS: Konuşma: {conversation_id}", flush=True)
         if allow_alternative:
@@ -164,7 +167,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     decision = BrainDecision(
                         request, DecisionKind.TASK, "exact_reflex", relation=GoalRelation.NEW,
                         task_shape=TaskShape.DIRECT, action=proposal)
-                    report_core_verdict(log, decision, catalog, scope, received, workers=worker.registry)
+                    report_core_verdict(log, decision, catalog, scope, received, workers=worker.registry,
+                                        trusted_control=TrustedLocalControl(request, proposal))
                     continue
                 # Only answers that already existed when this turn was typed are observable.
                 observed = observed_candidates(memory.context_data(
@@ -222,25 +226,24 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                           "Soruyu daha açık yazar mısınız?", flush=True)
                 else:
                     decision = turn.decision
-                    memory.record_reply(conversation_id, request.request_id, turn.reply_text,
-                                        provider_id=route.provider_id, model_id=route.model_id,
-                                        created_at=datetime.now(timezone.utc))
                     record(log, session_id, "brain.decided", "ok", received, request=request)
                     resolved = [context.resolve(reference).status.value
                                 for reference in context.request.context]
                     if resolved:
                         print("JARVIS: Kaynak: " + ",".join(resolved), flush=True)
                     print(f"JARVIS: Karar: {decision.kind.value}; istem={turn.prompt_chars} karakter.", flush=True)
-                    if decision.kind.value == "task":
-                        report_core_verdict(log, decision, catalog, scope, received)
-                    elif is_unverified_claim(decision.kind, turn.reply_text):
-                        # Neither a claim nor a denial: no effect was attempted.
-                        print("JARVIS: Etki yok: hiçbir işlem yürütülmedi.", flush=True)
-                    preview = task_preview(decision)
-                    if preview:
-                        print("JARVIS: " + preview, flush=True)
-                    if turn.reply_text:
-                        print("JARVIS: " + turn.reply_text, flush=True)
+                    if decision.kind is DecisionKind.TASK:
+                        response = report_core_verdict(log, decision, catalog, scope, received,
+                                                       workers=worker.registry)
+                    else:
+                        response = ("Etki yok: hiçbir işlem yürütülmedi."
+                                    if is_unverified_claim(decision.kind, turn.reply_text)
+                                    else turn.reply_text)
+                        if response:
+                            print("JARVIS: " + response, flush=True)
+                    memory.record_reply(conversation_id, request.request_id, response,
+                                        provider_id=route.provider_id, model_id=route.model_id,
+                                        created_at=datetime.now(timezone.utc))
         except KeyboardInterrupt:
             record(log, session_id, "application.stopped", "cancelled", started)
             print("\nJARVIS: Kapatıldı.", flush=True)

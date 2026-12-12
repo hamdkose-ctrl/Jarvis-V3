@@ -6,7 +6,7 @@ confirmation for an explicit, addressed, single-scope instruction.
 
 from dataclasses import dataclass, field, replace
 
-from .core import PendingConfirmation, Refusal, Refused, TrustedScope, Verdict, authorize
+from .core import PendingConfirmation, Refusal, Refused, TrustedLocalControl, TrustedScope, Verdict, authorize
 from .capability import EffectKind
 from .datapolicy import DataPolicy, DataSource, Payload, evaluate
 from .decision import BrainDecision, DecisionKind
@@ -52,7 +52,8 @@ def _external_recipient(action, catalog) -> bool:
 
 def apply(decision: BrainDecision, catalog, scope: TrustedScope, *,
           instruction: Instruction | None = None, allow_external: bool = False,
-          target_profile: str | None = None) -> Verdict:
+          target_profile: str | None = None,
+          trusted_control: TrustedLocalControl | None = None) -> Verdict:
     """Core verdict, extended with the one honest data-policy answer."""
     instruction = from_request(decision) if instruction is None else instruction
     if not isinstance(instruction, Instruction):
@@ -71,7 +72,8 @@ def apply(decision: BrainDecision, catalog, scope: TrustedScope, *,
     if policy.allowed and explicit_send:
         # The instruction itself is the permission for this one explicit send.
         allow_external = True
-    verdict = authorize(decision, catalog, scope, allow_external=allow_external)
+    verdict = authorize(decision, catalog, scope, allow_external=allow_external,
+                        trusted_control=trusted_control)
     if isinstance(verdict, PendingConfirmation) and _is_send_like(decision):
         missing = []
         if not instruction.explicit_recipient:
