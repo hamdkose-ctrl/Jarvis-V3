@@ -1,0 +1,9 @@
+# Jarvis-V3 developer-agent defaults (trusted project only).
+# Keep the signed-in model, installed skills/MCP and local approval/sandbox policy.
+model_reasoning_effort = "high"
+service_tier = "default"
+
+[agents]
+enabled = true
+max_concurrent_threads_per_session = 3
+default_subagent_reasoning_effort = "medium"
