@@ -72,12 +72,6 @@ class ActionProposal:
         if len(set(names)) != len(names):
             raise ValueError("duplicate argument names")
 
-    def matches_arguments(self, reported: tuple[Argument, ...]) -> bool:
-        return len(self.arguments) == len(reported) and all(
-            type(expected.value) is type(actual.value) and expected == actual
-            for expected, actual in zip(self.arguments, reported)
-        )
-
 
 @dataclass(frozen=True, slots=True)
 class BrainDecision:

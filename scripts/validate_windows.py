@@ -21,10 +21,6 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
-    "test_brain.LocalActionReviewTests.test_unquoted_report_is_removed_when_second_read_finds_no_current_request",
-    "test_brain.LocalActionReviewTests.test_clear_chrome_request_keeps_the_agreed_action_without_user_question",
-    "test_brain.LocalActionReviewTests.test_adjudication_does_not_substitute_wrong_device_or_guess_on_error",
-    "test_brain.LocalActionReviewTests.test_read_only_does_not_use_review_or_a_second_model_call",
     "test_level_evidence.LevelEvidenceTests.test_live_counterexample_rejects_25_and_accepts_explicit_26",
     "test_level_evidence.LevelEvidenceTests.test_signed_decimal_ambiguous_or_quoted_levels_never_reach_worker",
     "test_level_evidence.LevelEvidenceTests.test_unique_literal_levels_keep_the_existing_text_flows",

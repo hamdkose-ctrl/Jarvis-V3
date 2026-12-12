@@ -59,10 +59,6 @@
 - Düzeltme: Tek Core yetkisi, katalogda işaretli ses/ekran seviyesi için güvenilir yazılı girdideki tek açık tam yüzdeyi model önerisiyle karşılaştırır. Sayı normalizasyonu niyet ya da aygıt seçmez. RED: 26→25 ve diğer 9 güvensiz örnek izin alıyordu; ikinci RED ile 4 parçalı/karışık gösterim daha yakalandı. GREEN: doğru 26 kabul; 25, alıntı, belirsizlik ve parçalı sayılar Worker'a gitmez. 156 yerel test geçti, 1 beklenen atlama; gerçek cihaz değişmedi.
 - Sonraki kesin iş: ayrı #18'in ortak giriş/yetki değişikliğiyle bu denetimi uzlaştır. Alıntı işareti bulunmayan aktarımlar ve seçilen hedefin kullanıcı talimatına dayanması dahil gerçek doğal dil kabulü hâlâ açık. Doğal dil→cihaz yürütmesi bu dilimde açılmadı. #16 taslak, push ve Actions aşama 06 sonunda.
 
-- Aktarım güvenliği kartı: Başka kişinin tırnaksız sözleri tek yorum geçişinden gerçek eylem adayı çıkarabildi. Aynı Brain içinde, yalnız modelin önerdiği yerel yazma için bağımsız ikinci okuma: önceki öneriyi ve geçmişi görmeden güncel kullanıcı isteğinden kendi tipli eylemini üretir. Kimlik ve argümanlar birebir uyuşmazsa, ikinci okuma kota/hata verirse veya güncel istek açık değilse öneri kalmaz. Bu ikinci router, Core veya kullanıcı onayı değildir. Salt okuma ve kesin refleks ek çağrı yapmaz. RED aktarım/yanlış hedef; GREEN doğru Chrome ve güvenli ret. Cihaz yazımı, push ve Actions yok.
-
-- 06.3 aktarım denetimi: Aynı Brain, yalnız yerel değişiklik önerdiğinde güncel istekten önceki öneriyi görmeyen ikinci bir tipli okuma yapar. İki okuma aygıt, işlem ve tipli argüman üzerinde anlaşmazsa veya ikincisi başarısızsa eylem önerisi silinir. Core ve doğrulanmış Worker tek yürütme yoludur. Kesin refleksler, sohbet ve salt okuma ek çağrı yapmaz. RED 6 başarısız alt örnek, GREEN 4 odak testi; tam Windows yerel 160 PASS + 1 beklenen atlama. Ücretsiz canlı model provası ayrıca gereklidir. Gerçek doğal dil etkisi, #18 birleştirmesi, PR/push ve Actions yok.
-
 ## 2a. Geçmiş uygulama kartı — 06.1
 
 - Amaç: yazılı girişte kesin ve bağlamsız komutu model olmadan tipli öneriye çevir; aynı Core yetki sınırından geçir. Genel doğal dil için tek yorumlayıcı Brain olarak kalır.
