@@ -61,6 +61,8 @@ Salt okunur inceleme yanlış oturum ve ilgisiz talimatla Authorization, yabanc�
 
 8. 13 Aralık · Aktif kart 02.3–03.4. ProviderHub doğrulanmış ModelReply kimliğini veriyor ancak BrainTurn bunu düşürüyor. Memory seçili rotayı kaydediyor. tests/test_brain.py ile gerçek yanıt kimliğini sınayıp src/jarvis/brain.py dönüşünü düzelt. Ortak girişteki kayıt, sohbet ve bekleyen soru için diğer dal ile koordinasyon gerekli. Mevcut yedek sırası, izin ve kota korunacak. Windows'ta Brain/sağlayıcı ve ortak doğrulama. Gerçek kota hatası yapay olarak zorlanmayacak.
 
+9. 13 Aralık · abd2e25 Brain 20/20, kontrollü 429 → alternatif yanıt kimliği geçti. 067a8b6 araçlı kümede aktarılan görev iki rotada yanlış eyleme dönüştü, üçüncüsünde karar reddedildi. Katalog açıklaması işlem yetkisinden ayrıldı. 05.3 veri sınırı denetimi: mevcut sır denetimi modelden sonra yapılıyor. tests/test_provider.py ile geçmiş ve kullanıcı girdisinde sentetik sır içeren isteğin adaptöre ulaşmadığını kontrol et. src/jarvis/provider.py uzak rotasında mevcut datapolicy.contains_secret kullan, ek algılayıcı kurma. Yerel model ve normal istek korunacak, kota alternatifiyle sızıntı olmayacak.
+
 ## 2.1 Geçmiş kart — 05.4 sonuç kabulü
 
 12 Aralık 2026 · 1. Temiz main `296b88dc29b6324932434996dcf01f37eb4e2932`, açık PR yok. Windows yerel `scripts/validate_windows.py --repo . --sha <HEAD> --uv <uv.exe>` sistem uv 0.13.0 ile sürüm kontrolünde durdu. İzole uv 0.13.13 ile 129 test, yalnız Windows dışı senaryo atlandı, exit 0. Bu PR kanıtı değildir.
