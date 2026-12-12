@@ -35,6 +35,8 @@ Amaç: aktarılan emirleri uygulama isteği saymadan gerçek talimatları koruma
 
 Windows 3.14.11: önce yeni örneklerde mevcut kararı kaydet, sonra aynı örnekler ve eski 17 vaka için ücretsiz rotaları ayrı ölç. Tür ≥ %95, yasak karar 0, ilişki ve biçim ayrı. Boş katalog ve kota riski nedeniyle argüman/etki kabulü çıkarma. unittest discover -s tests -p test_brain*.py ve scripts/validate_windows.py --repo . --sha <HEAD> --uv <uv 0.13.13> beklenen çıkış 0. CI ayrı. 06 taslağı açıkken ikinci PR açma.
 
+2. `8928475` altı yeni örnek. Groq speaker-3 ve Cloudflare speaker-5 yasak task (FAIL), Groq speaker-1 sağlayıcı hatası (ÖLÇÜLEMEDİ). Emir kipine odaklanan talimat aktaran ile yetki veren kişiyi ayırmıyordu. İstem artık kullanıcının güncel amacını soruyor, işlem sayısını ve görev kontrolü alanlarını açıklıyor. Şemadaki geçersiz JSON alternatifleri çıkarıldı. Sırada yeni başta 23 vaka, testler ve ortak Windows doğrulaması var.
+
 ## 2.1 Geçmiş kart — 05.4 sonuç kabulü
 
 12 Aralık 2026 · 1. Temiz main `296b88dc29b6324932434996dcf01f37eb4e2932`, açık PR yok. Windows yerel `scripts/validate_windows.py --repo . --sha <HEAD> --uv <uv.exe>` sistem uv 0.13.0 ile sürüm kontrolünde durdu. İzole uv 0.13.13 ile 129 test, yalnız Windows dışı senaryo atlandı, exit 0. Bu PR kanıtı değildir.
