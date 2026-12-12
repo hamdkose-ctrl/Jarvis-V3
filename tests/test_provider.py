@@ -47,6 +47,16 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
         self.route = ModelRoute("test-provider", "test-model", ModelAccess.FREE_REMOTE)
         self.hub = ProviderHub((ProviderBinding(self.route, self.adapter),))
 
+    async def test_sensitive_messages_never_reach_remote_adapters(self):
+        ProfileSecrets(self.profile).write(self.route.provider_id, "synthetic")
+        for role in MessageRole:
+            call = replace(self.call, messages=(ModelMessage(role, "token=synthetic"),))
+            with self.assertRaises(ProviderError) as blocked:
+                await self.hub.generate(call, profile=self.profile,
+                                        provider_id=self.route.provider_id, model_id=self.route.model_id)
+            self.assertEqual(blocked.exception.problem.value, "sensitive_input")
+        self.assertEqual(self.adapter.calls, [])
+
     async def test_one_catalog_and_local_route_needs_no_secret(self):
         self.assertEqual(ProviderHub().routes(), ())
         with self.assertRaises(ValueError):

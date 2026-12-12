@@ -63,6 +63,8 @@ Salt okunur inceleme yanlış oturum ve ilgisiz talimatla Authorization, yabanc�
 
 9. 13 Aralık · abd2e25 Brain 20/20, kontrollü 429 → alternatif yanıt kimliği geçti. 067a8b6 araçlı kümede aktarılan görev iki rotada yanlış eyleme dönüştü, üçüncüsünde karar reddedildi. Katalog açıklaması işlem yetkisinden ayrıldı. 05.3 veri sınırı denetimi: mevcut sır denetimi modelden sonra yapılıyor. tests/test_provider.py ile geçmiş ve kullanıcı girdisinde sentetik sır içeren isteğin adaptöre ulaşmadığını kontrol et. src/jarvis/provider.py uzak rotasında mevcut datapolicy.contains_secret kullan, ek algılayıcı kurma. Yerel model ve normal istek korunacak, kota alternatifiyle sızıntı olmayacak.
 
+10. 13 Aralık · Sentetik gizli mesaj RED ardından ProviderHub uzak çıkış kontrolüyle 16 sağlayıcı testi geçti. Groq gerçek kota sınırı gözlendi, sonraki altı ölçümde kota açılmıştı, otomatik geçiş kanıtı henüz yok. Ortak giriş dosyasında yalnız bu dalda 02–05 düzeltmelerine kullanıcı onay verdi. #16 ayrı ajana ait. İlk adım tests/test_application.py yerine bağımsız tests/test_text_session.py ile src/jarvis/__main__.py text_session üzerinde sohbet, açık soru, yeni istek ve yedek kimlik regresyonu. Model yanıtı ile gerçek işlem sonucu ayrılacak, kelime listesi kalkacak. Sınır testleri gerçek davranışı koruyacak. Ortak Windows doğrulaması ve CI, cihaz etkisi yok.
+
 ## 2.1 Geçmiş kart — 05.4 sonuç kabulü
 
 12 Aralık 2026 · 1. Temiz main `296b88dc29b6324932434996dcf01f37eb4e2932`, açık PR yok. Windows yerel `scripts/validate_windows.py --repo . --sha <HEAD> --uv <uv.exe>` sistem uv 0.13.0 ile sürüm kontrolünde durdu. İzole uv 0.13.13 ile 129 test, yalnız Windows dışı senaryo atlandı, exit 0. Bu PR kanıtı değildir.

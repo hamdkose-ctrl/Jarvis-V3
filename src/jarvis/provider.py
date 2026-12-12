@@ -13,6 +13,7 @@ from enum import StrEnum
 from typing import Callable, Protocol
 
 from .credentials import CredentialError, ProfileSecrets
+from .datapolicy import contains_secret
 from .paths import ProfilePaths
 from .request import Request, require_text
 from .runtime import Correlation, EventStatus, ModelDiagnostic, ModelUsage, RuntimeEvent, RuntimeProblem
@@ -118,6 +119,7 @@ class ModelReply:
 
 
 class ProviderProblem(StrEnum):
+    SENSITIVE_INPUT = "sensitive_input"
     UNAVAILABLE = "provider_unavailable"
     PROFILE_MISMATCH = "profile_mismatch"
     CREDENTIAL_MISSING = "credential_missing"
@@ -317,6 +319,10 @@ class ProviderHub:
         credential = None
         preflight = perf_counter()
         if route.access is ModelAccess.FREE_REMOTE:
+            if any(contains_secret(message.text) for message in call.messages):
+                error = ProviderError(ProviderProblem.SENSITIVE_INPUT)
+                emit(preflight, error=error)
+                raise error
             try:
                 credential = await asyncio.to_thread(ProfileSecrets(profile).read, route.provider_id)
             except (CredentialError, OSError, ValueError):
