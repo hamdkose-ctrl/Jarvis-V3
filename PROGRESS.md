@@ -11,7 +11,7 @@
 | Alan | Gerçek durum |
 |---|---|
 | Aktif aşama | 06 — Refleks ve ilk Windows araçları |
-| Aktif alt görev | 06.2 — Gerçek Windows Worker (yalnız yerel, gerçek etki kabulü açık) |
+| Aktif alt görev | 06.2 yerel ve gerçek Windows kabulü tamam; 06.3 ön kontrol |
 | Tamamlanan | 2/31 aşama TAMAMLANDI (00, 01). 02–05 KABULDE: kod var, gerçek üretim zinciri eksik. |
 | Açık gerçek eksikler | 04.3 son ana dal ölçümü %76,5 < %95 hedefi. Yerel Windows kataloğu dolu, fiziksel değişiklik ve 05 üretim kabulü açık. |
 | 05.5 kabul | [PR #11](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/11) merged; exact kabul head `ee99560f438c315abc957346f74470c20856971a`, CI SUCCESS, iş PC PASSED (`validation.exit_code=0`, 132 test), merge/main `330cbb1`. |
@@ -25,7 +25,7 @@
 | 01 kabul | [PR #3](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3) merged; exact kabul head `3a418dccf8cfdfb91a5ef202e150ccb4e55caed9`, merge/main `528c51738e8988a37ebc2254d7c9c80b699cea45`, diff boş. |
 | 02 kabul | [PR #4](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4) merged; exact head `54a7906dffa91f8c3f407873d17c2fe8831cc7f8`, main `2b7369de99d5bc18679b962a329f1290a91421f6`, ağaç aynı; [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48649230846), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600789897), 66 PASS + 1 beklenen skip, exit 0. |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | 06.2 parlaklık düzeltmesinin ve tarayıcı aç/kapat işleminin canlı kabulü. 06.3, 06.4 ve 07 başlamadı. |
+| Sıradaki | 06.3 doğal yazılı komutları güvenli biçimde aynı Windows Worker'a bağlama; #18 ortak giriş ve yetki değişikliklerini uzlaştır. 06.4 ve 07 başlamadı. |
 
 ## 2. Aktif uygulama kartı — 06.2
 
@@ -46,7 +46,8 @@
 - 7. 13 Aralık TRT — `work/dot-jarvis` üzerinde 06.2 panel hatası. Onaylı canlı test: ses 28→26→28 (makbuz doğru); panel 100→99→100 (gerçek okumalar doğru, adaptör hata verdi). Yeni cihaz yazımı yok; tarayıcı kabulü açık. RED: gerçek PowerShell betiğini sahte CIM çıktılarıyla çalıştır, ardından yalnız Windows adaptöründeki dönüş sözleşmesini düzelt. Worker aynı hedefte doğrulanmış gözlem olmadan makbuz vermemeli. #16 tek 06 taslağı; paralel #18 kapsamına dokunma, 06.3/06.4, push ve Actions yok.
 
 - 8. RED → GREEN: Windows PowerShell'de üretim panel betiğinin CIM sınırında sayısal 0, Boolean/eksik durum, sayısal hata, beklenmeyen tür ve CIM istisnası ayrıştırıldı. Mevcut betik Boolean true/eksik durumu reddediyor ve metin "0" değerini kabul ediyordu. Adaptör gerçek çağrı hatasını ve sayısal hata durumunu reddeder; sayısal durum yoksa sonuç yetkisi oluşmaz, aynı fiziksel panelde tam seviye gözlemi zorunludur. Fiziksel çağrının ham dönüş nesnesi yakalanmadığından sürücü cevabının kesin biçimi doğrudan kanıtlanmadı. Yerel Windows'ta 154 test: 153 geçti, 1 beklenen atlama. Bu adımda cihaz yazımı yok.
-- Bekleyen 06.2 kabulü — Ayrı onayla yalnız parlaklığı bir kademe değiştir, aynı panelde değer ve Worker makbuzunu karşılaştır ve eski değeri geri yükle. Ayrıca ayrı onaylı, kullanıcı belgesi olmayan tek Chrome/Edge penceresinin Core üzerinden aç/kapat kabulü açık. 05 kapanmadı; 06.3 ve 06.4 başlamadı. Uzak işlem yok.
+- 9. Gerçek Windows kabulü — kod başı `60732375d0f12e60881a4b20d6190300c52fe60f`, yerel çevrimdışı doğrulama 8/8, 153 PASS + 1 beklenen atlama, `validation.exit_code=0`. Ses önceki `bb430a7` başında 28→26→28 ve makbuz eşleşti; panel düzeltmesi ses koduna dokunmadı. Güncel kod başında aynı dahili panel 100→99→100: geçerli makbuz, işlem ve geri yükleme doğrulandı. Chrome kapalıyken yalnız testin açtığı tek yeni pencere doğrulanıp normal kapatıldı, iki makbuz ve sıfır kalan görünür Chrome penceresi. Edge açılmadı; şu kabul Chrome senaryosudur. Ayarlar eski hâlinde; GitHub Actions ve uzak yazma yapılmadı.
+- Sıradaki 06.3 — Aynı yazılı girişi gerçek tipli Windows işlerine bağlamadan önce [taslak #18](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/18) Brain/Core/Worker ve ortak CLI değişikliklerini uzlaştır. Olası yanlış hedef ve aktarılan sözler gerçek yazmaya ulaşmamalı. Doğal Türkçe kabulü ve yanlış etki kanıtı ayrı; 05 genel kabul açık, 06.4 başlamadı. 06 tamamlandığında tek taslak #16 güncellenir ve exact-head Windows Actions çalışır.
 
 ## 2a. Geçmiş uygulama kartı — 06.1
 
