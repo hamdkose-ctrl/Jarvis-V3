@@ -63,6 +63,8 @@
 
 - 06.3 güvenli ürün dilimi: Core aynı isteğe bağlı güvenilir tipli komut ve tam argüman eşleşmesi olmadan Windows yazma yetkisi vermez. Tırnaksız aktarım, yanlış cihaz ve başka istekten taşınan kanıt reddedilir; kesin ses protokolü korunur. Doğal saat/tarih aynı Core→Worker zincirinde gerçek salt okunur sonuç verir. CLI çıktısı ve geçmişi yalnız doğrulanmış sonucu/ret kararını saklar, modelin “yaptım” metnini değil. Etkisiz RED/GREEN sonrası 160 PASS + 1 beklenen yerel Windows atlaması. Serbest dille cihaz değiştirme kabulü hâlâ açık; #18 ile ortak giriş uzlaşısı gerekir. Bu dilimde uzak işlem, yeni Actions ve gerçek ayar değişimi yok.
 
+- Tipli model sözleşmesi: Eski istem gerçek salt okunur komut için şemayı göstermediği için canlı denemede saat/tarih çıktısı doğrulanamadı. #18’deki aynı katalog argüman şeması ve istem yapısı yerel tek Brain yoluna alındı. Geçici exact #18 Brain + yerel CLI provasında gerçek ücretsiz modelle saat/tarih Worker gözlemi alındı; aktarılan ekran komutu Core tarafından reddedildi, cihaz yazımı sıfır. Bu model şeması eylem yetkisi değildir. Şimdi asıl yerel baş aynı canlı okumayı ve üretim doğrulamasını tekrar sınar.
+
 ## 2a. Geçmiş uygulama kartı — 06.1
 
 - Amaç: yazılı girişte kesin ve bağlamsız komutu model olmadan tipli öneriye çevir; aynı Core yetki sınırından geçir. Genel doğal dil için tek yorumlayıcı Brain olarak kalır.

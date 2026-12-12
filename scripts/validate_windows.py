@@ -21,6 +21,7 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_brain.BrainPromptTests.test_prompt_exposes_typed_action_schema_to_model",
     "test_application.ApplicationTests.test_natural_read_uses_worker_receipt_instead_of_model_claim",
     "test_application.ApplicationTests.test_written_model_report_cannot_execute_or_store_a_success_claim",
     "test_device_authority.DeviceAuthorityTests.test_model_only_local_proposals_never_call_the_device",
