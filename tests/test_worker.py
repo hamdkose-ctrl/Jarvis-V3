@@ -2,6 +2,7 @@
 
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -76,6 +77,26 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
                              self.scope)
         self.assertIsInstance(step, Mismatch)
         self.assertIn("kanıtlanmadı", describe(step))
+
+    async def test_observation_must_match_catalog_even_for_falsy_values(self):
+        for kind, value, expected in ((ValueKind.TEXT, False, Mismatch),
+                                      (ValueKind.INTEGER, False, Mismatch),
+                                      (ValueKind.INTEGER, 0, Receipt),
+                                      (ValueKind.BOOLEAN, False, Receipt)):
+            capability = replace(self.capability, result_kind=kind)
+            catalog = Catalog(CapabilityHub((capability,)), self.catalog.entries)
+            verdict = authorize(self.decision(), catalog, self.scope)
+            step = await execute(verdict, {"clock.read": ClockWorker(observed=value)}, self.scope)
+            self.assertIsInstance(step, expected, (kind, value))
+
+    async def test_boolean_does_not_prove_an_integer_argument(self):
+        capability = replace(self.capability, arguments=(ArgumentSpec("offset", ValueKind.INTEGER),))
+        catalog = Catalog(CapabilityHub((capability,)), self.catalog.entries)
+        proposal = ActionProposal("clock.read", (Argument("offset", 1),))
+        decision = replace(self.decision(), action=proposal)
+        verdict = authorize(decision, catalog, self.scope)
+        worker = ClockWorker(override={"arguments": (Argument("offset", True),)})
+        self.assertIsInstance(await execute(verdict, {"clock.read": worker}, self.scope), Mismatch)
 
     async def test_wrong_capability_request_or_arguments_are_rejected(self):
         for override in ({"capability_id": "files.delete"}, {"request_id": uuid4().hex},

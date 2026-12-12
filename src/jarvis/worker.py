@@ -70,8 +70,10 @@ type Step = Receipt | Mismatch | NotAuthorized
 
 
 def _same_arguments(proposed: ActionProposal, reported: tuple[Argument, ...]) -> bool:
-    return tuple((item.name, item.value) for item in proposed.arguments) == tuple(
-        (item.name, item.value) for item in reported)
+    return len(proposed.arguments) == len(reported) and all(
+        type(expected.value) is type(actual.value) and expected == actual
+        for expected, actual in zip(proposed.arguments, reported)
+    )
 
 
 async def execute(verdict: object, workers, scope: TrustedScope) -> Step:
@@ -95,6 +97,8 @@ async def execute(verdict: object, workers, scope: TrustedScope) -> Step:
         return Mismatch("Sonuç farklı argümanlarla yapıldı.", result)
     if result.observed is None:
         return Mismatch("Gözlenen değer yok; etki kanıtlanmadı.", result)
+    if not verdict.capability.result_kind.accepts(result.observed):
+        return Mismatch("Gözlenen değer katalogdaki sonuç türüne uymuyor.", result)
     return Receipt(verdict, result.observed)
 
 

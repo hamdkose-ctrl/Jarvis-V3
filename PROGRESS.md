@@ -11,7 +11,7 @@
 | Alan | Gerçek durum |
 |---|---|
 | Aktif aşama | 06 — Refleks ve ilk Windows araçları |
-| Aktif alt görev | 06.1 — L1 kesin refleks (henüz commit/PR yok; doğrulama altyapısı temizliği ayrı) |
+| Aktif alt görev | 06.1 öncesi 02–05 kabul denetimi, 05.4 sonuç sözleşmesi düzeltmesi. 06.1 henüz başlamadı. |
 | Tamamlanan | 2/31 aşama TAMAMLANDI (00, 01). 02–05 KABULDE: kod var, gerçek üretim zinciri eksik. |
 | Açık gerçek eksikler | (1) Brain tercihleri artık kullanıyor, (2) DataPolicy artık Core zincirinde, (3) üretim kataloğu boş — 06'da doluyor, (4) 04.3 canlı Türkçe ölçümü %76,5 < %95 hedefi, (5) Core–Worker gerçek Windows yeteneğine bağlı değil. |
 | 05.5 kabul | [PR #11](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/11) merged; exact kabul head `ee99560f438c315abc957346f74470c20856971a`, CI SUCCESS, iş PC PASSED (`validation.exit_code=0`, 132 test), merge/main `330cbb1`. |
@@ -27,7 +27,17 @@
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
 | Sıradaki | 06 — refleks ve ilk gerçek Windows araçları (katalog kartları + Worker); 03.5 12'de. |
 
-## 2. Doğrulama altyapısı — GitHub Actions
+## 2. Aktif kart — 05.4 sonuç kabulü
+
+12 Aralık 2026 · 1. Temiz main `296b88dc29b6324932434996dcf01f37eb4e2932`, açık PR yok. Windows yerel `scripts/validate_windows.py --repo . --sha <HEAD> --uv <uv.exe>` sistem uv 0.13.0 ile sürüm kontrolünde durdu. İzole uv 0.13.13 ile 129 test, yalnız Windows dışı senaryo atlandı, exit 0. Bu PR kanıtı değildir.
+
+2. 02–03 sağlayıcı/katalog/bağlam testleri yerelde geçti. Canlı kota geçişi ve 04.3 ÖLÇÜLEMEDİ. Geliştirme profilinde ücretsiz uzak kimlik yok, katalogdaki yerel model yok. Groq Free yerelde yapılandırılınca sentetik ölçümü tekrarla. 17 vakanın tür ölçümü argüman doğruluğu kanıtı değildir. CLI iki boş katalog oluşturuyor, Core kararından sonra execute çağrısı yok. 05 gerçek cihaz kabulü açık.
+
+3. Amaç: yanlış tipte gözlem veya argümanla başarı verilmesin. Core authorize → src/jarvis/worker.py execute → Receipt. Metin bekleyen saat Worker'ında False ile Receipt üretildi (FAIL). İlk adım tests/test_worker.py ile hatayı ve 1/True eşitliği riskini göster. Ardından mevcut katalog tip kontrolünü kullan, geçerli False ve 0 değerlerini koru. Yeni yetenek, model, yönlendirme veya yetki kapısı yok. Windows'ta unittest discover -s tests -p test_worker.py ve ortak doğrulamayı çalıştır, güncel PR başında Windows acceptance raporunu kontrol et. Gerçek Windows yeteneği 06.2 kapsamında kalır.
+
+4. 12 Aralık 2026 · 05.4 dalı. İki regresyon düzeltme öncesi Receipt üretti. worker.py artık argüman tiplerini eşitlikten önce karşılaştırıyor ve gözlemi yeteneğin result_kind.accepts kontrolünden geçiriyor. tests/test_worker.py 7/7 geçti. Yetki, yanlış kapsam, eksik gözlem ve tek çağrı kontrolleri korundu. Üretim CLI hâlâ Worker çağırmıyor. Sonraki işlem bu commit için ortak yerel doğrulama ve PR Windows acceptance raporunu karşılaştırmak. HEAD değişmeden kanıt PR'da tutulacak. Merge kullanıcı yetkisinde.
+
+## 2a. Geçmiş doğrulama altyapısı — GitHub Actions
 
 - Bu dilim: kullanımdan kaldırılan dış koşucuyu, yalnız ona ait testleri ve zorunlu test kimliklerini temizle; yerleşik doğrulama komutunu ve Windows iş akışını koru.
 - Kontrol: kalan zorunlu senaryolar keşfedilmeli; aynı SHA için yerel doğrulama ve PR üzerinden GitHub Actions sonucu ayrı raporlanmalı. Bu dal 06.1 üretim kodu içermez.
