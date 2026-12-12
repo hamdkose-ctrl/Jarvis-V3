@@ -233,6 +233,17 @@ def decode_brain_decision(raw: str, *, request: Request, hub: CapabilityHub,
     return decision
 
 
+def decode_direct_action_check(raw: str, *, hub: CapabilityHub) -> ActionProposal | None:
+    """Decode the Brain's second reading; a matching proposal is not permission."""
+    data = _object(_payload(raw, "direct_action_check"), ("action",))
+    if data["action"] is None:
+        return None
+    action = _action(data["action"])
+    if _validate_action(action, hub, ()).effect_kind is not EffectKind.LOCAL_CHANGE:
+        raise ValueError("second reading requires a local effect")
+    return action
+
+
 def decode_expert_proposal(raw: str, *, request: Request, hub: CapabilityHub,
                            expected_expert_id: str,
                            available_references: tuple[ContextReference, ...] = ()) -> ExpertProposal:
