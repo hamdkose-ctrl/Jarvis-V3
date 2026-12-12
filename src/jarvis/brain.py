@@ -129,6 +129,8 @@ class BrainTurn:
 
     decision: BrainDecision
     prompt_chars: int
+    provider_id: str
+    model_id: str
 
     @property
     def reply_text(self) -> str:
@@ -162,7 +164,7 @@ async def decide(hub: ProviderHub, profile: ProfilePaths, context: ConversationC
                              ModelMessage(MessageRole.USER,
                                           REPAIR_PROMPT.format(reason=str(error)[:80]))))
             continue
-        return BrainTurn(decision, len(prompt))
+        return BrainTurn(decision, len(prompt), reply.provider_id, reply.model_id)
     raise BrainContractError("contract_mismatch")
 
 

@@ -59,6 +59,8 @@ Salt okunur inceleme yanlış oturum ve ilgisiz talimatla Authorization, yabanc�
 
 7. 13 Aralık · 3 RED sonrası Core/izin/veri/Worker/sınır 34/34 geçti. Kapsam kullanıcı, profil ve oturuma bağlandı. Serbest niyet sözcükleri ve allow_external bayrağı kaldırıldı. Gönderim için güvenilir istek ve eylem aynı olmalı. Core tek katalog doğrulaması yapar, Worker ile aynı tipli argüman karşılaştırmasını kullanır. Yabancı kaydın profilini hedef profilden bağımsız denetler. Dış gönderim yapılmadı. 24c2b7d katalog deneyinde tüm sağlayıcılar aktarılan talimatı görev saydı, katalog kartının talimat olmadığını netleştirip iki kümeyi tekrar ölç.
 
+8. 13 Aralık · Aktif kart 02.3–03.4. ProviderHub doğrulanmış ModelReply kimliğini veriyor ancak BrainTurn bunu düşürüyor. Memory seçili rotayı kaydediyor. tests/test_brain.py ile gerçek yanıt kimliğini sınayıp src/jarvis/brain.py dönüşünü düzelt. Ortak girişteki kayıt, sohbet ve bekleyen soru için diğer dal ile koordinasyon gerekli. Mevcut yedek sırası, izin ve kota korunacak. Windows'ta Brain/sağlayıcı ve ortak doğrulama. Gerçek kota hatası yapay olarak zorlanmayacak.
+
 ## 2.1 Geçmiş kart — 05.4 sonuç kabulü
 
 12 Aralık 2026 · 1. Temiz main `296b88dc29b6324932434996dcf01f37eb4e2932`, açık PR yok. Windows yerel `scripts/validate_windows.py --repo . --sha <HEAD> --uv <uv.exe>` sistem uv 0.13.0 ile sürüm kontrolünde durdu. İzole uv 0.13.13 ile 129 test, yalnız Windows dışı senaryo atlandı, exit 0. Bu PR kanıtı değildir.
