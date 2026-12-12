@@ -83,6 +83,13 @@
 - Sonuç (yerel): RED'de yanlış sahip, profil ve oturumun üçü de Core'dan yetki alabildi; GREEN'de üçü de `scope_mismatch` ve 0 Worker çağrısı. Yerel metin girişi kapsamı kendi güvenilir istek kökeninden alır; aynı eşleştirme Worker'ın güncel bağlam denetiminde de kullanılır. 162 PASS + 1 beklenen atlama, cihaz yazımı veya dış işlem yok. Ayrı #18 taslağı, #16 ve main değişmedi.
 - Açık kabul: Modelin gerçek Türkçe talimatı aktarılan/olumsuzlanan cümleden sürdürülebilir biçimde ayırması. Sonraki kesin adım: mevcut ücretsiz model ve etkisiz aygıtla yol haritasındaki düz/olumsuz/aktarılan eşleri karşılaştır; yanlış etkiyi engelleyen sınırı koru ve #18'in doğal dil kabulünü aynı kanıtla değerlendir. Sırf testler yeşil diye üretim cihaz yazımını açma veya 06.4'e geçme.
 
+### 06.3 — Canlı model karşılaştırması (13 Aralık 2026 TRT)
+
+- Test edilen temiz üretim başı: `c4a8a1bf0939ec3676cfa6f9b38f1b2667d5509a`. Kilitli Windows doğrulaması 8/8, çıkış 0; 162 PASS, 1 beklenen atlama. Canlı karşılaştırmada var olan üç Free rota, gerçek Windows kataloğu, yapay ve ayrı istekler, geçici yerel geçmiş; sınıflandırma ve tam tipli hedef/değer ayrı gözlendi. Yürütme kaydı, Worker çağrısı ve gerçek cihaz değişikliği yok.
+- İlk aynı 8 girdi: Gemini 8/8; Cloudflare 7/8, 1 aktarma yanlış eylem önerisi; Groq ölçülebilen 3/5, 1 yanlış seviye (34 yerine 4), 1 yanlış aktarma önerisi, 2 kota hatası ve 1 çalıştırılmayan. Core bütün hatalı eylemleri ve tek başına modelden gelen diğer yerel yazma önerilerini reddetti.
+- Gemini ikinci, yeni 12 örnek: 7 ölçülebildi; 6 doğru, 1 tırnaksız aktarım yanlış ekran önerisi (Core reddetti). 1 kota hatası, 4 çalıştırılmayan. Böylece üç rotanın üçünde de en az bir kullanıcı talimatı olmayan ifade eylem önerdi. İlk küçük başarı model seçimi ya da 06.3 kabulü değildir.
+- Karar: varsayılan model, yol haritası, #16/#18 ve cihaz yetkisi değişmedi. Sonraki iş: 04.3 ile aynı sahipte, mevcut ölçüm aracına gerçek Windows kataloğu ve eylem/argüman ile yanlış yazma göstergesini ekleyecek küçük bir doğrulama dilimi; daha geniş, önceden görülmemiş Türkçe üzerinde ayrımı ölç. Tek kullanıcının açık isteği için ikinci genel onay dayatma veya model çıktısına yetki verme mimari karar sayılır; burada uygulanmadı. 05/06.3 açık, 06.4 ve Actions bekler.
+
 ## 2a. Geçmiş uygulama kartı — 06.1
 
 - Amaç: yazılı girişte kesin ve bağlamsız komutu model olmadan tipli öneriye çevir; aynı Core yetki sınırından geçir. Genel doğal dil için tek yorumlayıcı Brain olarak kalır.
