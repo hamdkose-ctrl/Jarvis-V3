@@ -25,7 +25,7 @@
 | 01 kabul | [PR #3](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3) merged; exact kabul head `3a418dccf8cfdfb91a5ef202e150ccb4e55caed9`, merge/main `528c51738e8988a37ebc2254d7c9c80b699cea45`, diff boş. |
 | 02 kabul | [PR #4](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4) merged; exact head `54a7906dffa91f8c3f407873d17c2fe8831cc7f8`, main `2b7369de99d5bc18679b962a329f1290a91421f6`, ağaç aynı; [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48649230846), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600789897), 66 PASS + 1 beklenen skip, exit 0. |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | 06.2 fiziksel etki kabulü. 06.3, 06.4 ve 07 başlamadı. |
+| Sıradaki | 06.2 parlaklık düzeltmesinin ve tarayıcı aç/kapat işleminin canlı kabulü. 06.3, 06.4 ve 07 başlamadı. |
 
 ## 2. Aktif uygulama kartı — 06.2
 
@@ -43,7 +43,10 @@
 
 - 5. RED → GREEN · Yanlış uygulama yolu, yetki–eylem uyuşmazlığı ve yazma öncesi hata ayrımı için üç hata yeniden üretildi ve düzeltildi. `permission.apply → worker.execute → WindowsWorker → WindowsDevice → WorkerResult → Receipt/Mismatch` tek yürütme yolu. Serbest Brain çıktısı önizleme. Yerel tam keşif 147 geçti + 1 beklenen atlama. İptal, pencere yarışları ve değişmeyen seviyeye eklenen senaryolarla odaklı Worker 19/19. Ses ayarını değiştirebilecek tam komutlar yalnız yazma erişimi engellenen test sürecinde çalışır.
 - 6. 12 Aralık UTC · Yerel üretim kodu `5fc9694b21586ab359d049b6f9caffa286e0802a` için temiz Windows doğrulaması 8/8 aşama, `validation.exit_code=0`. 151 testin 150'si geçti, yalnız `test_non_windows_fails_explicitly` atlandı. Python 3.14.11 x64, uv 0.13.13, SQLite 3.50.4, çevrimdışı kilitli kurulum. Geçici profilde gerçek yazılı giriş ile saat ve tarih, yazma engelliyken aynı ses düzeyi ve tipli panel okuması doğrulandı. Yazma çağrısı 0. Chrome/Edge kurulumları bulundu, eşleşen görünür pencere görülmedi. Bu kanıt cihazda değişiklik, canlı model veya CI kabulü sağlamaz.
-- Bekleyen 06.2 kabulü (ÖLÇÜLEMEDİ) · Kullanıcı gözetiminde ayrı test profilinde `python -m jarvis` ile `Sesi 20 yap` gönder, Windows çıkış cihazı ve seviye göstergesini makbuzla karşılaştır. Tek destekli panelde geçerli bir diğer kademeyi ve kullanıcı belgesi olmayan tek Chrome/Edge penceresini aynı Core üzerinden tipli aç/kapat ile sınayıp Windows gözlemiyle karşılaştır. Başlangıç ayarlarını geri yükle. Burada hiçbir fiziksel yazma yapılmadı. 05 açık, uzak işlem yok.
+- 7. 13 Aralık TRT — `work/dot-jarvis` üzerinde 06.2 panel hatası. Onaylı canlı test: ses 28→26→28 (makbuz doğru); panel 100→99→100 (gerçek okumalar doğru, adaptör hata verdi). Yeni cihaz yazımı yok; tarayıcı kabulü açık. RED: gerçek PowerShell betiğini sahte CIM çıktılarıyla çalıştır, ardından yalnız Windows adaptöründeki dönüş sözleşmesini düzelt. Worker aynı hedefte doğrulanmış gözlem olmadan makbuz vermemeli. #16 tek 06 taslağı; paralel #18 kapsamına dokunma, 06.3/06.4, push ve Actions yok.
+
+- 8. RED → GREEN: Windows PowerShell'de üretim panel betiğinin CIM sınırında sayısal 0, Boolean/eksik durum, sayısal hata, beklenmeyen tür ve CIM istisnası ayrıştırıldı. Mevcut betik Boolean true/eksik durumu reddediyor ve metin "0" değerini kabul ediyordu. Adaptör gerçek çağrı hatasını ve sayısal hata durumunu reddeder; sayısal durum yoksa sonuç yetkisi oluşmaz, aynı fiziksel panelde tam seviye gözlemi zorunludur. Fiziksel çağrının ham dönüş nesnesi yakalanmadığından sürücü cevabının kesin biçimi doğrudan kanıtlanmadı. Yerel Windows'ta 154 test: 153 geçti, 1 beklenen atlama. Bu adımda cihaz yazımı yok.
+- Bekleyen 06.2 kabulü — Ayrı onayla yalnız parlaklığı bir kademe değiştir, aynı panelde değer ve Worker makbuzunu karşılaştır ve eski değeri geri yükle. Ayrıca ayrı onaylı, kullanıcı belgesi olmayan tek Chrome/Edge penceresinin Core üzerinden aç/kapat kabulü açık. 05 kapanmadı; 06.3 ve 06.4 başlamadı. Uzak işlem yok.
 
 ## 2a. Geçmiş uygulama kartı — 06.1
 

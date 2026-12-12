@@ -21,6 +21,9 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_windows_device.PanelAdapterTests.test_numeric_success_and_provider_result_without_numeric_status",
+    "test_windows_device.PanelAdapterTests.test_cim_exception_nonzero_status_or_unexpected_type_fails",
+    "test_windows_device.PanelAdapterTests.test_wrong_panel_and_unsupported_level_cannot_write",
     "test_windows_worker.WindowsWorkerTests.test_cancel_during_device_probe_prevents_write",
     "test_windows_worker.WindowsWorkerTests.test_matching_level_is_rechecked_without_a_write",
     "test_windows_worker.WindowsWorkerTests.test_changed_window_is_rejected_before_native_close",

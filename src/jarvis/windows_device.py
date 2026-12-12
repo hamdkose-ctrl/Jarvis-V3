@@ -46,7 +46,15 @@ if ($null -ne $request.level) {
     }
     $argsForPanel = @{Timeout=[uint32]0; Brightness=[byte]$request.level}
     $result = Invoke-CimMethod -InputObject $methods[0] -MethodName WmiSetBrightness -Arguments $argsForPanel
-    if ($null -eq $result.ReturnValue -or $result.ReturnValue -ne 0) { throw 'write failed' }
+    # Windows providers do not all expose the documented numeric status.
+    # CIM invocation errors still throw; a nonnumeric status cannot prove
+    # success. The worker must observe the requested level on the same panel.
+    $status = $result.ReturnValue
+    if ($null -ne $status -and $status -isnot [bool]) {
+        if (($status -isnot [uint32] -and $status -isnot [int32]) -or $status -ne 0) {
+            throw 'write failed'
+        }
+    }
 } else {
     @{target=$panel.InstanceName; value=$panel.CurrentBrightness} | ConvertTo-Json -Compress
 }
