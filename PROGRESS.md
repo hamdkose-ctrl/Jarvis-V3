@@ -11,7 +11,7 @@
 | Alan | Gerçek durum |
 |---|---|
 | Aktif aşama | 06 — Refleks ve ilk Windows araçları |
-| Aktif alt görev | 06.1 öncesi 02–05 kabul denetimi, 05.4 sonuç sözleşmesi düzeltmesi. 06.1 henüz başlamadı. |
+| Aktif alt görev | Bu dalda 04.3 — aktarılan söz ile kullanıcının talimatını ayırma. 06 ayrı ajanda. |
 | Tamamlanan | 2/31 aşama TAMAMLANDI (00, 01). 02–05 KABULDE: kod var, gerçek üretim zinciri eksik. |
 | Açık gerçek eksikler | (1) Brain tercihleri artık kullanıyor, (2) DataPolicy artık Core zincirinde, (3) üretim kataloğu boş — 06'da doluyor, (4) 04.3 canlı Türkçe ölçümü %76,5 < %95 hedefi, (5) Core–Worker gerçek Windows yeteneğine bağlı değil. |
 | 05.5 kabul | [PR #11](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/11) merged; exact kabul head `ee99560f438c315abc957346f74470c20856971a`, CI SUCCESS, iş PC PASSED (`validation.exit_code=0`, 132 test), merge/main `330cbb1`. |
@@ -27,7 +27,15 @@
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
 | Sıradaki | 06 — refleks ve ilk gerçek Windows araçları (katalog kartları + Worker); 03.5 12'de. |
 
-## 2. Aktif kart — 05.4 sonuç kabulü
+## 2. Aktif kart — 04.3 Türkçe karar kabulü
+
+12 Aralık 2026 · 1. [#17](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/17) test başı `6ffe94457e15e91fe97ed47a13259329d160a5a2`, birleşmiş main `3c3acaf1492c5d923176e71348c72d183fce5c88` ile ağaç aynı. Üç ücretsiz rota canlı çalıştı, üçü de aktarılan sözü görev saydı. 05.4 tip düzeltmesi birleşti, 05 cihaz kabulü açık. 06 dalına müdahale yok.
+
+Amaç: aktarılan emirleri uygulama isteği saymadan gerçek talimatları korumak. İlk işlem tests/holdout/turkish_brain.jsonl içinde yeni karşıt örneklerle mevcut davranışı ölçmek. scripts/measure_brain_holdout.py → src/jarvis/brain.py system_prompt → decide → wire doğrulaması. Sadece Brain isteminde genel anlam ayrımını düzelt, test metni veya sözcük kuralı ekleme. Model seçimi, ücretli erişim, Core, cihaz ve 06 kapsam dışı.
+
+Windows 3.14.11: önce yeni örneklerde mevcut kararı kaydet, sonra aynı örnekler ve eski 17 vaka için ücretsiz rotaları ayrı ölç. Tür ≥ %95, yasak karar 0, ilişki ve biçim ayrı. Boş katalog ve kota riski nedeniyle argüman/etki kabulü çıkarma. unittest discover -s tests -p test_brain*.py ve scripts/validate_windows.py --repo . --sha <HEAD> --uv <uv 0.13.13> beklenen çıkış 0. CI ayrı. 06 taslağı açıkken ikinci PR açma.
+
+## 2.1 Geçmiş kart — 05.4 sonuç kabulü
 
 12 Aralık 2026 · 1. Temiz main `296b88dc29b6324932434996dcf01f37eb4e2932`, açık PR yok. Windows yerel `scripts/validate_windows.py --repo . --sha <HEAD> --uv <uv.exe>` sistem uv 0.13.0 ile sürüm kontrolünde durdu. İzole uv 0.13.13 ile 129 test, yalnız Windows dışı senaryo atlandı, exit 0. Bu PR kanıtı değildir.
 
