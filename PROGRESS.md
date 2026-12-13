@@ -339,3 +339,7 @@ Devam: son PR başını ve raporunu doğrula. 04.3'ü kapatmadan önce yeni kull
 ## 4. Devir ve kabul
 
 AGENTS.md protokolü geçerli. Yeni ajan gerçek main/PR/HEAD ve kanıtı kontrol eder, aktif kartı seçer. Yeni head için eski PASS kullanılmaz. Her checkpoint değişiklik/neden/dosya, gerçek kanıt, kalan risk ve sonraki kesin adımı içerir. Kapanışta test edilmiş HEAD sırf rapor için değiştirilmez; PR yorumu kanıtı ve sonraki checkpoint uzlaştırması kullanılır.
+
+**06.3 miktar sınırı, 13 Aralık 06:09 TRT:** Bitişik aralık ve toplamada (10-45, 50+10) Core ikinci rakamı taramada kaybedip ilkini mutlak düzey olarak kabul ediyordu. Mevcut miktar doğrulaması düzeltildi; beş alt ölçüm önce yetki vererek RED, düzeltmeden sonra Worker'a ulaşmadan GREEN. Yeni bir niyet kuralı yok. Yerel tam unittest: 189 test çalıştı, 1 beklenen atlama; tek kalan test_coherent_false_model_decision_cannot_authorize_a_noncommand üç alt durumda hâlâ RED. Ağ ve fiziksel aygıt yok. Harici #16 aynı taslak/HOLD, push ve Actions yok.
+
+**Devam koşulu:** Doğru sayısal hedef ayrı bir kontroldür, kullanıcının işlemi istediğinin kanıtı değildir. İlk adım, mevcut tek Brain içinde kullanıcıdan gelen bağımsız bir işaret veya ayrı bir kanıt bulunabiliyorsa olumsuzluk, yöntem ve aktarmayı yanlış yetkiden koruduğunu test etmek. Aynı model cevabına ek alan veya güven puanı ikinci kanıt değildir. Güvenilir bir yol mevcut mimariyle bulunamazsa olası tasarım değişikliğini kullanıcıyla paylaşmadan uygulama. Zorunlu RED durduğu sürece taslak kalkmaz ve 07 açılmaz; kullanıcıya test işi yok.

@@ -23,7 +23,8 @@ _MORE_NUMBER_WORDS = _WORD_VALUE.keys() | {"bin", "bine", "milyon", "milyona", "
 
 # A Turkish proper-name or inflection apostrophe inside a token is not a quote.
 _QUOTE = re.compile(r"""["“”«»‹›‘„‟\x60「」『』]|(?<!\w)['’]|['’](?![^\W\d_])""")
-_DIGIT = re.compile(r"(?<![\w.,+\-−–—])(?:[+\-−–—]\s*%?\s*)?\d+(?:[.,]\d+)?(?!\w|[.,]\d)")
+# Keep a number after a sign visible; a range or expression is not one value.
+_DIGIT = re.compile(r"(?<![\w.,])(?:[+\-−–—]\s*%?\s*)?\d+(?:[.,]\d+)?(?!\w|[.,]\d)")
 _PERCENT_WORD = re.compile(r"\byüzde\s+")
 _WORD = re.compile(r"([^\W\d_]+)")
 _NEXT_WORD = re.compile(r"\s+([^\W\d_]+)")
