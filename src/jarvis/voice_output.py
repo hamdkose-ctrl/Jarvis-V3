@@ -138,7 +138,7 @@ class PlaybackBuffer:
 
 def chunks_pcm(tts, text):
     import numpy as np
-    for chunk in tts.stream(text):
+    for chunk in tts.stream(text, length_scale=1.10):
         data = np.asarray(chunk, dtype=np.float32)
         if data.ndim != 1 or not np.isfinite(data).all():
             raise ValueError('invalid TTS audio')
