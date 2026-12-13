@@ -74,6 +74,29 @@ class Knowledge:
 
 
 @dataclass(frozen=True, slots=True)
+class Experience:
+    """Explicit feedback on one verified Core attempt, never a generalized rule."""
+    attempt_id: str
+    goal_id: str
+    conversation_id: str
+    execution_request_id: str
+    capability_id: str
+    useful: bool
+    feedback: str = field(repr=False)
+    version: int
+    updated_at: datetime
+
+    def __post_init__(self):
+        for value in (self.attempt_id, self.goal_id, self.conversation_id, self.execution_request_id):
+            require_identifier(value, "experience source")
+        require_text(self.capability_id, "experience capability")
+        require_text(self.feedback, "experience feedback")
+        require_utc(self.updated_at)
+        if type(self.useful) is not bool or type(self.version) is not int or self.version < 1:
+            raise ValueError("invalid experience")
+
+
+@dataclass(frozen=True, slots=True)
 class OpenQuestion:
     """A pending reference question; it is not a request, a task or a source."""
 
@@ -159,7 +182,7 @@ class Memory:
                         answered_by TEXT,
                         UNIQUE (conversation_id, request_id))""")
                     db.execute("PRAGMA user_version = 2")
-                elif version not in (2, 3, 4):
+                elif version not in (2, 3, 4, 5):
                     raise ValueError("unsupported memory schema version")
                 scope = db.execute("SELECT owner_id, profile_id FROM scope").fetchall()
                 if len(scope) != 1 or tuple(scope[0]) != ("local", self._profile_id):
@@ -173,11 +196,31 @@ class Memory:
                 if version in (0, 1, 2, 3):
                     db.execute("""CREATE TABLE reply_sources (
                         request_id TEXT NOT NULL REFERENCES turns(request_id) ON DELETE CASCADE,
-                        kind TEXT NOT NULL CHECK(kind IN ('knowledge','event','preference')),
+                        kind TEXT NOT NULL CHECK(kind IN ('knowledge','event','preference','experience')),
                         source_id TEXT NOT NULL,
                         PRIMARY KEY(request_id, kind, source_id))""")
                     db.execute("CREATE INDEX reply_sources_origin ON reply_sources(kind, source_id)")
                     db.execute("PRAGMA user_version = 4")
+                if version in (0, 1, 2, 3, 4):
+                    db.execute("""CREATE TABLE experiences (
+                        version INTEGER PRIMARY KEY AUTOINCREMENT,
+                        attempt_id TEXT UNIQUE NOT NULL, goal_id TEXT NOT NULL,
+                        conversation_id TEXT NOT NULL REFERENCES conversations(id),
+                        execution_request_id TEXT NOT NULL REFERENCES turns(request_id),
+                        capability_id TEXT NOT NULL,
+                        useful INTEGER NOT NULL CHECK(useful IN (0,1)),
+                        feedback TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+                    if version == 4:
+                        db.execute("DROP INDEX reply_sources_origin")
+                        db.execute("ALTER TABLE reply_sources RENAME TO old_reply_sources")
+                        db.execute("""CREATE TABLE reply_sources (
+                            request_id TEXT NOT NULL REFERENCES turns(request_id) ON DELETE CASCADE,
+                            kind TEXT NOT NULL CHECK(kind IN ('knowledge','event','preference','experience')),
+                            source_id TEXT NOT NULL, PRIMARY KEY(request_id, kind, source_id))""")
+                        db.execute("INSERT INTO reply_sources SELECT * FROM old_reply_sources")
+                        db.execute("DROP TABLE old_reply_sources")
+                        db.execute("CREATE INDEX reply_sources_origin ON reply_sources(kind, source_id)")
+                    db.execute("PRAGMA user_version = 5")
                 yield db
                 db.commit()
             except BaseException:
@@ -284,6 +327,9 @@ class Memory:
             require_text(source_id, "memory source id")
             if kind == "knowledge":
                 found = db.execute("SELECT 1 FROM knowledge WHERE CAST(version AS TEXT)=?",
+                                   (source_id,)).fetchone()
+            elif kind == "experience":
+                found = db.execute("SELECT 1 FROM experiences WHERE CAST(version AS TEXT)=?",
                                    (source_id,)).fetchone()
             elif kind == "preference":
                 found = db.execute("SELECT 1 FROM preferences WHERE key=?", (source_id,)).fetchone()
@@ -499,7 +545,7 @@ class Memory:
             if current is None or self._turn(current).request != request:
                 raise ValueError("unknown or conflicting recall request")
             if not query:
-                return (), ()
+                return (), (), ()
             def facts():
                 for row in db.execute("SELECT * FROM knowledge"):
                     entry = self._knowledge(row)
@@ -521,9 +567,19 @@ class Memory:
                     if score:
                         # Only the user's historical words; no model assertion or attachments.
                         yield score, past.created_at, row["sequence"], HistoryTurn(past)
+            def experiences():
+                for row in db.execute("SELECT * FROM experiences"):
+                    entry = self._experience(row)
+                    if entry.updated_at > request.created_at or contains_secret(entry.feedback):
+                        continue
+                    score = literal_score(query, entry.capability_id, entry.feedback)
+                    if score:
+                        yield score, entry.updated_at, entry.version, entry
             ranked_facts = heapq.nlargest(limit, facts(), key=lambda item: item[:3])
             ranked_events = heapq.nlargest(limit, events(), key=lambda item: item[:3])
-            return tuple(item[3] for item in ranked_facts), tuple(item[3] for item in ranked_events)
+            ranked_experiences = heapq.nlargest(limit, experiences(), key=lambda item: item[:3])
+            return (tuple(item[3] for item in ranked_facts), tuple(item[3] for item in ranked_events),
+                    tuple(item[3] for item in ranked_experiences))
 
     def forget_conversation(self, conversation_id: str) -> bool:
         """Clear a transcript and linked knowledge, keeping the conversation identity.
@@ -541,7 +597,86 @@ class Memory:
                 "SELECT request_id FROM turns WHERE conversation_id=?", (conversation_id,)))
             self._invalidate_replies(db, "knowledge", versions)
             self._invalidate_replies(db, "event", events)
+            experience_versions = tuple(row[0] for row in db.execute(
+                "SELECT version FROM experiences WHERE conversation_id=?", (conversation_id,)))
+            self._invalidate_replies(db, "experience", experience_versions)
+            db.execute("DELETE FROM experiences WHERE conversation_id=?", (conversation_id,))
             db.execute("DELETE FROM knowledge WHERE source=?", (conversation_id,))
             db.execute("DELETE FROM questions WHERE conversation_id=?", (conversation_id,))
             db.execute("DELETE FROM turns WHERE conversation_id=?", (conversation_id,))
             return True
+
+
+    @staticmethod
+    def _experience(row) -> Experience:
+        return Experience(row["attempt_id"], row["goal_id"], row["conversation_id"],
+                          row["execution_request_id"], row["capability_id"], bool(row["useful"]),
+                          row["feedback"], row["version"], datetime.fromisoformat(row["updated_at"]))
+
+    def record_experience(self, conversation_id: str, goal_id: str, attempt_id: str,
+                          request: Request, *, origin: RequestOrigin, useful: bool, feedback: str,
+                          expected_version: int | None = None) -> Experience:
+        """Explicit local feedback; read only the existing Core's verified evidence.
+
+        No automatic policy or model-weight change. A rejected, interrupted,
+        unknown or legacy receipt without an observation cannot create experience.
+        """
+        from .core_goals import AttemptStatus, GoalCore
+        if not isinstance(origin, RequestOrigin):
+            raise ValueError("trusted feedback origin required")
+        origin.check(request)
+        if (request.owner_id, request.profile_id) != ("local", self._profile_id):
+            raise ValueError("experience profile mismatch")
+        if request.text != feedback or type(useful) is not bool:
+            raise ValueError("explicit feedback required")
+        require_text(feedback, "feedback")
+        if contains_secret(feedback):
+            raise ValueError("secret feedback is not memory")
+        require_identifier(attempt_id, "attempt id")
+        if expected_version is not None and (type(expected_version) is not int or expected_version < 1):
+            raise ValueError("invalid expected experience version")
+        records = GoalCore(self._profile).execution_records(goal_id, conversation_id, request, origin=origin)
+        record = next((item for item in records if item.attempt_id == attempt_id), None)
+        if (record is None or record.status is not AttemptStatus.ACCEPTED
+                or record.evidence is None or record.observed is None):
+            raise ValueError("accepted Core evidence required")
+        with self._transaction(write=True) as db:
+            self._conversation(db, conversation_id)
+            if db.execute("SELECT 1 FROM turns WHERE conversation_id=? AND request_id=?",
+                          (conversation_id, record.request_id)).fetchone() is None:
+                raise ValueError("experience source is not retained")
+            row = db.execute("SELECT * FROM experiences WHERE attempt_id=?", (attempt_id,)).fetchone()
+            if row is None:
+                if expected_version is not None:
+                    raise ValueError("unknown experience")
+            else:
+                previous = self._experience(row)
+                if (expected_version != previous.version or request.created_at < previous.updated_at
+                        or previous.goal_id != goal_id or previous.conversation_id != conversation_id):
+                    raise ValueError("stale experience correction")
+                self._invalidate_replies(db, "experience", (previous.version,))
+                db.execute("DELETE FROM experiences WHERE attempt_id=?", (attempt_id,))
+            cursor = db.execute("""INSERT INTO experiences
+                (attempt_id, goal_id, conversation_id, execution_request_id, capability_id,
+                 useful, feedback, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (attempt_id, goal_id, conversation_id, record.request_id, record.capability_id,
+                 int(useful), feedback, request.created_at.isoformat()))
+            return Experience(attempt_id, goal_id, conversation_id, record.request_id,
+                              record.capability_id, useful, feedback, cursor.lastrowid, request.created_at)
+
+    def experiences(self, *, limit=100) -> tuple[Experience, ...]:
+        limit = self._limit(limit)
+        with self._transaction() as db:
+            return tuple(self._experience(row) for row in db.execute(
+                "SELECT * FROM experiences ORDER BY updated_at DESC, version DESC LIMIT ?", (limit,)))
+
+    def delete_experience(self, attempt_id: str, *, expected_version: int) -> bool:
+        require_identifier(attempt_id, "attempt id")
+        if type(expected_version) is not int or expected_version < 1:
+            raise ValueError("invalid experience version")
+        with self._transaction(write=True) as db:
+            removed = db.execute("DELETE FROM experiences WHERE attempt_id=? AND version=?",
+                                 (attempt_id, expected_version)).rowcount == 1
+            if removed:
+                self._invalidate_replies(db, "experience", (expected_version,))
+            return removed
