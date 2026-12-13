@@ -7,6 +7,7 @@ reduces state. No scheduling, external effects, language routing or Memory write
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field, replace
 import json
+from math import isfinite
 import sqlite3
 from uuid import uuid4
 
@@ -84,6 +85,8 @@ class GoalState:
             raise ValueError("invalid result reference")
         if type(self.result_value) not in (str, int, float, bool, type(None)):
             raise ValueError("invalid result value")
+        if type(self.result_value) is float and not isfinite(self.result_value):
+            raise ValueError("invalid result number")
         if self.lifecycle in (GoalLifecycle.SUCCEEDED, GoalLifecycle.PARTIAL):
             if not self.evidence or self.result_reference is None:
                 raise ValueError("completed goal requires evidence and result reference")
@@ -190,6 +193,9 @@ def _decode(raw):
             return tuple(ContextReference(**item) for item in items)
         if type(data["steps"]) is not list:
             raise ValueError("invalid stored steps")
+        if any(type(s) is not dict or set(s) != {"step_id", "lifecycle", "evidence"}
+               for s in data["steps"]):
+            raise ValueError("invalid stored step fields")
         data["steps"] = tuple(GoalStep(step_id=s["step_id"],
                                 lifecycle=GoalLifecycle(s["lifecycle"]),
                                 evidence=references(s["evidence"])) for s in data["steps"])
@@ -260,7 +266,9 @@ class GoalCore:
                 db.execute("PRAGMA synchronous = FULL")
                 db.execute("PRAGMA foreign_keys = ON")
                 db.execute("PRAGMA secure_delete = ON")
-                db.execute("BEGIN IMMEDIATE")
+                # A new database needs a write transaction; existing reads do not.
+                fresh = db.execute("PRAGMA user_version").fetchone()[0] == 0
+                db.execute("BEGIN IMMEDIATE" if write or fresh else "BEGIN")
                 try:
                     version = db.execute("PRAGMA user_version").fetchone()[0]
                     app = db.execute("PRAGMA application_id").fetchone()[0]
@@ -389,16 +397,36 @@ class GoalCore:
         card = next((item for item in cards if item.reference == refs[0]), None)
         if card is None:
             return self._feedback(request, "unobserved_goal")
+        return self._apply_card(request, card, relation, decision.intent)
+
+    def _apply_card(self, request, card, relation, intent):
         try:
             with self._transaction(write=True) as db:
                 old = self._read(db, card.identity.goal_id)
                 if old.card != card:
                     raise GoalConflict("stale_goal")
-                new = _reduce(old, relation, decision.intent)
+                new = _reduce(old, relation, intent)
                 self._cas(db, old, new, request.request_id)
         except GoalConflict as error:
             return self._feedback(request, str(error))
         return GoalResolution(state=new)
+
+    def control(self, request: Request, card: GoalCard, relation: GoalRelation, *,
+                origin: RequestOrigin, conversation_id: str):
+        """Typed UI control; no semantic classification or Worker dispatch."""
+        self._scope(request, origin)
+        require_identifier(conversation_id, "conversation id")
+        if not isinstance(relation, GoalRelation) or relation not in (
+                GoalRelation.PAUSE, GoalRelation.RESUME, GoalRelation.CANCEL):
+            raise ValueError("unsupported typed control")
+        if request.ui is None or request.ui.action_id != "goal." + relation.value:
+            raise ValueError("typed control identity mismatch")
+        if not isinstance(card, GoalCard) or (card.identity.owner_id, card.identity.profile_id,
+                card.conversation_id) != (self._owner_id, self._profile_id, conversation_id):
+            raise ValueError("goal control scope mismatch")
+        if request.context != (card.reference,):
+            return self._feedback(request, "goal_selection_required")
+        return self._apply_card(request, card, relation, card.intent)
 
     def assert_runnable(self, card: GoalCard, request: Request, *, origin: RequestOrigin):
         """Core fence for a later execution proposal, not an effect lease or dispatcher."""
