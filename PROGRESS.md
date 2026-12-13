@@ -44,7 +44,11 @@ Bu kart birleşmiş [#33](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/33) i�
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
 | Sıradaki | #29 Windows hazırlık testleri ve 07.1 adaylarının aynı ölçüm koşullarında doğrulanması. |
 
-## Aktif kart — 07.2 doğrulanmış yanıtın sesli sunumu
+## Aktif kart — 07.3 ortak konuşma ekranı
+
+Taban `2dfe908`. 07.2 yazılım denetimi 261 başarılı, bir beklenen atlama. Yeni ekran mevcut Tk hazırlığını üretime taşır. Yalnız tek yerel konuşma sahibi diske yazar. Tk olayları yazılı Request veya açık mikrofon kontrolü üretir, her ikisi mevcut oturum döngüsüne gider. Durum görünümü kaydedilmiş konuşma ve gerçek yakalama/işlem/oynatma bilgisiyle güncellenir. Dosyalar `conversation_view.py`, `desktop_session.py`, ortak `__main__.py`, mevcut VoiceInput/VoiceOutput ve davranış testleri. İlk test yazılı ve sesli girdinin aynı oturumdan Brain/Core'a geçtiğini, ekranın kabul edilmiş yanıttan önce başarı üretmediğini gözler. Fiziksel cihaz, sesli ayar eşdeğerliği ve kapanış ölçümü ayrıca doğrulanır.
+
+### Önceki dilim — 07.2 doğrulanmış yanıtın sesli sunumu
 
 13 Aralık · Kapanış dilimi, `9169f04`. Normal sesli oturumda konuşma algılandığında yalnız etkin ses akışı kesilecek. `voice_input.py` yerel Silero algılayıcısı yalnız hoparlör çıktı verirken dinler. Sesli kesme açık kullanıcı seçimiyle etkin ve kulaklıkla sınanır. `voice_output.py` etkin sesin kendi kesme sinyalini alır, mikrofona yeni istek göndermeden önce akışı bırakır. `__main__.py` giriş seçeneği, testlerde bir ses bir dinleyici, kesme ve aygıt arızası; gerçek Windows sesi ve güncel CI ayrı. Bu dilim yeni komut yorumlama veya cihaz yazma yetkisi açmaz. İlk adım kulaklıklı gerçek ortam denemesinden önce kontrollü sürücü regresyonu.
 

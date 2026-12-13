@@ -216,8 +216,7 @@ def listen_for_interrupt(vad_path, device, audible, stop):
     return None
 
 
-def microphone_requests(origin, model_dir, device=None, *, output=None):
-    """Capture only after explicit local interaction and yield one final per turn."""
+def open_microphone(model_dir, device=None):
     try:
         import sounddevice as sd
         from sedalib import Recognizer
@@ -231,7 +230,12 @@ def microphone_requests(origin, model_dir, device=None, *, output=None):
         recognizer = Recognizer(model_dir, mode="fast", endpoint_silence=.25, punctuate=False)
     except (OSError, ValueError, RuntimeError, sd.PortAudioError):
         raise VoiceInputError("Mikrofon, yerel model veya ses bağımlılıkları kullanılamıyor.") from None
+    return recognizer, sd, selected
 
+
+def microphone_requests(origin, model_dir, device=None, *, output=None):
+    """Capture only after explicit local interaction and yield one final per turn."""
+    recognizer, sd, selected = open_microphone(model_dir, device)
     while True:
         options = " Sessize al: m. Sesi aç: u." if output is not None else ""
         print("JARVIS: Konuşmak için Enter, çıkmak için q ve Enter." + options, flush=True)

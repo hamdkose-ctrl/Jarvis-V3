@@ -1,6 +1,6 @@
 import unittest
 from dataclasses import replace
-from conversation_view_candidate import (
+from jarvis.conversation_view import (
     Activity, Control, ConversationView, Message, Snapshot, Speaker, ViewBinding, status_text,
 )
 
@@ -123,5 +123,62 @@ class TkViewTests(unittest.TestCase):
         self.view.capture.invoke(); self.view.stop.invoke(); self.view.mute.invoke()
         self.assertEqual(self.controls,[Control.END_CAPTURE,Control.STOP_SPEECH])
         self.assertIn('Çalışıyor',self.view.status.cget('text'))
+
+class DesktopFlowTests(unittest.TestCase):
+    def test_desktop_sends_clock_to_shared_session_and_renders_receipt(self):
+        import tkinter as tk
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from jarvis.__main__ import text_session
+        from jarvis.brain import BrainTurn
+        from jarvis.decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape
+        from jarvis.desktop_session import DesktopSession
+        from jarvis.memory import Memory
+        from jarvis.paths import ProfilePaths
+
+        with TemporaryDirectory() as folder:
+            profile = ProfilePaths(Path(folder) / "profile")
+            root = tk.Tk()
+            root.withdraw()
+            desktop = DesktopSession(root)
+            observed = []
+
+            async def answer(hub, profile, context, catalog, *, route, allow_alternative, on_event):
+                decision = BrainDecision(
+                    context.request, DecisionKind.TASK, "yerel saat",
+                    relation=GoalRelation.NEW, task_shape=TaskShape.DIRECT,
+                    action=ActionProposal("clock.read", (Argument("zone", "local"),)),
+                    reply="Doğrulanmamış model sonucu.",
+                )
+                return BrainTurn(decision, 5, route.provider_id, route.model_id)
+
+            def interact():
+                if desktop.view is not None:
+                    view = desktop.view
+                    if not observed and not desktop._busy:
+                        view.entry.insert(0, "Şu anda yerel saat nedir?")
+                        view.send.invoke()
+                        observed.append("submitted")
+                    elif "clock.read; gözlenen=" in view.history.get("1.0", "end"):
+                        observed.append(view.history.get("1.0", "end"))
+                        desktop.close()
+                        return
+                root.after(25, interact)
+
+            root.after(25, interact)
+            root.after(4000, desktop.close)
+            with patch("jarvis.__main__.brain_decide", new=answer):
+                route = SimpleNamespace(provider_id="test", model_id="test")
+                self.assertEqual(desktop.run(lambda ui: text_session(
+                    profile, 0, hub=None, route=route, desktop=ui)), 0)
+            self.assertEqual(len(observed), 2)
+            self.assertRegex(observed[1], r"clock.read; gözlenen=\d{2}:\d{2}:\d{2}")
+            self.assertNotIn("Doğrulanmamış model sonucu", observed[1])
+            memory = Memory(profile)
+            turn, = memory.history(memory.conversations()[0])
+            self.assertIn(turn.reply, observed[1])
+
 
 if __name__ == '__main__': unittest.main()

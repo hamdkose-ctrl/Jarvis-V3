@@ -42,6 +42,7 @@ REQUIRED_TESTS = frozenset({
     "test_conversation_view_candidate.PresentationTests.test_voice_error_preserves_work_status",
     "test_conversation_view_candidate.TkViewTests.test_controls_are_typed_and_do_not_mutate_state",
     "test_conversation_view_candidate.TkViewTests.test_real_widgets_render_literal_truth_and_owner_history",
+    "test_conversation_view_candidate.DesktopFlowTests.test_desktop_sends_clock_to_shared_session_and_renders_receipt",
     "test_conversation_view_candidate.TkViewTests.test_submission_no_fake_reply_and_rejected_draft_retained",
     "test_conversation_view_candidate.TkViewTests.test_voice_unavailable_does_not_disable_text",
     "test_live_device_probe.DeviceTests.test_capture_failure",
