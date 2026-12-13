@@ -14,6 +14,7 @@ from .request import ContextReference, Request, RequestOrigin, require_identifie
 
 
 DEFAULT_HISTORY_LIMIT = 20
+MODEL_HISTORY_LIMIT = 6
 # Short context: recent turns and short field text, so history cannot swamp the request.
 SHORT_FIELD_LIMIT = 200
 
@@ -158,7 +159,7 @@ def build_context(memory: Memory, conversation_id: str, request: Request, *,
     if type(include_recall) is not bool:
         raise ValueError("invalid recall policy")
     knowledge, events = memory.recall(conversation_id, request, exclude=tuple(
-        item.request.request_id for item in history[-6:])) if include_recall else ((), ())
+        item.request.request_id for item in history[-MODEL_HISTORY_LIMIT:])) if include_recall else ((), ())
     context = ConversationContext(conversation_id, request, history, preferences, candidates, catalog,
                                   memory.open_question(conversation_id), goal_cards, knowledge, events)
     if not set(context.goal_references) <= set(origin.available_references):
