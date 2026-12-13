@@ -4,6 +4,10 @@
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
+## İzole hazırlık — 13.1 (13 Aralık 2026)
+
+Kullanıcı 13'ün bütün alt görevlerini ayrı hazırlamamızı istedi. Temel: #16 / ef2678cb5a4908b8d6ec7452ce69174639b0fe77; 06 henüz merge değil, 10–11 #28/#30 ayrı dallarda ve kabul açık. 13 üretim kabulü veya main'deki aktif kart değişmez. Bu dalda 06 sahibinin dosyaları değiştirilmez; sadece bağımsız hazırlık dalında ortak WindowsDevice geliştirilecek. 13.1 amaç: yerel API ile süreç yolu, PID, thread, oluşturulma zamanı, HWND, sınıf ve odak/DPI gözlemi; belirsiz/yeniden kullanılmış hedefi reddet. Mevcut tarayıcı kontrolü aynı kimlik okuyucusunu kullanacak. Dosyalar: src/jarvis/windows_device.py, tests/test_desktop_observation.py. İşlem yetkisi ve Scheduler 10–11 entegrasyonu kapsam dışı (bağımlılık kabulüne dek); gerçek UIA/OCR/VLM ve eylem henüz yok. İlk adım native imzalar ve gözlem/kimlik regresyonları. Sonra UIA ve güvenli tipli etki, ortak lease ve durable result entegrasyonu, gerçek Windows senaryoları. Doğrulama: unittest discover -s tests -p test_desktop_observation.py, ortak scripts/validate_windows.py, Windows CI; gerçek cihaz ayrı. Araştırma ROADMAP 13 ve 8 Aralık kaynak eşlemesi; orijinal txt bulunamadı. API kaynakları Microsoft Learn GetWindowThreadProcessId, GetProcessTimes, GetForegroundWindow, GetDpiForWindow ve UI Automation. Model adayları OmniParser V2, Qwen3-VL-2B (Apache 2.0); kurulum ve gerçek kalite henüz ölçülmedi.
+
 ## 1. İlk okunacak özet
 
 **Güncel kabul:** GitHub Actions `Windows acceptance` güncel PR başının tam SHA'sında başarılı olmalı ve doğrulama raporu `validation.exit_code=0` göstermeli. Aşağıdaki eski iş PC sonuçları tarihî kanıttır; yeni PR için zorunluluk veya güncel PASS değildir. Ürüne özel gerçek cihaz/model senaryoları ayrıca kanıtlanır.
