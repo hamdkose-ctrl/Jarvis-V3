@@ -463,10 +463,10 @@ class Memory:
             return tuple(item[3] for item in ranked_facts), tuple(item[3] for item in ranked_events)
 
     def forget_conversation(self, conversation_id: str) -> bool:
-        """Delete a transcript and explicitly linked knowledge in one transaction.
+        """Clear a transcript and linked knowledge, keeping the conversation identity.
 
-        Knowledge source identities equal to this conversation ID are linked;
-        unrelated copies or independent sources are not silently deleted.
+        Core may still own active goals under that ID; forgetting Memory must
+        not orphan those goals. Unrelated copies are independent sources.
         """
         require_identifier(conversation_id, "conversation id")
         with self._transaction(write=True) as db:
@@ -475,5 +475,4 @@ class Memory:
             db.execute("DELETE FROM knowledge WHERE source=?", (conversation_id,))
             db.execute("DELETE FROM questions WHERE conversation_id=?", (conversation_id,))
             db.execute("DELETE FROM turns WHERE conversation_id=?", (conversation_id,))
-            db.execute("DELETE FROM conversations WHERE id=?", (conversation_id,))
             return True
