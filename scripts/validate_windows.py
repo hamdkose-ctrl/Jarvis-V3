@@ -21,6 +21,13 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "check_request_boundary.RequestBoundaryTests.test_copy_and_deepcopy_cannot_create_second_request",
+    "check_request_boundary.RequestBoundaryTests.test_replace_and_direct_construction_cannot_mint_final",
+    "test_conversation_view_candidate.TkViewTests.test_fault_does_not_prevent_ending_active_capture_or_speech",
+    "test_conversation_view_candidate.TkViewTests.test_independent_device_failure_preserves_other_controls",
+    "test_voice_probe.ProbeMetrics.test_early_endpoint_with_slow_processing_not_latency_success",
+    "test_voice_probe.ProbeMetrics.test_empty_early_endpoint_then_late_final_not_success",
+    "test_voice_probe.ProbeMetrics.test_single_valid_endpoint_measures_wall_clock",
     # Roadmap 07 isolated preparation regressions (not physical device acceptance).
     "check_request_boundary.RequestBoundaryTests.test_actual_common_request_and_unmodified_meaning",
     "check_request_boundary.RequestBoundaryTests.test_concurrent_final_claim_has_one_winner",

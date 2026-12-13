@@ -44,7 +44,8 @@ class Snapshot:
     revision: int
     messages: tuple[Message, ...] = field(repr=False)
     activities: frozenset[Activity] = frozenset()
-    voice_available: bool = False
+    microphone_available: bool = False
+    speaker_available: bool = False
     muted: bool = False
     capture_open: bool = False
 
@@ -57,18 +58,35 @@ class Snapshot:
             raise ValueError('invalid messages')
         if type(self.activities) is not frozenset or not all(isinstance(x, Activity) for x in self.activities):
             raise ValueError('invalid activities')
-        if not all(type(x) is bool for x in (self.voice_available, self.muted, self.capture_open)):
+        if not all(type(x) is bool for x in (self.microphone_available, self.speaker_available, self.muted, self.capture_open)):
             raise ValueError('invalid voice flags')
 
 
 def status_text(snapshot: Snapshot) -> str:
     """Present actual owner observations; overlapping activities stay visible."""
     labels = [a.value for a in Activity if a in snapshot.activities]
-    if not snapshot.voice_available:
+    if not snapshot.microphone_available and not snapshot.speaker_available:
         labels.append('Ses kullanılamıyor')
-    elif snapshot.muted:
+    else:
+        if not snapshot.microphone_available:
+            labels.append('Mikrofon kullanılamıyor')
+        if not snapshot.speaker_available:
+            labels.append('Hoparlör kullanılamıyor')
+    if snapshot.muted:
         labels.append('Ses kapalı')
     return ' · '.join(labels) or 'Hazır'
+
+
+def control_available(snapshot: Snapshot, control: Control) -> bool:
+    if control is Control.BEGIN_CAPTURE:
+        return snapshot.microphone_available and not snapshot.capture_open
+    if control is Control.END_CAPTURE:
+        return snapshot.capture_open
+    if control is Control.STOP_SPEECH:
+        return snapshot.speaker_available or Activity.SPEAKING in snapshot.activities
+    if control in (Control.MUTE, Control.UNMUTE):
+        return snapshot.speaker_available
+    return False
 
 
 class ViewBinding:
@@ -153,7 +171,7 @@ class ConversationView:
 
     def _dispatch(self, control: Control):
         snap = self.binding.snapshot
-        if snap is not None and snap.voice_available:
+        if snap is not None and control_available(snap, control):
             self._control(control)
 
     def _capture(self):
@@ -181,6 +199,9 @@ class ConversationView:
         self.send.state(['!disabled'])
         self.capture.configure(text='Konuşmayı bitir' if snapshot.capture_open else 'Konuş')
         self.mute.configure(text='Sesi aç' if snapshot.muted else 'Sesi kapat')
-        for button in (self.capture, self.stop, self.mute):
-            button.state(['!disabled'] if snapshot.voice_available else ['disabled'])
+        for button, control in (
+                (self.capture, Control.END_CAPTURE if snapshot.capture_open else Control.BEGIN_CAPTURE),
+                (self.stop, Control.STOP_SPEECH),
+                (self.mute, Control.UNMUTE if snapshot.muted else Control.MUTE)):
+            button.state(['!disabled'] if control_available(snapshot, control) else ['disabled'])
         return True

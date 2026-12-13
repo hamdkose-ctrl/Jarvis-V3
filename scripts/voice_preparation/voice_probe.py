@@ -69,19 +69,20 @@ def measure_seda(rec, path, speech_end):
     samples, rate = read_wav(str(path))
     stream = rec.stream()
     finals = []
-    times = []
+    endpoints = []
     chunk_size = rate//20  # 50 ms replay blocks; not a microphone driver.
     start = time.perf_counter()
     for i in range(0, len(samples), chunk_size):
         block = samples[i:i+chunk_size]
-        deadline = start + (i+len(block))/rate
+        audio_offset = (i+len(block))/rate
+        deadline = start + audio_offset
         time.sleep(max(0, deadline-time.perf_counter()))
         stream.accept(block, sample_rate=rate)
         if stream.is_endpoint:
             text = stream.end_utterance()
+            endpoints.append((audio_offset, time.perf_counter()-start, bool(text.strip())))
             if text.strip():
                 finals.append(text)
-                times.append(time.perf_counter()-start)
     tail = stream.finish()
     forced = bool(tail.strip())
     if forced:
@@ -89,9 +90,14 @@ def measure_seda(rec, path, speech_end):
     # A forced EOF final is not natural endpoint latency. Split utterances are failures
     # of single-utterance endpointing; do not silently score them as fast successes.
     natural_ms = None
-    if speech_end is not None and len(times)==1 and not forced and times[0]>=speech_end:
-        natural_ms = (times[0]-speech_end)*1000
-    return ' '.join(finals), natural_ms, len(times), forced
+    # A slow decoder's wall clock can be beyond the annotated speech end even
+    # when it has only consumed an early portion of the utterance. Count empty
+    # endpoint events too: an extra segmentation is not a single final.
+    if speech_end is not None and len(endpoints)==1 and not forced:
+        offset, elapsed, nonempty = endpoints[0]
+        if nonempty and offset >= speech_end and elapsed >= speech_end:
+            natural_ms = (elapsed-speech_end)*1000
+    return ' '.join(finals), natural_ms, len(endpoints), forced
 
 
 def summarize(rows):
@@ -198,7 +204,7 @@ def stt(args):
         a,b = words(r['reference']),words(text)
         results.append({'id':r['id'],'condition':r['condition'],'critical':r['critical'],
                         'reference_words':len(a),'edits':edits(a,b),'exact':a==b,
-                        'endpoint_ms':latency,'natural_finals':count,'forced_eof':forced,
+                        'endpoint_ms':latency,'natural_endpoint_events':count,'forced_eof':forced,
                         'wall_ms':wall_ms})
     report = {'scope':'paced WAV replay' if args.engine=='seda' else 'offline file baseline',
               'engine':args.engine,'model':args.model if args.engine=='seda' else ('ufakai/ufakzeka-kulak '+args.decoder if args.engine=='kulak' else 'package default (unverified revision)'),

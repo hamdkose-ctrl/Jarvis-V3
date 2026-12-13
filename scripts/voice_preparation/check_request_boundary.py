@@ -1,5 +1,7 @@
 """Run explicitly with the real Jarvis checkout's src on PYTHONPATH."""
 import unittest
+from copy import copy, deepcopy
+from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from datetime import datetime, timezone
@@ -31,16 +33,26 @@ class RequestBoundaryTests(unittest.TestCase):
         self.assertIsNone(gate.final(capture, final.text))
 
     def test_origin_mismatch_and_non_final_fail_closed(self):
-        for final in (None, 'Sesi aç', FinalSpeech('other', self.session, 'Sesi aç'),
-                      FinalSpeech('profile', uuid4().hex, 'Sesi aç')):
+        def issued(profile, session):
+            gate = CaptureGate()
+            token = gate.begin(profile, session)
+            gate.release(token)
+            return gate.final(token, 'Sesi aç')
+        for final in (None, 'Sesi aç', issued('other', self.session),
+                      issued('profile', uuid4().hex)):
             with self.assertRaises(ValueError): request_from_final(final, self.origin)
         text_origin = RequestOrigin(self.session,'local','profile',RequestSource.TEXT)
         with self.assertRaises(ValueError):
-            request_from_final(FinalSpeech('profile', self.session, 'Sesi aç'), text_origin)
+            request_from_final(issued('profile', self.session), text_origin)
 
     def test_empty_final_rejected_by_common_contract(self):
+        gate = CaptureGate()
+        token = gate.begin('profile', self.session)
+        gate.release(token)
+        final = gate.final(token, '  ')
+        self.assertIsNone(final)
         with self.assertRaises(ValueError):
-            request_from_final(FinalSpeech('profile', self.session, '  '), self.origin)
+            request_from_final(final, self.origin)
 
     def test_final_is_claimed_only_once(self):
         gate = CaptureGate()
@@ -70,6 +82,28 @@ class RequestBoundaryTests(unittest.TestCase):
             results = [pool.submit(submit) for _ in range(2)]
             values = [f.result(timeout=5) for f in results]
         self.assertEqual(sum(isinstance(v, Request) for v in values), 1)
+
+    def test_copy_and_deepcopy_cannot_create_second_request(self):
+        gate = CaptureGate()
+        token = gate.begin('profile', self.session)
+        gate.release(token)
+        final = gate.final(token, 'Sesi 30 yap')
+        aliases = (copy(final), deepcopy(final))
+        request_from_final(final, self.origin)
+        for alias in aliases:
+            with self.assertRaises(ValueError):
+                request_from_final(alias, self.origin)
+
+    def test_replace_and_direct_construction_cannot_mint_final(self):
+        gate = CaptureGate()
+        token = gate.begin('profile', self.session)
+        gate.release(token)
+        final = gate.final(token, 'Sesi 30 yap')
+        with self.assertRaises((TypeError, ValueError)):
+            replace(final, text='Sesi 90 yap')
+        with self.assertRaises((TypeError, ValueError)):
+            FinalSpeech('profile', self.session, 'Sesi 90 yap')
+        self.assertEqual(request_from_final(final, self.origin).text, 'Sesi 30 yap')
 
 
 if __name__ == '__main__': unittest.main(verbosity=2)

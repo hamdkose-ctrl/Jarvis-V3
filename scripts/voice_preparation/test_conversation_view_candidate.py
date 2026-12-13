@@ -21,7 +21,7 @@ class PresentationTests(unittest.TestCase):
             Message('Windows uzmanı', 'Yapıldı')
 
     def test_simultaneous_state_not_hidden(self):
-        snap = snapshot(voice_available=True, activities=frozenset({Activity.WORKING, Activity.LISTENING}))
+        snap = snapshot(microphone_available=True, speaker_available=True, activities=frozenset({Activity.WORKING, Activity.LISTENING}))
         self.assertEqual(status_text(snap), 'Dinliyor · Çalışıyor')
 
     def test_voice_error_preserves_work_status(self):
@@ -29,7 +29,7 @@ class PresentationTests(unittest.TestCase):
         self.assertEqual(status_text(snap), 'Çalışıyor · Ses kullanılamıyor')
 
     def test_mute_does_not_imply_work_cancelled(self):
-        snap = snapshot(voice_available=True, muted=True, activities=frozenset({Activity.WORKING}))
+        snap = snapshot(microphone_available=True, speaker_available=True, muted=True, activities=frozenset({Activity.WORKING}))
         self.assertEqual(status_text(snap), 'Çalışıyor · Ses kapalı')
 
     def test_stale_or_wrong_profile_rejected(self):
@@ -42,7 +42,7 @@ class PresentationTests(unittest.TestCase):
         self.assertIs(view.snapshot, latest)
 
     def test_snapshot_type_validation(self):
-        for args in ({'revision':True}, {'activities':{'working'}}, {'muted':1}, {'messages':[]}):
+        for args in ({'revision':True}, {'activities':{'working'}}, {'muted':1}, {'microphone_available':1}, {'speaker_available':1}, {'messages':[]}):
             with self.assertRaises(ValueError): snapshot(**args)
 
 
@@ -89,12 +89,12 @@ class TkViewTests(unittest.TestCase):
         self.assertNotIn('Sesi değiştirme', self.view.history.get('1.0','end'))
 
     def test_controls_are_typed_and_do_not_mutate_state(self):
-        self.view.render(snapshot(voice_available=True, activities=frozenset({Activity.WORKING})))
+        self.view.render(snapshot(microphone_available=True, speaker_available=True, activities=frozenset({Activity.WORKING})))
         self.view.capture.invoke(); self.view.stop.invoke(); self.view.mute.invoke()
         self.assertEqual(self.controls,[Control.BEGIN_CAPTURE, Control.STOP_SPEECH, Control.MUTE])
         self.assertFalse(self.view.binding.snapshot.muted)
         self.assertIn('Çalışıyor', self.view.status.cget('text'))
-        self.view.render(snapshot(revision=1,voice_available=True, muted=True,capture_open=True))
+        self.view.render(snapshot(revision=1,microphone_available=True, speaker_available=True, muted=True,capture_open=True))
         self.view.capture.invoke(); self.view.mute.invoke()
         self.assertEqual(self.controls[-2:], [Control.END_CAPTURE,Control.UNMUTE])
 
@@ -104,5 +104,24 @@ class TkViewTests(unittest.TestCase):
         self.assertEqual(self.controls,[])
         self.view.entry.insert(0,'Merhaba'); self.view.send.invoke()
         self.assertEqual(self.sent,['Merhaba'])
+
+    def test_independent_device_failure_preserves_other_controls(self):
+        self.view.render(snapshot(microphone_available=False, speaker_available=True))
+        self.view.capture.invoke(); self.view.stop.invoke(); self.view.mute.invoke()
+        self.assertEqual(self.controls,[Control.STOP_SPEECH,Control.MUTE])
+        self.assertIn('Mikrofon kullanılamıyor',self.view.status.cget('text'))
+        self.view.render(snapshot(revision=1,microphone_available=True,speaker_available=False))
+        self.view.capture.invoke(); self.view.stop.invoke(); self.view.mute.invoke()
+        self.assertEqual(self.controls[-1:], [Control.BEGIN_CAPTURE])
+        self.assertEqual(len(self.controls),3)
+        self.assertIn('Hoparlör kullanılamıyor',self.view.status.cget('text'))
+        self.view.entry.insert(0,'Merhaba'); self.view.send.invoke()
+        self.assertEqual(self.sent,['Merhaba'])
+
+    def test_fault_does_not_prevent_ending_active_capture_or_speech(self):
+        self.view.render(snapshot(capture_open=True, activities=frozenset({Activity.SPEAKING,Activity.WORKING})))
+        self.view.capture.invoke(); self.view.stop.invoke(); self.view.mute.invoke()
+        self.assertEqual(self.controls,[Control.END_CAPTURE,Control.STOP_SPEECH])
+        self.assertIn('Çalışıyor',self.view.status.cget('text'))
 
 if __name__ == '__main__': unittest.main()

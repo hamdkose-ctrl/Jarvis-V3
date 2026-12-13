@@ -1,5 +1,8 @@
 import unittest
-from voice_probe import words, edits, percentile, summarize, kulak_padding
+import sys
+from types import SimpleNamespace
+from unittest.mock import patch
+from voice_probe import words, edits, percentile, summarize, kulak_padding, measure_seda
 
 class ProbeMetrics(unittest.TestCase):
     def test_turkish(self):
@@ -25,5 +28,43 @@ class ProbeMetrics(unittest.TestCase):
         self.assertEqual(s['endpoint_unmeasured'],1)
         self.assertEqual(s['silent_false_transcripts'],1)
         self.assertAlmostEqual(s['wer_percent'],100/6)
+
+    def _replay(self, endpoints, *, speech_end=.2, processing=.0, tail=''):
+        class Clock:
+            now = 0.0
+            def sleep(self, seconds): self.now += seconds
+            def read(self): return self.now
+        clock = Clock()
+        class Stream:
+            blocks = 0
+            def accept(self, samples, sample_rate):
+                self.blocks += 1
+                clock.now += processing
+            @property
+            def is_endpoint(self): return self.blocks in endpoints
+            def end_utterance(self): return endpoints[self.blocks]
+            def finish(self): return tail
+        module = SimpleNamespace(read_wav=lambda path: ([0]*8000,16000))
+        with patch.dict(sys.modules, {'sedalib':module}), patch('voice_probe.time.perf_counter', clock.read), patch('voice_probe.time.sleep', clock.sleep):
+            return measure_seda(SimpleNamespace(stream=Stream),'test.wav',speech_end)
+
+    def test_early_endpoint_with_slow_processing_not_latency_success(self):
+        text, latency, count, forced = self._replay({1:'sesi aç'}, processing=.3)
+        self.assertEqual(text,'sesi aç')
+        self.assertIsNone(latency)
+        self.assertEqual(count,1)
+        self.assertFalse(forced)
+
+    def test_empty_early_endpoint_then_late_final_not_success(self):
+        text, latency, count, forced = self._replay({1:'',6:'sesi aç'})
+        self.assertEqual(text,'sesi aç')
+        self.assertIsNone(latency)
+        self.assertEqual(count,2)
+
+    def test_single_valid_endpoint_measures_wall_clock(self):
+        text, latency, count, forced = self._replay({6:'sesi aç'})
+        self.assertAlmostEqual(latency,100)
+        self.assertEqual((text,count,forced),('sesi aç',1,False))
+        self.assertIsNone(self._replay({6:'sesi aç'},tail='ek')[1])
 
 if __name__=='__main__': unittest.main()

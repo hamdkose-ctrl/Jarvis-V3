@@ -3,7 +3,7 @@ No microphone, TTS model, authorization, task lifecycle or application runtime.
 Tokens belong to one owner instance; a stopped generation never becomes active again.
 """
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import InitVar, dataclass, field
 from enum import Enum
 from threading import Lock
 from datetime import datetime, timezone
@@ -144,6 +144,9 @@ class Capture:
     session_id: str
 
 
+_FINAL_ISSUER = object()
+
+
 @dataclass(frozen=True, eq=False, slots=True)
 class FinalSpeech:
     profile_id: str
@@ -153,6 +156,19 @@ class FinalSpeech:
     _created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc), init=False, repr=False)
     _claim_lock: object = field(default_factory=Lock, init=False, repr=False)
     _claimed: bool = field(default=False, init=False, repr=False)
+    _issuer: InitVar[object] = None
+
+    def __post_init__(self, _issuer):
+        if _issuer is not _FINAL_ISSUER:
+            raise ValueError('final must be issued by capture gate')
+
+    def __copy__(self):
+        return self
+
+    def __deepcopy__(self, memo):
+        # This local handle and its claim lock must never be duplicated.
+        memo[id(self)] = self
+        return self
 
 
 class CaptureGate:
@@ -199,20 +215,20 @@ class CaptureGate:
             self._released = False
             if not text.strip():
                 return None
-            return FinalSpeech(token.profile_id, token.session_id, text.strip())
+            return FinalSpeech(token.profile_id, token.session_id, text.strip(), _issuer=_FINAL_ISSUER)
 
 
 def request_from_final(final: FinalSpeech, origin):
     """Construct only the existing Request; the shared session still owns dispatch.
 
-    One successful claim per final object, even with concurrent callers. The
+    One successful claim per gate-issued final, including copies and concurrent callers. The
     stable request identity also lets the common session reject repeat dispatch.
     This is not persistent replay protection or an authorization grant. The trusted
     origin comes from the session, never from recognized audio.
     """
     from jarvis.request import RequestOrigin, RequestSource
 
-    if not isinstance(final, FinalSpeech) or not isinstance(origin, RequestOrigin):
+    if type(final) is not FinalSpeech or not isinstance(origin, RequestOrigin):
         raise ValueError('typed final and trusted origin required')
     if (origin.source is not RequestSource.VOICE or
             (final.profile_id, final.session_id) != (origin.profile_id, origin.session_id)):
