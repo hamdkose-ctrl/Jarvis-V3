@@ -324,6 +324,13 @@ def main() -> int:
                                help="Açık kişisel tercih anahtarını kaydet/düzelt; değeri stdin'den oku.")
     memory_action.add_argument("--list-preferences", action="store_true", help="Yerel kişisel tercihleri göster.")
     memory_action.add_argument("--delete-preference", metavar="KEY", help="Belirtilen yerel tercihi sil.")
+    memory_action.add_argument("--list-knowledge", action="store_true", help="Kaynaklı yerel bilgileri göster.")
+    memory_action.add_argument("--set-knowledge", action="store_true",
+                               help="stdin JSON: key, value, source, expected_version (düzeltmede).")
+    memory_action.add_argument("--delete-knowledge", action="store_true",
+                               help="stdin JSON: key, expected_version.")
+    memory_action.add_argument("--forget-knowledge-source", action="store_true",
+                               help="stdin JSON: source. Bu kaynaktan türetilen bilgileri sil.")
     args = parser.parse_args()
     route = None
     if args.provider is not None or args.model is not None:
@@ -339,7 +346,8 @@ def main() -> int:
             parser.error("Görev sınıfı için uygun model yok.")
     managing_memory = (args.list_conversations or args.show_conversation is not None
                        or args.set_preference is not None or args.list_preferences
-                       or args.delete_preference is not None)
+                       or args.delete_preference is not None or args.list_knowledge
+                       or args.set_knowledge or args.delete_knowledge or args.forget_knowledge_source)
     if managing_memory and (args.resume_conversation is not None or route is not None
                             or args.configure_free is not None or args.allow_free_alternative):
         parser.error("Yerel hafıza yönetimi ayrı işlemdir.")
@@ -392,6 +400,33 @@ def main() -> int:
                         print("JARVIS: Tercih bulunamadı.", file=sys.stderr)
                         return 1
                     print("JARVIS: Tercih silindi.")
+                elif args.list_knowledge:
+                    for entry in memory.knowledge(limit=1000):
+                        print(json.dumps({
+                            "key": entry.key, "value": entry.value, "source": entry.source,
+                            "version": entry.version, "updated_at": entry.updated_at.isoformat(),
+                        }, ensure_ascii=False))
+                elif args.set_knowledge or args.delete_knowledge or args.forget_knowledge_source:
+                    data = json.loads(sys.stdin.readline())
+                    if type(data) is not dict:
+                        raise ValueError("invalid knowledge input")
+                    if args.set_knowledge:
+                        if set(data) not in ({"key", "value", "source"},
+                                             {"key", "value", "source", "expected_version"}):
+                            raise ValueError("invalid knowledge fields")
+                        entry = memory.set_knowledge(**data, updated_at=datetime.now(timezone.utc))
+                        print(f"JARVIS: Bilgi kaydedildi. Sürüm: {entry.version}")
+                    elif args.delete_knowledge:
+                        if set(data) != {"key", "expected_version"}:
+                            raise ValueError("invalid knowledge fields")
+                        if not memory.delete_knowledge(**data):
+                            print("JARVIS: Bilgi bulunamadı veya sürüm değişti.", file=sys.stderr)
+                            return 1
+                        print("JARVIS: Bilgi silindi.")
+                    else:
+                        if set(data) != {"source"}:
+                            raise ValueError("invalid source fields")
+                        print(f"JARVIS: Silinen bilgi: {memory.delete_knowledge_source(**data)}")
                 return 0
             # The OS profile lock proves that no previous profile process is live.
             GoalCore(profile).recover_after_process_exit()
