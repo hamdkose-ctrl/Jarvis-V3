@@ -4,9 +4,12 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 import json
+import heapq
 import sqlite3
 from uuid import uuid4
 
+from .datapolicy import contains_secret
+from .retrieval import literal_score, terms
 from .paths import ProfilePaths
 from .request import (
     ContextReference, Request, RequestOrigin, RequestSource, UIInput,
@@ -414,3 +417,63 @@ class Memory:
         require_text(source, "knowledge source")
         with self._transaction(write=True) as db:
             return db.execute("DELETE FROM knowledge WHERE source=?", (source,)).rowcount
+
+
+    def recall(self, conversation_id: str, request: Request, *, exclude=(), limit=4):
+        """Relevant literal candidates across this profile, strictly as historical data.
+
+        The caller must decide whether this data can leave the device. No
+        assistant-generated historical reply is reused as a personal fact.
+        """
+        limit = self._limit(limit)
+        if not isinstance(request, Request) or (request.owner_id, request.profile_id) != ("local", self._profile_id):
+            raise ValueError("memory request scope mismatch")
+        query = terms(request.text or "")
+        with self._transaction() as db:
+            self._conversation(db, conversation_id)
+            current = db.execute("SELECT * FROM turns WHERE conversation_id=? AND request_id=?",
+                                 (conversation_id, request.request_id)).fetchone()
+            if current is None or self._turn(current).request != request:
+                raise ValueError("unknown or conflicting recall request")
+            if not query:
+                return (), ()
+            def facts():
+                for row in db.execute("SELECT * FROM knowledge"):
+                    entry = self._knowledge(row)
+                    if entry.updated_at > request.created_at or contains_secret(" ".join(
+                            (entry.key, entry.value, entry.source))):
+                        continue
+                    score = literal_score(query, entry.key, entry.value)
+                    if score:
+                        yield score, entry.updated_at, entry.version, entry
+            def events():
+                for row in db.execute("SELECT * FROM turns WHERE sequence<? AND text IS NOT NULL",
+                                      (current["sequence"],)):
+                    turn = self._turn(row)
+                    past = turn.request
+                    if (past.request_id in exclude or past.created_at >= request.created_at
+                            or contains_secret(past.text)):
+                        continue
+                    score = literal_score(query, past.text)
+                    if score:
+                        # Only the user's historical words; no model assertion or attachments.
+                        yield score, past.created_at, row["sequence"], HistoryTurn(past)
+            ranked_facts = heapq.nlargest(limit, facts(), key=lambda item: item[:3])
+            ranked_events = heapq.nlargest(limit, events(), key=lambda item: item[:3])
+            return tuple(item[3] for item in ranked_facts), tuple(item[3] for item in ranked_events)
+
+    def forget_conversation(self, conversation_id: str) -> bool:
+        """Delete a transcript and explicitly linked knowledge in one transaction.
+
+        Knowledge source identities equal to this conversation ID are linked;
+        unrelated copies or independent sources are not silently deleted.
+        """
+        require_identifier(conversation_id, "conversation id")
+        with self._transaction(write=True) as db:
+            if db.execute("SELECT 1 FROM conversations WHERE id=?", (conversation_id,)).fetchone() is None:
+                return False
+            db.execute("DELETE FROM knowledge WHERE source=?", (conversation_id,))
+            db.execute("DELETE FROM questions WHERE conversation_id=?", (conversation_id,))
+            db.execute("DELETE FROM turns WHERE conversation_id=?", (conversation_id,))
+            db.execute("DELETE FROM conversations WHERE id=?", (conversation_id,))
+            return True
