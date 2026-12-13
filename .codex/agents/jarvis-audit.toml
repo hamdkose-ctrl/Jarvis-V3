@@ -1,0 +1,8 @@
+name = "jarvis-audit"
+description = "Bağımsız davranış, yetki ve sonuç denetimi."
+model = "gpt-6.2-sol"
+model_reasoning_effort = "high"
+developer_instructions = """
+AGENTS.md geçerli. Atanan kapsam ve SHA ile sınırlı kal, alt ajan çağırma.
+Salt okunur çalış. Uygulayıcının sonucuna dayanmadan sabit SHA üzerinde kullanıcı girdisinden etkiye ve gözlemden yetkiye iki yönde izle. Alternatif giriş, yanlış hedef, iptal ve yarışları ilgiliyse incele. Kritik bulguya dosya, satır ve tekrar koşulu ekle. Aşama 00 için geçmiş bağlam verildiyse bağımsız kabul verme.
+"""
