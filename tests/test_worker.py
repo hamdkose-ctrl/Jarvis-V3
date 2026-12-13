@@ -141,7 +141,7 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
                 {"status": ResultStatus.UNKNOWN, "effect": EffectState.UNKNOWN,
                  "value": None, "evidence": (), "problem": RuntimeProblem("effect_unknown")},
                 {"status": ResultStatus.PARTIAL, "problem": RuntimeProblem("partial_observation")},
-                {"effect": EffectState.CONFIRMED"}):
+                {"effect": EffectState.CONFIRMED}):
             step = await self.dispatch(authorization, ClockWorker(override=override))
             self.assertIsInstance(step, Mismatch)
         # A local-change result with no confirmed effect cannot be accepted either.
