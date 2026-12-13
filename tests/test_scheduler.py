@@ -478,57 +478,106 @@ asyncio.run(work())
         self.assertIsNone(records[0].artifact)
 
     async def test_effect_journal_storage_never_retries_uncertain_operation(self):
-        # Storage-level fixture, NOT a production effect adapter or scheduler.
-        # The real file represents the external effect; the canonical dispatcher
-        # must later call this hook after its permission/physical fence.
+        # Real process exits and real file append. This fixture exercises the
+        # transactional storage hooks, NOT an authorized production dispatcher.
         from hashlib import sha256
         capability = replace(self.catalog.hub.get("read_a"), effect_kind=EffectKind.LOCAL_CHANGE)
         self.catalog = Catalog(CapabilityHub((capability,)), (self.catalog.entries[0],))
-        for phase in ("before_effect", "after_effect", "after_receipt"):
+        child = """
+import os, sys
+from dataclasses import replace
+from datetime import datetime, timezone
+from hashlib import sha256
+from pathlib import Path
+from uuid import uuid4
+from jarvis.capability import Capability, EffectKind, Support, ValueKind
+from jarvis.core_goals import AttemptStatus, GoalConflict, GoalCore
+from jarvis.paths import ProfilePaths
+from jarvis.request import ContextReference, RequestOrigin, RequestSource
+from jarvis.runtime import Correlation, GoalLifecycle
+
+root, conv, session, req, goal, phase = sys.argv[1:]
+core = GoalCore(ProfilePaths(Path(root) / "p"))
+origin = RequestOrigin(session, "local", "p", RequestSource.TEXT)
+request = origin.create(req, datetime.now(timezone.utc), text="Dosyalari oku")
+state = core.read(goal, conv, request, origin=origin)
+step = state.steps[0]
+capability = Capability("read_a", "files", "files", "read_a", Support.SUPPORTED,
+                        (), ValueKind.TEXT, EffectKind.LOCAL_CHANGE)
+trace = Correlation.from_request(request, goal=state.identity,
+            plan_version=state.plan_version, step_id=step.step_id,
+            attempt_id=uuid4().hex)
+path = Path(root) / phase
+digest = sha256(str(path).encode()).hexdigest()
+with core._transaction(write=True) as db:
+    core._start_record(db, trace, capability.capability_id)
+    running = replace(state, lifecycle=GoalLifecycle.RUNNING, version=state.version+1,
+                      steps=(replace(step, lifecycle=GoalLifecycle.RUNNING,
+                                     attempt_id=trace.attempt_id),))
+    core._write_state(db, state, running)
+    operation = core._record_effect_intent(db, trace, capability, digest)
+with core._transaction(write=True) as db:
+    try:
+        core._record_effect_intent(db, trace, capability, digest)
+    except GoalConflict:
+        pass
+    else:
+        raise AssertionError("duplicate operation accepted")
+if phase == "before_effect":
+    os._exit(42)
+with path.open("a", encoding="utf-8") as output:
+    output.write(operation + "\\n")
+    output.flush()
+    os.fsync(output.fileno())
+if phase == "after_effect":
+    os._exit(42)
+assert path.read_text(encoding="utf-8").splitlines() == [operation]
+receipt = ContextReference("fixture_receipt", operation)
+with core._transaction(write=True) as db:
+    core._finish_record(db, trace, capability.capability_id,
+        AttemptStatus.ACCEPTED, observed=operation, effect_receipt=receipt)
+    core._commit_read_steps(db, running, (replace(running.steps[0],
+        lifecycle=GoalLifecycle.SUCCEEDED, attempt_id=None, value=operation,
+        evidence=(ContextReference("core_receipt", trace.attempt_id),)),))
+    if phase == "before_commit":
+        os._exit(42)
+os._exit(42)
+"""
+        for phase in ("before_effect", "after_effect", "before_commit", "after_receipt"):
             request, state = self.plan("read_a")
-            step = state.steps[0]
-            trace = Correlation.from_request(request, goal=state.identity,
-                        plan_version=state.plan_version, step_id=step.step_id,
-                        attempt_id=uuid4().hex)
             path = self.root / phase
-            digest = sha256(str(path).encode()).hexdigest()
-            with self.core._transaction(write=True) as db:
-                self.core._start_record(db, trace, capability.capability_id)
-                running = replace(state, lifecycle=GoalLifecycle.RUNNING, version=state.version+1,
-                                  steps=(replace(step, lifecycle=GoalLifecycle.RUNNING,
-                                                 attempt_id=trace.attempt_id),))
-                self.core._write_state(db, state, running)
-                operation = self.core._record_effect_intent(db, trace, capability, digest)
-            with self.core._transaction(write=True) as db:
-                with self.assertRaises(GoalConflict):
-                    self.core._record_effect_intent(db, trace, capability, digest)
-            if phase != "before_effect":
-                with path.open("a", encoding="utf-8") as output:
-                    output.write(operation + "\n")
-            if phase == "after_receipt":
-                # Fixture observes the actual persisted effect before giving evidence.
-                self.assertEqual(path.read_text(encoding="utf-8").splitlines(), [operation])
-                receipt = ContextReference("fixture_receipt", operation)
-                with self.core._transaction(write=True) as db:
-                    self.core._finish_record(db, trace, capability.capability_id,
-                        AttemptStatus.ACCEPTED, observed=operation, effect_receipt=receipt)
-                    self.core._commit_read_steps(db, running, (replace(running.steps[0],
-                        lifecycle=GoalLifecycle.SUCCEEDED, attempt_id=None, value=operation,
-                        evidence=(ContextReference("core_receipt", trace.attempt_id),)),))
+            proc = await asyncio.to_thread(
+                subprocess.run, [sys.executable, "-c", child, str(self.root), self.conv,
+                                 request.session_id, request.request_id,
+                                 state.identity.goal_id, phase],
+                capture_output=True, text=True, timeout=30)
+            self.assertEqual(proc.returncode, 42, proc.stderr)
             reopened = GoalCore(ProfilePaths(self.root / "p"))
-            reopened.recover_after_process_exit()
+            before, = reopened.effect_records(state.identity.goal_id, self.conv, request,
+                                              origin=self.origin)
+            confirmed = phase == "after_receipt"
+            self.assertEqual(before.status, EffectStatus.CONFIRMED if confirmed else EffectStatus.INTENT)
+            self.assertEqual(reopened.recover_after_process_exit(), 0 if confirmed else 1)
             row, = reopened.effect_records(state.identity.goal_id, self.conv, request,
                                           origin=self.origin)
-            self.assertEqual(row.operation_id, operation)
-            self.assertEqual(row.status, EffectStatus.CONFIRMED if phase == "after_receipt"
-                             else EffectStatus.UNKNOWN)
-            self.assertEqual(bool(row.receipt), phase == "after_receipt")
+            self.assertEqual(row.operation_id, before.operation_id)
+            self.assertEqual(row.target_digest, sha256(str(path).encode()).hexdigest())
+            self.assertEqual(row.status, EffectStatus.CONFIRMED if confirmed else EffectStatus.UNKNOWN)
+            self.assertEqual(bool(row.receipt), confirmed)
             recovered = reopened.read(state.identity.goal_id, self.conv, request, origin=self.origin)
             self.assertEqual(ready_candidates(recovered), ())
-            self.assertEqual(recovered.lifecycle, GoalLifecycle.SUCCEEDED if phase == "after_receipt"
+            self.assertEqual(recovered.lifecycle, GoalLifecycle.SUCCEEDED if confirmed
                              else GoalLifecycle.UNKNOWN)
+            attempt, = reopened.execution_records(state.identity.goal_id, self.conv, request,
+                                                 origin=self.origin)
+            self.assertEqual(attempt.status, AttemptStatus.ACCEPTED if confirmed
+                             else AttemptStatus.INTERRUPTED)
+            self.assertEqual(bool(attempt.evidence), confirmed)
             self.assertEqual(reopened.recover_after_process_exit(), 0)
+            with self.assertRaises(GoalConflict):
+                reopened.effect_records(state.identity.goal_id, uuid4().hex, request,
+                                        origin=self.origin)
             if phase == "before_effect":
                 self.assertFalse(path.exists())
             else:
-                self.assertEqual(path.read_text(encoding="utf-8").splitlines(), [operation])
+                self.assertEqual(path.read_text(encoding="utf-8").splitlines(), [row.operation_id])
