@@ -163,9 +163,9 @@ class Memory:
                     raise ValueError("memory profile mismatch")
                 if version in (0, 1, 2):
                     db.execute("""CREATE TABLE knowledge (
-                        key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL,
-                        source TEXT NOT NULL, version INTEGER NOT NULL CHECK(version > 0),
-                        updated_at TEXT NOT NULL)""")
+                        version INTEGER PRIMARY KEY AUTOINCREMENT,
+                        key TEXT UNIQUE NOT NULL, value TEXT NOT NULL,
+                        source TEXT NOT NULL, updated_at TEXT NOT NULL)""")
                     db.execute("PRAGMA user_version = 3")
                 yield db
                 db.commit()
@@ -377,7 +377,7 @@ class Memory:
         Creation requires an absent key; correction requires the current version.
         The caller labels provenance; the source text cannot authorize an action.
         """
-        candidate = Knowledge(key, value, source, 1, updated_at)
+        Knowledge(key, value, source, 1, updated_at)
         if expected_version is not None and (type(expected_version) is not int or expected_version < 1):
             raise ValueError("invalid expected knowledge version")
         with self._transaction(write=True) as db:
@@ -385,16 +385,15 @@ class Memory:
             if row is None:
                 if expected_version is not None:
                     raise ValueError("unknown knowledge key")
-                db.execute("INSERT INTO knowledge VALUES (?, ?, ?, ?, ?)",
-                           (key, value, source, 1, updated_at.isoformat()))
-                return candidate
-            previous = self._knowledge(row)
-            if expected_version != previous.version or updated_at < previous.updated_at:
-                raise ValueError("stale knowledge correction")
-            entry = Knowledge(key, value, source, previous.version + 1, updated_at)
-            db.execute("UPDATE knowledge SET value=?, source=?, version=?, updated_at=? WHERE key=?",
-                       (entry.value, entry.source, entry.version, entry.updated_at.isoformat(), key))
-            return entry
+            else:
+                previous = self._knowledge(row)
+                if expected_version != previous.version or updated_at < previous.updated_at:
+                    raise ValueError("stale knowledge correction")
+                db.execute("DELETE FROM knowledge WHERE key=?", (key,))
+            cursor = db.execute(
+                "INSERT INTO knowledge (key, value, source, updated_at) VALUES (?, ?, ?, ?)",
+                (key, value, source, updated_at.isoformat()))
+            return Knowledge(key, value, source, cursor.lastrowid, updated_at)
 
     def knowledge(self, *, limit=100) -> tuple[Knowledge, ...]:
         limit = self._limit(limit)
