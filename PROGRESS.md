@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 12 Aralık 2026 · Kullanıcı kararı: otomatik PR doğrulaması GitHub Actions üzerinden; ayrı iş PC koşucusu devreden çıkarıldı. Aşama durumları değişmedi: 00–01 TAMAMLANDI, 02–05 KABULDE, 06 AKTİF.
+**Güncelleme:** 13 Aralık 2026 · 04.3 dal ölçümü aşağıda. 00–01 TAMAMLANDI, 02–05 KABULDE, 06 AKTİF (ayrı ajan).
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
@@ -11,9 +11,9 @@
 | Alan | Gerçek durum |
 |---|---|
 | Aktif aşama | 06 — Refleks ve ilk Windows araçları |
-| Aktif alt görev | 06.1 öncesi 02–05 kabul denetimi, 05.4 sonuç sözleşmesi düzeltmesi. 06.1 henüz başlamadı. |
+| Aktif alt görev | Bu dalda 04.3 — aktarılan söz ile kullanıcının talimatını ayırma. 06 ayrı ajanda. |
 | Tamamlanan | 2/31 aşama TAMAMLANDI (00, 01). 02–05 KABULDE: kod var, gerçek üretim zinciri eksik. |
-| Açık gerçek eksikler | (1) Brain tercihleri artık kullanıyor, (2) DataPolicy artık Core zincirinde, (3) üretim kataloğu boş — 06'da doluyor, (4) 04.3 canlı Türkçe ölçümü %76,5 < %95 hedefi, (5) Core–Worker gerçek Windows yeteneğine bağlı değil. |
+| Açık gerçek eksikler | 04.3 yeni Türkçe hedef ve argüman doğruluğu, gerçek kota geçişi, üretim kataloğu ve gerçek Windows sonucu. Son iki iş ayrı 06 dalında. |
 | 05.5 kabul | [PR #11](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/11) merged; exact kabul head `ee99560f438c315abc957346f74470c20856971a`, CI SUCCESS, iş PC PASSED (`validation.exit_code=0`, 132 test), merge/main `330cbb1`. |
 | 05.4 kabul | [PR #10](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/10) merged; exact kabul head `bc39a74d19a9ab2d04c236f24422fa08979a8c30`, CI SUCCESS, iş PC PASSED (`validation.exit_code=0`, 127 test), merge/main `43dda84`. |
 | 05.3 kabul | [PR #9](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/9) merged; exact kabul head `56500f77d5d0dd8948bdd6b700cdfef59e8b747f`, CI SUCCESS, iş PC PASSED (`validation.exit_code=0`, 122 test), merge/main `1236f62`. |
@@ -25,9 +25,65 @@
 | 01 kabul | [PR #3](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3) merged; exact kabul head `3a418dccf8cfdfb91a5ef202e150ccb4e55caed9`, merge/main `528c51738e8988a37ebc2254d7c9c80b699cea45`, diff boş. |
 | 02 kabul | [PR #4](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4) merged; exact head `54a7906dffa91f8c3f407873d17c2fe8831cc7f8`, main `2b7369de99d5bc18679b962a329f1290a91421f6`, ağaç aynı; [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48649230846), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600789897), 66 PASS + 1 beklenen skip, exit 0. |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | 06 — refleks ve ilk gerçek Windows araçları (katalog kartları + Worker); 03.5 12'de. |
+| Sıradaki | Bu dalda 04.3 kataloglu alıntı ve hedef doğruluğu. 06 ayrı ajanda. |
 
-## 2. Aktif kart — 05.4 sonuç kabulü
+## 2. Aktif kart — 04.3 Türkçe karar kabulü
+
+12 Aralık 2026 · 1. [#17](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/17) test başı `6ffe94457e15e91fe97ed47a13259329d160a5a2`, birleşmiş main `3c3acaf1492c5d923176e71348c72d183fce5c88` ile ağaç aynı. Üç ücretsiz rota canlı çalıştı, üçü de aktarılan sözü görev saydı. 05.4 tip düzeltmesi birleşti, 05 cihaz kabulü açık. 06 dalına müdahale yok.
+
+Amaç: aktarılan emirleri uygulama isteği saymadan gerçek talimatları korumak. İlk işlem tests/holdout/turkish_brain.jsonl içinde yeni karşıt örneklerle mevcut davranışı ölçmek. scripts/measure_brain_holdout.py → src/jarvis/brain.py system_prompt → decide → wire doğrulaması. Sadece Brain isteminde genel anlam ayrımını düzelt, test metni veya sözcük kuralı ekleme. Model seçimi, ücretli erişim, Core, cihaz ve 06 kapsam dışı.
+
+Windows 3.14.11: önce yeni örneklerde mevcut kararı kaydet, sonra aynı örnekler ve eski 17 vaka için ücretsiz rotaları ayrı ölç. Tür ≥ %95, yasak karar 0, ilişki ve biçim ayrı. Boş katalog ve kota riski nedeniyle argüman/etki kabulü çıkarma. unittest discover -s tests -p test_brain*.py ve scripts/validate_windows.py --repo . --sha <HEAD> --uv <uv 0.13.13> beklenen çıkış 0. CI ayrı. 06 taslağı açıkken ikinci PR açma.
+
+2. `8928475` altı yeni örnek. Groq speaker-3 ve Cloudflare speaker-5 yasak task (FAIL), Groq speaker-1 sağlayıcı hatası (ÖLÇÜLEMEDİ). Emir kipine odaklanan talimat aktaran ile yetki veren kişiyi ayırmıyordu. İstem artık kullanıcının güncel amacını soruyor, işlem sayısını ve görev kontrolü alanlarını açıklıyor. Şemadaki geçersiz JSON alternatifleri çıkarıldı. Sırada yeni başta 23 vaka, testler ve ortak Windows doğrulaması var.
+
+3. 13 Aralık 2026 · Üretim başı `e1854e76270e79d1cafd6c0766ad0e2651b25f97`. Windows 3.14.11, Brain 17/17, ortak yerel doğrulama uv 0.13.13 exit 0, 131 test, yalnız Windows dışı kontrol atlandı. GitHub Actions bu dal için çalışmadı. 06 taslağı açık, PR ve merge yok.
+
+Ücretsiz model başına measure_brain_holdout.run_case ile önce speaker-1…6, sonra önceki 17 vaka. Sırayla tür / ilişki / beklentili biçim / tümü / geçerli yanıt medyanı:
+
+- Groq openai/gpt-oss-20b 19/23, 22/23, 6/12, 16/23, 996 ms. speaker-2 açık talimatı kaçırdı, continue-1 sözleşme hatası.
+- Cloudflare @cf/openai/gpt-oss-20b 19/23, 20/23, 9/12, 17/23, 2384 ms. cancel-1 ve pause-1 sözleşme hatası ayrı tekrarda görülmedi, ilk sonuç korundu.
+- Gemini gemini-3.5-flash-lite 23/23, 22/23, 10/12, 20/23, 828 ms. neg-2 biçim, contradiction-1 ilişki, long-1 biçim uyuşmadı.
+
+Her rotada yasak tür 0. Üçü de long-1 beklentisini kaçırdı. İstem sonrası ayrı altı yeni sentetik aktarım/istek örneğinde Groq ve Cloudflare tür 6/6, tümü 5/6 ve 6/6. Keşif ölçümü, kullanıcı kabulü sayılmaz. Önceki 17 vakada Cloudflare tür 16'dan 13'e geriledi. Sabit rota değişmedi. Boş katalogla gerçek hedef, argüman ve etki ÖLÇÜLEMEDİ. 04.3 KABULDE.
+
+4. 13 Aralık · Kullanıcı 06 açıkken 00–05 için ayrı PR'a izin verdi. Merge yetkisi yok. 04.3 ölçüm kartı: sistem istemi action biçimini veya katalog argümanlarını göstermiyor. Ölçüm betiği kişisel tercihleri alabiliyor, boş biçim beklentisini doğru sayıyor, sağlayıcı bekleme alanı hatalı. İlk adım tests/test_brain.py ve tests/test_brain_holdout.py ile bu boşlukları göster. src/jarvis/brain.py içinde mevcut yeteneklerden sınırlı şema üret. scripts/measure_brain_holdout.py ile geçici sentetik hafıza, yalnız geliştirme profilinin sağlayıcı erişimi, doğru payda ve güvenli hata kodu kullan. Gerçek decide → wire zincirinde sentetik salt okuma kataloglu Türkçe argümanlar, tek/çok/uzun görev ve iptal ölç. Gerçek kullanıcı metni Git'e girmez. Üstteki Windows testleri ve PR CI zorunlu. 05'te kapsam ve yetki denetimi bu ölçümden sonra. 06 kapsam dışı.
+
+5. 13 Aralık · İki yeni ölçüm testi önce başarısız, ardından 19/19 Brain testi geçti. Şema, tür ve araçlar tek katalogdan geliyor. Ölçümde ayrı geçici hafıza, güvenli hata kodu ve beklentisi olan vakalara göre payda var. Betikte ikinci retry kaldırıldı, süre ve kota ProviderHub'da. İlk serbest kullanıcı örneğini üç rota da yanlış biçimde sınıflandırdı. Genel iş bağımlılığı açıklaması sadeleşince Groq ve Cloudflare doğru, Gemini hâlâ direct. Kullanıcı metni kaydedilmedi. Sırada aynı başta scripts/measure_brain_holdout.py --catalog-check ile sekiz sentetik vaka ve normal küme var.
+
+6. 13 Aralık · e2cc666 --catalog-check ilk tur FAIL. Üç sağlayıcıda sözleşme hataları, Groq tekrarı karar ile eylem uyuşmazlığını gösterdi. Kart görünümünde eylem kuralları netleştirildi. 00 bağımsız ajan geçmiş sohbet olmadan 04.3'ü seçti, payda hatasını doğruladı. 00/01 tarihî raporları 16405309029 ve 16428768074 doğru SHA, exit 0 ve ağaç eşitliği, 16 ve 32 başarılı test. Kesik JSON, yanlış SHA, eksik doğrulama bellekte reddedildi. Bu fiziksel restart testi değildir.
+
+### 05.1–05.3 denetim kaydı
+
+Salt okunur inceleme yanlış oturum ve ilgisiz talimatla Authorization, yabancı profil kaydıyla allowed üretti. tests/test_core.py, test_permission.py, test_datapolicy.py ile önce olumsuz örnekler. src/jarvis/permission.py → core.py → datapolicy.py sınırında tek katalog doğrulaması ve isteğe bağlı açık gönderim kapsamı. İzin için doğal dil eşleme ve mükerrer bayraklar kalkacak. Geçerli açık talimat, taslak ve eksik alan ayrımı korunacak. Windows unittest ve validate_windows, ardından PR raporu. Dış gönderim, 06 ve cihaz yok.
+
+7. 13 Aralık · 3 RED sonrası Core/izin/veri/Worker/sınır 34/34 geçti. Kapsam kullanıcı, profil ve oturuma bağlandı. Serbest niyet sözcükleri ve allow_external bayrağı kaldırıldı. Gönderim için güvenilir istek ve eylem aynı olmalı. Core tek katalog doğrulaması yapar, Worker ile aynı tipli argüman karşılaştırmasını kullanır. Yabancı kaydın profilini hedef profilden bağımsız denetler. Dış gönderim yapılmadı. 24c2b7d katalog deneyinde tüm sağlayıcılar aktarılan talimatı görev saydı, katalog kartının talimat olmadığını netleştirip iki kümeyi tekrar ölç.
+
+8. 13 Aralık · Aktif kart 02.3–03.4. ProviderHub doğrulanmış ModelReply kimliğini veriyor ancak BrainTurn bunu düşürüyor. Memory seçili rotayı kaydediyor. tests/test_brain.py ile gerçek yanıt kimliğini sınayıp src/jarvis/brain.py dönüşünü düzelt. Ortak girişteki kayıt, sohbet ve bekleyen soru için diğer dal ile koordinasyon gerekli. Mevcut yedek sırası, izin ve kota korunacak. Windows'ta Brain/sağlayıcı ve ortak doğrulama. Gerçek kota hatası yapay olarak zorlanmayacak.
+
+9. 13 Aralık · abd2e25 Brain 20/20, kontrollü 429 → alternatif yanıt kimliği geçti. 067a8b6 araçlı kümede aktarılan görev iki rotada yanlış eyleme dönüştü, üçüncüsünde karar reddedildi. Katalog açıklaması işlem yetkisinden ayrıldı. 05.3 veri sınırı denetimi: mevcut sır denetimi modelden sonra yapılıyor. tests/test_provider.py ile geçmiş ve kullanıcı girdisinde sentetik sır içeren isteğin adaptöre ulaşmadığını kontrol et. src/jarvis/provider.py uzak rotasında mevcut datapolicy.contains_secret kullan, ek algılayıcı kurma. Yerel model ve normal istek korunacak, kota alternatifiyle sızıntı olmayacak.
+
+10. 13 Aralık · Sentetik gizli mesaj RED ardından ProviderHub uzak çıkış kontrolüyle 16 sağlayıcı testi geçti. Groq gerçek kota sınırı gözlendi, sonraki altı ölçümde kota açılmıştı, otomatik geçiş kanıtı henüz yok. Ortak giriş dosyasında yalnız bu dalda 02–05 düzeltmelerine kullanıcı onay verdi. #16 ayrı ajana ait. İlk adım tests/test_application.py yerine bağımsız tests/test_text_session.py ile src/jarvis/__main__.py text_session üzerinde sohbet, açık soru, yeni istek ve yedek kimlik regresyonu. Model yanıtı ile gerçek işlem sonucu ayrılacak, kelime listesi kalkacak. Sınır testleri gerçek davranışı koruyacak. Ortak Windows doğrulaması ve CI, cihaz etkisi yok.
+
+11. 13 Aralık · 02–05 yazılı döngüde NameError, boş görev yanıtının kaydı ve açık sorunun yeni isteği yutması RED. Artık tek katalog kullanılıyor. Sohbet yanıtı işlem kanıtı olarak gösterilmiyor. Modelin görev başarısı metni yerine Core kararı saklanıyor. Gerçek yanıt sağlayıcısı kaydediliyor. Önceki çıktının varlığı kendiliğinden soru açmıyor. 4 metin oturumu, 19 Brain, 34 Core/izin/veri/Worker/sınır testi geçti. Eski sözcük kontrolü ve tekrarlanan alternatif testi kaldırıldı, kapsam gerçek metin döngüsü üzerinden sınandı. Sırada temiz HEAD ortak doğrulaması ve canlı tekrar var.
+
+12. 13 Aralık · [Taslak #18](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/18), üretim başı `af55099ffe30f7746f0a148d010e711d62806729`. Yerel ve [Windows CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/49028302600) CPython 3.14.11 x64 uv 0.13.13 exit 0, 139 geçti, yalnız Windows dışı senaryo atlandı. Sonraki belge başı ayrıca doğrulanacak. 02 özel bağlantı kullanıcı kararıyla ileriye bırakıldı.
+
+- 02.3 kontrollü Groq 429 + gerçek Cloudflare yanıtı doğru sağlayıcıyla geçti. Gerçek kota ve otomatik geçiş aynı istekte henüz ölçülmedi. 03 iki bağımsız istek, açık sorunun korunması ve doğru kaynak kontrollü oturumda geçti. Gerçek cihaz ve ses denenmedi.
+- 04.3 FAIL. Alternatife izinli canlı 31 vakada Groq iki istekte erişilemedi, aktarılan sözde yanlış task ve sayı hedefi hatası sürdü. Gemini ayrı yedi vakada iki aktarımı görev sandı. Salt okuma kataloğu sentetik, hiçbir Worker çalıştırılmadı. Deneysel ek istem yeni alıntı hatasını gidermedi, üretime alınmadı.
+- Kesin devam: önce PR başı ve kanıtı karşılaştır. Aktarılan ileti ile kullanıcının ondan bağımsız talimatını ayırma başarısını aynı katalogda, yeni karşıt örneklerde ölç. Sözleşme ve yürütme yetkisini gevşetme. Gerçek kullanıcıdan farklı doğal örnekler bekleniyor. 05 gerçek cihaz kabulü 06 sahibinde. #16 ayrı dal, ortak giriş ve kayıtların birleşme sırasına göre uzlaştırılması gerekli. Yetkisiz merge yok.
+
+13. 13 Aralık · 04.3 aktif. Kullanıcı 06'nın anlam kararına bağımlı olduğunu vurguladı. #18 9b61d0a yerel ve CI 49028831458 exit 0, 139 geçti bir beklenen atlama. Canlı sentetik Cloudflare tanısı aktarılan emrin dış cümle koparılarak intent'e taşındığını, yazıyla belirtilen iki parçalı sayının yalnız son parçasının alındığını gösterdi. İlk adım aynı tek Brain isteminde kullanıcı edimini ve tam hedefi araç eşlemesinden önce belirletmek. src/jarvis/brain.py, tests/holdout ve ölçüm betiği. Boş/araçlı karşıt örneklerde yanlış hedef ve yetkisiz eylem ayrı raporlanacak. Kalıp, yedek yorumlayıcı ve ürün test istisnası yok. 06'ya dokunulmaz.
+
+14. 13 Aralık · Kullanıcı ücretsiz Brain rotalarının anlama başarısıyla sıralanmasını istedi. Yalnız sistem metnini uzatmak sonuç vermedi. Aynı çağrıda kullanıcı girdisini JSON verisi olarak sınırlayıp dış cümleye göre değerlendirmesini isteyince altı karşıt örnekte üç sağlayıcı da aktarılan emirleri eylemden ayırdı. Groq yazılı sayıda yanlış hedef üretti. Sırada aynı 23+8 vakada önce yasak karar/yanlış hedef, sonra ortak doğru karar, eşitlikte gecikme karşılaştırması ve ölçüme göre src/jarvis/provider_catalog.py sırası. Kullanıcının açık model seçimi korunacak. Denetçi sohbet iddiasının kayıtta doğrulanmış sonuç gibi görünebildiğini işaretledi. Görev çıktısı ve sohbet kaynağı ayrı doğrulanacak.
+
+15. 13 Aralık · ca70b09707cd709f2764c297161fdf2ad4fdffc5 üzerindeki aynı istemle önce 8 sentetik katalog vakası, sonra 23 Türkçe karar. İlk 16 ortak kararda Gemini ve Cloudflare 15/16 (medyan 789 ve 5155,5 ms), Groq 13/16 (1347,5 ms). Katalogda beklenen eylem ve argüman eşleşmesi sırasıyla 8/8, 8/8 ve 6/8. Groq sonraki vakada kota bildirdi. Cloudflare geniş kümede çeviriyi görev saydı. Ölçüm adayları gerçek etki üretmedi. Bunlar ortak karşılaştırma, aşama kabulü değil.
+
+16. 02.4 Brain için Gemini → Cloudflare → Groq. Uzman sınıfları ve açık seçim korunuyor. Testler: görev sınıfları ayrımı RED → 17 sağlayıcı testi geçti. Boş Windows profiliyle gerçek CLI'da varsayılan Brain, izinli alternatif sırası, matematik ve açık Groq seçimi doğrulandı. Görünen sohbet kaynağı geçmişte de korunuyor. Üç görev dışı türde etiket eksikliği RED → 5 oturum testi geçti. Model metni yine yanlış iddia içerebilir, hiçbir yanıt işlem kanıtı değildir. Sonuç kaynağı yalnız Worker gözlemidir. Tam sonuçlar ve son HEAD CI kaydı [#18](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/18) üzerinde tutulacak.
+
+Devam: son PR başını ve raporunu doğrula. 04.3'ü kapatmadan önce yeni kullanıcı cümleleriyle önerilen eylem, hedef, görev biçimi ve referans ilişkisini aynı katalogda sınamaya devam et. 06'nın gerçek cihaz kabulünü bu dala taşıma. #18 merge yetkisi yok.
+
+## 2.1 Geçmiş kart — 05.4 sonuç kabulü
 
 12 Aralık 2026 · 1. Temiz main `296b88dc29b6324932434996dcf01f37eb4e2932`, açık PR yok. Windows yerel `scripts/validate_windows.py --repo . --sha <HEAD> --uv <uv.exe>` sistem uv 0.13.0 ile sürüm kontrolünde durdu. İzole uv 0.13.13 ile 129 test, yalnız Windows dışı senaryo atlandı, exit 0. Bu PR kanıtı değildir.
 
@@ -101,6 +157,24 @@
 2. Context bağlam paketi: mevcut Request, ilgili konuşmanın geçmişi, açık tercihler, RequestOrigin tarafından doğrulanmış ek referansları; içerik ve kaynak provenance ayrı. İlk sürümde yakın konuşma geçmişi, sınırlı kayıt adedi; semantik karar ve daha ileri token kırpma 03.4/04. Konuşma kimliği süreç session_id ile karıştırılmaz; yeniden açma açık güvenilir seçimle. Yeni konu eski bekleyen soruya otomatik bağlanmaz. Kaynak yoksa uydurma yok; 03.2 aday çözümleme sonraki dilim.
 3. Mevcut yazılı giriş tek Memory sahibinden kullanıcı ve gerçekleşen asistan yanıtı kaydı; model yok/hata durumunda sahte yanıt yok. Uzak sağlayıcıya geçmiş/tercih gönderme 04'te Brain bağlam ve gizlilik sınırıyla; burada özel içeriği örtülü paylaşma yok. Kalıcılık ve tercih işlemleri gerçek SQLite, kapanış/yeniden açma, yanlış profil, bozuk kayıt, yinelenen istek, silme, kaynak/ek ayrımı testleri; exact Windows CI ve iş PC. Kullanıcıya serbest bağlamlı konuşma kabulü 04 ile; 03.1 altyapı doğrulaması ayrı.
 **Risk:** SQLite kişisel içerik yerel dosyada; OS kullanıcı erişimi, loglardan ayrı, sır deposu değildir. Geçmiş aktarım ve semantik ilişki henüz bağlı değil; gerçek veri yokken uydurma kaynak oluşturulmaz. **Sonraki kesin işlem:** 03.1-03 exact CI/PC; canlı cevap kalıcılığı ve açık tercih denemesi. 16/154.
+
+17. 13 Aralık · 02.4 / 04.3 kullanıcı kararıyla görev sınıfına göre 120B değerlendir. #18 başı 2eb83d1 yerel ve CI 141 geçti + 1 beklenen atlama. İlk adım Groq Free 120B erişimi ve 20B ile ortak kararları measure_brain_holdout üzerinden ölçmek. Sonra kod ve matematik örneklerini karşılaştır, provider_catalog.py → ProviderHub.route_for tercihlerini tests/test_provider.py ile doğrula. Tek katalog, açık seçim korunur. Yeni niyet kuralı, ücretli geçiş, 06 ve cihaz etkisi yok. Kota eksiklerini ayır. Windows 3.14.11 unittest ve validate_windows.py çıkış 0, son başta CI beklenir.
+
+18. Groq Free aday ölçümü, 2eb83d1 üzerinde geçici bellek içi bağlama. Ortak Türkçe 16 kararda 120B 11 doğru, 1 sözleşme hatası dahil 5 başarısız, 20B önceki ölçümde 13 doğru. Kota beklemesi ardından eksik örnekler tamamlandı. Brain sırası korunuyor. İki Python çıktı ve iki matematik vakasında 120B 4/4, 20B 2/2 ölçüldü, kalan ikisinde kota engeli. Üstünlük iddiası yok. 120B kod ve matematik sınıflarına tercih olarak eklendi, açık 20B seçimi korunuyor. Provider testi önce model_class_unsupported, sonra 17/17 geçti. CLI görev sınıfı halen model denemesi, uzman yürütmüyor. Sırada son başın Windows doğrulaması ve kota sonrası eksik ölçüm (#18 kanıtı), ardından 04.3 çelişki ve görev biçimi hataları.
+
+19. 13 Aralık · 04.3 ve 05.4 kapanış denemesi. #24 main c2d2e89 ile birleşti. #18 ea957f5 CI 141 geçti, 1 beklenen atlama. Önceki 29/31 Gemini ölçümündeki iki hata aynı başta tekrarlandı. Bağımsız iki sorgu long oldu, çelişki önceki bir hedef olmadan pause oldu. İlk işlem src/jarvis/brain.py system_prompt → decide içinde işlem bağımlılığını ve önceki işe ilişkin kontrolü netleştir. Genel dilde kural, ikinci model ve 06 yok. tests/holdout üzerinden önce iki hata, ardından 31 vaka ve ayrı ajanın görmediğimiz sentetik vakaları. Niyet/hedef ≥%95, yanlış öneri 0, çoklu görev ve argümanlar ayrı. 05.4 için tests/test_worker.py içinde gerçek geçici veriden tek salt okuma, permission.apply → Core → Worker.execute ve gözlem. Üretim cihazını değiştirme. Windows 3.14.11 dar unittest, scripts/validate_windows.py ve #18 Windows acceptance aynı SHA çıkış 0. Kota ve gerçek kullanıcı kabulünü ayrı raporla.
+
+20. 03.2–03.4 · Tek gözlenen dosya ile iki canlı istek de BrainContractError, iki adayda soru ve bağımsız konuda seçim yok. İstemde kind:id gösterilirken wire nesne istiyor. Yazılı girişte request.context her zaman boş olduğundan seçilen kaynak gösterilemiyor, soru kapanmıyor. tests/test_brain.py ve tests/test_text_session.py ile önce biçimi ve ilgili yanıtı doğrula. brain.py içinde referansı sözleşme biçiminde ve geçmişle ilişkili sun, __main__.py içinde yalnız doğrulanmış devam seçimiyle soruyu kapat. Geçmişi yetki yapma. 04.3 iki hatada bağımsız işlem batch oldu, çelişkide işlem önerilmedi ama biçim bazen boş. Sabit beklentileri değiştirme.
+
+21. 03 seçim biçimi ve oturum devamı RED → Brain 19, oturum 6, Worker 7 test geçti. Gözlenen geçmiş ve aday aynı son altı turla sınırlı. Son canlı denemede tek dosya iki seçimde doğru, iki adayda bir soru, ilgisiz istekte seçim yok. Önceki denemelerde geçersiz kaynak dizisi ve farklı eksik alan adı görüldü. 05.4 mevcut onay testi sabit saat yerine geçici dosyadan rastgele veriyi tek kez okuyarak kanıtlıyor. Üretim aracı değil. Sonraki işlem sabit başta bağımsız ve mevcut kümeler, canlı okuma, yerel Windows ve CI. Son baş kanıtı #18 açıklamasında tutulacak.
+
+22. 2208a0f yerel 142 geçti + 1 beklenen atlama. Gemini bağımsız 12/12, katalog 5 yanıt sonrası kota. Canlı model → Core → geçici dosya Worker gözlemi eşleşti, yabancı profilde 0 çağrı. Bağımsız denetim iki açık buldu. Önce tests/test_text_session.py ile soru sonrasındaki çıktının önceki soruya yanıt olamamasını ve işlem belirsizliğinde kullanıcıya soru sorulmasını doğrula. context.py aynı gözlemden soru öncesi kaynakları belirler, brain.py ve __main__.py aynı kümeden yararlanır. Doğrulanmamış model metni görev başarısı olamaz. Yeni başta ölçümü yenile.
+
+23. 03.4 ve 04.3 iki RED → 7/7 oturum testi. Kaynak sorusunun kendi çıktısı ve sonraki yanıtlar o sorunun adayı değil. Yeni konu seçimleri bağımsız kalır. Eksik işlem alanı kullanıcının açıklayabileceği soruya dönüştü. Son tam SHA kanıtı, kota ve canlı kabul sınırı için #18 açıklamasını kontrol et. 00–01 arşiv kabulü korunuyor. 02–05 kodu bu dalda, ana dala birleştirme yetkisi yok.
+
+24. f5a8a8f Windows yerel ve Actions 49050991016 çıkış 0, 143 geçti + 1 beklenen atlama. Canlı 03 dört kaynak senaryosu ve 05 tek okuma, yabancı profil reddi doğrulandı. 04.3 niyet ve ilişki 43/43, eylem 20/20, tam karar 39/43. İki bağımlı istekte ve gerçek kullanıcı örneğinde direct hatası tekrarlandı. Kullanıcı #18 için Windows, niyet/hedef ≥%95 ve kritik yanlış öneri 0 koşullarıyla merge yetkisi verdi. Son işlem: brain.py görev biçiminde tek sonuç ile tek işlem ayrımını belirginleştir, eksik araç durumunda da biçimi koru. Beklentileri değiştirmeden aynı 43 örnek, kullanıcı örneği, 03/05 ve Windows/CI yeni tam başta. 06 ayrı.
+
+25. 04.3 dar canlı doğrulama: iki bağımsız sorgu/iş batch, iki bağımlı iş long, çelişki new/direct, eksik alan var ve eylem yok. Kullanıcının kendi örneği long, eylem yok. Son tam baş, ölçüm ve birleştirme için [#18](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/18) kanıtına bak. Baş değişirse ölçümü yenile. Gerçek cihaz kontrolü, kalıcı hedef ve gelişmiş hafıza ilgili sonraki aşamalarda.
 
 ## 3. Checkpoint ve kuruluş kapanışı
 

@@ -2,7 +2,7 @@
 
 **Revizyon 5 · 10 Aralık 2026 — depo başlangıç kaydı**  
 **Depo:** `hamdkose-ctrl/Jarvis-V3`  
-**Durum:** 00 kuruluş (PR #2) ve 01 ortak veri sözleşmeleri (PR #3) tamamlandı; aktif sıra 02 — model ve sağlayıcı, 02.3. Kesin devam noktası PROGRESS.md içindedir.
+**Durum:** 00–01 tamamlandı. 02–05 kabulde, 06 ayrı ajanda aktif. Kesin devam noktası PROGRESS.md içindedir.
 
 Bu dosya Brain (BRAIN-00–11), OTONOM (OTO-1–9), SERBEST (SER-1–4), genel ürün yol haritası ve araştırma defterindeki 15 araştırma ile Harness² deneyini **tek uygulama sırasına** bağlar. `ARCHITECTURE.md` mimari sözleşmedir, `AGENTS.md` geliştirme usulüdür, `PROGRESS.md` canlı iş ve devir kaydının tek kaynağıdır. Bunlar ikinci iş kuyruğu değildir. V2 kodu, eski PR durumları, legacy/uyumluluk/göç adımları ve eski başarı etiketleri alınmaz.
 
@@ -54,9 +54,9 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 |---|---|---|---|---|
 | 00 | Kuruluş | TAMAMLANDI | Yok; yeni bağımsız depo, README başlangıcı. | Çalıştırılabilir temiz temel. |
 | 01 | Ortak veri sözleşmeleri | TAMAMLANDI | 00 | Ortak, test edilebilir dil. |
-| 02 | Model ve sağlayıcı | KABULDE — 02.3 kota geçişi ve 02.4 uzman model seçimi eksik | 01 | İlk gerçek model yanıtı. |
+| 02 | Model ve sağlayıcı | KABULDE — 02.3 canlı kota geçişi açık, alan modeli karşılaştırmaları ihtiyaç doğduğunda | 01 | İlk gerçek model yanıtı. |
 | 03 | Bağlam ve referanslar | KABULDE — 03.1–03.5; 03.5 12'de | 01–02; temel kalıcı geçmiş/tercihler, 08 ve 12'de genişleyecek. | Bağlamlı konuşma ve gerçek referans. |
-| 04 | Tek Brain | KABULDE — 04.1–04.2; 04.3 canlı ölçüm %76,5 (hedef %95), 04.4–04.5 kısmi | 01–03 | Doğal Türkçe anlayan ilk Brain. |
+| 04 | Tek Brain | KABULDE — 04.1–04.2; 04.3 Türkçe hedefi ≥ %95, kritik yanlış etki 0, 04.4–04.5 kısmi | 01–03 | Doğal Türkçe anlayan ilk Brain. |
 | 05 | Core ve hafif yetki | KABULDE — 05.1–05.5; gerçek Windows yeteneği yok, 06'ya bağlı | 01–04 | Kullanıcıyı yormayan gerçek yürütme sınırı. |
 | 06 | Refleks ve ilk Windows araçları | AKTİF | 05 | İlk kullanılabilir yazılı PC asistanı. |
 | 07 | Ses ve persona | BAŞLANMADI | 06; ses olayları 01'de tanımlanan aynı girişten gider. | İlk gerçek voice-first JARVIS. |
@@ -132,7 +132,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ### 02 — Model ve sağlayıcı
 
-**Durum:** TAMAMLANDI — PR #4 merged, main `2b7369de99d5bc18679b962a329f1290a91421f6`  
+**Durum:** KABULDE — PR #4 kodu birleşti, canlı geçiş ayrıca doğrulanacak. Main `2b7369de99d5bc18679b962a329f1290a91421f6`
 **Bağımlılık:** 01  
 **Kazanım:** İlk gerçek model yanıtı.
 
@@ -143,6 +143,9 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 - 02.3 Kota/429, Retry-After, bağlantı arızası, bozuk çıktı, sınırlı retry/cooldown; yalnız doğrulanmış ve ücretsiz alternatif; başka profil anahtarı, ücretli fallback veya semantik regex fallback yok.
 - 02.4 Model seçimi görev sınıfına göre: Brain, genel araştırma, Hoca/matematik, kod, görsel, embedding. Bu yalnız model seçimi, ikinci niyet router'ı değil. İlk aşamada tek çalışan model yeterli; alan modelleri gerçek ihtiyaçta karşılaştırılır. Kullanıcı 10 Aralık kararı: Bilge yayımlanıp bağımsız Türkçe/JSON/argüman testinde ölçülmeden ana model değil; Ollama cihaz bazlı RAM/VRAM/CPU/GPU ve gerçek gecikmeye göre opsiyonel, model adı zorunlu bağımlılık değil. Ollama varsa kullanıcı uygun kurulu yerel modelleri açıkça seçebilmeli; Ollama yoksa veya erişilemiyorsa doğrulanmış ücretsiz uzak rota bağımsız çalışabilmeli. Ollama bir kurulum, açılış, temel özellik veya zorunlu kabul önkoşulu değildir. Kullanıcının 10 Aralık ek kararı: iş PC'de önceki küçük model deneyleri yeterli sonuç vermedi; dinamik yerel model seçimi ve yeni küçük model deneyi 04/29 araştırmasına ertelendi, mevcut opsiyonel yol korunur. Cloudflare Workers AI Free üçüncü uzak rota canlı doğrulandı. [15 sentetik JSON çağrısı](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600007986) sonucunda geçici sıra Groq → Cloudflare → Gemini; gerçek Brain/uzman kalitesi sonraki ilgili aşamalarda ölçülür. Model seçimi katalog/cihaz/erişim doğrulamasına bağlıdır; ilk sabit deney modeli nihai model listesi değildir. Görev sınıfı bazında ana/uygun alternatif, gerçek hesap kotası, kalite, özellik ve gecikmeyle seçilir; rastgele dolaşım, ikinci semantik router, otomatik model indirme veya ücretli geçiş yok.
 - 02.5 Gerçek model adı, çağrı süresi, token, hata ve kota görünümü; sır ve özel metin loga dökülmez. Model yüklemesini talebe ve gerçek kapasiteye göre yönet.
+- 13 Aralık kullanıcı kararı: Özel API bağlantısı ileride kullanıcı sağlayıcıyı, modeli ve anahtarı belirlediğinde ele alınacak. Şu an ücretli bağlantı etkinleştirilmez. Anahtar kaydı otomatik ücretli geçiş izni vermez. Ücretsiz ve yerel varsayımlar korunur.
+- 13 Aralık 02.4 güncellemesi: Brain seçimi Türkçe anlama başarısına göre yapılır. Önce yanlış eylem ve hedef, sonra tam karar doğruluğu, eşitlikte gecikme değerlendirilir. Brain için önceki geçici sıranın yerini Gemini → Cloudflare → Groq aldı. Bu tercih diğer görev sınıflarını değiştirmez. Yedek rotalar yalnız izinli kota ve geçici hata koşullarında kullanılır.
+- 13 Aralık 02.4 kullanıcı kararı: Göreve göre Groq Free GPT-OSS 120B de kullanılabilir. Kod ve matematik sınıflarında ilk tercih 120B, araştırma ve Hoca için 20B. Açık model seçimi öncelikli. Bu bir katalog tercihidir. Uzmanların uçtan uca kalitesi kendi aşamalarında ölçülür.
 
 **Bu aşamadaki araştırma ve koşullu deneyler**
 
@@ -155,7 +158,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ### 03 — Bağlam ve referanslar
 
-**Durum:** TAMAMLANDI — 03.1–03.4; 03.5 12'ye bağlı  
+**Durum:** KABULDE — 03.1–03.4 bütünleşik doğrulamada. 03.5, 12'ye bağlı.
 **Bağımlılık:** 01–02; temel kalıcı geçmiş/tercihler, 08 ve 12'de genişleyecek.  
 **Kazanım:** Bağlamlı konuşma ve gerçek referans.
 

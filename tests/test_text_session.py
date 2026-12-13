@@ -1,0 +1,129 @@
+"""Run the text loop against the real Brain, profile store and a controlled model."""
+
+import io
+import json
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from datetime import datetime, timezone
+from pathlib import Path
+from time import perf_counter
+from unittest.mock import patch
+from uuid import uuid4
+
+from jarvis.__main__ import text_session
+from jarvis.credentials import ProfileSecrets
+from jarvis.memory import Memory
+from jarvis.paths import ProfilePaths
+from jarvis.provider import (ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding,
+                             ProviderError, ProviderHub, ProviderProblem)
+from jarvis.request import RequestOrigin, RequestSource
+
+
+class TextSessionTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.profile = ProfilePaths(Path(directory.name) / "session")
+        self.memory = Memory(self.profile)
+        self.conversation = self.memory.create_conversation(datetime.now(timezone.utc))
+        self.primary = ModelRoute("first", "one", ModelAccess.FREE_REMOTE)
+        second = ModelRoute("second", "two", ModelAccess.FREE_REMOTE)
+        for route in (self.primary, second):
+            ProfileSecrets(self.profile).write(route.provider_id, "synthetic")
+        self.hub = ProviderHub(tuple(ProviderBinding(route, self, (ModelClass.BRAIN,))
+                                     for route in (self.primary, second)),
+                               alternatives=((self.primary, second),))
+        self.answers = []
+
+    async def generate(self, route, call, *, credential):
+        if route == self.primary:
+            raise ProviderError(ProviderProblem.RATE_LIMITED, retry_after=60)
+        payload = dict(kind="chat", intent="sohbet", relation="new", task_shape=None,
+                       domain_id=None, expert_id=None, references=[], missing_fields=[],
+                       action=None, reply="Merhaba")
+        payload.update(self.answers.pop(0))
+        return ModelReply(route.model_id, json.dumps(dict(schema_version=1,
+                                                         kind="brain_decision", payload=payload)))
+
+    def session(self, text, *answers):
+        self.answers = list(answers)
+        output = io.StringIO()
+        with patch("sys.stdin", io.StringIO(text)), redirect_stdout(output):
+            self.assertEqual(text_session(self.profile, perf_counter(), hub=self.hub,
+                                          route=self.primary, allow_alternative=True,
+                                          conversation_id=self.conversation), 0)
+        self.assertEqual(self.answers, [])
+        return output.getvalue()
+
+    def test_two_independent_turns_keep_actual_provider(self):
+        self.session("Merhaba\nBir renk söyle\n", {}, {"reply": "Mavi"})
+        turns = self.memory.history(self.conversation)
+        self.assertTrue(turns[0].reply.endswith("Merhaba"))
+        self.assertTrue(turns[1].reply.endswith("Mavi"))
+        self.assertTrue(all((t.reply_provider, t.reply_model) == ("second", "two") for t in turns))
+        self.assertIsNone(self.memory.open_question(self.conversation))
+
+    def test_pending_question_cannot_swallow_an_independent_turn(self):
+        now = datetime.now(timezone.utc)
+        origin = RequestOrigin(uuid4().hex, "local", self.profile.root.name, RequestSource.TEXT)
+        request = origin.create(uuid4().hex, now, text="Hangisi?")
+        self.memory.record_request(self.conversation, request, origin=origin)
+        pending = self.memory.ask(self.conversation, request.request_id,
+                                  reference_kind="last_output", asked_at=now)
+        self.session("Selam\n", {})
+        self.assertEqual(self.memory.open_question(self.conversation), pending)
+
+    def test_task_never_displays_or_stores_an_unverified_success(self):
+        for reply in (None, "Bitti, gönderdim."):
+            output = self.session("Bildirimi ilet\n",
+                                  dict(kind="task", task_shape="direct", reply=reply))
+            self.assertIn("Yürütülmedi", output)
+            self.assertNotIn("Bitti", output)
+            self.assertNotIn("Bitti", self.memory.history(self.conversation)[-1].reply or "")
+
+    def test_reference_question_requires_an_actual_gap(self):
+        output = self.session("Selam\nBunu özetle\nBaşka bir konu\n", {},
+                              dict(kind="task", missing_fields=["reference"]), {})
+        self.assertEqual(output.count("Hangi önceki yanıtı"), 1)
+        self.assertIn("Model yanıtı, işlem yürütülmedi", output)
+        turns = self.memory.history(self.conversation)
+        self.assertEqual(self.memory.open_question(self.conversation).request_id,
+                         turns[1].request.request_id)
+        self.assertTrue(turns[-1].reply.endswith("Merhaba"))
+
+    def test_only_related_observed_selection_closes_the_question(self):
+        self.session("Bir renk söyle\nBaşka renk\nBunu açıkla\n",
+                     {"reply": "Mavi"}, {"reply": "Yeşil"},
+                     dict(kind="task", missing_fields=["reference"]))
+        first = self.memory.history(self.conversation)[0]
+        selected = [{"kind": "last_output", "reference_id": first.request.request_id}]
+        self.session("Başka bir konu\n", dict(references=selected))
+        self.assertIsNotNone(self.memory.open_question(self.conversation))
+        recent = self.memory.history(self.conversation)[-1].request.request_id
+        rejected = self.session("Önceki sorum için onu kastettim\n",
+                                dict(relation="continue", references=[
+                                    {"kind": "last_output", "reference_id": recent}]))
+        self.assertNotIn("Kaynak: resolved", rejected)
+        self.assertIn("Hangi önceki yanıtı", rejected)
+        self.assertIsNotNone(self.memory.open_question(self.conversation))
+        output = self.session("Önceki sorum için ilk yanıtı kastettim\n",
+                              dict(relation="continue", references=selected))
+        self.assertIn("Kaynak: resolved", output)
+        self.assertIsNone(self.memory.open_question(self.conversation))
+
+    def test_unresolved_task_asks_without_repeating_a_claim_of_success(self):
+        output = self.session("Taşı, hayır taşıma\n",
+                              dict(kind="task", task_shape="direct", missing_fields=["işlem"],
+                                   reply="Taşıdım."))
+        self.assertIn("işlem", output)
+        self.assertIn("?", output)
+        self.assertNotIn("Taşıdım", output)
+
+    def test_non_task_model_text_has_no_execution_status_in_history(self):
+        for kind in ("chat", "explanation", "audit"):
+            with self.subTest(kind=kind):
+                output = self.session("Ne oldu?\n", dict(kind=kind, reply="Dosyayı taşıdım."))
+                saved = self.memory.history(self.conversation)[-1].reply
+                self.assertTrue(saved.startswith("Model yanıtı, işlem yürütülmedi: "))
+                self.assertIn(saved, output)

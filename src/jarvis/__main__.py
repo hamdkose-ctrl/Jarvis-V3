@@ -16,11 +16,12 @@ from uuid import uuid4
 
 from .paths import ProfilePaths, development_profile
 from .memory import HistoryTurn, Memory
-from .brain import BrainContractError, decide as brain_decide, task_preview
+from .brain import MAX_HISTORY, BrainContractError, decide as brain_decide, task_preview
 from .candidates import Candidate, CandidateKind, CandidateSnapshot
 from .catalog import Catalog
 from .capability import CapabilityHub
-from .context import ConversationContext, build_context
+from .context import build_context
+from .decision import DecisionKind, GoalRelation
 from .core import Refused, TrustedScope, describe as core_describe
 from .permission import apply as permission_apply
 from .credentials import CredentialError, ProfileSecrets
@@ -72,9 +73,9 @@ def write_event(log, entry):
 
 
 def observed_candidates(history: tuple[HistoryTurn, ...], request, conversation_id: str,
-                        *, limit=3) -> CandidateSnapshot:
+                        *, limit=MAX_HISTORY) -> CandidateSnapshot:
     """Only facts this adapter actually knows: the safe local conversation history."""
-    turns = tuple(turn for turn in history if turn.reply is not None)[-limit:]
+    turns = tuple(turn for turn in history[-limit:] if turn.reply is not None)
     return CandidateSnapshot(
         request.owner_id, request.profile_id, request.created_at,
         tuple(Candidate(CandidateKind.LAST_OUTPUT, turn.request.request_id,
@@ -91,17 +92,10 @@ def core_reason(verdict) -> str:
     return "core.pending_confirmation"
 
 
-def reference_note(context: ConversationContext) -> str:
-    """Describe resolution state without choosing a history entry for the user."""
-    if context.requires_user_question():
-        return ("JARVIS: Önceki yanıtlara atıf yapmak için hangisini kastettiğini belirt; "
-                "tek bir kaynak seçilmeden tahmin etmiyorum.")
-    return ""
-
-
 def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                  allow_alternative=False, task_class=None, conversation_id=None) -> int:
     memory = Memory(profile)
+    catalog = Catalog(CapabilityHub())
     if conversation_id is not None:
         memory.require_conversation(conversation_id)
     profile.log_dir.mkdir(parents=True, exist_ok=True)
@@ -145,33 +139,12 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 request = context.request
                 record(log, request.session_id, "request.received",
                        "not_processed" if route is None else "ok", received, request=request)
-                if request.context:
-                    # An explicit answer closes exactly this question; nothing else does.
-                    if context.open_question is not None:
-                        memory.answer_question(conversation_id, context.open_question.request_id,
-                                               answered_by=request.request_id)
-                note = reference_note(context) if (
-                    observed.candidates and not context.awaiting_answer) else ""
-                if not note and context.awaiting_answer:
-                    # A pending question never consumes a new request: the old question waits.
-                    record(log, session_id, "reference.question", "not_processed", received, request=request)
-                    continue
                 if route is None:
                     print(f"JARVIS: İstek alındı ({request.request_id}); henüz işlenemiyor.", flush=True)
-                    if note:
-                        print(note, flush=True)
-                    continue
-                if note:
-                    # Asking is not answering: no model call and no new context for this turn.
-                    memory.ask(conversation_id, request.request_id,
-                               reference_kind=observed.candidates[0].kind.value,
-                               asked_at=datetime.now(timezone.utc))
-                    record(log, session_id, "reference.question", "waiting", received, request=request)
-                    print(note, flush=True)
                     continue
                 try:
                     turn = asyncio.run(brain_decide(
-                        hub, profile, context, Catalog(CapabilityHub()), route=route,
+                        hub, profile, context, catalog, route=route,
                         allow_alternative=allow_alternative,
                         on_event=lambda event: write_event(log, event)))
                 except ProviderError as error:
@@ -191,30 +164,46 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                           "Soruyu daha açık yazar mısınız?", flush=True)
                 else:
                     decision = turn.decision
-                    memory.record_reply(conversation_id, request.request_id, turn.reply_text,
-                                        provider_id=route.provider_id, model_id=route.model_id,
-                                        created_at=datetime.now(timezone.utc))
                     record(log, session_id, "brain.decided", "ok", received, request=request)
-                    resolved = [context.resolve(reference).status.value
-                                for reference in context.request.context]
-                    if resolved:
+                    pending = context.open_question
+                    unresolved = False
+                    if pending and decision.relation is GoalRelation.CONTINUE and decision.references:
+                        unresolved = (len(decision.references) != 1 or
+                                      decision.references[0] not in context.question_outputs)
+                        if not unresolved and not decision.missing_fields:
+                            memory.answer_question(conversation_id, pending.request_id,
+                                                   answered_by=request.request_id)
+                    if decision.references and not unresolved:
+                        resolved = [context.resolve(ref).status.value for ref in decision.references]
                         print("JARVIS: Kaynak: " + ",".join(resolved), flush=True)
                     print(f"JARVIS: Karar: {decision.kind.value}; istem={turn.prompt_chars} karakter.", flush=True)
-                    if decision.kind.value == "task":
-                        verdict = permission_apply(
-                            decision, Catalog(CapabilityHub()),
-                            TrustedScope(profile.root.name, session_id))
+                    if unresolved or ("reference" in decision.missing_fields
+                                      and context.requires_user_question()):
+                        if pending is None:
+                            memory.ask(conversation_id, request.request_id,
+                                       reference_kind=observed.candidates[0].kind.value,
+                                       asked_at=datetime.now(timezone.utc))
+                            record(log, session_id, "reference.question", "waiting", received,
+                                   request=request)
+                        response = "Hangi önceki yanıtı kastediyorsun?"
+                    elif decision.kind is DecisionKind.TASK:
+                        verdict = permission_apply(decision, catalog,
+                                                   TrustedScope(profile.root.name, session_id))
                         record(log, session_id, "core.verdict", "ok", received,
                                request=request, error_code=core_reason(verdict))
-                        print("JARVIS: " + core_describe(verdict), flush=True)
-                    elif is_unverified_claim(decision.kind, turn.reply_text):
-                        # Neither a claim nor a denial: no effect was attempted.
-                        print("JARVIS: Etki yok: hiçbir işlem yürütülmedi.", flush=True)
-                    preview = task_preview(decision)
-                    if preview:
-                        print("JARVIS: " + preview, flush=True)
-                    if turn.reply_text:
-                        print("JARVIS: " + turn.reply_text, flush=True)
+                        # This entry point has no execution receipt. A proposal is not a result.
+                        if decision.missing_fields:
+                            fields = ", ".join(decision.missing_fields)
+                            response = f"Yürütülmedi. Şu bilgiyi netleştirir misin? {fields}"
+                        else:
+                            response = core_describe(verdict) + " " + task_preview(decision)
+                    else:
+                        # Preserve the same provenance in the transcript and subsequent context.
+                        response = "Model yanıtı, işlem yürütülmedi: " + turn.reply_text
+                    memory.record_reply(conversation_id, request.request_id, response,
+                                        provider_id=turn.provider_id, model_id=turn.model_id,
+                                        created_at=datetime.now(timezone.utc))
+                    print("JARVIS: " + response, flush=True)
         except KeyboardInterrupt:
             record(log, session_id, "application.stopped", "cancelled", started)
             print("\nJARVIS: Kapatıldı.", flush=True)
@@ -277,7 +266,8 @@ def main() -> int:
     parser.add_argument("--task-class", choices=[item.value for item in ModelClass],
                         help="Geliştirme denemesi: güvenilir tipli model kullanım sınıfı; niyet çözmez.")
     parser.add_argument("--allow-free-alternative", action="store_true",
-                        help="Groq kota/geçici hata durumunda aynı isteğin sırayla Cloudflare ve Gemini Free'ye gönderilmesine izin ver; özel veri kullanma.")
+                        help="Kota veya geçici hata durumunda aynı isteğin katalogdaki ücretsiz "
+                             "alternatiflere sırayla gönderilmesine izin ver. Özel veri kullanma.")
     parser.add_argument("--configure-free", choices=sorted({
         route.provider_id for route in routes if route.access is ModelAccess.FREE_REMOTE
     }), help="Free hesap anahtarını yerel profilde şifreli sakla.")
