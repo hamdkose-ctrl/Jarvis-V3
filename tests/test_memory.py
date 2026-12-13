@@ -242,6 +242,58 @@ class MemoryTests(unittest.TestCase):
         with closing(sqlite3.connect(self.memory._path)) as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
 
+    def test_v4_migration_preserves_reply_provenance(self):
+        conv = self.memory.create_conversation(self.now)
+        first = self.origin.create(uuid4().hex, self.now, text="first")
+        self.memory.record_request(conv, first, origin=self.origin)
+        fact = self.memory.set_knowledge("plant", "value", source=conv, updated_at=self.now)
+        self.memory.record_reply(conv, first.request_id, "derived", provider_id="p", model_id="m",
+                                 created_at=self.now, memory_sources=(("knowledge", str(fact.version)),))
+        with closing(sqlite3.connect(self.memory._path)) as db:
+            db.execute("DROP TABLE experiences")
+            db.execute("DROP INDEX reply_sources_origin")
+            db.execute("ALTER TABLE reply_sources RENAME TO newer")
+            db.execute("""CREATE TABLE reply_sources (
+                request_id TEXT NOT NULL REFERENCES turns(request_id) ON DELETE CASCADE,
+                kind TEXT NOT NULL CHECK(kind IN ('knowledge','event','preference')),
+                source_id TEXT NOT NULL, PRIMARY KEY(request_id, kind, source_id))""")
+            db.execute("INSERT INTO reply_sources SELECT * FROM newer")
+            db.execute("DROP TABLE newer")
+            db.execute("CREATE INDEX reply_sources_origin ON reply_sources(kind, source_id)")
+            db.execute("PRAGMA user_version=4")
+            db.commit()
+        reopened = Memory(self.profile)
+        self.assertEqual(reopened.history(conv)[0].reply, "derived")
+        self.assertEqual(reopened.experiences(), ())
+        self.assertTrue(reopened.delete_knowledge(fact.key, expected_version=fact.version))
+        self.assertIsNone(reopened.history(conv)[0].reply)
+
+    def test_preference_edit_preserves_history_and_future_data_is_not_context(self):
+        conv = self.memory.create_conversation(self.now)
+        first = self.origin.create(uuid4().hex, self.now, text="first")
+        current = self.origin.create(uuid4().hex, self.now + timedelta(seconds=1), text="current")
+        for req in (first, current):
+            self.memory.record_request(conv, req, origin=self.origin)
+        self.memory.set_preference("length", "old", updated_at=self.now)
+        self.memory.record_reply(conv, first.request_id, "first answer", provider_id="p", model_id="m",
+            created_at=self.now + timedelta(seconds=2), memory_sources=(("preference", "length"),))
+        self.memory.set_preference("length", "new", updated_at=self.now + timedelta(seconds=3))
+        self.assertEqual(self.memory.history(conv)[0].reply, "first answer")
+        history, prefs = self.memory.context_data(conv, current)
+        self.assertIsNone(history[0].reply)
+        self.assertEqual(prefs, ())
+        self.assertTrue(self.memory.delete_preference("length"))
+        self.assertIsNone(self.memory.history(conv)[0].reply)
+
+    def test_forget_conversation_removes_knowledge_linked_to_exact_turn(self):
+        conv = self.memory.create_conversation(self.now)
+        self.memory.record_request(conv, self.request, origin=self.origin)
+        self.memory.set_knowledge("derived", "private", source=self.request.request_id, updated_at=self.now)
+        independent = self.memory.set_knowledge("independent", "kept", source="independent",
+                                                updated_at=self.now)
+        self.assertTrue(self.memory.forget_conversation(conv))
+        self.assertEqual(self.memory.knowledge(), (independent,))
+
     def test_foreign_database_and_unknown_schema_fail_without_overwrite(self):
         self.memory.create_conversation(self.now)
         self.other.data_dir.mkdir(parents=True)
