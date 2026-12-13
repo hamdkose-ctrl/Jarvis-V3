@@ -6,13 +6,14 @@ accept results; the eventual Worker adapter must check the fence at the effect
 boundary. Expiry/revocation never proves that an underlying worker stopped.
 """
 
+import asyncio
 from dataclasses import dataclass, field
 from math import isfinite
 from threading import Lock
 from time import monotonic
 from uuid import uuid4
 
-from .core_goals import GoalState, RUNNABLE
+from .core_goals import GoalConflict, GoalCore, GoalState, RUNNABLE
 from .decision import TaskShape
 from .request import require_text
 from .runtime import Correlation, GoalIdentity, GoalLifecycle
@@ -164,6 +165,10 @@ class ReservationBook:
     def _live(entry, now):
         return entry is not None and not entry.revoked and now < entry.expires
 
+    def contains(self, lease: Lease) -> bool:
+        with self._lock:
+            return self._lookup(lease) is not None
+
     def valid(self, lease: Lease) -> bool:
         """Lease validity only; Core must also verify current goal/attempt."""
         with self._lock:
@@ -204,3 +209,115 @@ class ReservationBook:
                 return False
             del self._active[lease.token]
             return True
+
+
+class CanonicalScheduler:
+    """One application-owned scheduler; currently the read-only vertical slice.
+
+    The caller supplies Core-authorized actions and actual resource identities.
+    No UI lifetime is attached to owned tasks. No new semantic router is used.
+    The final desktop/voice integration must use this same instance and ensure
+    worker await completion really means physical exit (including native work).
+    """
+
+    def __init__(self, core: GoalCore, *, reservations=None):
+        if not isinstance(core, GoalCore):
+            raise ValueError("GoalCore required")
+        self.core = core
+        self.reservations = ReservationBook() if reservations is None else reservations
+        if not isinstance(self.reservations, ReservationBook):
+            raise ValueError("invalid reservation book")
+        self._tasks: set[asyncio.Task] = set()
+
+    async def run_read_step(self, candidate, authorization, conversation_id, *,
+                            origin, catalog, workers, exclusive=(), demands=(),
+                            capacity=(), deadline_s=60):
+        """Return accepted state, or None for a stale/blocked candidate.
+
+        UI cancellation cancels only its await. The owned work drains while
+        the reservation remains held. The Core goal control path is responsible
+        for pausing/cancelling the actual goal.
+        """
+        from .core import Authorization
+        from .capability import EffectKind
+        if (not isinstance(candidate, ReadyCandidate)
+                or not isinstance(authorization, Authorization)
+                or authorization.capability.effect_kind is not EffectKind.READ_ONLY):
+            raise GoalConflict("read_step_authorization_required")
+        trace = Correlation.from_request(authorization.request, goal=candidate.goal,
+                    plan_version=candidate.plan_version, step_id=candidate.step_id,
+                    attempt_id=uuid4().hex)
+        lease = self.reservations.try_reserve(
+            trace, exclusive=exclusive, demands=demands, capacity=capacity,
+            ttl_s=deadline_s, deadline_s=deadline_s)
+        if lease is None:
+            return None
+        task = asyncio.create_task(self._run_owned(candidate, lease, authorization,
+                    conversation_id, origin, catalog, workers, deadline_s))
+        self._tasks.add(task)
+        def done(finished):
+            self._tasks.discard(finished)
+            if not finished.cancelled():
+                finished.exception()  # consume exception even if UI disconnected
+        task.add_done_callback(done)
+        return await asyncio.shield(task)
+
+    async def _run_owned(self, candidate, lease, authorization, conversation_id,
+                         origin, catalog, workers, deadline_s):
+        from .worker import execute
+        book, core = self.reservations, self.core
+        request = authorization.request
+        claimed = False
+        # No cancellation of an active native worker: timeout only fences the
+        # result; physical completion releases resources. Shutdown is owned by
+        # the application, not individual UI awaiters.
+        try:
+            try:
+                await asyncio.to_thread(core.claim_read_step, candidate, lease, book,
+                    authorization, conversation_id, origin=origin, catalog=catalog)
+                claimed = True
+                await asyncio.to_thread(core.assert_read_claim, lease, book, request,
+                    conversation_id, origin=origin)
+            except GoalConflict:
+                if claimed:
+                    try:
+                        await asyncio.to_thread(core.abandon_read_step, lease, book,
+                            request, conversation_id, origin=origin, catalog=catalog)
+                    except GoalConflict:
+                        pass
+                return None
+            # Worker.run is async. Actual adapters must move blocking operations
+            # off the event loop, and return only after their physical work exits.
+            worker = asyncio.create_task(execute(authorization, workers, authorization.scope))
+            done, _ = await asyncio.wait((worker,), timeout=deadline_s)
+            timed_out = not done
+            try:
+                result = await asyncio.shield(worker)
+            except Exception:
+                result = None
+            try:
+                if timed_out or not book.valid(lease):
+                    return await asyncio.to_thread(core.abandon_read_step, lease, book,
+                        request, conversation_id, origin=origin, catalog=catalog)
+                return await asyncio.to_thread(core.finish_read_step, lease, book,
+                    authorization, result, conversation_id, origin=origin, catalog=catalog)
+            except GoalConflict:
+                # A user mutation won the race, or the deadline crossed during
+                # Core admission. A late result never becomes evidence.
+                try:
+                    return await asyncio.to_thread(core.abandon_read_step, lease, book,
+                        request, conversation_id, origin=origin, catalog=catalog)
+                except GoalConflict:
+                    return None
+        finally:
+            # No public task cancellation path calls this while a Worker runs.
+            # Event-loop process shutdown is not safe physical-exit proof; the
+            # application must drain before shutting down (11 handles restart).
+            if not asyncio.current_task().cancelling():
+                book.release_after_exit(lease)
+
+    async def drain(self):
+        """Application shutdown barrier, not a UI close handler."""
+        while self._tasks:
+            await asyncio.gather(*(asyncio.shield(t) for t in tuple(self._tasks)),
+                                 return_exceptions=True)
