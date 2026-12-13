@@ -525,7 +525,7 @@ class GoalCore:
         from .capability import EffectKind
         from .core import Authorization, TrustedScope, _authorize_action
         from .request import check_references
-        from .worker import ObservationVerifier
+        from .worker import ObservationVerifier, Worker
         if old.plan is None or workers is None:
             return ()
         if not callable(getattr(workers, "get", None)):
@@ -544,7 +544,7 @@ class GoalCore:
                         len(verified) != candidates.index(key))):
                 continue
             worker = workers.get(step.action.capability_id)
-            if not isinstance(worker, ObservationVerifier):
+            if not isinstance(worker, Worker) or not isinstance(worker, ObservationVerifier):
                 continue
             try:
                 action = step.bind_action(verified)
@@ -679,7 +679,7 @@ class GoalCore:
 
     def _validate_plan_authorization(self, state, auth, conversation_id, origin, catalog, *, claimed=False):
         from .capability import EffectKind
-        from .core import Authorization, Risk, TrustedScope
+        from .core import Authorization, Risk, TrustedScope, _authorize_action
         if not isinstance(auth, Authorization) or auth.correlation is None:
             raise GoalConflict("plan_authorization_required")
         request = auth.request
@@ -691,6 +691,9 @@ class GoalCore:
                 or auth.risk is not Risk.READ or capability.effect_kind is not EffectKind.READ_ONLY
                 or auth.capability != capability or auth.proposal.capability_id != action.capability_id
                 or not action.matches_arguments(auth.proposal.arguments)):
+            raise GoalConflict("plan_authorization_mismatch")
+        verdict = _authorize_action(request, action, catalog, auth.scope)
+        if not isinstance(verdict, Authorization) or replace(verdict, correlation=auth.correlation) != auth:
             raise GoalConflict("plan_authorization_mismatch")
 
     def claim_read_step(self, candidate, lease, book, authorization, conversation_id, *,

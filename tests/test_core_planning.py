@@ -25,6 +25,15 @@ from jarvis.scheduler import CanonicalScheduler, ready_candidates
 from jarvis.worker import NotAuthorized, Receipt, WorkerResult, execute
 
 
+from dataclasses import asdict, replace
+from contextlib import redirect_stdout
+import io
+import json
+from time import perf_counter
+from unittest.mock import patch
+from jarvis.provider import (ModelAccess, ModelRoute, ModelReply, OutputMode, ModelClass,
+from jarvis.memory import Memory
+
 class CorePlanningTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -323,7 +332,7 @@ class CorePlanningTests(unittest.TestCase):
             catalog=catalog, workers={"clock.read": Reader()}))
         next_request, revised, origin = self.change(observed)
         parent = self
-        class CancellingVerifier:
+        class CancellingVerifier(Reader):
             def verify_observation(self, auth, observed, evidence):
                 _, cancelled, _ = parent.change(revised, GoalRelation.CANCEL)
                 parent.assertEqual(cancelled.lifecycle, GoalLifecycle.CANCELLED)
@@ -333,3 +342,79 @@ class CorePlanningTests(unittest.TestCase):
                          workers={"clock.read": CancellingVerifier()})
         self.assertEqual(self.core.read(revised.identity.goal_id, self.conv, next_request,
                                         origin=origin).lifecycle, GoalLifecycle.CANCELLED)
+
+    def test_text_ingress_real_provider_boundary_and_registered_observation_revision(self):
+        """Controlled model, real Brain/wire/CLI, actual SQLite and file observation."""
+        from jarvis.__main__ import text_session
+        memory = Memory(self.profile)
+        self.conv = memory.create_conversation(datetime.now(timezone.utc))
+        source = self.profile.root.parent / "input.txt"
+        source.write_text("21", encoding="utf-8")
+        self.hub = CapabilityHub((
+            Capability("fixture.read", "fixture", "fixture", "Read number",
+                       Support.SUPPORTED, (), ValueKind.INTEGER, EffectKind.READ_ONLY),
+            Capability("fixture.multiply", "fixture", "fixture", "Multiply number",
+                       Support.SUPPORTED, (ArgumentSpec("value", ValueKind.INTEGER),
+                                           ArgumentSpec("factor", ValueKind.INTEGER)),
+                       ValueKind.INTEGER, EffectKind.READ_ONLY),
+        ))
+        catalog = self.catalog()
+        request, state = self.new()
+        read = PlanStep(uuid4().hex, ActionProposal("fixture.read"), "Oku", "Sayı okundu")
+        multiply = PlanStep(uuid4().hex, ActionProposal("fixture.multiply",
+                            (Argument("factor", 2),)), "İki katını al", "Hesaplandı",
+                            dependencies=(read.step_id,), inputs=(StepInput("value", read.step_id),))
+        installed = self.install(self.candidate(request, state, (read, multiply)), request)
+        verified = []
+        class Reader:
+            async def run(self, auth):
+                return WorkerResult(auth.capability.capability_id, auth.request.request_id,
+                                    auth.proposal.arguments, int(source.read_text(encoding="utf-8")))
+            def verify_observation(self, auth, observed, evidence):
+                verified.append(auth.proposal.capability_id)
+                return bool(evidence) and int(source.read_text(encoding="utf-8")) == observed
+        workers = {"fixture.read": Reader()}
+        observed = asyncio.run(CanonicalScheduler(self.core).run_read_step(
+            ready_candidates(installed)[0], request, self.conv, origin=self.origin,
+            catalog=catalog, workers=workers))
+        revised = replace(multiply, description="Üç katını al",
+                          action=ActionProposal("fixture.multiply", (Argument("factor", 3),)))
+        route = ModelRoute("local", "controlled-plan", ModelAccess.LOCAL)
+        calls = []
+        parent = self
+        class Model:
+            async def generate(self, route, call, *, credential):
+                calls.append(call)
+                if len(calls) == 1:
+                    result = BrainDecision(call.request, DecisionKind.TASK, "Sayının üç katını hesapla",
+                                           GoalRelation.CHANGE, "fixture", "fixture", TaskShape.DIRECT,
+                                           (observed.card.reference,), reply="Düzenliyorum.")
+                    raw = encode_message(result)
+                elif len(calls) == 2:
+                    data = json.loads(call.messages[-1].text)
+                    parent.assertEqual(data["previous_steps"][0]["step_id"], read.step_id)
+                    parent.assertEqual(data["previous_steps"][1]["action"]["arguments"][0]["value"], 2)
+                    raw = json.dumps({"schema_version": 1, "kind": "plan_proposal",
+                                      "payload": {"steps": [asdict(read), asdict(revised)]}})
+                elif len(calls) == 3:
+                    result = BrainDecision(call.request, DecisionKind.TASK, "Sayıyı oku",
+                                           GoalRelation.NEW, "fixture", "fixture", TaskShape.DIRECT,
+                                           action=ActionProposal("fixture.read"), reply="Hazırım.")
+                    raw = encode_message(result)
+                else:
+                    parent.fail("Unexpected extra model invocation")
+                return ModelReply(route.model_id, raw)
+        providers = ProviderHub((ProviderBinding(route, Model(), (ModelClass.BRAIN,)),))
+        output = io.StringIO()
+        with patch("sys.stdin", io.StringIO("Önceki hesabı üç kat olarak değiştir\nSayıyı oku\n")), redirect_stdout(output):
+            code = text_session(self.profile, perf_counter(), hub=providers, route=route,
+                                conversation_id=self.conv, catalog=catalog, workers=workers)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(calls), 3)  # two decisions, exactly one plan model call
+        self.assertEqual(verified, ["fixture.read"])
+        current = self.core.read(state.identity.goal_id, self.conv, request, origin=self.origin)
+        self.assertEqual(current.current_plan.steps, (read, revised))
+        self.assertEqual(current.steps[0], observed.steps[0])
+        self.assertEqual(current.progress.completed, 1)
+        self.assertIn("Önerilen plan: Oku → Üç katını al", output.getvalue())
+        self.assertNotIn("kanıtla tamamlandı", output.getvalue())
