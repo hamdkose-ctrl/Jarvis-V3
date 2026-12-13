@@ -217,5 +217,50 @@ class ControlStateTests(unittest.TestCase):
         read.assert_not_called()
 
 
+class WindowContextTests(unittest.TestCase):
+    def setUp(self):
+        from dataclasses import replace
+        self.replace = replace
+        self.item = replace(observation(), physical_bounds=(-1200, 10, -100, 900))
+        self.window = self.item.identity
+
+    def observe(self, items=None, focus=(101, 101), ticks=(42, 42)):
+        with patch.object(desktop, "_inspect_window", side_effect=items or (self.item, self.item)), \
+                patch.object(desktop, "_foreground_handle", side_effect=focus), \
+                patch.object(desktop, "_last_input_tick", side_effect=ticks):
+            return desktop.WindowsDevice().observe_window_context(self.window)
+
+    def test_stable_context_compares_physical_bounds_even_on_negative_monitor(self):
+        before = self.observe()
+        self.assertTrue(desktop.window_context_unchanged(before, self.observe()))
+        self.assertEqual(before.window.physical_bounds, (-1200, 10, -100, 900))
+
+    def test_focus_or_input_changes_during_read_rejected(self):
+        with self.assertRaises(OSError):
+            self.observe(focus=(101, 102))
+        with self.assertRaises(OSError):
+            self.observe(ticks=(42, 43))
+
+    def test_geometry_dpi_and_window_identity_change_during_read_rejected(self):
+        for changed in (self.replace(self.item, dpi=96),
+                        self.replace(self.item, physical_bounds=(0, 0, 100, 100)),
+                        self.replace(self.item, minimized=True),
+                        observation(started=5)):
+            with self.subTest(changed=changed), self.assertRaises(OSError):
+                self.observe(items=(self.item, changed))
+
+    def test_unknown_geometry_background_and_minimized_never_verify_context(self):
+        for changed, focus in ((self.replace(self.item, physical_bounds=None), (101, 101)),
+                               (self.replace(self.item, dpi=None), (101, 101)),
+                               (self.replace(self.item, minimized=True), (101, 101)),
+                               (self.item, (102, 102))):
+            state = self.observe(items=(changed, changed), focus=focus)
+            self.assertFalse(desktop.window_context_unchanged(state, state))
+
+    def test_new_input_between_observations_is_not_same_context(self):
+        before = self.observe()
+        self.assertFalse(desktop.window_context_unchanged(before, self.observe(ticks=(43, 43))))
+
+
 if __name__ == "__main__":
     unittest.main()
