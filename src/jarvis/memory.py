@@ -159,7 +159,7 @@ class Memory:
                         answered_by TEXT,
                         UNIQUE (conversation_id, request_id))""")
                     db.execute("PRAGMA user_version = 2")
-                elif version not in (2, 3):
+                elif version not in (2, 3, 4):
                     raise ValueError("unsupported memory schema version")
                 scope = db.execute("SELECT owner_id, profile_id FROM scope").fetchall()
                 if len(scope) != 1 or tuple(scope[0]) != ("local", self._profile_id):
@@ -170,6 +170,14 @@ class Memory:
                         key TEXT UNIQUE NOT NULL, value TEXT NOT NULL,
                         source TEXT NOT NULL, updated_at TEXT NOT NULL)""")
                     db.execute("PRAGMA user_version = 3")
+                if version in (0, 1, 2, 3):
+                    db.execute("""CREATE TABLE reply_sources (
+                        request_id TEXT NOT NULL REFERENCES turns(request_id) ON DELETE CASCADE,
+                        kind TEXT NOT NULL CHECK(kind IN ('knowledge','event','preference')),
+                        source_id TEXT NOT NULL,
+                        PRIMARY KEY(request_id, kind, source_id))""")
+                    db.execute("CREATE INDEX reply_sources_origin ON reply_sources(kind, source_id)")
+                    db.execute("PRAGMA user_version = 4")
                 yield db
                 db.commit()
             except BaseException:
@@ -239,7 +247,8 @@ class Memory:
                  json.dumps([[ref.kind, ref.reference_id] for ref in request.context], ensure_ascii=True)))
 
     def record_reply(self, conversation_id: str, request_id: str, text: str, *,
-                     provider_id: str, model_id: str, created_at: datetime):
+                     provider_id: str, model_id: str, created_at: datetime,
+                     memory_sources: tuple[tuple[str, str], ...] = ()):
         require_identifier(request_id, "request id")
         with self._transaction(write=True) as db:
             self._conversation(db, conversation_id)
@@ -247,16 +256,60 @@ class Memory:
                              (conversation_id, request_id)).fetchone()
             if row is None:
                 raise ValueError("unknown historical request")
+            sources = self._reply_source_set(db, row, memory_sources)
             previous = self._turn(row)
             require_text(text, "reply")
             entry = HistoryTurn(previous.request, text, provider_id, model_id, created_at)
             if previous.reply is not None:
-                if previous != entry:
+                recorded = set(tuple(item) for item in db.execute(
+                    "SELECT kind, source_id FROM reply_sources WHERE request_id=?", (request_id,)))
+                if previous != entry or recorded != sources:
                     raise ValueError("conflicting historical reply")
                 return
             db.execute("""UPDATE turns SET reply=?, reply_provider=?, reply_model=?, reply_at=?
                           WHERE conversation_id=? AND request_id=?""",
                        (text, provider_id, model_id, created_at.isoformat(), conversation_id, request_id))
+            db.executemany("INSERT INTO reply_sources VALUES (?, ?, ?)",
+                           ((request_id, kind, source_id) for kind, source_id in sorted(sources)))
+
+    @staticmethod
+    def _reply_source_set(db, row, sources):
+        if type(sources) is not tuple:
+            raise ValueError("invalid memory sources")
+        validated = set()
+        for item in sources:
+            if type(item) is not tuple or len(item) != 2:
+                raise ValueError("invalid memory source")
+            kind, source_id = item
+            require_text(source_id, "memory source id")
+            if kind == "knowledge":
+                found = db.execute("SELECT 1 FROM knowledge WHERE CAST(version AS TEXT)=?",
+                                   (source_id,)).fetchone()
+            elif kind == "preference":
+                found = db.execute("SELECT 1 FROM preferences WHERE key=?", (source_id,)).fetchone()
+            elif kind == "event":
+                require_identifier(source_id, "memory event id")
+                found = db.execute("SELECT 1 FROM turns WHERE request_id=? AND sequence<?",
+                                   (source_id, row["sequence"])).fetchone()
+                # Propagate only provenance IDs, not the historical content itself.
+                validated.update(tuple(item) for item in db.execute(
+                    "SELECT kind, source_id FROM reply_sources WHERE request_id=?", (source_id,)))
+            else:
+                raise ValueError("invalid memory source kind")
+            if found is None:
+                raise ValueError("memory source no longer exists")
+            validated.add((kind, source_id))
+        return validated
+
+    @staticmethod
+    def _invalidate_replies(db, kind, source_ids):
+        for source_id in source_ids:
+            dependents = tuple(row[0] for row in db.execute(
+                "SELECT request_id FROM reply_sources WHERE kind=? AND source_id=?", (kind, str(source_id))))
+            for request_id in dependents:
+                db.execute("UPDATE turns SET reply=NULL, reply_provider=NULL, reply_model=NULL, reply_at=NULL "
+                           "WHERE request_id=?", (request_id,))
+                db.execute("DELETE FROM reply_sources WHERE request_id=?", (request_id,))
 
     def ask(self, conversation_id: str, request_id: str, *, reference_kind: str,
             asked_at: datetime) -> OpenQuestion:
@@ -345,6 +398,8 @@ class Memory:
         with self._transaction(write=True) as db:
             previous = db.execute("SELECT version FROM preferences WHERE key=?", (key,)).fetchone()
             version = 1 if previous is None else previous[0] + 1
+            if previous is not None:
+                self._invalidate_replies(db, "preference", (key,))
             entry = Preference(key, value, version, updated_at)
             db.execute("""INSERT INTO preferences VALUES (?, ?, ?, ?)
                           ON CONFLICT(key) DO UPDATE SET value=excluded.value,
@@ -365,6 +420,7 @@ class Memory:
     def delete_preference(self, key: str) -> bool:
         require_text(key, "preference key")
         with self._transaction(write=True) as db:
+            self._invalidate_replies(db, "preference", (key,))
             return db.execute("DELETE FROM preferences WHERE key=?", (key,)).rowcount == 1
 
 
@@ -392,6 +448,7 @@ class Memory:
                 previous = self._knowledge(row)
                 if expected_version != previous.version or updated_at < previous.updated_at:
                     raise ValueError("stale knowledge correction")
+                self._invalidate_replies(db, "knowledge", (previous.version,))
                 db.execute("DELETE FROM knowledge WHERE key=?", (key,))
             cursor = db.execute(
                 "INSERT INTO knowledge (key, value, source, updated_at) VALUES (?, ?, ?, ?)",
@@ -409,13 +466,19 @@ class Memory:
         if type(expected_version) is not int or expected_version < 1:
             raise ValueError("invalid expected knowledge version")
         with self._transaction(write=True) as db:
-            return db.execute("DELETE FROM knowledge WHERE key=? AND version=?",
-                              (key, expected_version)).rowcount == 1
+            removed = db.execute("DELETE FROM knowledge WHERE key=? AND version=?",
+                                 (key, expected_version)).rowcount == 1
+            if removed:
+                self._invalidate_replies(db, "knowledge", (expected_version,))
+            return removed
 
     def delete_knowledge_source(self, source: str) -> int:
         """Remove all explicit knowledge derived from an exact source identity."""
         require_text(source, "knowledge source")
         with self._transaction(write=True) as db:
+            versions = tuple(row[0] for row in db.execute(
+                "SELECT version FROM knowledge WHERE source=?", (source,)))
+            self._invalidate_replies(db, "knowledge", versions)
             return db.execute("DELETE FROM knowledge WHERE source=?", (source,)).rowcount
 
 
@@ -472,6 +535,12 @@ class Memory:
         with self._transaction(write=True) as db:
             if db.execute("SELECT 1 FROM conversations WHERE id=?", (conversation_id,)).fetchone() is None:
                 return False
+            versions = tuple(row[0] for row in db.execute(
+                "SELECT version FROM knowledge WHERE source=?", (conversation_id,)))
+            events = tuple(row[0] for row in db.execute(
+                "SELECT request_id FROM turns WHERE conversation_id=?", (conversation_id,)))
+            self._invalidate_replies(db, "knowledge", versions)
+            self._invalidate_replies(db, "event", events)
             db.execute("DELETE FROM knowledge WHERE source=?", (conversation_id,))
             db.execute("DELETE FROM questions WHERE conversation_id=?", (conversation_id,))
             db.execute("DELETE FROM turns WHERE conversation_id=?", (conversation_id,))
