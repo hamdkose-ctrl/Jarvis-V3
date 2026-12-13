@@ -1,4 +1,4 @@
-"""07.3 isolated view candidate. No runtime, memory, routing or effect authority.
+"""The shared desktop view. No runtime, memory, routing or effect authority.
 The shared session owner supplies complete snapshots and receives typed controls.
 Call render only from the GUI thread. No private history is written by this view.
 """
@@ -8,6 +8,7 @@ from typing import Callable
 
 
 class Activity(Enum):
+    STARTING_CAPTURE = 'Mikrofon açılıyor'
     LISTENING = 'Dinliyor'
     THINKING = 'Düşünüyor'
     SPEAKING = 'Konuşuyor'
@@ -185,16 +186,18 @@ class ConversationView:
             self._dispatch(Control.UNMUTE if snap.muted else Control.MUTE)
 
     def render(self, snapshot: Snapshot) -> bool:
+        previous = self.binding.snapshot
         if not self.binding.accept(snapshot):
             return False
         self.status.configure(text=status_text(snapshot))
-        self.history.configure(state='normal')
-        self.history.delete('1.0', 'end')
-        for message in snapshot.messages:
-            self.history.insert('end', message.speaker.value + '\n', 'name')
-            self.history.insert('end', message.text + '\n\n')
-        self.history.configure(state='disabled')
-        self.history.see('end')
+        if previous is None or previous.messages != snapshot.messages:
+            self.history.configure(state='normal')
+            self.history.delete('1.0', 'end')
+            for message in snapshot.messages:
+                self.history.insert('end', message.speaker.value + '\n', 'name')
+                self.history.insert('end', message.text + '\n\n')
+            self.history.configure(state='disabled')
+            self.history.see('end')
         self.entry.state(['!disabled'])
         self.send.state(['!disabled'])
         self.capture.configure(text='Konuşmayı bitir' if snapshot.capture_open else 'Konuş')

@@ -33,7 +33,9 @@ from .provider_catalog import provider_hub
 from .provider_http import valid_bearer, valid_cloudflare_account
 from .reflex import propose_reflex
 from .request import RequestOrigin, RequestSource, UIInput
-from .voice_input import VoiceInputError, listen_for_interrupt, microphone_requests
+from .voice_input import (
+    FinalSpeech, VoiceInputError, listen_for_interrupt, microphone_finals, request_from_final,
+)
 from .voice_output import VoiceOutput
 from .runtime import Correlation, EventStatus, RuntimeEvent, RuntimeProblem
 
@@ -156,6 +158,12 @@ def spoken_response(response, receipt):
         months = ("Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
                   "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık")
         return f"Bugün {observed.day} {months[observed.month - 1]} {observed.year}."
+    if capability in ("pc.set_volume", "pc.set_brightness"):
+        subject = "Ses" if capability == "pc.set_volume" else "Ekran parlaklığı"
+        return f"{subject} yüzde {receipt.observed}."
+    if capability in ("pc.open_app", "pc.close_app"):
+        app = receipt.authorization.proposal.arguments[0].value.capitalize()
+        return f"{app} {'açık' if receipt.observed else 'kapalı'}."
     return "İşlem tamamlandı."
 
 
@@ -246,7 +254,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                           () if conversation_id is None else memory.history(conversation_id))
         requests = desktop.requests()
     elif source is RequestSource.VOICE:
-        requests = microphone_requests(origin, voice_model_dir, microphone, output=output)
+        requests = microphone_finals(origin, voice_model_dir, microphone, output=output)
     else:
         requests = (origin.create(uuid4().hex, datetime.now(timezone.utc), text=line.removesuffix("\n"))
                     for line in sys.stdin if line.strip())
@@ -264,8 +272,10 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
             print(f"JARVIS: Ücretsiz alternatifler sırayla izinli: {names}. "
                   "İstek içeriği bu sağlayıcıya gönderilebilir; özel veri kullanma.", flush=True)
         try:
-            for request in requests:
+            for item in requests:
                 received = perf_counter()
+                captured = type(item) is FinalSpeech and voice_model_dir is not None
+                request = request_from_final(item, voice_origin) if captured else item
                 request_origin = voice_origin if request.source is RequestSource.VOICE else text_origin
                 if conversation_id is None:
                     conversation_id = memory.create_conversation(request.created_at)
@@ -291,9 +301,9 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 context = build_context(memory, conversation_id, request, origin=request_origin,
                                         history_limit=MAX_HISTORY, observe_outputs=True)
                 request = context.request
-                local_console = (Instruction(request, local_console=True)
-                                 if request.source is RequestSource.TEXT and (interactive or desktop is not None)
-                                 else None)
+                # A bare VOICE Request, partial, or barge-in signal is never proof of direct input.
+                local_text = request.source is RequestSource.TEXT and (interactive or desktop is not None)
+                ingress = Instruction(request, local_direct=True) if local_text or captured else None
                 record(log, request.session_id, "request.received",
                        "not_processed" if route is None else "ok", received, request=request)
                 if route is None:
@@ -352,7 +362,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         )
                         instruction = read_instruction(request, decision.action)
                         if instruction is None and (turn.provider_id, turn.model_id) == _WINDOWS_DIRECT_ENGINE:
-                            instruction = local_console
+                            instruction = ingress
                         response, receipt = report_core_verdict(
                             log, decision, catalog, scoped, received, worker=worker,
                             instruction=instruction, on_working=on_working,
@@ -494,7 +504,7 @@ def main() -> int:
             managing_memory or control is not None or args.configure_free is not None
             or route is None or not args.voice_model_dir.is_dir()
             or not (args.desktop or sys.stdin.isatty())):
-        parser.error("Sesli giriş için yerel model dizini, Brain rotası ve etkileşimli terminal gerekli.")
+        parser.error("Sesli giriş için yerel model dizini, Brain rotası ve etkileşimli terminal veya konuşma ekranı gerekli.")
     if args.desktop and (managing_memory or control is not None or args.configure_free is not None):
         parser.error("Konuşma ekranı, profil yönetimi ve tekil tipli kontrolle birlikte açılamaz.")
     if managing_memory and (args.resume_conversation is not None or route is not None

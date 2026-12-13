@@ -125,6 +125,115 @@ class TkViewTests(unittest.TestCase):
         self.assertIn('Çalışıyor',self.view.status.cget('text'))
 
 class DesktopFlowTests(unittest.TestCase):
+    def test_desktop_listening_status_requires_an_open_stream(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        from jarvis.desktop_session import DesktopSession
+
+        desktop = DesktopSession(Mock())
+        desktop._text_origin = SimpleNamespace(profile_id="p", session_id="s")
+        desktop._microphone = object()
+        desktop.view = Mock()
+        with patch("jarvis.desktop_session.Thread"):
+            desktop._control(Control.BEGIN_CAPTURE)
+        worker = Mock()
+        desktop._refresh(worker)
+        first = desktop.view.render.call_args.args[0]
+        self.assertNotIn(Activity.LISTENING, first.activities)
+        desktop._capture_ready.set()
+        desktop._refresh(worker)
+        self.assertIn(Activity.LISTENING, desktop.view.render.call_args.args[0].activities)
+        desktop._control(Control.END_CAPTURE)
+        desktop._refresh(worker)
+        finished = desktop.view.render.call_args.args[0]
+        self.assertNotIn(Activity.LISTENING, finished.activities)
+        self.assertIn(Activity.THINKING, finished.activities)
+
+    def test_desktop_microphone_uses_one_released_turn_and_the_same_receipt(self):
+        import tkinter as tk
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from jarvis.__main__ import text_session
+        from jarvis.brain import BrainTurn
+        from jarvis.decision import (
+            ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, LocalEffect, TaskShape,
+        )
+        from jarvis.desktop_session import DesktopSession
+        from jarvis.memory import Memory
+        from jarvis.paths import ProfilePaths
+        from jarvis.request import RequestSource
+        from jarvis.voice_input import CaptureGate
+        from jarvis.windows_device import Level, WindowsDevice
+
+        calls = []
+        observed = []
+        text = "Ekranı yüzde 48 yap."
+
+        def capture(_recognizer, _driver, _device, stop, *, origin, ready):
+            gate = CaptureGate()
+            handle = gate.begin(origin.profile_id, origin.session_id)
+            ready.set()
+            if not stop.wait(2):
+                raise RuntimeError("not released")
+            gate.release(handle)
+            return gate.final(handle, text), {}
+
+        async def answer(hub, profile, context, catalog, *, route, allow_alternative, on_event):
+            calls.append((context.request.request_id, context.request.source))
+            result = BrainDecision(
+                context.request, DecisionKind.TASK, "tek parlaklık ayarı",
+                relation=GoalRelation.NEW, task_shape=TaskShape.DIRECT, domain_id="pc",
+                action=ActionProposal("pc.set_brightness", (Argument("level", 48),)),
+                local_effect=LocalEffect("screen", "set", 48),
+            )
+            return BrainTurn(result, 5, route.provider_id, route.model_id)
+
+        with TemporaryDirectory() as folder:
+            profile = ProfilePaths(Path(folder) / "profile")
+            root = tk.Tk()
+            root.withdraw()
+            desktop = DesktopSession(root)
+            route = SimpleNamespace(provider_id="gemini", model_id="gemini-3.5-flash-lite")
+            driver = SimpleNamespace(PortAudioError=OSError)
+
+            def interact():
+                view = desktop.view
+                if view is not None:
+                    if not observed:
+                        view.capture.invoke()
+                        observed.append("pressed")
+                    elif observed == ["pressed"] and Activity.LISTENING in view.binding.snapshot.activities:
+                        view.capture.invoke()
+                        observed.append("released")
+                    elif "pc.set_brightness; gözlenen=48" in view.history.get("1.0", "end"):
+                        observed.append(view.history.get("1.0", "end"))
+                        root.after_cancel(deadline)
+                        desktop.close()
+                        return
+                root.after(15, interact)
+
+            deadline = root.after(4000, desktop.close)
+            root.after(15, interact)
+            with patch("jarvis.__main__.brain_decide", new=answer), \
+                    patch("jarvis.desktop_session.open_microphone", return_value=(object(), driver, 0)), \
+                    patch("jarvis.desktop_session.capture", new=capture), \
+                    patch.object(WindowsDevice, "read_level", side_effect=[Level("one", 49), Level("one", 48)]), \
+                    patch.object(WindowsDevice, "write_level") as write:
+                self.assertEqual(desktop.run(lambda ui: text_session(
+                    profile, 0, hub=None, route=route, desktop=ui, voice_model_dir=Path(folder))), 0)
+                write.assert_called_once_with("pc.set_brightness", "one", 48)
+
+            self.assertEqual(observed[:2], ["pressed", "released"])
+            self.assertEqual(len(observed), 3)
+            self.assertEqual(observed[2].count(text), 1)
+            self.assertEqual(observed[2].count("pc.set_brightness; gözlenen=48"), 1)
+            memory = Memory(profile)
+            turn, = memory.history(memory.conversations()[0])
+            self.assertEqual(calls, [(turn.request.request_id, RequestSource.VOICE)])
+            self.assertIn(turn.reply, observed[2])
+
     def test_desktop_sends_clock_to_shared_session_and_renders_receipt(self):
         import tkinter as tk
         from pathlib import Path

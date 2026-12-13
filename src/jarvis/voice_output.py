@@ -337,6 +337,10 @@ class VoiceOutput:
     def available(self):
         return not self._failed.is_set()
 
+    @property
+    def muted(self):
+        return self._muted
+
     def stop(self):
         if self._thread is not None and self._thread.is_alive():
             self._interrupt.set()

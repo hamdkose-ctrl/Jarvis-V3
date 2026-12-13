@@ -233,8 +233,8 @@ def open_microphone(model_dir, device=None):
     return recognizer, sd, selected
 
 
-def microphone_requests(origin, model_dir, device=None, *, output=None):
-    """Capture only after explicit local interaction and yield one final per turn."""
+def microphone_finals(origin, model_dir, device=None, *, output=None):
+    """Yield locally released captures. The shared session claims them as requests."""
     recognizer, sd, selected = open_microphone(model_dir, device)
     while True:
         options = " Sessize al: m. Sesi aç: u." if output is not None else ""
@@ -276,4 +276,4 @@ def microphone_requests(origin, model_dir, device=None, *, output=None):
         if results[0] is None:
             print("JARVIS: Konuşma algılanmadı.", flush=True)
             continue
-        yield request_from_final(results[0], origin)
+        yield results[0]

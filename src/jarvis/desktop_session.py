@@ -7,7 +7,7 @@ from threading import Event, RLock, Thread
 from uuid import uuid4
 
 from .conversation_view import Activity, Control, ConversationView, Message, Snapshot, Speaker
-from .voice_input import VoiceInputError, capture, open_microphone, request_from_final
+from .voice_input import VoiceInputError, capture, open_microphone
 
 
 class DesktopSession:
@@ -18,11 +18,10 @@ class DesktopSession:
         self._messages = deque(maxlen=40)
         self._audio_lock = RLock()
         self._closed = Event()
-        self._capture_stop = None
+        self._capture_stop = self._capture_ready = self._capture_thread = None
         self._busy = False
         self._working = False
         self._audio_busy = False
-        self._muted = False
         self._revision = 0
         self._previous = None
         self._voice_origin = self._text_origin = None
@@ -67,7 +66,7 @@ class DesktopSession:
         self._requests.put(request)
         return True
 
-    def _capture(self, stop):
+    def _capture(self, stop, ready):
         rec, sd, device = self._microphone
         try:
             with self._audio_lock:
@@ -76,19 +75,21 @@ class DesktopSession:
             if self._closed.is_set() or stop.is_set():
                 self._events.put(("final", None))
                 return
-            final, _ = capture(rec, sd, device, stop, origin=self._voice_origin)
-            self._events.put(("final", request_from_final(final, self._voice_origin) if final else None))
+            final, _ = capture(rec, sd, device, stop, ready=ready, origin=self._voice_origin)
+            self._events.put(("final", final))
         except (OSError, ValueError, RuntimeError, sd.PortAudioError):
             self._events.put(("mic_error", None))
 
     def _control(self, control):
-        if self._closed.is_set():
+        if self._closed.is_set() or not isinstance(control, Control):
             return
         if control is Control.BEGIN_CAPTURE:
             if self._microphone is None or self._busy or self._capture_stop is not None:
                 return
-            self._capture_stop = Event()
-            Thread(target=self._capture, args=(self._capture_stop,), daemon=True).start()
+            self._capture_stop, self._capture_ready = Event(), Event()
+            self._capture_thread = Thread(target=self._capture, daemon=True,
+                                          args=(self._capture_stop, self._capture_ready))
+            self._capture_thread.start()
         elif control is Control.END_CAPTURE:
             if self._capture_stop is not None:
                 self._capture_stop.set()
@@ -133,7 +134,7 @@ class DesktopSession:
         elif code == "working":
             self._working = value
         elif code in ("final", "mic_error"):
-            self._capture_stop = None
+            self._capture_stop = self._capture_ready = None
             if code == "mic_error":
                 self._microphone = None
                 self._messages.append(Message(Speaker.JARVIS, "Mikrofon akışı tamamlanamadı. Yazabilirsin."))
@@ -143,8 +144,6 @@ class DesktopSession:
                 self._requests.put(value)
         elif code == "audio_done":
             self._audio_busy = False
-            if value in (Control.MUTE, Control.UNMUTE):
-                self._muted = value is Control.MUTE
 
     def _refresh(self, thread):
         while not self._events.empty():
@@ -155,13 +154,18 @@ class DesktopSession:
                 activities.add(Activity.WORKING)
             elif self._busy:
                 activities.add(Activity.THINKING)
-            if self._capture_stop is not None and not self._capture_stop.is_set():
-                activities.add(Activity.LISTENING)
+            if self._capture_stop is not None:
+                if self._capture_stop.is_set():
+                    activities.add(Activity.THINKING)
+                elif self._capture_ready.is_set():
+                    activities.add(Activity.LISTENING)
+                else:
+                    activities.add(Activity.STARTING_CAPTURE)
             if self._output is not None and self._output.speaking:
                 activities.add(Activity.SPEAKING)
             state = (tuple(self._messages), frozenset(activities), self._microphone is not None,
                      self._output is not None and self._output.available,
-                     self._muted, self._capture_stop is not None)
+                     self._output is not None and self._output.muted, self._capture_stop is not None)
             if state != self._previous:
                 self._revision += 1
                 self.view.render(Snapshot(self._text_origin.profile_id, self._text_origin.session_id,
@@ -190,4 +194,8 @@ class DesktopSession:
         self.root.mainloop()
         self.close()
         thread.join()
+        if self._capture_thread is not None:
+            self._capture_thread.join(timeout=2)
+            if self._capture_thread.is_alive():
+                return 1
         return self.exit_code

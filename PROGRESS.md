@@ -46,7 +46,13 @@ Bu kart birleşmiş [#33](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/33) i�
 
 ## Aktif kart — 07.3 ortak konuşma ekranı
 
+Devir: Codex 2dfe908 ve yarım Tk oturumu ayrılmış kopyada korundu; güncel ana dal 5884adb ve #35 tek refleks geçmişi birleşik. 07.5'te yalnız kullanıcının açıp bitirdiği tek yerel ses turu, 06'nın dar ses/parlaklık/açma kontrollerinde aynı Brain/Core'dan geçecek. Düz ses verisi, açık bırakılan mikrofon ve söz kesme sinyali yetki değildir. Yeni model veya yeni yürütücü yok. İlk regresyon aynı model cevabının kayıt altına alınmamış seste reddini ve yakalanmış son turda yalnız bir Worker çağrısını karşılaştırır.
+
 Taban `2dfe908`. 07.2 yazılım denetimi 261 başarılı, bir beklenen atlama. Yeni ekran mevcut Tk hazırlığını üretime taşır. Yalnız tek yerel konuşma sahibi diske yazar. Tk olayları yazılı Request veya açık mikrofon kontrolü üretir, her ikisi mevcut oturum döngüsüne gider. Durum görünümü kaydedilmiş konuşma ve gerçek yakalama/işlem/oynatma bilgisiyle güncellenir. Dosyalar `conversation_view.py`, `desktop_session.py`, ortak `__main__.py`, mevcut VoiceInput/VoiceOutput ve davranış testleri. İlk test yazılı ve sesli girdinin aynı oturumdan Brain/Core'a geçtiğini, ekranın kabul edilmiş yanıttan önce başarı üretmediğini gözler. Fiziksel cihaz, sesli ayar eşdeğerliği ve kapanış ölçümü ayrıca doğrulanır.
+
+**Son aday:** Tek Tk konuşma ekranı mevcut oturuma bağlı; mikrofon açılmadan “Dinliyor” denmez, sesin sessiz durumu VoiceOutput'tan okunur, ekran geçmiş ve makbuz üretmez. Açık kullanıcı başlangıç/bitişinden çıkan tek FinalSpeech ortak oturumda bir kez claim edilir. Yalın VOICE Request, kısmi ses ve VAD kesme sinyali PC yetkisi vermez; yalnız 06'nın mevcut dar katalog, gerçek aygıt ve değer kontrolleri uygulandığında etkili olur. 06 yazılı refleks geçmişi #35 ile aynı Memory'de korunur. Doğru kullanıcı aktif sesi durdurabilir; maskot 26'da, V2 kodu taşınmadı. Windows GUI davranış testinde gerçek pencerenin metin ve mikrofon kontrolleri sayıldı, mikrofon/Windows yazması test ikizi, teslim edilen tek doğrulanmış makbuz gerçek çalışma yolundan geçer.
+
+**Sınırlı ölçüm:** 12 sentetik Türkçe ifade için SEDA fast temiz 9/12 ve 15 dB 8/12 tam transkript, son parçadan çözüm bitimine yazılım p95 yaklaşık 31 ms. Balanced 9/12 ve 9/12, p95 yaklaşık 66/71 ms; iki tarayıcı adı her iki modda bozuldu. Tek temiz/gürültülü yapay deney, gerçek cihaz veya %99 kritik doğruluk kabulü değildir; kullanıcı duyduğu SEDA fast korunur. Sonraki adım: gerçek cihazda birkaç doğal olumlu/olumsuz komut, ses kesme/mute/geri açma ve kapanış performansı; aynı baş Windows CI ve kullanıcının son kararı olmadan 07 tamamlandı/merge yok.
 
 ### Önceki dilim — 07.2 doğrulanmış yanıtın sesli sunumu
 

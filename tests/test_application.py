@@ -376,7 +376,7 @@ class ApplicationTests(unittest.TestCase):
     def test_voice_final_uses_same_brain_core_and_clock_receipt_without_write_authority(self):
         from jarvis.decision import ActionProposal, Argument, GoalRelation, TaskShape
         from jarvis.request import RequestSource
-        from jarvis.voice_input import CaptureGate, request_from_final
+        from jarvis.voice_input import CaptureGate
         from jarvis.windows_device import WindowsDevice
 
         received = []
@@ -386,7 +386,7 @@ class ApplicationTests(unittest.TestCase):
                 gate = CaptureGate()
                 handle = gate.begin(origin.profile_id, origin.session_id)
                 gate.release(handle)
-                yield request_from_final(gate.final(handle, text), origin)
+                yield gate.final(handle, text)
 
         async def answer(hub, profile, context, catalog, *, route, allow_alternative, on_event):
             received.append(context.request.source)
@@ -400,7 +400,7 @@ class ApplicationTests(unittest.TestCase):
 
         stdout = StringIO()
         route = SimpleNamespace(provider_id="gemini", model_id="gemini-3.5-flash-lite")
-        with redirect_stdout(stdout), patch("jarvis.__main__.microphone_requests", new=microphone), \
+        with redirect_stdout(stdout), patch("jarvis.__main__.microphone_finals", new=microphone), \
                 patch("jarvis.__main__.brain_decide", new=answer), \
                 patch("jarvis.__main__.VoiceOutput.open") as open_voice, \
                 patch.object(WindowsDevice, "write_level") as write:
@@ -422,6 +422,51 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual([call.args[0] for call in output.speak.call_args_list],
                          [f"Saat {int(hour)} {minute}.", turns[1].reply])
         output.stop.assert_called_once_with()
+
+    def test_released_voice_final_can_write_once_but_raw_voice_cannot(self):
+        from uuid import uuid4
+        from jarvis.decision import ActionProposal, Argument, GoalRelation, LocalEffect, TaskShape
+        from jarvis.voice_input import CaptureGate
+        from jarvis.windows_device import Level, WindowsDevice
+
+        received = []
+
+        def incoming(origin, model_dir, device, *, output):
+            text = "Ekranı yüzde 48 yap."
+            yield origin.create(uuid4().hex, datetime.now(timezone.utc), text=text)
+            gate = CaptureGate()
+            handle = gate.begin(origin.profile_id, origin.session_id)
+            gate.release(handle)
+            yield gate.final(handle, text)
+
+        async def answer(hub, profile, context, catalog, *, route, allow_alternative, on_event):
+            received.append(context.request.request_id)
+            result = BrainDecision(
+                context.request, DecisionKind.TASK, "tek ayar", relation=GoalRelation.NEW,
+                task_shape=TaskShape.DIRECT, domain_id="pc",
+                action=ActionProposal("pc.set_brightness", (Argument("level", 48),)),
+                local_effect=LocalEffect("screen", "set", 48),
+            )
+            return BrainTurn(result, 5, route.provider_id, route.model_id)
+
+        stdout = StringIO()
+        route = SimpleNamespace(provider_id="gemini", model_id="gemini-3.5-flash-lite")
+        with redirect_stdout(stdout), patch("jarvis.__main__.microphone_finals", new=incoming), \
+                patch("jarvis.__main__.brain_decide", new=answer), \
+                patch("jarvis.__main__.VoiceOutput.open") as speech, \
+                patch.object(WindowsDevice, "read_level", side_effect=[Level("one", 47), Level("one", 48)]), \
+                patch.object(WindowsDevice, "write_level") as write:
+            self.assertEqual(text_session(ProfilePaths(self.root), 0, hub=None, route=route,
+                                          voice_model_dir=self.root, speech_model_dir=self.root), 0)
+        speaker = speech.return_value
+        self.assertTrue(speaker.speak.call_args_list[0].args[0].startswith("Yürütülmedi:"))
+        self.assertEqual(speaker.speak.call_args_list[1].args[0], "Ekran parlaklığı yüzde 48.")
+        self.assertEqual(len(received), 2)
+        write.assert_called_once_with("pc.set_brightness", "one", 48)
+        self.assertIn("Yürütülmedi:", stdout.getvalue())
+        self.assertEqual(stdout.getvalue().count("pc.set_brightness; gözlenen=48"), 1)
+        verified = [e["request_id"] for e in self.records() if e["event"] == "worker.result"]
+        self.assertEqual(verified, [received[1]])
 
     def test_written_model_report_cannot_execute_or_store_a_success_claim(self):
         from jarvis.decision import ActionProposal, Argument, GoalRelation, TaskShape

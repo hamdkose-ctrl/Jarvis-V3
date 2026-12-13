@@ -75,7 +75,7 @@ class Instruction:
     action: ActionProposal | None = field(default=None, repr=False)
     missing: tuple[str, ...] = ()
     argument_payloads: tuple[tuple[str, Payload], ...] = field(default=(), repr=False)
-    local_console: bool = False
+    local_direct: bool = False
 
     def __post_init__(self):
         if not isinstance(self.request, Request) or (
@@ -83,10 +83,10 @@ class Instruction:
             raise ValueError("invalid instruction")
         if type(self.missing) is not tuple:
             raise ValueError("invalid instruction gaps")
-        if type(self.local_console) is not bool or (self.local_console and (
-                self.request.source is not RequestSource.TEXT or self.request.owner_id != "local"
+        if type(self.local_direct) is not bool or (self.local_direct and (
+                self.request.source not in (RequestSource.TEXT, RequestSource.VOICE) or self.request.owner_id != "local"
                 or self.action is not None or self.missing or self.argument_payloads)):
-            raise ValueError("invalid local console attestation")
+            raise ValueError("invalid direct local input attestation")
         for name in self.missing:
             require_text(name, "instruction gap")
         if len(set(self.missing)) != len(self.missing):
@@ -292,7 +292,7 @@ def authorize(decision: BrainDecision | ExpertProposal | Instruction, catalog, s
     direct = (
         risk is Risk.LOCAL_CHANGE and capability.domain_id == "pc"
         and capability.allow_direct_local_text and isinstance(decision, BrainDecision)
-        and instruction is not None and instruction.local_console
+        and instruction is not None and instruction.local_direct
         and scope.request_id == request.request_id
         and decision.task_shape is TaskShape.DIRECT and decision.relation is GoalRelation.NEW
         and not references
