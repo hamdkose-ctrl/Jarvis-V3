@@ -334,6 +334,8 @@ class GoalCore:
     def cards(self, conversation_id, request: Request, *, origin: RequestOrigin):
         self._scope(request, origin)
         require_identifier(conversation_id, "conversation id")
+        if not self._path.exists():
+            return ()
         with self._transaction() as db:
             rows = db.execute("SELECT id, conversation, version, state FROM goals "
                               "WHERE conversation=? ORDER BY id", (conversation_id,))
@@ -372,6 +374,9 @@ class GoalCore:
             return GoalResolution()
         relation = decision.relation
         refs = tuple(ref for ref in decision.references if ref.kind == GOAL_REFERENCE)
+        selected = tuple(ref for ref in request.context if ref.kind == GOAL_REFERENCE)
+        if selected and (len(selected) != 1 or refs != selected):
+            return self._feedback(request, "goal_selection_required")
         if relation is GoalRelation.NEW and not refs:
             if decision.task_shape is TaskShape.DIRECT or decision.task_shape is None:
                 return GoalResolution()
@@ -389,10 +394,10 @@ class GoalCore:
                 decision.references or "reference" in decision.missing_fields):
             # A prior source question is not automatically a goal question.
             return GoalResolution()
-        if relation in (None, GoalRelation.NEW):
-            return self._feedback(request, "invalid_goal_relation")
         if decision.missing_fields:
             return self._feedback(request, "missing_data", decision.missing_fields)
+        if relation in (None, GoalRelation.NEW):
+            return self._feedback(request, "invalid_goal_relation")
         if len(refs) != 1:
             return self._feedback(request, "goal_selection_required")
         card = next((item for item in cards if item.reference == refs[0]), None)
