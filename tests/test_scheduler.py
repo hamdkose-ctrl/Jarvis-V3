@@ -6,6 +6,8 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 import tempfile
+import subprocess
+import sys
 from threading import Barrier
 import unittest
 from uuid import uuid4
@@ -353,3 +355,73 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(records[0].status, AttemptStatus.INTERRUPTED)
         self.assertIsNone(records[0].evidence)
         self.assertEqual(self.current(request, state).lifecycle, GoalLifecycle.CANCELLED)
+
+    async def test_process_exit_before_receipt_never_retries_and_after_receipt_stays_done(self):
+        # A real child process uses the same Core, Scheduler and Worker boundary.
+        # No synthetic SQL state injection; exit bypasses normal asyncio cleanup.
+        child = """
+import asyncio, os, sys
+from pathlib import Path
+from datetime import datetime, timezone
+from jarvis.core_goals import GoalCore
+from jarvis.paths import ProfilePaths
+from jarvis.request import RequestOrigin, RequestSource
+from jarvis.scheduler import CanonicalScheduler, ready_candidates
+from jarvis.capability import Capability, CapabilityHub, EffectKind, Support, ValueKind
+from jarvis.catalog import Catalog, CatalogEntry
+from jarvis.core import TrustedScope
+from jarvis.permission import apply
+from jarvis.decision import BrainDecision, DecisionKind, GoalRelation, TaskShape, ActionProposal
+from jarvis.worker import WorkerResult
+
+root, conv, session, req, goal, phase = sys.argv[1:]
+core = GoalCore(ProfilePaths(Path(root) / "p"))
+origin = RequestOrigin(session, "local", "p", RequestSource.TEXT)
+request = origin.create(req, datetime.now(timezone.utc), text="Dosyalari oku")
+catalog = Catalog(CapabilityHub(tuple(
+    Capability(key, "files", "files", key, Support.SUPPORTED, (),
+               ValueKind.TEXT, EffectKind.READ_ONLY) for key in ("read_a", "read_b")
+)), tuple(CatalogEntry(key, key, "Read a fixture") for key in ("read_a", "read_b")))
+state = core.read(goal, conv, request, origin=origin)
+auth = apply(BrainDecision(request, DecisionKind.TASK, "read_a", GoalRelation.NEW,
+                           task_shape=TaskShape.DIRECT, action=ActionProposal("read_a")),
+             catalog, TrustedScope("p", session))
+class Reader:
+    async def run(self, auth):
+        value = (Path(root) / "read_a").read_text(encoding="utf-8")
+        if phase == "before_receipt":
+            os._exit(42)
+        return WorkerResult("read_a", req, auth.proposal.arguments, value)
+async def work():
+    result = await CanonicalScheduler(core).run_read_step(
+        ready_candidates(state)[0], auth, conv, origin=origin, catalog=catalog,
+        workers={"read_a": Reader()})
+    assert result is not None and result.lifecycle.value == "succeeded"
+    os._exit(42)
+asyncio.run(work())
+"""
+        for phase, expected in (("before_receipt", GoalLifecycle.UNKNOWN),
+                                ("after_receipt", GoalLifecycle.SUCCEEDED)):
+            request, state = self.plan("read_a")
+            proc = await asyncio.to_thread(
+                subprocess.run, [sys.executable, "-c", child, str(self.root), self.conv,
+                                 request.session_id, request.request_id,
+                                 state.identity.goal_id, phase],
+                capture_output=True, text=True, timeout=30)
+            self.assertEqual(proc.returncode, 42, proc.stderr)
+            reopened = GoalCore(ProfilePaths(self.root / "p"))
+            self.assertEqual(reopened.recover_after_process_exit(),
+                             1 if phase == "before_receipt" else 0)
+            recovered = reopened.read(state.identity.goal_id, self.conv, request,
+                                      origin=self.origin)
+            self.assertEqual(recovered.lifecycle, expected)
+            self.assertEqual(ready_candidates(recovered), ())
+            records = reopened.execution_records(state.identity.goal_id, self.conv,
+                                                 request, origin=self.origin)
+            self.assertEqual(len(records), 1)
+            self.assertEqual(records[0].status, AttemptStatus.INTERRUPTED
+                             if phase == "before_receipt" else AttemptStatus.ACCEPTED)
+            self.assertEqual(bool(records[0].evidence), phase == "after_receipt")
+            self.assertEqual(reopened.recover_after_process_exit(), 0)
+            self.assertEqual(reopened.read(state.identity.goal_id, self.conv, request,
+                                           origin=self.origin), recovered)

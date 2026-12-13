@@ -484,6 +484,36 @@ class GoalCore:
             except (TypeError, ValueError):
                 raise GoalStorageError("invalid execution record") from None
 
+    def recover_after_process_exit(self) -> int:
+        """Startup only, while the application's exclusive profile lock is held.
+
+        A previous process's durable RUNNING claim is not proof of completion.
+        Retain accepted siblings and terminal user decisions. Never dispatch here.
+        """
+        if not self._path.exists():
+            return 0
+        with self._transaction(write=True) as db:
+            states = [self._row(row) for row in db.execute(
+                "SELECT id, conversation, version, state FROM goals")]
+            recovered = 0
+            for old in states:
+                if not any(s.lifecycle is GoalLifecycle.RUNNING for s in old.steps):
+                    continue
+                steps = tuple(replace(s, lifecycle=GoalLifecycle.UNKNOWN, attempt_id=None)
+                              if s.lifecycle is GoalLifecycle.RUNNING else s for s in old.steps)
+                if old.lifecycle in RUNNABLE and old.current_plan is not None:
+                    self._commit_read_steps(db, old, steps)
+                else:
+                    lifecycle = (GoalLifecycle.UNKNOWN if old.lifecycle is GoalLifecycle.RUNNING
+                                 else old.lifecycle)
+                    self._write_state(db, old, replace(old, steps=steps, lifecycle=lifecycle,
+                                                     version=old.version + 1))
+                recovered += 1
+            if db.execute("SELECT 1 FROM executions WHERE status=? LIMIT 1",
+                          (AttemptStatus.STARTED,)).fetchone() is not None:
+                raise GoalStorageError("orphaned execution record")
+            return recovered
+
     def cards(self, conversation_id, request: Request, *, origin: RequestOrigin):
         self._scope(request, origin)
         require_identifier(conversation_id, "conversation id")

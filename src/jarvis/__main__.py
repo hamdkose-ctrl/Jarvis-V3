@@ -393,6 +393,8 @@ def main() -> int:
                         return 1
                     print("JARVIS: Tercih silindi.")
                 return 0
+            # The OS profile lock proves that no previous profile process is live.
+            GoalCore(profile).recover_after_process_exit()
             return text_session(profile, started, hub=hub, route=route,
                                 allow_alternative=args.allow_free_alternative, task_class=task_class,
                                 conversation_id=args.resume_conversation)
