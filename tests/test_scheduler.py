@@ -491,7 +491,7 @@ from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
 from jarvis.capability import Capability, EffectKind, Support, ValueKind
-from jarvis.core_goals import AttemptStatus, GoalConflict, GoalCore
+from jarvis.core_goals import AttemptStatus, EffectProof, GoalConflict, GoalCore
 from jarvis.paths import ProfilePaths
 from jarvis.request import ContextReference, RequestOrigin, RequestSource
 from jarvis.runtime import Correlation, GoalLifecycle
@@ -532,7 +532,24 @@ with path.open("a", encoding="utf-8") as output:
 if phase == "after_effect":
     os._exit(42)
 assert path.read_text(encoding="utf-8").splitlines() == [operation]
-receipt = ContextReference("fixture_receipt", operation)
+receipt = EffectProof(operation, digest, ContextReference("fixture_receipt", operation))
+# Reject mismatched proof and incomplete observation, even if the caller
+# catches the exception inside the transaction. Neither changes the journal.
+with core._transaction(write=True) as db:
+    for bad, value in ((replace(receipt, operation_id=uuid4().hex), operation),
+                       (replace(receipt, target_digest="0" * 64), operation),
+                       (receipt, None)):
+        try:
+            core._finish_record(db, trace, capability.capability_id,
+                AttemptStatus.ACCEPTED, observed=value, effect_receipt=bad)
+        except GoalConflict:
+            pass
+        else:
+            raise AssertionError("invalid proof accepted")
+    assert db.execute("SELECT status FROM effect_journal WHERE operation=?",
+                      (operation,)).fetchone() == ("intent",)
+    assert db.execute("SELECT status FROM executions WHERE attempt=?",
+                      (trace.attempt_id,)).fetchone() == ("started",)
 with core._transaction(write=True) as db:
     core._finish_record(db, trace, capability.capability_id,
         AttemptStatus.ACCEPTED, observed=operation, effect_receipt=receipt)

@@ -240,6 +240,12 @@ class GoalTests(unittest.TestCase):
         result = self.core.record_direct(receipt, self.conv, origin=self.origin)
         self.assertEqual(result.lifecycle, GoalLifecycle.SUCCEEDED)
         self.assertEqual(result.result_value, path.read_text(encoding="utf-8"))
+        history = GoalCore(self.profile).execution_records(result.identity.goal_id, self.conv,
+                                                           request, origin=self.origin)
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0].observed, result.result_value)
+        self.assertEqual(history[0].evidence, result.result_reference)
+        self.assertEqual(history[0].status.value, "accepted")
         self.assertEqual(result.progress.completed, 1)
         self.assertEqual(GoalCore(self.profile).read(result.identity.goal_id, self.conv, self.request(),
                                                     origin=self.origin), result)

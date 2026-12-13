@@ -72,6 +72,21 @@ class EffectRecord:
             raise ValueError("unexpected effect receipt")
 
 
+@dataclass(frozen=True, slots=True)
+class EffectProof:
+    """Domain observation tied to the exact durable operation; not authority."""
+
+    operation_id: str
+    target_digest: str = field(repr=False)
+    receipt: ContextReference = field(repr=False)
+
+    def __post_init__(self):
+        require_identifier(self.operation_id, "operation id")
+        _require_digest(self.target_digest)
+        if not isinstance(self.receipt, ContextReference):
+            raise ValueError("effect receipt required")
+
+
 def _require_digest(value):
     if type(value) is not str or len(value) != 64 or any(c not in "0123456789abcdef" for c in value):
         raise ValueError("invalid effect target digest")
@@ -642,18 +657,17 @@ class GoalCore:
                        observed=None, problem=None, artifact=None, effect_receipt=None):
         # Only the trusted domain verification boundary may provide this receipt.
         # No effect dispatch/reconciliation is enabled in this preparation slice.
-        effect = db.execute("SELECT status, operation FROM effect_journal WHERE attempt=?",
+        effect = db.execute("SELECT status, operation, target_digest, goal_id, step_id, "
+                            "plan_version, capability FROM effect_journal WHERE attempt=?",
                             (trace.attempt_id,)).fetchone()
         if effect is None:
             if effect_receipt is not None:
                 raise GoalConflict("effect_intent_missing")
         elif (effect[0] != EffectStatus.INTENT or status is not AttemptStatus.ACCEPTED
-                or not isinstance(effect_receipt, ContextReference)):
+                or not isinstance(effect_receipt, EffectProof)
+                or (effect_receipt.operation_id, effect_receipt.target_digest, trace.goal.goal_id,
+                    trace.step_id, trace.plan_version, capability_id) != effect[1:]):
             raise GoalConflict("effect_reconciliation_required")
-        else:
-            db.execute("UPDATE effect_journal SET status=?, receipt=? WHERE operation=? AND status=?",
-                       (EffectStatus.CONFIRMED, json.dumps(asdict(effect_receipt), ensure_ascii=True),
-                        effect[1], EffectStatus.INTENT))
         if status is AttemptStatus.ACCEPTED:
             if observed is None or problem is not None:
                 raise GoalConflict("missing_accepted_observation")
@@ -671,6 +685,8 @@ class GoalCore:
                 raise GoalConflict("unverified_artifact")
         elif artifact is not None:
             raise GoalConflict("unexpected_artifact")
+        # Complete all validation before modifying either durable row. A caught
+        # invalid receipt cannot leave the intent spuriously confirmed.
         result = db.execute(
             "UPDATE executions SET status=?, observed=?, problem=?, artifact=? "
             "WHERE attempt=? AND goal_id=? AND plan_version=? "
@@ -681,6 +697,14 @@ class GoalCore:
              trace.request_id, capability_id, AttemptStatus.STARTED))
         if result.rowcount != 1:
             raise GoalConflict("missing_or_closed_execution")
+        if effect is not None:
+            updated = db.execute("UPDATE effect_journal SET status=?, receipt=? "
+                                 "WHERE operation=? AND status=?",
+                                 (EffectStatus.CONFIRMED,
+                                  json.dumps(asdict(effect_receipt.receipt), ensure_ascii=True),
+                                  effect[1], EffectStatus.INTENT))
+            if updated.rowcount != 1:
+                raise GoalStorageError("effect receipt commit mismatch")
 
     def execution_records(self, goal_id, conversation_id, request: Request, *, origin):
         """Read-only, scoped historical evidence; never schedules or authorizes."""
@@ -1118,7 +1142,7 @@ class GoalCore:
             raise ValueError("receipt scope mismatch")
         if receipt.observed is None or not auth.capability.result_kind.accepts(receipt.observed):
             raise ValueError("invalid receipt observation")
-        if type(receipt.observed) not in (str, int, float, bool):
+        if not receipt.verified_observation() or type(receipt.observed) not in (str, int, float, bool):
             raise ValueError("non-scalar result requires later artifact evidence")
         ref = ContextReference("core_receipt", request.request_id)
         state = GoalState(GoalIdentity(uuid4().hex, self._owner_id, self._profile_id),
@@ -1128,6 +1152,12 @@ class GoalCore:
                           result_reference=ref, evidence=(ref,), result_value=receipt.observed)
         with self._transaction(write=True) as db:
             self._insert(db, state, request.request_id)
+            trace = Correlation.from_request(request, goal=state.identity,
+                plan_version=state.plan_version, step_id=state.steps[0].step_id,
+                attempt_id=request.request_id)
+            self._start_record(db, trace, auth.capability.capability_id)
+            self._finish_record(db, trace, auth.capability.capability_id,
+                                AttemptStatus.ACCEPTED, observed=receipt.observed)
         return state
 
 
