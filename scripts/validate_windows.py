@@ -54,6 +54,8 @@ REQUIRED_TESTS = frozenset({
     "test_live_device_probe.DeviceTests.test_pcm",
     "test_live_device_probe.DeviceTests.test_play_completes",
     "test_live_device_probe.DeviceTests.test_play_cut",
+    "test_live_device_probe.DeviceTests.test_external_interrupt_aborts_only_active_stream",
+    "test_live_device_probe.DeviceTests.test_muted_output_skips_device_and_unmute_plays_a_new_response",
     "test_live_device_probe.DeviceTests.test_release_crossing_first_block_is_not_lost",
     "test_live_device_probe.DeviceTests.test_summary_does_not_turn_missing_into_pass",
     "test_live_device_probe.DeviceTests.test_timeout_before_first_audio_keeps_timeout",

@@ -95,20 +95,28 @@ def chunks_pcm(tts, text):
             yield (np.clip(data,-1,1)*32767).astype('<i2').tobytes()
 
 
-def play(sd, pcm_chunks, rate, device, *, cut_after_ms=None, timeout=30,
-         clock=time.perf_counter):
+EXPERIMENT_VOICE = 'experiment-selected-voice'
+
+
+def play(sd, pcm_chunks, rate, device, *, cut_after_ms=None, interrupt_at=None,
+         playback=None, timeout=30, clock=time.perf_counter):
     """One explicit device stream and voice generation. Abort only that stream.
     Driver-abort return is not evidence of physical acoustic silence.
     """
     if cut_after_ms is not None and (not math.isfinite(cut_after_ms) or cut_after_ms <= 0):
         raise ValueError('cut time must be positive')
-    buf = PlaybackBuffer('experiment-selected-voice', rate)
-    token = buf.begin(uuid4().hex, 'experiment-selected-voice')
-    done, stop, producer_done, drained = Event(), Event(), Event(), Event()
-    errors = []
     metrics = {'first_chunk_ms':None,'first_device_handoff_ms':None,
                'driver_abort_ms':None,'output_underflows':0,'handed_frames':0,
-               'physical_silence_ms':None,'physical_first_sound_ms':None}
+               'physical_silence_ms':None,'physical_first_sound_ms':None,
+               'interrupt_to_driver_abort_ms':None}
+    buf = PlaybackBuffer(EXPERIMENT_VOICE, rate) if playback is None else playback
+    if buf.sample_rate != rate:
+        raise ValueError('playback sample rate mismatch')
+    token = buf.begin(uuid4().hex, EXPERIMENT_VOICE)
+    if token is None:
+        return dict(metrics, status='muted', producer_stopped=True, errors=[])
+    done, stop, producer_done, drained = Event(), Event(), Event(), Event()
+    errors = []
     started = clock()
 
     def produce():
@@ -166,12 +174,15 @@ def play(sd, pcm_chunks, rate, device, *, cut_after_ms=None, timeout=30,
             while not done.wait(.005):
                 elapsed = (clock()-started)*1000
                 first = metrics['first_device_handoff_ms']
-                if errors or elapsed >= timeout*1000 or (
-                        cut_after_ms is not None and first is not None and elapsed-first>=cut_after_ms):
+                signal = interrupt_at() if interrupt_at is not None else None
+                cut_due = cut_after_ms is not None and first is not None and elapsed-first>=cut_after_ms
+                if errors or elapsed >= timeout*1000 or signal is not None or cut_due:
                     outcome = 'producer_error' if errors else ('timeout' if elapsed>=timeout*1000 else 'cut')
                     cut = clock()
                     stop.set(); buf.stop(token); stream.abort()
                     metrics['driver_abort_ms'] = (clock()-cut)*1000
+                    if signal is not None and outcome == 'cut':
+                        metrics['interrupt_to_driver_abort_ms'] = (clock()-signal)*1000
                     break
     finally:
         stop.set(); buf.stop(token)
@@ -186,7 +197,7 @@ def play(sd, pcm_chunks, rate, device, *, cut_after_ms=None, timeout=30,
             outcome = 'device_stopped_unexpectedly'
         elif metrics['handed_frames']==0:
             outcome = 'no_audio'
-        elif cut_after_ms is not None:
+        elif cut_after_ms is not None or interrupt_at is not None:
             outcome = 'cut_not_exercised'
     elif outcome == 'cut' and (thread.is_alive() or errors):
         # A driver abort alone is not a successful cut if the producer failed.

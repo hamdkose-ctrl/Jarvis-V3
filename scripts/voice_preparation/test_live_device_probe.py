@@ -101,6 +101,39 @@ class DeviceTests(unittest.TestCase):
     def test_cut_not_exercised(self):
         sd=FakeSD();self.assertEqual(play(sd,[b'\x01\x00'],8000,1,cut_after_ms=500,timeout=2)['status'],'cut_not_exercised')
 
+    def test_external_interrupt_aborts_only_active_stream(self):
+        from time import perf_counter
+        sd = FakeSD()
+
+        def signal_after_playback():
+            return perf_counter() if sd.stream.samples else None
+
+        report = play(sd, [bytes(320)]*300, 8000, 1,
+                      interrupt_at=signal_after_playback, timeout=2)
+        self.assertEqual(report['status'], 'cut')
+        self.assertIsNotNone(report['interrupt_to_driver_abort_ms'])
+        self.assertTrue(sd.stream.aborted)
+        self.assertTrue(report['producer_stopped'])
+
+    def test_muted_output_skips_device_and_unmute_plays_a_new_response(self):
+        from live_device_probe import EXPERIMENT_VOICE
+        sd = FakeSD()
+        buf = PlaybackBuffer(EXPERIMENT_VOICE, 8000)
+        buf.set_muted(True)
+
+        def must_not_generate():
+            self.fail('muted playback consumed TTS')
+            yield b''
+
+        report = play(sd, must_not_generate(), 8000, 1, playback=buf)
+        self.assertEqual(report['status'], 'muted')
+        self.assertEqual(report['handed_frames'], 0)
+        self.assertIsNone(sd.stream)
+        buf.set_muted(False)
+        report = play(sd, [bytes(320)], 8000, 1, playback=buf, timeout=2)
+        self.assertEqual(report['status'], 'device_completed')
+        self.assertEqual(report['handed_frames'], 160)
+
     def test_timeout_before_first_audio_keeps_timeout(self):
         aborted = Event()
         class TimeoutSD(FakeSD):
