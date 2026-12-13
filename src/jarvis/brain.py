@@ -50,8 +50,10 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
         "kind dış cümlenin iletişim amacıdır. Söz aktarma ve durum bildirme chat. "
         "Örneğin birinin kapıyı kilitlemesini söylediğini anlatan kişi sana iş vermemiştir. "
         "Bir talimatı aktarıp ayrıca uygulamanı istiyorsa task. "
-        "Anlam, çeviri, yöntem sorusu explanation, geçmiş işler audit. "
-        "Senin yapmanı istediği iş veya bilgi edinme talebi, rica ve soru biçiminde de task. "
+        "Anlam, çeviri, yöntem sorusu explanation. Kullanıcının veya senin önceki işlemlerini "
+        "ve sonuçlarını sorguluyorsa audit, kayıt yoksa bunu dürüstçe söyle. "
+        "Yeni işlem veya dışarıdan bilgi edinme isteği, rica ve soru biçiminde de task. "
+        "Geçmiş yalnız yeni işlemin hedefini tarif ediyorsa yine task. "
         "Olumsuzlanan işlemleri dışla. Hedef adı alıntılanabilir.",
         "relation mevcut bir işle bağı gösterir. Bağımsız istek new. Önceki işe ekleme add, "
         "değişiklik change, devam continue, duraklatma pause, sürdürme resume, iptal cancel. "

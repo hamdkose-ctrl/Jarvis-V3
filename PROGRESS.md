@@ -27,7 +27,11 @@
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
 | Sıradaki | Bu dalda 04.3 kataloglu alıntı ve hedef doğruluğu. 06 ayrı ajanda. |
 
-## 2. Aktif kart — 04.3 Türkçe karar kabulü
+## 2. Aktif kart — 00–05 kapanış ve 04.3 geçmiş iş sorgusu
+
+13 Aralık 2026 · #18 kabul başı 14111347f4a40baa2d190c8656d817db794c324d, main af70c79e73c9558a9746b36da66980518d2d1a89. Önceki 42/43 ölçümde audit-1 yanlış sınıflandı. Önce tests/holdout/turkish_brain.jsonl ile geçmiş sorgusu ve yeni iş ayrımını gerçek Gemini üzerinde sınayıp src/jarvis/brain.py system_prompt → decide → wire zincirindeki belirsizliği gider. Kelime kuralı ve yeni yönlendirici yok. ROADMAP ve bu kaydı #18 kanıtıyla uzlaştır. 06 dalına, gerçek cihazlara ve ücretli servislere dokunma. Windows 3.14.11 üzerinde test_brain*.py, scripts/validate_windows.py, scripts/measure_brain_holdout.py ve aynı SHA için Windows acceptance. Kullanıcı yalnız doğrulama geçerse, niyet/hedef ≥ %95 ve kritik yanlış öneri 0 ise kapanış PR'ını birleştirmeyi onayladı.
+
+### Geçmiş — 04.3 Türkçe karar kabulü
 
 12 Aralık 2026 · 1. [#17](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/17) test başı `6ffe94457e15e91fe97ed47a13259329d160a5a2`, birleşmiş main `3c3acaf1492c5d923176e71348c72d183fce5c88` ile ağaç aynı. Üç ücretsiz rota canlı çalıştı, üçü de aktarılan sözü görev saydı. 05.4 tip düzeltmesi birleşti, 05 cihaz kabulü açık. 06 dalına müdahale yok.
 
