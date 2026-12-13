@@ -385,7 +385,8 @@ class GoalCore:
             except GoalConflict as error:
                 return self._feedback(request, str(error))
             return GoalResolution(state=state)
-        if relation is GoalRelation.CONTINUE and not refs and decision.references:
+        if relation is GoalRelation.CONTINUE and not refs and (
+                decision.references or "reference" in decision.missing_fields):
             # A prior source question is not automatically a goal question.
             return GoalResolution()
         if relation in (None, GoalRelation.NEW):
@@ -466,3 +467,40 @@ class GoalCore:
         with self._transaction(write=True) as db:
             self._insert(db, state, request.request_id)
         return state
+
+
+def describe_resolution(resolution: GoalResolution) -> str:
+    """Render only the Core result, never a second Brain decision or effect."""
+    if resolution.feedback is not None:
+        feedback = resolution.feedback
+        messages = {
+            "goal_selection_required": "Hangi hedefi kastediyorsun?",
+            "unobserved_goal": "Bu hedef mevcut bağlamda doğrulanmadı. Hedefi netleştirir misin?",
+            "stale_goal": "Hedef bu sırada değişti. Güncel durumunu kontrol edip tekrar belirtir misin?",
+            "terminal_goal": "Bu hedef kapanmış; yeniden etkinleştirilmedi.",
+            "invalid_pause": "Bu hedef mevcut durumunda duraklatılamıyor.",
+            "invalid_resume": "Bu hedef duraklatılmış değil.",
+            "paused_goal_requires_resume": "Hedef duraklatılmış; sürdürme talimatı gerekiyor.",
+            "duplicate_request": "Bu istek daha önce işlendi; tekrar uygulanmadı.",
+            "invalid_goal_relation": "Hedefle ilişkisi net değil. Hangi hedef ve işlem?",
+            "unknown_goal": "Hedef kaydı bulunamadı.",
+        }
+        if feedback.reason == "missing_data":
+            return "İşlem yapılmadı. Eksik bilgi: " + ", ".join(feedback.missing_fields)
+        return messages.get(feedback.reason, "Hedef değişmedi; gerekli bilgi: " +
+                            ", ".join(feedback.missing_fields))
+    if resolution.state is None:
+        raise ValueError("not a goal resolution")
+    state = resolution.state
+    labels = {
+        GoalLifecycle.CREATED: "kayıtlı, yürütme henüz başlamadı",
+        GoalLifecycle.RUNNING: "çalışıyor",
+        GoalLifecycle.WAITING: "bekliyor",
+        GoalLifecycle.PAUSED: "duraklatıldı",
+        GoalLifecycle.CANCELLED: "iptal edildi",
+        GoalLifecycle.SUCCEEDED: "kanıtla tamamlandı",
+        GoalLifecycle.PARTIAL: "kısmi sonuç",
+        GoalLifecycle.FAILED: "başarısız",
+        GoalLifecycle.UNKNOWN: "sonuç bilinmiyor",
+    }
+    return f"Hedef {state.identity.goal_id}: {labels[state.lifecycle]} (sürüm {state.version})."
