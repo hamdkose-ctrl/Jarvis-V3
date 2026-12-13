@@ -32,6 +32,16 @@ class WindowObservation:
     title: str = field(repr=False)
     dpi: int | None = None
     minimized: bool = False
+    maximized: bool = False
+    physical_bounds: tuple[int, int, int, int] | None = None
+
+
+@dataclass(frozen=True)
+class WindowContext:
+    """One short-lived observation; neither a lease nor proof of no interference."""
+    window: WindowObservation
+    foreground: bool
+    last_input_tick: int
 
 
 @dataclass(frozen=True)
@@ -121,6 +131,33 @@ def _signature(dll, name, result, *arguments):
     return function
 
 
+def _physical_bounds(hwnd):
+    """Visible DWM frame bounds in screen pixels, not DPI-virtualized GetWindowRect."""
+    rect = wt.RECT()
+    get_attribute = _signature(ct.windll.dwmapi, "DwmGetWindowAttribute", ct.c_long,
+                               wt.HWND, wt.DWORD, ct.c_void_p, wt.DWORD)
+    # DWMWA_EXTENDED_FRAME_BOUNDS = 9; unavailable on some hidden/cloaked windows.
+    if get_attribute(hwnd, 9, ct.byref(rect), ct.sizeof(rect)) != 0:
+        return None
+    if rect.right <= rect.left or rect.bottom <= rect.top:
+        return None
+    return (rect.left, rect.top, rect.right, rect.bottom)
+
+
+class _LastInputInfo(ct.Structure):
+    _fields_ = [("cbSize", wt.UINT), ("dwTime", wt.DWORD)]
+
+
+def _last_input_tick():
+    # A session-local activity hint, not proof of who generated the input.
+    info = _LastInputInfo(ct.sizeof(_LastInputInfo), 0)
+    read = _signature(ct.windll.user32, "GetLastInputInfo", wt.BOOL,
+                      ct.POINTER(_LastInputInfo))
+    if not read(ct.byref(info)):
+        raise OSError("last input unavailable")
+    return info.dwTime
+
+
 def _inspect_window(handle, *, browser_only=False, details=True):
     """Read one live top-level window; do not infer identity from its title."""
     user = ct.windll.user32
@@ -163,7 +200,7 @@ def _inspect_window(handle, *, browser_only=False, details=True):
         started = (created.dwHighDateTime << 32) | created.dwLowDateTime
         if not started or not image.value:
             raise OSError("incomplete process identity")
-        title, dpi, minimized = "", None, False
+        title, dpi, minimized, maximized, bounds = "", None, False, False, None
         if details:
             text = ct.create_unicode_buffer(1024)
             read_title = _signature(user, "GetWindowTextW", ct.c_int,
@@ -173,6 +210,9 @@ def _inspect_window(handle, *, browser_only=False, details=True):
             read_dpi = _signature(user, "GetDpiForWindow", wt.UINT, wt.HWND)
             dpi = read_dpi(hwnd) or None
             minimized = bool(_signature(user, "IsIconic", wt.BOOL, wt.HWND)(hwnd))
+            maximized = bool(_signature(user, "IsZoomed", wt.BOOL, wt.HWND)(hwnd))
+            if not minimized:
+                bounds = _physical_bounds(hwnd)
         # Process and window can disappear during the native reads. Do not
         # return a partly mixed observation. Reusing a HWND in the same process
         # is still possible; a UIA element must also be re-resolved before effect.
@@ -184,7 +224,8 @@ def _inspect_window(handle, *, browser_only=False, details=True):
                 or latest_name.value != name.value):
             raise OSError("window changed during observation")
         return WindowObservation(Window(Path(image.value), pid.value, handle,
-                                        started, thread), name.value, title, dpi, minimized)
+                                        started, thread), name.value, title, dpi,
+                                 minimized, maximized, bounds)
     finally:
         close(process)
 
@@ -247,6 +288,28 @@ def _observe_desktop():
     elif before != after:
         complete = False
     return DesktopObservation(tuple(windows), foreground, complete)
+
+
+def _observe_window_context(window):
+    if (not isinstance(window, Window) or window.process_started <= 0
+            or window.thread_id <= 0 or window.handle <= 0):
+        raise OSError("observed window identity required")
+    activity = _last_input_tick()
+    foreground = _foreground_handle()
+    first = _inspect_window(window.handle)
+    second = _inspect_window(window.handle)
+    if (first is None or first.identity != window or second != first
+            or _foreground_handle() != foreground or _last_input_tick() != activity):
+        raise OSError("window context changed")
+    return WindowContext(first, foreground == window.handle, activity)
+
+
+def window_context_unchanged(before, after):
+    """Detect observed changes; never grant permission or guarantee exclusive input."""
+    return (isinstance(before, WindowContext) and isinstance(after, WindowContext)
+            and before == after and before.window.dpi is not None
+            and before.window.physical_bounds is not None
+            and not before.window.minimized and before.foreground)
 
 
 @dataclass(frozen=True)
@@ -562,6 +625,10 @@ class WindowsDevice:
     def observe_desktop(self):
         """Read-only, local observation; not permission to select or act."""
         return _observe_desktop()
+
+    def observe_window_context(self, window):
+        """Read a specific window and session activity without altering either."""
+        return _observe_window_context(window)
 
     def observe_controls(self, window):
         """Observe the controls of an already identified local window."""
