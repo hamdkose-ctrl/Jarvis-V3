@@ -16,12 +16,12 @@ from uuid import uuid4
 
 from .paths import ProfilePaths, development_profile
 from .memory import HistoryTurn, Memory
-from .brain import BrainContractError, decide as brain_decide, task_preview
+from .brain import MAX_HISTORY, BrainContractError, decide as brain_decide, task_preview
 from .candidates import Candidate, CandidateKind, CandidateSnapshot
 from .catalog import Catalog
 from .capability import CapabilityHub
 from .context import build_context
-from .decision import DecisionKind
+from .decision import DecisionKind, GoalRelation
 from .core import Refused, TrustedScope, describe as core_describe
 from .permission import apply as permission_apply
 from .credentials import CredentialError, ProfileSecrets
@@ -73,9 +73,9 @@ def write_event(log, entry):
 
 
 def observed_candidates(history: tuple[HistoryTurn, ...], request, conversation_id: str,
-                        *, limit=3) -> CandidateSnapshot:
+                        *, limit=MAX_HISTORY) -> CandidateSnapshot:
     """Only facts this adapter actually knows: the safe local conversation history."""
-    turns = tuple(turn for turn in history if turn.reply is not None)[-limit:]
+    turns = tuple(turn for turn in history[-limit:] if turn.reply is not None)
     return CandidateSnapshot(
         request.owner_id, request.profile_id, request.created_at,
         tuple(Candidate(CandidateKind.LAST_OUTPUT, turn.request.request_id,
@@ -139,11 +139,6 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 request = context.request
                 record(log, request.session_id, "request.received",
                        "not_processed" if route is None else "ok", received, request=request)
-                if request.context:
-                    # An explicit answer closes exactly this question; nothing else does.
-                    if context.open_question is not None:
-                        memory.answer_question(conversation_id, context.open_question.request_id,
-                                               answered_by=request.request_id)
                 if route is None:
                     print(f"JARVIS: İstek alındı ({request.request_id}); henüz işlenemiyor.", flush=True)
                     continue
@@ -171,9 +166,18 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     decision = turn.decision
                     record(log, session_id, "brain.decided", "ok", received, request=request)
                     resolved = [context.resolve(reference).status.value
-                                for reference in context.request.context]
+                                for reference in decision.references]
                     if resolved:
                         print("JARVIS: Kaynak: " + ",".join(resolved), flush=True)
+                    pending = context.open_question
+                    if (pending and decision.relation is GoalRelation.CONTINUE
+                            and not decision.missing_fields and len(decision.references) == 1
+                            and decision.references[0].kind == pending.reference_kind):
+                        ids = [turn.request.request_id for turn in context.history]
+                        selected = decision.references[0].reference_id
+                        if pending.request_id in ids and selected in ids[:ids.index(pending.request_id)]:
+                            memory.answer_question(conversation_id, pending.request_id,
+                                                   answered_by=request.request_id)
                     print(f"JARVIS: Karar: {decision.kind.value}; istem={turn.prompt_chars} karakter.", flush=True)
                     if decision.kind is DecisionKind.TASK:
                         verdict = permission_apply(decision, catalog,

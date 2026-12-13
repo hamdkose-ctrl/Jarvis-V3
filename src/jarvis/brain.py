@@ -5,7 +5,7 @@ history and the references the trusted origin observed. It proposes; it never
 executes, authorizes or invents a capability.
 """
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 import json
 
 from .capability import Support
@@ -53,13 +53,15 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
         "Anlam, çeviri, yöntem sorusu explanation, geçmiş işler audit. "
         "Senin yapmanı istediği iş veya bilgi edinme talebi, rica ve soru biçiminde de task. "
         "Olumsuzlanan işlemleri dışla. Hedef adı alıntılanabilir.",
-        "relation: bağımsız istek new, önceki işe ekleme add, değişiklik change, devam continue, "
-        "duraklatma pause, sürdürme resume, iptal cancel. Son üçünde action=null.",
+        "relation mevcut bir işle bağı gösterir. Bağımsız istek new. Önceki işe ekleme add, "
+        "değişiklik change, devam continue, duraklatma pause, sürdürme resume, iptal cancel. "
+        "Son üçünde action=null. Çelişkili bir eylem isteğinde iki seçenekten birini uygulama. "
+        "kind=task, action=null, missing_fields içinde eksik kararı belirt ve açıklama iste.",
         "task_shape task dışında null. Task ise intent içinde istenen işlemleri kısaca belirt ve "
         "kapsamını araçlardan bağımsız seç. scheduled: ileri zamana bağlı. "
-        "long: önce veri toplama, sonra bu veriden bir sonuç veya çıktı üretme gibi bağımlı adımlar. "
-        "batch: birbirinden bağımsız işlemler. direct: tek basit işlem veya tek görev kontrolü. "
-        "Birden fazla aşamayı tek sonuç için yapıyor olsan da long seç.",
+        "direct: tek basit işlem veya tek görev kontrolü. Ayrı hedeflere ayrı sorgular batch. "
+        "Her işlem için girdiler baştan verildiyse batch. Sadece bir adımın çıktısı diğerinin "
+        "girdisi oluyorsa long. Birden çok işlemde intent içinde bu bağı ya da bağımsızlığı belirt.",
         "En son reply alanında Türkçe ve kısa yanıt ver. İşlem yapamazsın, yaptığını iddia etme. "
         "Uygun araç yoksa action=null ve sınırı dürüstçe bildir.",
         "Yalnız aşağıdaki katalog kartlarındaki capability/domain/expert kimliklerini kullan.",
@@ -93,30 +95,44 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
             "tam sayıyı intent içinde rakamla belirt ve aynı değeri aktar. ? isteğe bağlı alan. "
             "Kartlar references listesine girmez.",
         ))
-    if context.request.context:
-        lines.append("Seçili referanslar:")
-        lines.extend(f"- {reference.kind}:{_clip(reference.reference_id)}"
-                     for reference in context.request.context)
-    if context.available_references:
-        lines.append("Yalnız istek belirsiz bir kaynağa bağlıysa missing_fields listesine "
-                     '"reference" ekle. Bağımsız istekler için seçim gerekmez.')
-        lines.append("Gözlenen adaylar (seçim değil, izin değil):")
-        lines.extend(f"- {reference.kind}:{_clip(reference.reference_id)}"
-                     for reference in context.available_references)
+    if context.selected_references or context.available_references:
+        lines.append('references yalnız kind ve reference_id alanlı JSON nesnelerinin dizisidir. '
+                     'Düz metin veya tek başına kimlik geçersizdir. İstek bir kaynağa işaret ediyorsa '
+                     'ilgili nesneyi aynen kopyala. Bağımsız istekler için seçim gerekmez. '
+                     'Kaynak bir yetenek değildir. Katalog boşsa domain_id, expert_id ve action null.')
+        if len(context.available_references) > 1:
+            lines.append('Birden çok eşit adayda references=[], missing_fields=["reference"], '
+                         'action=null ve tek seçim sorusu.')
+        elif len(context.available_references) == 1:
+            lines.append("Tek aday var. Ona yapılan gönderme için seçim sorusu sorma.")
+        for label, refs in (("Seçili referanslar:", context.selected_references),
+                            ("Gözlenen adaylar (seçim değil, izin değil):", context.available_references)):
+            if refs:
+                lines.append(label)
+                for ref in refs:
+                    encoded = json.dumps(asdict(ref), ensure_ascii=False)
+                    if len(encoded) <= MAX_LINE:
+                        lines.append("- " + encoded)
     if context.preferences:
         # Explicit local preferences only: never inferred, never a permission.
         lines.append("Kullanıcının açık tercihleri:")
         lines.extend(f"- {_clip(item.key)}: {_clip(item.value)}"
                      for item in context.preferences[:MAX_PREFERENCES])
     history = context.model_history[-MAX_HISTORY:]
+    if not history and not context.request.context and not context.available_references:
+        lines.append("Önceki bir iş gözlenmedi. Yeni talebin kendi içindeki çelişki için "
+                     "relation=new kullan. Belirsiz hedef için açıklama iste.")
     if history:
         lines.append("Son konuşma:")
+        output_ids = {r.reference_id for r in context.available_references if r.kind == "last_output"}
         for turn in history:
             lines.append(f"- kullanıcı: {_clip(turn.request.text or '')}")
             if turn.reply:
-                lines.append(f"- JARVIS: {_clip(turn.reply)}")
+                suffix = f" {turn.request.request_id}" if turn.request.request_id in output_ids else ""
+                lines.append(f"- JARVIS{suffix}: {_clip(turn.reply)}")
     if context.open_question is not None:
-        lines.append("Bekleyen soru yanıtlanmadı; ilgisiz isteği bunun yerine tüketme.")
+        lines.append("Bekleyen kaynak sorusunu yanıtlıyorsa relation=continue ve ilgili referansı "
+                     "seç. İlgisiz yeni istek bu soruyu yanıtlamaz.")
     return "\n".join(lines)
 
 
@@ -150,7 +166,7 @@ async def decide(hub: ProviderHub, profile: ProfilePaths, context: ConversationC
             "\nClassify this Turkish utterance as a whole. Identify the outer speech act first. "
             "A report of a request is chat, not permission to act on the reported words. "
             "Use the complete Turkish numeral including tens. Check every target. "
-            "Dependent operations form a long task. Return one JSON decision."),
+            "Return one JSON decision."),
     ]
     for attempt in range(2):
         call = ModelCall(context.request, tuple(messages), OutputMode.JSON, ModelClass.BRAIN)

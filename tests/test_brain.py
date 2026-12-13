@@ -109,6 +109,7 @@ class BrainPromptTests(BrainCase):
                                     RequestSource.TEXT, snapshot.references())
         prompt = system_prompt(self.catalog, self.ask("onu aç", candidates=snapshot))
         self.assertIn("Gözlenen adaylar", prompt)
+        self.assertIn('{"kind": "selected_file", "reference_id": "f1"}', prompt)
         self.assertIn("seçim değil", prompt)
         self.assertNotIn("Seçili referanslar:", prompt)
 

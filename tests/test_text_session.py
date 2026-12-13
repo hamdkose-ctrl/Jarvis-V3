@@ -92,6 +92,19 @@ class TextSessionTests(unittest.TestCase):
                          turns[1].request.request_id)
         self.assertTrue(turns[-1].reply.endswith("Merhaba"))
 
+    def test_only_related_observed_selection_closes_the_question(self):
+        self.session("Bir renk söyle\nBaşka renk\nBunu açıkla\n",
+                     {"reply": "Mavi"}, {"reply": "Yeşil"},
+                     dict(kind="task", missing_fields=["reference"]))
+        first = self.memory.history(self.conversation)[0]
+        selected = [{"kind": "last_output", "reference_id": first.request.request_id}]
+        self.session("Başka bir konu\n", dict(references=selected))
+        self.assertIsNotNone(self.memory.open_question(self.conversation))
+        output = self.session("Önceki sorum için ilk yanıtı kastettim\n",
+                              dict(relation="continue", references=selected))
+        self.assertIn("Kaynak: resolved", output)
+        self.assertIsNone(self.memory.open_question(self.conversation))
+
     def test_non_task_model_text_has_no_execution_status_in_history(self):
         for kind in ("chat", "explanation", "audit"):
             with self.subTest(kind=kind):
