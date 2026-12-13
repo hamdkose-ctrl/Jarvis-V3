@@ -5,6 +5,14 @@
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
 
+## 10 hazırlık kartı — izole dal (13 Aralık 2026)
+
+- Taban: 09 taslak #25 `01e76bf553320049f3c2ffb1fdffb36ddefa11c8`; 08 #27 ayrışmış, 06/07 kabul edilmemiş. Main `b0328ba1d81dd4787d41d2d34cb703533c8419c9`; 10 yalnız hazırlık, başka dallara yazılmayacak.
+- 10.1–10.3: scheduler.py hazır adayları salt okunur seçer; kaynak rezervasyonu, TTL/deadline, iptal ve token kontrolü ilk kodu `e6d17c8`; 9 sözleşme testi `de0d5cd`. Henüz çalıştırılmadı. Core atomik claim ve gerçek Worker kabul bağlantısı zorunlu; tek state yazarı GoalCore. Etki öncesi canlı çit ve gerçek Worker adaptörleri hazır olmadan etkili iş çalıştırılmaz. İptal/süre aşımı fiziksel çıkış değildir, kaynak tutulur.
+- 10.4–10.5: ölçülmüş kapasite girişini gerçek cihaz adaptörüne bağla; sabit RAM kotası yok. Asyncio üzerinde bağımsız işler, ses ve kontrol, fiziksel çıkış ve UI yaşam döngüsü ayrı doğrulanacak.
+- Araştırma: özgün 8 Aralık dosyası kütüphane ve geçmiş bağlam aramasında bulunamadı; ROADMAP içinde taşınan araştırma kayıtları ve ARCHITECTURE bağlayıcı. Kaynak bulununca karşılaştır.
+- Doğrulama: hedefli unittest test_scheduler, ardından ortak Windows acceptance exact SHA; gerçek cihaz/ses/model kabulü ayrı. Mevcut aşama kabulü ve merge yetkisi yok. Sonraki kesin işlem: 09'un gerçek GoalCore CAS ve Worker sözleşmesine karşı claim/çit tasarımı; test ve taslak PR.
+
 ## 08 hazırlık kartı — kullanıcı onaylı izole dal (13 Aralık 2026)
 
 - Taban: af70c79e73c9558a9746b36da66980518d2d1a89. 06/07 ayrı çalışmalar; main'e giriş ve gerçek kabul önkoşulları korunur. Bu dalın hazırlanması kullanıcı tarafından açıkça istendi; aktif main kartı ve diğer dallar değiştirilmez.
