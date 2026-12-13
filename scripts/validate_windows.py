@@ -42,6 +42,7 @@ REQUIRED_TESTS = frozenset({
     "test_scheduler.SchedulerExecutionTests.test_real_probe_interface_changes_admission_without_static_limit",
     "test_scheduler.ResourceProbeTests.test_unknown_and_zero_are_not_admission_budget",
     "test_scheduler.ResourceProbeTests.test_windows_physical_memory_observation",
+    "test_scheduler.ResourceProbeTests.test_nvml_single_device_and_unknown_measurements",
     "test_planning.PlanningTests.test_direct_uses_no_plan_and_batch_is_flat",
     "test_planning.PlanningTests.test_dependency_layers_and_typed_output_chain",
     "test_planning.PlanningTests.test_duplicate_unknown_self_and_cycle_rejected",
