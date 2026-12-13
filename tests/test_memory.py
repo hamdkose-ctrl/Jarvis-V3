@@ -106,6 +106,7 @@ class MemoryTests(unittest.TestCase):
         conv = self.memory.create_conversation(self.now)
         self.memory.record_request(conv, self.request, origin=self.origin)
         with closing(sqlite3.connect(self.memory._path)) as db:
+            db.execute("DROP TABLE experiences")
             db.execute("DROP TABLE reply_sources")
             db.execute("DROP TABLE knowledge")
             db.execute("DROP TABLE questions")
@@ -115,7 +116,7 @@ class MemoryTests(unittest.TestCase):
         self.assertIsNone(migrated.open_question(conv))
         self.assertEqual([turn.request for turn in migrated.history(conv)], [self.request])
         with closing(sqlite3.connect(migrated._path)) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
 
     def test_explicit_preference_update_delete_and_profile_isolation(self):
         first = self.memory.set_preference("yanıt_uzunluğu", "kısa", updated_at=self.now)
@@ -157,6 +158,7 @@ class MemoryTests(unittest.TestCase):
         self.memory.record_request(conv, self.request, origin=self.origin)
         preference = self.memory.set_preference("length", "short", updated_at=self.now)
         with closing(sqlite3.connect(self.memory._path)) as db:
+            db.execute("DROP TABLE experiences")
             db.execute("DROP TABLE reply_sources")
             db.execute("DROP TABLE knowledge")
             db.execute("PRAGMA user_version = 2")
@@ -166,7 +168,7 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(reopened.preferences(), (preference,))
         self.assertEqual(reopened.history(conv)[0].request, self.request)
         with closing(sqlite3.connect(self.memory._path)) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
 
     def test_recall_older_relevant_events_and_facts_and_forget_sources(self):
         old_conv = self.memory.create_conversation(self.now)
@@ -183,7 +185,8 @@ class MemoryTests(unittest.TestCase):
             self.memory.record_request(current_conv, item, origin=self.origin)
         current = self.origin.create(uuid4().hex, self.now + timedelta(seconds=30), text="orkide bakım")
         self.memory.record_request(current_conv, current, origin=self.origin)
-        facts, events = Memory(self.profile).recall(current_conv, current)
+        facts, events, experiences = Memory(self.profile).recall(current_conv, current)
+        self.assertEqual(experiences, ())
         self.assertEqual(facts, (fact,))
         self.assertEqual([event.request for event in events], [original])
         self.assertIsNone(events[0].reply)
@@ -192,11 +195,11 @@ class MemoryTests(unittest.TestCase):
             Memory(self.other).recall(current_conv, current)
         future = self.origin.create(uuid4().hex, self.now + timedelta(seconds=31), text="orkide bakım")
         self.memory.record_request(current_conv, future, origin=self.origin)
-        self.assertEqual(self.memory.recall(current_conv, current), (facts, events))
+        self.assertEqual(self.memory.recall(current_conv, current), (facts, events, experiences))
         self.assertTrue(self.memory.forget_conversation(old_conv))
         self.memory.require_conversation(old_conv)  # Core identity remains accessible.
         self.assertEqual(self.memory.history(old_conv), ())
-        self.assertEqual(self.memory.recall(current_conv, current), ((), ()))
+        self.assertEqual(self.memory.recall(current_conv, current), ((), (), ()))
 
     def test_correction_and_forget_clear_transitive_reply_provenance(self):
         a = self.memory.create_conversation(self.now)
@@ -231,12 +234,13 @@ class MemoryTests(unittest.TestCase):
     def test_v3_migration_preserves_knowledge(self):
         fact = self.memory.set_knowledge("plant", "value", source="source", updated_at=self.now)
         with closing(sqlite3.connect(self.memory._path)) as db:
+            db.execute("DROP TABLE experiences")
             db.execute("DROP TABLE reply_sources")
             db.execute("PRAGMA user_version = 3")
             db.commit()
         self.assertEqual(Memory(self.profile).knowledge(), (fact,))
         with closing(sqlite3.connect(self.memory._path)) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
 
     def test_foreign_database_and_unknown_schema_fail_without_overwrite(self):
         self.memory.create_conversation(self.now)
