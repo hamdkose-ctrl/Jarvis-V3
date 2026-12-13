@@ -18,6 +18,8 @@ from unittest.mock import patch
 
 from jarvis.__main__ import text_session
 from jarvis.brain import BrainTurn
+from jarvis.capability import CapabilityHub
+from jarvis.level_evidence import _literal_percent
 from jarvis.decision import BrainDecision, DecisionKind
 
 from jarvis.memory import Memory
@@ -69,11 +71,14 @@ class ApplicationTests(unittest.TestCase):
         with patch.dict(os.environ, {"LOCALAPPDATA": self.temp.name}), redirect_stdout(stdout), redirect_stderr(stderr), \
                 patch("sys.argv", ["jarvis", "--control", "pc.set_brightness", "45"]), \
                 patch("jarvis.__main__.WindowsDevice") as device, \
-                patch("jarvis.__main__.brain_decide") as model:
+                patch("jarvis.__main__.brain_decide") as model, \
+                patch.object(CapabilityHub, "validate", autospec=True,
+                             side_effect=CapabilityHub.validate) as check:
             device.return_value.read_level.side_effect = [Level("panel", 22), Level("other", 45)]
             self.assertEqual(main(), 1)
             device.return_value.write_level.assert_called_once_with("pc.set_brightness", "panel", 45)
             model.assert_not_called()
+            self.assertEqual(check.call_count, 1)
         self.assertIn("etki belirsiz", stdout.getvalue())
         self.assertNotIn("gözlenen=45", stdout.getvalue())
         self.assertEqual(stderr.getvalue(), "")
@@ -99,7 +104,9 @@ class ApplicationTests(unittest.TestCase):
         self.assertNotIn("worker.result", [event["event"] for event in self.records()])
 
     def test_clear_local_text_level_runs_without_reasking(self):
-        stdout, writes, calls = self._exercise_natural_level(terminal=True)
+        with patch("jarvis.level_evidence._literal_percent", wraps=_literal_percent) as scan:
+            stdout, writes, calls = self._exercise_natural_level(terminal=True)
+        self.assertEqual(scan.call_count, 1)
         self.assertEqual(calls, ["Ekranı 45 yap ama sesi değiştirme."])
         self.assertEqual(writes, [("pc.set_brightness", "panel", 45)])
         self.assertEqual(stdout.count("pc.set_brightness; gözlenen=45"), 1)

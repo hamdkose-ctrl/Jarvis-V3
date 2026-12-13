@@ -177,6 +177,7 @@ REQUIRED_TESTS = frozenset({
     "test_runtime.RuntimeTests.test_result_requires_evidence_and_preserves_uncertain_effect",
     "test_runtime.RuntimeTests.test_runtime_event_exposes_only_safe_correlated_diagnostics",
     "test_capability.CapabilityTests.test_empty_and_single_catalog_views",
+    "test_capability.CapabilityTests.test_only_a_local_change_can_allow_direct_local_text",
     "test_capability.CapabilityTests.test_same_proposal_validation_rejects_unknown_or_unsupported",
     "test_capability.CapabilityTests.test_argument_schema_rejects_missing_extra_wrong_type_and_reference",
     "test_decision.DecisionTests.test_brain_and_expert_share_request_and_action_without_effect",

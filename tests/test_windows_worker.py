@@ -79,10 +79,14 @@ class WindowsWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.device.application.return_value = path
         chrome = Window(path, 42, 101)
         other = Window(Path("C:/Elsewhere/chrome.exe"), 42, 101)
-        self.device.windows.side_effect = [(), (chrome,), (chrome,), ()]
+        self.device.windows.side_effect = [(), (chrome,), (chrome,), (chrome,), (chrome,), ()]
         opened = await self.run_action("pc.open_app", "app", "chrome")
         self.assertIsInstance(opened, Receipt)
         self.assertIs(opened.observed, True)
+        self.device.launch.assert_called_once_with(path)
+        already_open = await self.run_action("pc.open_app", "app", "chrome")
+        self.assertIsInstance(already_open, Receipt)
+        self.assertIs(already_open.observed, True)
         self.device.launch.assert_called_once_with(path)
         closed = await self.run_action("pc.close_app", "app", "chrome")
         self.assertIsInstance(closed, Receipt)

@@ -16,7 +16,7 @@ _TENS = (
     ("seksen", "seksene"), ("doksan", "doksana"),
 )
 _UNIT_VALUE = {word: value for value, forms in enumerate(_UNITS) for word in forms}
-_TEN_VALUE = {forms[0]: 10 * value for value, forms in enumerate(_TENS, 1)}
+_TEN_BASES = frozenset(forms[0] for forms in _TENS)
 _WORD_VALUE = _UNIT_VALUE | {word: 10 * value for value, forms in enumerate(_TENS, 1)
                             for word in forms} | {"yüz": 100, "yüze": 100}
 _MORE_NUMBER_WORDS = _WORD_VALUE.keys() | {"bin", "bine", "milyon", "milyona", "milyar", "milyara"}
@@ -37,7 +37,7 @@ def _spelled_percent(text, start):
     result = _WORD_VALUE[first[1]]
     end = first.end()
     next_word = _NEXT_WORD.match(text, end)
-    if (first[1] in _TEN_VALUE and next_word is not None
+    if (first[1] in _TEN_BASES and next_word is not None
             and _UNIT_VALUE.get(next_word[1], 0) > 0):
         result += _UNIT_VALUE[next_word[1]]
         end = next_word.end()
@@ -83,19 +83,20 @@ def _literal_percent(text: str) -> tuple[int, int] | None:
     return (value, value_start) if value is not None and 0 <= value <= 100 else None
 
 
-def requested_percent(text: str) -> int | None:
-    """Return one unambiguous unquoted whole level in 0–100, or no proof."""
-    found = _literal_percent(_normalized(text))
-    return None if found is None else found[0]
-
-
-def binds_level_target(text, proposal_id, capabilities) -> bool:
-    """Check catalog device labels as data. This never detects speech act or chooses a tool."""
+def requested_percent(text: str, *, for_device: str | None = None, capabilities=()) -> int | None:
+    """Scan once for a literal level, optionally bound to a device label from the catalog."""
     normalized = _normalized(text)
     literal = _literal_percent(normalized)
     if literal is None:
-        return False
-    _, value_start = literal
+        return None
+    value, value_start = literal
+    if for_device is not None and not _matches_device(normalized, value_start, for_device, capabilities):
+        return None
+    return value
+
+
+def _matches_device(normalized, value_start, proposal_id, capabilities) -> bool:
+    """Check device labels as data, never to detect intent or choose a tool."""
     labels = {label: cap.capability_id for cap in capabilities for label in cap.local_level_labels}
     mentions = [(labels[word[1]], word.end()) for word in _WORD.finditer(normalized) if word[1] in labels]
     subjects = {key for key, _ in mentions}

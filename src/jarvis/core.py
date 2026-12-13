@@ -11,7 +11,7 @@ from enum import StrEnum
 from .capability import Capability, EffectKind
 from .datapolicy import DataSource, Payload, evaluate
 from .decision import ActionProposal, BrainDecision, DecisionKind, ExpertProposal, GoalRelation, TaskShape
-from .level_evidence import binds_level_target, requested_percent
+from .level_evidence import requested_percent
 from .request import (ContextReference, Request, RequestSource, check_references, require_identifier,
                       require_references, require_text)
 from .runtime import Correlation, EffectState, ResultStatus, WorkerResult
@@ -254,13 +254,17 @@ def authorize(decision: BrainDecision | ExpertProposal | Instruction, catalog, s
     for spec in capability.arguments:
         if spec.requires_request_percent and spec.name in values:
             value = values[spec.name]
-            level = (value if typed and request.ui is not None else
-                     requested_percent(request.text) if request.text is not None else None)
+            device = capability.capability_id if not typed and capability.local_level_labels else None
+            if typed and request.ui is not None:
+                level = value
+            elif request.text is not None:
+                level = requested_percent(request.text, for_device=device,
+                                          capabilities=catalog.hub.capabilities)
+            else:
+                level = None
             if level is None or not 0 <= level <= 100 or level != value:
-                return Refused(Refusal.INVALID_ARGUMENTS, "İstenen yüzde doğrulanmadı.", proposal)
-            if not typed and capability.local_level_labels and not binds_level_target(
-                    request.text, proposal.capability_id, catalog.hub.capabilities):
-                return Refused(Refusal.INVALID_ARGUMENTS, "Yüzdenin ait olduğu aygıt doğrulanmadı.", proposal)
+                detail = "İstenen yüzde veya aygıt doğrulanmadı." if device else "İstenen yüzde doğrulanmadı."
+                return Refused(Refusal.INVALID_ARGUMENTS, detail, proposal)
         if not typed and spec.literal_ids and (
                 request.text is None or spec.literal_identity(request.text) != values.get(spec.name)):
             return Refused(Refusal.INVALID_ARGUMENTS, "Uygulama kimliği doğrulanmadı.", proposal)

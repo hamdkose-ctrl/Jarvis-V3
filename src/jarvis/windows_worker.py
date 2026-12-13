@@ -56,7 +56,6 @@ _APP = ArgumentSpec("app", ValueKind.TEXT, literal_ids=tuple(APPLICATIONS))
 
 def _capability(key, summary, argument, result, effect, *, level_labels=(), level_subject=None):
     return Capability(key, "pc", "pc", summary, Support.SUPPORTED, (argument,), result, effect,
-                      requires_trusted_control=effect is EffectKind.LOCAL_CHANGE,
                       allow_direct_local_text=(argument.requires_request_percent or key == "pc.open_app"),
                       local_level_labels=level_labels, local_level_subject=level_subject)
 

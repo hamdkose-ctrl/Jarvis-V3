@@ -113,7 +113,6 @@ class Capability:
     arguments: tuple[ArgumentSpec, ...]
     result_kind: ValueKind
     effect_kind: EffectKind
-    requires_trusted_control: bool = False
     allow_direct_local_text: bool = False
     local_level_labels: tuple[str, ...] = ()
     local_level_subject: str | None = None
@@ -128,12 +127,9 @@ class Capability:
                 or not isinstance(self.result_kind, ValueKind)
                 or not isinstance(self.effect_kind, EffectKind)):
             raise ValueError("invalid capability metadata")
-        if (type(self.requires_trusted_control) is not bool
-                or (self.requires_trusted_control and self.effect_kind is not EffectKind.LOCAL_CHANGE)):
-            raise ValueError("trusted control requires a local change")
         if type(self.allow_direct_local_text) is not bool or (
                 self.allow_direct_local_text and (
-                    not self.requires_trusted_control or self.support is not Support.SUPPORTED
+                    self.effect_kind is not EffectKind.LOCAL_CHANGE or self.support is not Support.SUPPORTED
                     or len(self.arguments) != 1 or not (
                         self.arguments[0].requires_request_percent or self.arguments[0].literal_ids))):
             raise ValueError("direct local text requires explicit supported argument data")

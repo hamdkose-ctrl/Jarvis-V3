@@ -1,12 +1,12 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 13 Aralık 2026 · 00–05 TAMAMLANDI. 06 AKTİF ve ayrı ajanda.
+**Güncelleme:** 13 Aralık 2026 · 00–05 TAMAMLANDI. 06 son kabulde; 07 başlamadı.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
-## Düzeltme dalı — 00–05 bağımsız mimari denetim (13 Aralık 2026)
+## Tarihî kayıt — 00–05 bağımsız mimari denetim (13 Aralık 2026)
 
-Bu kart yalnız `fix/00-05-architecture-closeout` dalının aktif düzeltme işidir; aşağıdaki main kapanış kaydı tarihî tabandır. 06'nın #16 dalındaki aktif kartı ve 07–13 taslakları değiştirilmez. Kullanıcı düzeltmeyi yetkilendirdi, merge yetkisi vermedi.
+Bu kart birleşmiş [#33](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/33) için tarihî geliştirme kaydıdır; aşağıdaki alt adımlar aktif iş değildir. 06'nın güncel devri aşağıda, 07–13 taslaklarına yazılmadı.
 
 - Taban: `b0328ba1d81dd4787d41d2d34cb703533c8419c9`. Denetim M-001–M-016, kapsam 00.1–05.5.
 - İlk çakışmayan dilim: M-002 profil çıkışı (05.3, datapolicy sahibi), M-008 bozuk JSON (01.5/04.2, wire sahibi). Başarı: diğer hedef profil her çıkış biçiminde reddedilir; bozuk payload tek ValueError sınırına düşer; gerçek Core reddinde Worker çağrılmaz; geçerli girişler korunur.
@@ -38,19 +38,21 @@ Bu kart yalnız `fix/00-05-architecture-closeout` dalının aktif düzeltme işi
 | Alan | Gerçek durum |
 |---|---|
 | Aktif aşama | 06 — Refleks ve ilk Windows araçları |
-| Aktif alt görev | 06.3: doğal komut, açık kullanıcı yetkisi ve gerçek Windows makbuzu. Tek [#16](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/16). |
+| Aktif alt görev | 06 son kabulü: test sonrası temizlik ve tek [#16](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/16) exact CI. |
 | Tamamlanan | 6/31 aşama (00–05). 02–05 kabulü [#18](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/18) ile main'e alındı. |
 | Kapsam sınırı | Windows araçları ve gerçek cihaz gözlemi 06, aktif hedef 08, gelişmiş hafıza 12, gerçek mesaj gönderimi 16 kapsamındadır. |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | Birleşik yerel dalda 06.3'ün doğal isteğini gerçek katalogla ve yetkiyi taklit etmeyen cihaz doğrulamasıyla ölç. |
+| Sıradaki | Temizlik başının yerel Windows + exact GitHub kabulünü, değişiklik sonrası aynı akışı ve #16 birleşme durumunu doğrula. |
 
 ## Aktif kart — 06.3 / 06 son kabulü
 
-**Güncel uygulama adımı — 06.3 tipli giriş (13 Aralık 2026):** Kullanıcı 13:05 TRT'de serbest komutun kalmasını ve Brain'in kalan yanlış anlama riskinin Brain tarafında ele alınmasını açıkça istedi. 06 kapsamı aynı. Tek Brain'in yorumu artık bağımsız ikinci anlam kanıtı gerektirmez. Core; güvenilir yerel kayıt, tam istek/kapsam, tek izinli ve düşük riskli Windows işlemi ile açık veri eşleşmesini korur. Başka işlem, doğrudan kapatma, dış gönderim, yazıdan devralınan referans ve onaysız yeni model kapsam dışı. Başarı hâlâ gerçek makbuz ve gerekli güncel kabul ister. Yerel 30c2c80 provasında tipli yetki/Windows Worker var fakat gerçek terminal girişinden tipli işlem yok. 06.3'ün bu yarısında `src/jarvis/__main__.py` aynı katalogdan açık kontrol kimliği ve değeri alacak; mevcut tipli Request → Instruction → Core → WindowsWorker → doğrulanmış Receipt yolunu kullanacak. Yeni UI, model, kelime kuralı ve yürütme otoritesi yok. Önce `tests/test_application.py` gerçek CLI saat okumasını ve hatada makbuz verilmemesini RED olarak gösterir; sonra hedefli Windows testi ve kilitli validator. Cihaz testinde yalnız izole profil ve tersine çevrilebilir güvenli ölçüm. Doğal cihaz komutlarının kanıtı ayrı açık; #16 taslak ve Actions yok.
+**Güncel uygulama ve kanıt:** 13:05 TRT kararıyla serbest komut korunur; kalan semantik hatalar tek Brain'e aittir. İkinci model veya kelime router yok. 06'nın dar ses/parlaklık/açma kapsamı güvenilir yerel istek, tek Core, açık veri, aygıtı tekrar okuyan tek Windows Worker ve kanonik makbuz kullanır. Kapatma tipli. Başka işlem, toplu iş, dış gönderim ve referansa dayanan yazma kapsam dışı.
 
-Yerel Windows hedefli test: yetki 10/10, uygulama 27 geçti + 1 beklenen atlama. Tam unittest: 199 çalıştı, 198 geçti, 1 beklenen atlama, hata 0. Önceki tam kırmızı provadaki doğru cihaz komutları artık Core'dan geçiyor; yetkisiz/kapsam dışı istekler ve yanlış hedef/değer reddediliyor. İnceleme: yalnız ölçülmüş etkileşimli metin kaynağı Core'a işareti modelden önce veriyor; işaret kendi başına eylem taşımıyor. Modelin iki alanının eşleşmesi bağımsız dil doğrulaması değildir. Doğrulanacak baştan sonraki iş: kilitli Windows validator, yeni sentetik canlı Brain ile cihaz yazmadan olumlu/olumsuz kabul ve güvenli gerçek Windows ölçümü. PR hazır/merge iddiası yok.
+Önceki doğrulanmış ürün başı `6e0b6e4247e5107349a49ad5b4f9215bb2d6a62a`: [GitHub Windows acceptance](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/49097550856), exact job 151027944533, 198 başarılı + 1 beklenen atlama, 0 hata, iki çıkış 0. Aynı başta canlı model ve gerçek Windows ses/panel geri alındı, yalıtılmış Chrome açılıp kapandı; 20 gerçek saat/tarih, 0 model, iç refleks azami 0,021 ms. Önceki aynı üretim `22e9ab3`: 7/7 canlı karşı örnek dahil, gerçek cihaz çağrısı yok; tipli terminalden gerçek ses/panel doğrulandı.
 
-**22e9ab3 ölçümleri:** Canlı Gemini Free, 3 doğru işlem ve 4 negatif (olumsuzlama, aktarım, yöntem ve desteklenmeyen site) 7/7; üretim Brain + Core, Worker çağrısı sıfır. Gerçek tipli Windows yolu: ses 69→68→69, panel 100→99→100; iki hedef geri okundu ve geri alındı. Kilitli doğrulama 199 testte hata vermedi ancak eski zorunlu test adı yüzünden kabul RED oldu. Doğrulayıcı aynı denetimin yeni adını ve üç tipli giriş testini zorunlu tutacak; liste azaltılmadı. Yeni HEAD'de tekrar kilitli kabul ve gerçek doğal uçtan uca ölçüm gereklidir.
+**Test sonrası temizlik:** İki tekrar çağrı sayısıyla RED (2→1) ve GREEN kanıtlandı: terminalin mükerrer şema doğrulaması Core'a, doğal yüzde ve aygıtın ortak taraması tek literal kanıta bırakıldı. Eski `requires_trusted_control` bayrağı kaldırıldı; kayıtlı yerel etki doğrulaması kalıyor. 4.032 sentetik Türkçe ifade, miktar ve iki aygıt için 12.096 eski–yeni karşılaştırma: davranış farkı 0. 31 üretim modülünde tek Core/Instruction/WorkerResult/Receipt ve değişen kaynaklarda aynı karmaşık işlev gövdesi yok. Gerçek durum geri okuması, iptal ve yetki kontrolleri korunur. Yeni baş için fresh exact Windows/Actions; PR gövdesi güncel kapanış kanıtıdır. #16 birleşmedi; 07 yok.
+
+### Önceki denemeler (tarihî; güncel kabul değildir)
 
 13 Aralık 2026 · #18 ve #26 birleşti. Yalnız 06 dalında güncel main b0328ba ile tek Brain istemi, gerçek model sağlayıcısı, referans oturumu ve #18'in dış yetki kapsamı korunur. Aynı yazılı girişte kesin refleks ve bağlamsal Brain ayrı öneri kaynaklarıdır; ikisi de tek Core ve Windows Worker'dan geçer. Bir model önerisi yerel yazma yetkisi değildir. Kelime kalıbı yalnız tam, tek anlamlı refleks için; kapsam değişmedi.
 

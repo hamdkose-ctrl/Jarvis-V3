@@ -144,9 +144,7 @@ def control_proposal(capability_id, value):
         value = int(value)
     elif spec.kind is not ValueKind.TEXT:
         raise ValueError("unsupported control argument")
-    proposal = ActionProposal(capability_id, (Argument(spec.name, value),))
-    WindowsWorker.catalog.hub.validate(proposal)
-    return proposal
+    return ActionProposal(capability_id, (Argument(spec.name, value),))
 
 
 def run_local_control(profile, started, proposal):
