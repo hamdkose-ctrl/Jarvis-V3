@@ -110,6 +110,17 @@ class WireTests(unittest.TestCase):
                     {"name": "account", "value": {"kind": "account", "reference_id": "invented"}}]}}):
             with self.subTest(edits=edits), self.assertRaises(ValueError):
                 decode_brain_decision(change(self.decision, **edits), request=self.request, hub=self.hub)
+        for invalid in (None, 1, True, "invalid", [], ["request_id"], [{}], [["x"]]):
+            for message, decoder, kwargs in (
+                (self.decision, decode_brain_decision, {}),
+                (proposal, decode_expert_proposal, {"expected_expert_id": "files"}),
+            ):
+                with self.subTest(payload=invalid, decoder=decoder.__name__):
+                    envelope = json.loads(encode_message(message))
+                    envelope["payload"] = invalid
+                    with self.assertRaises(ValueError):
+                        decoder(json.dumps(envelope), request=self.request,
+                                hub=self.hub, **kwargs)
         with self.assertRaises(ValueError):
             decode_brain_decision(raw, request=self.request, hub=CapabilityHub())
         with self.assertRaises(ValueError):
