@@ -21,8 +21,9 @@ from .candidates import Candidate, CandidateKind, CandidateSnapshot
 from .catalog import Catalog
 from .capability import CapabilityHub
 from .context import build_context
-from .core_goals import GOAL_REFERENCE, GoalCore, describe_resolution
-from .decision import DecisionKind, GoalRelation
+from .core_goals import GOAL_REFERENCE, GoalCore, GoalConflict, GoalResolution, describe_resolution
+from .plan_model import PlanUnavailable, propose_plan
+from .decision import DecisionKind, GoalRelation, TaskShape
 from .core import Refused, TrustedScope, describe as core_describe
 from .permission import apply as permission_apply
 from .credentials import CredentialError, ProfileSecrets
@@ -173,6 +174,34 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                                        cards=context.goal_cards)
                     if goal_resolution.handled:
                         response = describe_resolution(goal_resolution)
+                        state = goal_resolution.state
+                        if (state is not None and state.task_shape in (TaskShape.BATCH, TaskShape.LONG)
+                                and state.current_plan is None
+                                and decision.relation in (GoalRelation.NEW, GoalRelation.ADD,
+                                    GoalRelation.CHANGE, GoalRelation.CONTINUE, GoalRelation.RESUME)):
+                            try:
+                                proposal = asyncio.run(propose_plan(
+                                    hub, profile, state, decision, catalog, route=route,
+                                    available_references=origin.available_references,
+                                    allow_alternative=allow_alternative,
+                                    on_event=lambda event: write_event(log, event)))
+                                state = goal_core.install_plan(
+                                    proposal, request, conversation_id, origin=origin,
+                                    hub=catalog.hub, expected_expert_id=decision.expert_id)
+                                response = describe_resolution(GoalResolution(state=state))
+                                record(log, session_id, "plan.installed", "ok", received, request=request)
+                            except PlanUnavailable as error:
+                                record(log, session_id, "plan.unavailable", "waiting", received,
+                                       request=request, error_code=str(error))
+                                response += " Plan henüz oluşturulmadı; uygun yetenek veya geçerli plan yok."
+                            except ProviderError as error:
+                                record(log, session_id, "plan.unavailable", "waiting", received,
+                                       request=request, error_code=error.problem.value)
+                                response += " Plan için model erişimi sağlanamadı."
+                            except GoalConflict:
+                                record(log, session_id, "plan.conflict", "waiting", received,
+                                       request=request, error_code="plan_conflict")
+                                response = "Hedef değişti veya plan güvenle kabul edilemedi; yeni plan kurulmadı."
                         record(log, session_id, "goal.resolved", "waiting" if goal_resolution.feedback else "ok",
                                received, request=request)
                     else:
