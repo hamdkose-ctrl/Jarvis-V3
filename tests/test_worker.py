@@ -10,7 +10,7 @@ from uuid import uuid4
 from jarvis.capability import (ArgumentSpec, Capability, CapabilityHub, EffectKind, Support,
                                ValueKind)
 from jarvis.catalog import Catalog, CatalogEntry
-from jarvis.core import Authorization, Mismatch, Receipt, Refused, Risk, TrustedScope, authorize
+from jarvis.core import Authorization, Instruction, Mismatch, Receipt, Refused, Risk, TrustedScope, authorize
 from jarvis.decision import (ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation,
                              TaskShape)
 from jarvis.paths import ProfilePaths
@@ -74,7 +74,9 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
                              verifiers={"clock.read": self.verify_clock})
 
     def authorization(self):
-        verdict = authorize(self.decision(), self.catalog, self.scope)
+        decision = self.decision()
+        verdict = authorize(decision, self.catalog, self.scope,
+                            instruction=Instruction(decision.request, ActionProposal("clock.read", (Argument("zone", "local"),))))
         self.assertIsInstance(verdict, Authorization)
         return verdict
 
@@ -98,7 +100,9 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
                                       (ValueKind.BOOLEAN, False, Receipt)):
             capability = replace(self.capability, result_kind=kind)
             catalog = Catalog(CapabilityHub((capability,)), self.catalog.entries)
-            verdict = authorize(self.decision(), catalog, self.scope)
+            decision = self.decision()
+            verdict = authorize(decision, catalog, self.scope,
+                                instruction=Instruction(decision.request, ActionProposal("clock.read", (Argument("zone", "local"),))))
             step = await self.dispatch(verdict, ClockWorker(observed=value))
             self.assertIsInstance(step, expected, (kind, value))
 
@@ -107,7 +111,8 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         catalog = Catalog(CapabilityHub((capability,)), self.catalog.entries)
         proposal = ActionProposal("clock.read", (Argument("offset", 1),))
         decision = replace(self.decision(), action=proposal)
-        verdict = authorize(decision, catalog, self.scope)
+        verdict = authorize(decision, catalog, self.scope,
+                            instruction=Instruction(decision.request, ActionProposal("clock.read", (Argument("offset", 1),))))
         worker = ClockWorker(override={"arguments": (Argument("offset", True),)})
         self.assertIsInstance(await self.dispatch(verdict, worker), Mismatch)
 
@@ -168,7 +173,8 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
                                     arguments=action.arguments)
 
         worker = RecordReader()
-        verdict = apply(decision, catalog, self.scope)
+        verdict = apply(decision, catalog, self.scope,
+                        instruction=Instruction(request, ActionProposal("record.read", (Argument("id", 17),))))
         def verify_record(authorization, result):
             return (result.value == source.read_text(encoding="utf-8")
                     and result.evidence == (ContextReference("observation", result.correlation.attempt_id),))

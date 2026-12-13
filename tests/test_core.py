@@ -2,6 +2,7 @@
 
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -9,12 +10,13 @@ from uuid import uuid4
 from jarvis.capability import (ArgumentSpec, Capability, CapabilityHub, EffectKind, Support,
                                ValueKind)
 from jarvis.catalog import Catalog, CatalogEntry
-from jarvis.core import (Authorization, PendingConfirmation, Refusal, Refused, TrustedScope,
+from jarvis.core import (Authorization, Instruction, PendingConfirmation, Refusal, Refused, TrustedScope,
                          authorize, describe)
-from jarvis.decision import (ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation,
+from jarvis.datapolicy import DataSource, Payload
+from jarvis.decision import (ActionProposal, Argument, BrainDecision, DecisionKind, ExpertProposal, GoalRelation,
                              TaskShape)
 from jarvis.paths import ProfilePaths
-from jarvis.request import RequestOrigin, RequestSource
+from jarvis.request import ContextReference, RequestOrigin, RequestSource
 
 
 def capability(identifier="files.open", effect=EffectKind.READ_ONLY, support=Support.SUPPORTED,
@@ -50,8 +52,11 @@ class CoreTests(unittest.TestCase):
         return ActionProposal("files.open", (Argument("target", target),))
 
     def test_read_only_capability_is_authorized_without_executing_anything(self):
-        verdict = authorize(self.decision(action=self.open_action()), catalog(capability()),
-                            self.scope)
+        decision = self.decision(action=self.open_action())
+        self.assertIs(authorize(decision, catalog(capability()), self.scope).reason,
+                      Refusal.UNVERIFIED_ACTION)
+        verdict = authorize(decision, catalog(capability()), self.scope,
+                            instruction=Instruction(self.request, self.open_action()))
         self.assertIsInstance(verdict, Authorization)
         self.assertEqual(verdict.capability.capability_id, "files.open")
         self.assertEqual(str(verdict.risk), "read")
@@ -106,19 +111,98 @@ class CoreTests(unittest.TestCase):
         verdict = authorize(decision, catalog(mail), self.scope)
         self.assertIsInstance(verdict, PendingConfirmation)
         self.assertIn("Onay bekliyor", describe(verdict))
-        allowed = authorize(decision, catalog(mail), self.scope,
-                            external_request=self.request, external_action=decision.action)
+        instruction = Instruction(self.request, ActionProposal("mail.send", (Argument("target", "a@b.c"),)),
+                                  argument_payloads=(("target", Payload(DataSource.USER, "a@b.c")),))
+        allowed = authorize(decision, catalog(mail), self.scope, instruction=instruction)
         self.assertIsInstance(allowed, Authorization)
         self.assertEqual(str(allowed.risk), "external")
         cross_profile = authorize(decision, catalog(mail), self.scope,
-                                  external_request=self.request, external_action=decision.action,
-                                  target_profile="other")
+                                  instruction=instruction, target_profile="other")
         self.assertIsInstance(cross_profile, Refused)
         self.assertIs(cross_profile.reason, Refusal.DATA_POLICY)
         cross_profile_read = authorize(self.decision(action=self.open_action()),
                                        catalog(capability()), self.scope, target_profile="other")
         self.assertIsInstance(cross_profile_read, Refused)
         self.assertIs(cross_profile_read.reason, Refusal.DATA_POLICY)
+
+    def test_target_device_account_and_operation_must_match_trusted_binding(self):
+        action = ActionProposal("device.set", (Argument("device", "display"),
+                                                Argument("account", "local-a"),
+                                                Argument("level", 45)))
+        entry = Capability("device.set", "pc", "pc", "Set device", Support.SUPPORTED,
+                           (ArgumentSpec("device", ValueKind.TEXT),
+                            ArgumentSpec("account", ValueKind.TEXT),
+                            ArgumentSpec("level", ValueKind.INTEGER)),
+                           ValueKind.INTEGER, EffectKind.LOCAL_CHANGE)
+        other = replace(entry, capability_id="device.reset")
+        binding = Instruction(self.request, action)
+        for changed in (
+            replace(action, capability_id=other.capability_id),
+            replace(action, arguments=(Argument("device", "audio"), *action.arguments[1:])),
+            replace(action, arguments=(action.arguments[0], Argument("account", "local-b"), action.arguments[2])),
+            replace(action, arguments=(*action.arguments[:2], Argument("level", 60))),
+        ):
+            decision = self.decision(action=changed, expert="pc", domain="pc")
+            self.assertIs(authorize(decision, catalog(entry, other), self.scope,
+                                    instruction=binding).reason, Refusal.SCOPE_MISMATCH)
+        decision = self.decision(action=action, expert="pc", domain="pc")
+        self.assertIs(authorize(decision, catalog(entry), self.scope).reason,
+                      Refusal.UNVERIFIED_ACTION)
+        self.assertIsInstance(authorize(decision, catalog(entry), self.scope, instruction=binding),
+                              Authorization)
+
+    def test_direct_core_and_expert_reject_unobserved_and_stale_references(self):
+        for kind in ("file", "person", "account", "device"):
+            known = ContextReference(kind, "known")
+            forged = ContextReference(kind, "invented")
+            entry = Capability("records.read", "files", "files", "Read", Support.SUPPORTED,
+                               (ArgumentSpec("target", ValueKind.REFERENCE, reference_kind=kind),),
+                               ValueKind.TEXT, EffectKind.READ_ONLY)
+            good = ActionProposal(entry.capability_id, (Argument("target", known),))
+            bad = ActionProposal(entry.capability_id, (Argument("target", forged),))
+            scoped = replace(self.scope, request_id=self.request.request_id,
+                             available_references=(known,))
+            for proposal in (self.decision(action=bad),
+                             ExpertProposal(self.request, "files", bad, ()),
+                             replace(self.decision(action=good), references=(forged,)),
+                             ExpertProposal(self.request, "files", good, (forged,))):
+                binding = Instruction(self.request, proposal.action)
+                self.assertIs(authorize(proposal, catalog(entry), scoped, instruction=binding).reason,
+                              Refusal.INVALID_REFERENCE)
+            good_binding = Instruction(self.request, good)
+            self.assertIsInstance(authorize(self.decision(action=good), catalog(entry), scoped,
+                                            instruction=good_binding), Authorization)
+            self.assertIsInstance(authorize(ExpertProposal(self.request, "files", good), catalog(entry),
+                                            scoped, instruction=good_binding), Authorization)
+            self.assertIs(authorize(self.decision(action=good), catalog(entry), self.scope,
+                                    instruction=good_binding).reason, Refusal.INVALID_REFERENCE)
+            stale = replace(scoped, request_id=uuid4().hex)
+            self.assertIs(authorize(self.decision(action=good), catalog(entry), stale,
+                                    instruction=good_binding).reason, Refusal.SCOPE_MISMATCH)
+
+    def test_argument_provenance_is_not_inferred_from_model_or_action_binding(self):
+        mail = capability("mail.send", EffectKind.EXTERNAL_CHANGE, expert="mail", domain="mail")
+        action = ActionProposal(mail.capability_id, (Argument("target", "literal"),))
+        decision = self.decision(action=action, expert="mail", domain="mail")
+        for source in (None, DataSource.MODEL, DataSource.WEB, DataSource.EXTERNAL_DOCUMENT,
+                       DataSource.MESSAGE, DataSource.PROFILE_RECORD):
+            payloads = () if source is None else (("target", Payload(source, "literal",
+                         self.scope.profile_id if source is DataSource.PROFILE_RECORD else None)),)
+            binding = Instruction(self.request, action, argument_payloads=payloads)
+            self.assertIsInstance(authorize(decision, catalog(mail), self.scope, instruction=binding),
+                                  PendingConfirmation)
+        user = Instruction(self.request, action,
+                           argument_payloads=(("target", Payload(DataSource.USER, "literal")),))
+        accepted = authorize(decision, catalog(mail), self.scope, instruction=user)
+        self.assertIsInstance(accepted, Authorization)
+        self.assertEqual(accepted.argument_payloads, user.argument_payloads)
+        with self.assertRaises(ValueError):
+            Instruction(self.request, action,
+                        argument_payloads=(("target", Payload(DataSource.USER, "different")),))
+        read = self.decision(action=self.open_action())
+        verified = authorize(read, catalog(capability()), self.scope,
+                             instruction=Instruction(self.request, self.open_action()))
+        self.assertIs(verified.argument_payloads[0][1].source, DataSource.MODEL)
 
     def test_chat_answer_cannot_report_work_it_never_did(self):
         for kind in (DecisionKind.CHAT, DecisionKind.EXPLANATION, DecisionKind.AUDIT):

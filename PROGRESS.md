@@ -27,6 +27,8 @@ Bu kart yalnız `fix/00-05-architecture-closeout` dalının aktif düzeltme işi
 - Dördüncü checkpoint: M-006/009 `e94c8cc`, tek Memory snapshot ve Context kaynak koruması, eski soru kaynakları için 24 araya giren tur regresyonu. Canlı model ölçümü değil.
 - M-001/004: ortak runtime.WorkerResult tek sözleşme, argümanlar/attempt zorunlu eşleşmesi; Worker yalnız taşıma, Core.accept_result tek Receipt üretimi, alan doğrulayıcısı olmadan yürütme yok. Gerçek alan/cihaz verifier entegrasyonu #16 sahibiyle sıralı; şu aşama sentetik Worker ve gerçek dosya okuma regresyonu. Wire ve Core aynı kanonik nesne/kimlik kontrolü; 08–11 taslaklarına yazılmadı. Güncel CI açık.
 
+- Beşinci checkpoint: M-001/004 `8bd5855`, runtime.WorkerResult kanonik ve Core.accept_result; M-003/005/007 bu değişiklikte ortak Instruction ile bağımsız tipli işlem/argüman bağı, isteğe bağlı gözlenmiş referans kapsamı ve gerçek metin argümanı kökeni. Bilinmeyen kaynak MODEL, kullanıcı sözü değil; yanlış hesap/cihaz/işlem veya uydurma/stale referans reddediliyor. Brain tek semantik yorumlayıcı; metin için bağımsız alan girdisi doğrulanamıyorsa izin verilmez. 06 alan özel doğal dil bağının ve cihaz doğrulayıcısının entegrasyonu henüz açık; bu temel kapı tek başına canlı doğal komut başarısı değildir. M-013 canlı Gemini holdout güncel HEAD üzerinde ölçülmedi. Sonraki adım exact CI, bağımsız denetim, canlı model/06 entegrasyon ve ölü kod denetimi.
+
 ## 1. İlk okunacak özet
 
 **Güncel kabul:** GitHub Actions `Windows acceptance` güncel PR başının tam SHA'sında başarılı olmalı ve doğrulama raporu `validation.exit_code=0` göstermeli. Aşağıdaki eski iş PC sonuçları tarihî kanıttır; yeni PR için zorunluluk veya güncel PASS değildir. Ürüne özel gerçek cihaz/model senaryoları ayrıca kanıtlanır.

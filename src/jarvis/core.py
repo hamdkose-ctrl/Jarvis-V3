@@ -10,8 +10,9 @@ from enum import StrEnum
 
 from .capability import Capability, EffectKind
 from .datapolicy import DataSource, Payload, evaluate
-from .decision import ActionProposal, BrainDecision, DecisionKind
-from .request import Request, require_text
+from .decision import ActionProposal, BrainDecision, DecisionKind, ExpertProposal
+from .request import (ContextReference, Request, check_references, require_identifier,
+                      require_references, require_text)
 from .runtime import Correlation, EffectState, ResultStatus, WorkerResult
 
 
@@ -25,6 +26,8 @@ class Refusal(StrEnum):
     INVALID_ARGUMENTS = "invalid_arguments"
     SCOPE_MISMATCH = "scope_mismatch"
     DATA_POLICY = "data_policy"
+    INVALID_REFERENCE = "invalid_reference"
+    UNVERIFIED_ACTION = "unverified_action"
 
 
 UNTRUSTED_PROPOSAL = "Brain önerisi yetki değildir; hiçbir eylem yürütülmedi."
@@ -42,11 +45,54 @@ class TrustedScope:
     profile_id: str
     session_id: str
     owner_id: str = "local"
+    request_id: str | None = None
+    available_references: tuple[ContextReference, ...] = field(default=(), repr=False)
 
     def __post_init__(self) -> None:
         require_text(self.profile_id, "profile id")
         require_text(self.session_id, "session id")
         require_text(self.owner_id, "owner id")
+        require_references(self.available_references)
+        if self.request_id is not None:
+            require_identifier(self.request_id, "scope request id")
+        elif self.available_references:
+            raise ValueError("references require a scoped request")
+
+
+@dataclass(frozen=True, slots=True)
+class Instruction:
+    """Trusted ingress/domain binding, never decoded from Brain or expert output."""
+
+    request: Request = field(repr=False)
+    action: ActionProposal | None = field(default=None, repr=False)
+    missing: tuple[str, ...] = ()
+    argument_payloads: tuple[tuple[str, Payload], ...] = field(default=(), repr=False)
+
+    def __post_init__(self):
+        if not isinstance(self.request, Request) or (
+                self.action is not None and not isinstance(self.action, ActionProposal)):
+            raise ValueError("invalid instruction")
+        if type(self.missing) is not tuple:
+            raise ValueError("invalid instruction gaps")
+        for name in self.missing:
+            require_text(name, "instruction gap")
+        if len(set(self.missing)) != len(self.missing):
+            raise ValueError("duplicate instruction gaps")
+        if self.action is not None and self.missing:
+            raise ValueError("incomplete instruction cannot bind an action")
+        if type(self.argument_payloads) is not tuple:
+            raise ValueError("invalid argument provenance")
+        text_args = {} if self.action is None else {
+            arg.name: arg.value for arg in self.action.arguments if type(arg.value) is str}
+        seen = set()
+        for item in self.argument_payloads:
+            if type(item) is not tuple or len(item) != 2:
+                raise ValueError("invalid argument provenance")
+            name, payload = item
+            if (type(name) is not str or name in seen or name not in text_args
+                    or not isinstance(payload, Payload) or payload.text != text_args[name]):
+                raise ValueError("provenance must match the exact bound argument")
+            seen.add(name)
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +104,7 @@ class Authorization:
     request: Request = field(repr=False)
     scope: TrustedScope = field(repr=False)
     risk: Risk
+    argument_payloads: tuple[tuple[str, Payload], ...] = field(default=(), repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,24 +183,28 @@ def _risk_for(capability: Capability) -> Risk:
     return Risk.EXTERNAL
 
 
-def authorize(decision: BrainDecision, catalog, scope: TrustedScope, *,
-              external_request: Request | None = None,
-              external_action: ActionProposal | None = None,
+def authorize(decision: BrainDecision | ExpertProposal, catalog, scope: TrustedScope, *,
+              instruction: Instruction | None = None,
               target_profile: str | None = None) -> Verdict:
-    """The single Core entry: structural scope + catalog + argument validation."""
-    if not isinstance(decision, BrainDecision):
-        raise ValueError("a decision is required")
+    """The only permission decision: exact request, reference, action and provenance."""
+    if not isinstance(decision, (BrainDecision, ExpertProposal)):
+        raise ValueError("a proposal is required")
     if not isinstance(scope, TrustedScope):
         raise ValueError("a trusted scope is required")
     request = decision.request
-    if (request.profile_id, request.session_id, request.owner_id) != (
-            scope.profile_id, scope.session_id, scope.owner_id):
+    if ((request.profile_id, request.session_id, request.owner_id) !=
+            (scope.profile_id, scope.session_id, scope.owner_id)
+            or (scope.request_id is not None and scope.request_id != request.request_id)):
         return Refused(Refusal.SCOPE_MISMATCH, "İstek bu kullanıcı, profil ve oturuma ait değil.")
-    if decision.kind is not DecisionKind.TASK:
-        return Refused(Refusal.NOT_A_TASK, "Sohbet/açıklama kararı eylem değildir.")
-    if decision.missing_fields:
-        return Refused(Refusal.MISSING_DATA,
-                       "Eksik alanlar: " + ", ".join(decision.missing_fields))
+    if instruction is not None and (
+            not isinstance(instruction, Instruction) or instruction.request != request):
+        return Refused(Refusal.SCOPE_MISMATCH, "Talimat bu isteğe ait değil.")
+    if isinstance(decision, BrainDecision):
+        if decision.kind is not DecisionKind.TASK:
+            return Refused(Refusal.NOT_A_TASK, "Sohbet/açıklama kararı eylem değildir.")
+        if decision.missing_fields:
+            return Refused(Refusal.MISSING_DATA,
+                           "Eksik alanlar: " + ", ".join(decision.missing_fields))
     proposal = decision.action
     if proposal is None:
         return Refused(Refusal.MISSING_ACTION, "Bu görev için dar tipli eylem önerisi yok.")
@@ -167,27 +218,42 @@ def authorize(decision: BrainDecision, catalog, scope: TrustedScope, *,
     if decision.expert_id is not None and decision.expert_id != capability.expert_id:
         return Refused(Refusal.OWNER_MISMATCH,
                        "Öneri, seçilen uzmanın alanına ait değil.", proposal)
-    if decision.domain_id is not None and decision.domain_id != capability.domain_id:
+    if (isinstance(decision, BrainDecision) and decision.domain_id is not None
+            and decision.domain_id != capability.domain_id):
         return Refused(Refusal.OWNER_MISMATCH,
                        "Öneri, seçilen alanın dışında.", proposal)
+    references = (decision.references if isinstance(decision, BrainDecision) else decision.evidence)
+    references += request.context + tuple(arg.value for arg in proposal.arguments
+                                          if isinstance(arg.value, ContextReference))
+    try:
+        if references and scope.request_id != request.request_id:
+            raise ValueError("unbound reference")
+        check_references(references, scope.available_references)
+    except ValueError:
+        return Refused(Refusal.INVALID_REFERENCE, "Referans bu istekte güvenilir biçimde gözlenmedi.", proposal)
+    bound = instruction is not None and instruction.action is not None
+    if bound and (instruction.action.capability_id != proposal.capability_id
+                  or not instruction.action.matches_arguments(proposal.arguments)):
+        return Refused(Refusal.SCOPE_MISMATCH, "Talimat bu işlem ve hedefle eşleşmiyor.", proposal)
+    if instruction is not None and instruction.missing:
+        return Refused(Refusal.MISSING_DATA, "Yalnızca şu eksik bilgi sorulur: "
+                       + ", ".join(instruction.missing), proposal)
     risk = _risk_for(capability)
     external = risk is Risk.EXTERNAL
-    explicit = external_request is not None or external_action is not None
-    if explicit and not (
-            external and external_request == request and isinstance(external_action, ActionProposal)
-            and external_action.capability_id == proposal.capability_id
-            and external_action.matches_arguments(proposal.arguments)):
-        return Refused(Refusal.SCOPE_MISMATCH, "Talimat bu istek ve hedefle eşleşmiyor.", proposal)
-    payloads = [Payload(DataSource.USER, request.text)]
-    payloads.extend(Payload(DataSource.USER, arg.value)
-                    for arg in proposal.arguments if type(arg.value) is str)
+    known_sources = dict(instruction.argument_payloads) if bound else {}
+    arguments = tuple((arg.name, known_sources.get(arg.name, Payload(DataSource.MODEL, arg.value)))
+                      for arg in proposal.arguments if type(arg.value) is str)
+    payloads = [] if request.text is None else [Payload(DataSource.USER, request.text)]
+    payloads.extend(payload for _, payload in arguments)
     policy = evaluate(payloads, scope_profile=scope.profile_id, target_profile=target_profile,
-                      external_recipient=external, explicit_user_instruction=explicit)
+                      external_recipient=external, explicit_user_instruction=bound)
     if not policy.allowed:
         if policy.asks_user:
             return PendingConfirmation(capability, proposal, policy.reason)
         return Refused(Refusal.DATA_POLICY, policy.reason, proposal)
-    return Authorization(capability, proposal, decision.request, scope, risk)
+    if not bound:
+        return Refused(Refusal.UNVERIFIED_ACTION, "İşlem ve hedef güvenilir alan girdisiyle doğrulanmadı.", proposal)
+    return Authorization(capability, proposal, request, scope, risk, arguments)
 
 
 def describe(verdict: Verdict) -> str:

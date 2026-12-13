@@ -172,7 +172,11 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         response = "Hangi önceki yanıtı kastediyorsun?"
                     elif decision.kind is DecisionKind.TASK:
                         verdict = permission_apply(decision, catalog,
-                                                   TrustedScope(profile.root.name, session_id))
+                                                   TrustedScope(
+                                                       profile.root.name, session_id,
+                                                       request_id=request.request_id,
+                                                       available_references=tuple(dict.fromkeys(
+                                                           context.selected_references + context.available_references))))
                         record(log, session_id, "core.verdict", "ok", received,
                                request=request, error_code=core_reason(verdict))
                         # This entry point has no execution receipt. A proposal is not a result.
