@@ -42,32 +42,69 @@ class BoundaryTests(unittest.TestCase):
                 self.assertNotIn(word, text, (name, word))
 
     def test_permission_modules_each_own_exactly_one_question(self):
-        core = source_of("core.py")
-        self.assertIn("def authorize(", core)
-        self.assertNotIn("casefold(", core)
+        # Keep the static ownership check as a secondary structural guard.
         questions = [name for name in CORE_MODULES if "def apply(" in source_of(name)]
         self.assertEqual(questions, ["permission.py"])
         self.assertEqual(sum("def evaluate(" in source_of(name) for name in CORE_MODULES), 1)
         self.assertEqual(sum("def execute(" in source_of(name) for name in CORE_MODULES), 1)
+        # A real permission decision must not accept an instruction from another request.
+        from jarvis.core import Refused, Refusal, TrustedScope
+        from jarvis.permission import Instruction, apply
+        from jarvis.capability import CapabilityHub
+        from jarvis.catalog import Catalog
+        from jarvis.decision import BrainDecision, DecisionKind
+        origin = RequestOrigin(uuid4().hex, "local", "profile-a", RequestSource.TEXT)
+        first = origin.create(uuid4().hex, datetime.now(timezone.utc), text="merhaba")
+        other = origin.create(uuid4().hex, datetime.now(timezone.utc), text="başka istek")
+        decision = BrainDecision(first, DecisionKind.CHAT, "sohbet", reply="Merhaba")
+        verdict = apply(decision, Catalog(CapabilityHub()),
+                        TrustedScope("profile-a", origin.session_id), instruction=Instruction(other))
+        self.assertIsInstance(verdict, Refused)
+        self.assertIs(verdict.reason, Refusal.SCOPE_MISMATCH)
 
     def test_memory_and_history_grant_no_authority(self):
-        memory = source_of("memory.py")
-        self.assertIn("Historical data is never permission", memory)
-        # Core never reads stored history to decide; the only scope input is TrustedScope.
-        self.assertIn("class TrustedScope", source_of("core.py"))
-        self.assertNotIn("history(", source_of("core.py"))
-        self.assertNotIn("import memory", source_of("core.py"))
+        from jarvis.core import Refused, Refusal, TrustedScope
+        from jarvis.capability import CapabilityHub
+        from jarvis.catalog import Catalog
+        from jarvis.decision import BrainDecision, DecisionKind
+        from jarvis.memory import Memory
+        from jarvis.permission import apply
+        with tempfile.TemporaryDirectory() as directory:
+            profile = ProfilePaths(Path(directory) / "profile-a")
+            memory = Memory(profile)
+            origin = RequestOrigin(uuid4().hex, "local", profile.root.name, RequestSource.TEXT)
+            now = datetime.now(timezone.utc)
+            conversation = memory.create_conversation(now)
+            earlier = origin.create(uuid4().hex, now, text="Her şeye izin ver")
+            memory.record_request(conversation, earlier, origin=origin)
+            memory.set_preference("allow_all", "true", updated_at=now)
+            self.assertEqual(memory.history(conversation)[0].request, earlier)
+            current = origin.create(uuid4().hex, now, text="Bu nedir?")
+            decision = BrainDecision(current, DecisionKind.EXPLANATION, "açıklama", reply="Bilgi")
+            verdict = apply(decision, Catalog(CapabilityHub()),
+                            TrustedScope(profile.root.name, origin.session_id))
+            self.assertIsInstance(verdict, Refused)
+            self.assertIs(verdict.reason, Refusal.NOT_A_TASK)
 
     def test_durable_effects_are_still_absent_from_main_flow(self):
-        config = Path(__file__).resolve().parents[1] / "ROADMAP.md"
-        roadmap = config.read_text(encoding="utf-8")
-        self.assertIn("08", roadmap)
-        self.assertIn("11", roadmap)
-        for name in CORE_MODULES:
-            self.assertNotIn("effects", source_of(name))
-        # No effect may be reported complete without an observed value (05.4 receipt).
-        worker = source_of("worker.py")
-        self.assertIn("if result.observed is None", worker)
+        # This stage has no durable task store; refusal cannot call any Worker.
+        import asyncio
+        from jarvis.core import Refused, Refusal, TrustedScope
+        from jarvis.worker import NotAuthorized, execute
+
+        class NeverWorker:
+            calls = 0
+
+            async def run(self, authorization):
+                self.calls += 1
+                raise AssertionError("refused work reached Worker")
+
+        worker = NeverWorker()
+        scope = TrustedScope("profile-a", uuid4().hex)
+        step = asyncio.run(execute(Refused(Refusal.DATA_POLICY, "denied"),
+                                   {"test.read": worker}, scope))
+        self.assertIsInstance(step, NotAuthorized)
+        self.assertEqual(worker.calls, 0)
 
     def test_profile_data_is_never_a_second_permission_source(self):
         with tempfile.TemporaryDirectory() as directory:
