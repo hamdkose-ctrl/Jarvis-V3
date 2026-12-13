@@ -21,6 +21,16 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_core_goals.GoalTests.test_two_goals_reopen_and_independent_control",
+    "test_core_goals.GoalTests.test_no_last_goal_guess_and_feedback_bound_to_request",
+    "test_core_goals.GoalTests.test_wrong_owner_and_other_conversation_rejected",
+    "test_core_goals.GoalTests.test_stale_cas_and_cancel_fence",
+    "test_core_goals.GoalTests.test_concurrent_mutations_have_one_winner_and_no_lost_update",
+    "test_core_goals.GoalTests.test_duplicate_request_never_creates_or_mutates_twice",
+    "test_core_goals.GoalTests.test_corrupt_and_foreign_store_fail_closed",
+    "test_core_goals.GoalTests.test_typed_ui_controls_use_same_reducer",
+    "test_core_goals.GoalTests.test_goal_context_wire_and_source_question_remain_separate",
+    "test_core_goals.GoalTests.test_short_receipt_records_actual_file_observation_only_once",
     "test_candidates.CandidateTests.test_observed_candidates_are_the_only_accepted_references",
     "test_candidates.CandidateTests.test_unknown_or_wrong_identity_never_becomes_a_reference",
     "test_catalog.CatalogTests.test_cards_stay_short_and_capability_keeps_its_full_schema",

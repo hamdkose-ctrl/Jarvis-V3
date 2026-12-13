@@ -259,6 +259,14 @@ def _plan_step(value):
                    resources=lambda items: _array(items, lambda item: item))
 
 
+def decode_plan_record(value) -> PlanProposal:
+    """Strict record decoding for Core-owned persisted state; never authorizes work."""
+    return _record(PlanProposal, value,
+                   goal=lambda data: _record(GoalIdentity, data),
+                   shape=lambda data: _enum(TaskShape, data),
+                   steps=lambda items: _array(items, _plan_step))
+
+
 def decode_plan_proposal(raw: str, *, request: Request, goal: GoalIdentity,
                          version: int, plan_version: int, lifecycle: GoalLifecycle,
                          shape: TaskShape, hub: CapabilityHub,
@@ -285,10 +293,7 @@ def decode_plan_proposal(raw: str, *, request: Request, goal: GoalIdentity,
         if key in payload and (type(payload[key]) is not type(expected)
                                or payload[key] != expected):
             raise ValueError("plan correlation mismatch")
-    proposal = _record(PlanProposal, {**bound, "steps": payload["steps"]},
-                       goal=lambda value: _record(GoalIdentity, value),
-                       shape=lambda value: _enum(TaskShape, value),
-                       steps=lambda items: _array(items, _plan_step))
+    proposal = decode_plan_record({**bound, "steps": payload["steps"]})
     if not proposal.matches_snapshot(goal, version, plan_version, lifecycle, request):
         raise ValueError("plan snapshot mismatch")
     validate_catalog(proposal, hub,

@@ -4,6 +4,14 @@
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
+
+## 08 hazırlık kartı — kullanıcı onaylı izole dal (13 Aralık 2026)
+
+- Taban: af70c79e73c9558a9746b36da66980518d2d1a89. 06/07 ayrı çalışmalar; main'e giriş ve gerçek kabul önkoşulları korunur. Bu dalın hazırlanması kullanıcı tarafından açıkça istendi; aktif main kartı ve diğer dallar değiştirilmez.
+- 08.1: mevcut runtime GoalIdentity, GoalLifecycle, Progress ve RequestOrigin üzerinden tek Core goal reducer/SQLite CAS. Profil izolasyonu, rollback journal, bozuk veri fail-closed. Dosyalar: src/jarvis/core_goals.py, tests/test_core_goals.py. İlk adım kalıcı durum ve gerçek disk testleri.
+- 08.2–08.4: gerçek salt okunur hedef kartlarını Context/Brain'e bağla; seçilen kimliği ve sürümü doğrula, typed feedback; otomatik son hedef yok; aynı girişte yeniden karar/çift işlem yok. 06/07 son giriş zinciri henüz sabitlenmedi, üretim entegrasyonu onun üstünde yeniden denetlenir.
+- 08.5: iki hedef, restart, yanlış owner, stale CAS, eşzamanlı iptal ve geç sonuç. Ortak Windows acceptance exact SHA, gerçek cihaz/model kabulü ve kullanıcı merge onayı daha sonra zorunlu. 09/10 plan/scheduler veya 11 effect journal yok. Şimdilik hiçbir PASS iddiası yok.
+
 ## 1. İlk okunacak özet
 
 **Güncel kabul:** GitHub Actions `Windows acceptance` güncel PR başının tam SHA'sında başarılı olmalı ve doğrulama raporu `validation.exit_code=0` göstermeli. Aşağıdaki eski iş PC sonuçları tarihî kanıttır; yeni PR için zorunluluk veya güncel PASS değildir. Ürüne özel gerçek cihaz/model senaryoları ayrıca kanıtlanır.
