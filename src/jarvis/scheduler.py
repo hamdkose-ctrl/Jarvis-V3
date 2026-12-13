@@ -230,6 +230,7 @@ class CanonicalScheduler:
         self._tasks: set[asyncio.Task] = set()
         self._resource_probe = resource_probe
         self._plans: dict[GoalIdentity, asyncio.Task] = {}
+        self._plan_requests = {}
 
     async def run_read_step(self, candidate, authorization, conversation_id, *,
                             origin, catalog, workers, exclusive=(), demands=(),
@@ -241,7 +242,7 @@ class CanonicalScheduler:
 
     async def _start_read_step(self, candidate, authorization, conversation_id, *,
                                origin, catalog, workers, exclusive=(), demands=(),
-                               capacity=None, deadline_s=60):
+                               capacity=None, deadline_s=60, control_pending=lambda: False):
         """Return an owned task and a signal set after admission, or None for a stale/blocked candidate.
 
         UI cancellation cancels only its await. The owned work drains while
@@ -268,6 +269,8 @@ class CanonicalScheduler:
                 capacity = observation.admission_budget()
             else:
                 capacity = ()
+        if control_pending():
+            return None, None
         lease = self.reservations.try_reserve(
             trace, exclusive=exclusive, demands=demands, capacity=capacity,
             ttl_s=deadline_s, deadline_s=deadline_s)
@@ -355,15 +358,24 @@ class CanonicalScheduler:
             raise ValueError("goal identity required")
         if (goal.owner_id, goal.profile_id) != (request.owner_id, request.profile_id):
             raise GoalConflict("goal_scope_mismatch")
+        state = await asyncio.to_thread(self.core.read, goal.goal_id, conversation_id,
+                                        request, origin=origin)
+        if state.identity != goal or (state.current_plan is not None and
+                state.current_plan.request_id != request.request_id):
+            raise GoalConflict("goal_scope_mismatch")
         existing = self._plans.get(goal)
         if existing is not None:
+            if self._plan_requests[goal] != request:
+                raise GoalConflict("plan_driver_already_active")
             return await asyncio.shield(existing)
         task = asyncio.create_task(self._drive_reads(goal, request, conversation_id,
                     origin, catalog, workers, requirements, control_pending))
         self._plans[goal] = task
+        self._plan_requests[goal] = request
         def done(finished):
             if self._plans.get(goal) is finished:
                 del self._plans[goal]
+                del self._plan_requests[goal]
             if not finished.cancelled():
                 finished.exception()
         task.add_done_callback(done)
@@ -402,7 +414,8 @@ class CanonicalScheduler:
                 task, admitted = await self._start_read_step(
                     candidate, authorization, conversation_id, origin=origin,
                     catalog=catalog, workers=workers, exclusive=exclusive,
-                    demands=demands, deadline_s=plan_step.wait_limit_s)
+                    demands=demands, deadline_s=plan_step.wait_limit_s,
+                    control_pending=control_pending)
                 if task is not None:
                     active.add(task)
                     await admitted.wait()
