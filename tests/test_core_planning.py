@@ -1,7 +1,12 @@
 """09: real persisted plan and CAS integration; no fake execution or scheduler."""
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
+from dataclasses import asdict, replace
+from contextlib import redirect_stdout
+import io
+import json
+from time import perf_counter
+from unittest.mock import patch
 from datetime import datetime, timezone
 from pathlib import Path
 import tempfile
@@ -17,22 +22,17 @@ from jarvis.decision import ActionProposal, Argument, BrainDecision, DecisionKin
 from jarvis.paths import ProfilePaths
 from jarvis.planning import PlanProposal, PlanStep, StepInput
 from jarvis.plan_model import PlanUnavailable, propose_plan
-from jarvis.provider import ModelAccess, ModelRoute, ModelReply, OutputMode
+from jarvis.provider import (ModelAccess, ModelRoute, ModelReply, OutputMode, ModelClass,
+                             ProviderBinding, ProviderHub)
+from jarvis.memory import Memory
 from jarvis.wire import encode_message
 from jarvis.request import RequestOrigin, RequestSource
 from jarvis.runtime import Correlation, GoalLifecycle
-from jarvis.scheduler import CanonicalScheduler, ready_candidates
 from jarvis.worker import NotAuthorized, Receipt, WorkerResult, execute
 
 
-from dataclasses import asdict, replace
-from contextlib import redirect_stdout
-import io
-import json
-from time import perf_counter
-from unittest.mock import patch
-from jarvis.provider import (ModelAccess, ModelRoute, ModelReply, OutputMode, ModelClass,
-from jarvis.memory import Memory
+from jarvis.scheduler import CanonicalScheduler, ready_candidates
+
 
 class CorePlanningTests(unittest.TestCase):
     def setUp(self):
