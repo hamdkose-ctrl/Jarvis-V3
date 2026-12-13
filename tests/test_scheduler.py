@@ -18,7 +18,8 @@ from jarvis.worker import WorkerResult
 from jarvis.decision import ActionProposal, BrainDecision, DecisionKind, GoalRelation, TaskShape
 from jarvis.planning import PlanProposal, PlanStep, StepInput
 from jarvis.request import ContextReference, RequestOrigin, RequestSource
-from jarvis.resource_probe import ResourceSnapshot, WindowsResourceProbe, _available_cpu
+from jarvis.resource_probe import (ResourceSnapshot, WindowsResourceProbe, NvidiaResourceProbe,
+                                   _available_cpu, _NvmlMemory, _NvmlUtilization)
 from jarvis.runtime import Correlation, GoalIdentity, GoalLifecycle
 from jarvis.scheduler import (
     CanonicalScheduler, CapacityDemand, ReservationBook, candidate_current, ready_candidates,
@@ -436,5 +437,60 @@ class ResourceProbeTests(unittest.TestCase):
         sample = WindowsResourceProbe().sample()
         self.assertIsInstance(sample.ram_available_bytes, int)
         self.assertGreaterEqual(sample.ram_available_bytes, 0)
-        self.assertIsNone(sample.vram_available_bytes)
-        self.assertIsNone(sample.gpu_available_millicores)
+        if sample.vram_available_bytes is not None:
+            self.assertGreaterEqual(sample.vram_available_bytes, 0)
+        if sample.gpu_available_millicores is not None:
+            self.assertTrue(0 <= sample.gpu_available_millicores <= 1000)
+
+
+    def test_nvml_single_device_and_unknown_measurements(self):
+        import ctypes
+        class Function:
+            def __init__(self, call):
+                self.call = call
+            def __call__(self, *args):
+                return self.call(*args)
+
+        class Library:
+            count = 1
+            init_status = 0
+            memory_status = 0
+            utilization_status = 0
+            shutdowns = 0
+            def __init__(self):
+                def set_count(ptr):
+                    ctypes.cast(ptr, ctypes.POINTER(ctypes.c_uint))[0] = self.count
+                    return 0
+                def set_handle(index, ptr):
+                    ctypes.cast(ptr, ctypes.POINTER(ctypes.c_void_p))[0] = 1
+                    return 0
+                def memory(handle, ptr):
+                    ctypes.cast(ptr, ctypes.POINTER(_NvmlMemory))[0] = _NvmlMemory(100, 60, 40)
+                    return self.memory_status
+                def utilization(handle, ptr):
+                    ctypes.cast(ptr, ctypes.POINTER(_NvmlUtilization))[0] = _NvmlUtilization(35, 10)
+                    return self.utilization_status
+                def shutdown():
+                    self.shutdowns += 1
+                    return 0
+                self.nvmlInit_v2 = Function(lambda: self.init_status)
+                self.nvmlShutdown = Function(shutdown)
+                self.nvmlDeviceGetCount_v2 = Function(set_count)
+                self.nvmlDeviceGetHandleByIndex_v2 = Function(set_handle)
+                self.nvmlDeviceGetMemoryInfo = Function(memory)
+                self.nvmlDeviceGetUtilizationRates = Function(utilization)
+
+        library = Library()
+        probe = NvidiaResourceProbe(_library=library)
+        self.assertEqual(probe.sample(), (60, 650))
+        library.count = 2
+        self.assertEqual(probe.sample(), (None, None))
+        library.count = 1
+        library.memory_status = 1
+        self.assertEqual(probe.sample(), (None, 650))
+        library.utilization_status = 1
+        self.assertEqual(probe.sample(), (None, None))
+        self.assertEqual(library.shutdowns, 4)
+        library.init_status = 1
+        self.assertEqual(probe.sample(), (None, None))
+        self.assertEqual(library.shutdowns, 4)
