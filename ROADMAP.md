@@ -2,7 +2,7 @@
 
 **Revizyon 5 · 10 Aralık 2026 — depo başlangıç kaydı**  
 **Depo:** `hamdkose-ctrl/Jarvis-V3`  
-**Durum:** 00–01 tamamlandı. 02–05 kabulde, 06 ayrı ajanda aktif. Kesin devam noktası PROGRESS.md içindedir.
+**Durum:** 00–05 tamamlandı. 06 aktif. Güncel devir ve kanıtlar PROGRESS.md içindedir.
 
 Bu dosya Brain (BRAIN-00–11), OTONOM (OTO-1–9), SERBEST (SER-1–4), genel ürün yol haritası ve araştırma defterindeki 15 araştırma ile Harness² deneyini **tek uygulama sırasına** bağlar. `ARCHITECTURE.md` mimari sözleşmedir, `AGENTS.md` geliştirme usulüdür, `PROGRESS.md` canlı iş ve devir kaydının tek kaynağıdır. Bunlar ikinci iş kuyruğu değildir. V2 kodu, eski PR durumları, legacy/uyumluluk/göç adımları ve eski başarı etiketleri alınmaz.
 
@@ -48,16 +48,16 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ## 3. Tek sıra ve ilerleme
 
-**Tamamlanan üretim aşaması: 2/31 (00, 01).** 02, 03 ve 05 kod yönünden büyük ölçüde var ama gerçek üretim çağrı zincirine tam bağlanmadığı için KABULDE. 04'ün canlı Türkçe ölçümü kendi kabul hedefinin (%95) altında kaldığı için KABULDE. 06 aktif. Güncel kanıt ve açık engeller PROGRESS.md'dedir. Her aşamanın altında ayrıntılı iş sırası ve kabul vardır.
+**Tamamlanan aşamalar 6/31 (00–05).** Gerçek Windows araçlarının bağlantısı ve cihaz sonuçları 06'da doğrulanır.
 
 | Aşama | Konu | Durum | Önceki bağımlılık | Somut kazanım |
 |---|---|---|---|---|
 | 00 | Kuruluş | TAMAMLANDI | Yok; yeni bağımsız depo, README başlangıcı. | Çalıştırılabilir temiz temel. |
 | 01 | Ortak veri sözleşmeleri | TAMAMLANDI | 00 | Ortak, test edilebilir dil. |
-| 02 | Model ve sağlayıcı | KABULDE — 02.3 canlı kota geçişi açık, alan modeli karşılaştırmaları ihtiyaç doğduğunda | 01 | İlk gerçek model yanıtı. |
-| 03 | Bağlam ve referanslar | KABULDE — 03.1–03.5; 03.5 12'de | 01–02; temel kalıcı geçmiş/tercihler, 08 ve 12'de genişleyecek. | Bağlamlı konuşma ve gerçek referans. |
-| 04 | Tek Brain | KABULDE — 04.1–04.2; 04.3 Türkçe hedefi ≥ %95, kritik yanlış etki 0, 04.4–04.5 kısmi | 01–03 | Doğal Türkçe anlayan ilk Brain. |
-| 05 | Core ve hafif yetki | KABULDE — 05.1–05.5; gerçek Windows yeteneği yok, 06'ya bağlı | 01–04 | Kullanıcıyı yormayan gerçek yürütme sınırı. |
+| 02 | Model ve sağlayıcı | TAMAMLANDI | 01 | İlk gerçek model yanıtı. |
+| 03 | Bağlam ve referanslar | TAMAMLANDI | 01–02; temel kalıcı geçmiş/tercihler, 08 ve 12'de genişleyecek. | Bağlamlı konuşma ve gerçek referans. |
+| 04 | Tek Brain | TAMAMLANDI | 01–03 | Doğal Türkçe anlayan ilk Brain. |
+| 05 | Core ve hafif yetki | TAMAMLANDI | 01–04 | Kullanıcıyı yormayan gerçek yürütme sınırı. |
 | 06 | Refleks ve ilk Windows araçları | AKTİF | 05 | İlk kullanılabilir yazılı PC asistanı. |
 | 07 | Ses ve persona | BAŞLANMADI | 06; ses olayları 01'de tanımlanan aynı girişten gider. | İlk gerçek voice-first JARVIS. |
 | 08 | Hedef ve yaşam döngüsü | BAŞLANMADI | 05–07 | Tek kalıcı görev gerçeği. |
@@ -132,7 +132,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ### 02 — Model ve sağlayıcı
 
-**Durum:** KABULDE — PR #4 kodu birleşti, canlı geçiş ayrıca doğrulanacak. Main `2b7369de99d5bc18679b962a329f1290a91421f6`
+**Durum:** TAMAMLANDI — ücretsiz Türkçe yanıt ve gerçek kota geçişi doğrulandı.
 **Bağımlılık:** 01  
 **Kazanım:** İlk gerçek model yanıtı.
 
@@ -154,11 +154,11 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 **Gerçek kabul:** Gerçek ücretsiz/yerel sağlayıcıdan Türkçe cevap; gerçek/uygun testlerle timeout ve kota davranışı, iptal; ücretli/başka profile düşüş yok. Bilge yayımlanmasa da kullanılabilir bir rota ile ilerle.
 
-**Kanıt / SHA:** 02.1 `673c0e414949ffa7a4d6d5a1afc082c2e633bf02`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48608153749), [otomatik iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7595433168); 37 PASS + 1 beklenen skip, exit 0. 02.2 exact `70264d46bf31cb3754e95081ba87354660b9b2d7`: [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48617909853), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7596544190), [canlı model ve süre](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7597113112). 02.3 exact `8d858adeb28f697c4ba80604b88b6342879581b8`: [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48632435009), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7598565694). 02.4 exact `4ac1ba2707a880d71195e5f20d3a87e15eda700e`: [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48644539058), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600120879), [canlı sınıf ön ölçümü](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600007986). 02.5 exact `9547944aeab7be18ba6e76d6a2b370f227df153d`: [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48647434003), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600533096), [canlı token/olay](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600668326), 66 PASS + 1 beklenen skip. Gerçek kota geçişi/kalan hesap kotası ve yerel fiziksel RAM ölçümü iddia edilmez. 02 final exact `54a7906dffa91f8c3f407873d17c2fe8831cc7f8` [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48649230846), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600789897); 66 PASS + 1 beklenen skip, exit 0. PR #4 merged; kabul ve main ağaçları aynı.
+**Kanıt / SHA:** [#4](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4) (`54a7906`) ve [#18](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/18) (`1411134`). Groq kota hatası sonrası aynı çağrı izinli Cloudflare rotasında Türkçe yanıt aldı. Ücretli geçiş kapalı. Uzman karşılaştırmaları ilgili alanda yapılır.
 
 ### 03 — Bağlam ve referanslar
 
-**Durum:** KABULDE — 03.1–03.4 bütünleşik doğrulamada. 03.5, 12'ye bağlı.
+**Durum:** TAMAMLANDI — 03.1–03.4 doğrulandı. 03.5'in gelişmiş hafıza bağlantısı 12'de yapılır.
 **Bağımlılık:** 01–02; temel kalıcı geçmiş/tercihler, 08 ve 12'de genişleyecek.  
 **Kazanım:** Bağlamlı konuşma ve gerçek referans.
 
@@ -178,11 +178,11 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 **Gerçek kabul:** 'Bunu açıkla', 'son dosyayı aç', iki aday ve yeni konu; doğru referans veya tek açıklama sorusu. Başka profil kaynağı seçilmez. Aktif hedef testinin gerçek entegrasyonu 08'de.
 
-**Kanıt / SHA:** Henüz yok.
+**Kanıt / SHA:** [#5](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/5) ve [#18](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/18) (`1411134`). Dört canlı kaynak denemesi geçti. Tek aday doğru seçildi, iki eşdeğer adayda açıklama istendi, yeni konu bekleyen soruyu kapatmadı.
 
 ### 04 — Tek Brain
 
-**Durum:** KABULDE — 04.1–04.2 çalışıyor; 04.3 canlı Türkçe ölçümü kendi kabul hedefinin altında, 04.4–04.5 kısmi. TAMAMLANDI sayılmaz.  
+**Durum:** TAMAMLANDI — karar ve hedef kabulü sağlandı. Gerçek araçların kapsamı genişledikçe aynı senaryolar yeniden ölçülür.
 **Bağımlılık:** 01–03  
 **Kazanım:** Doğal Türkçe anlayan ilk Brain.
 
@@ -203,11 +203,11 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 **Gerçek kabul:** Gerçek modelle niyet/hedef ≥%95 hedefi, kritik yanlış eylem önerisi 0 hedefi; argüman ve çoklu komut ayrı rapor. Effect yürütülmediğinden gerçek yanlış effect ölçümü 05–06/16/30'a aittir.
 
-**Kanıt / SHA:** 04.1–04.2 PR #6'da (tek Brain JSON kararı, sınırlı tek düzeltme sonrası dürüst WAIT, eylem yok). 04.3 canlı ölçüm (groq/openai/gpt-oss-20b, 17 Türkçe holdout): ayrıştırılan 15/17, kind %76,5, relation %88,2, shape %76,5, yasak tür 1 (alıntı cümlesi task'a kaçtı), 2 vaka kota nedeniyle ölçülemedi; istem düzeltmesi öncesi kind %47. 04.4 istem bütçesi ölçüldü: 0 yetenek/0 tur 1.422 karakter, 200 yetenek/30 tur 4.709 karakter (24 kart + 6 tur sabit tavan; eski 49.483 karakterlik dönemin ~%10'u). Araç retrieval karşılaştırması gerçek yetenek kalmadığı için 05–06'ya ertelendi; Harness² benimsenmedi (ölçülmüş iyileştirme hipotezi yok). Exact CI/PC PR #6'da bekleniyor.
+**Kanıt / SHA:** [#18](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/18) (`1411134`) ile 42/43 tam doğru karar (%97,67), 20/20 eylem kontrolü, 5/5 çoklu görev, sıfır kritik yanlış öneri. Geçmiş iş sorgusu 04.3 regresyon kümesinde. 04.4 için sentetik kart kapsamı ve 04.5 için canlı ölçüm PROGRESS.md'de. Gerçek araç seçimini 06 ve ilgili uzman aşamalarında tekrar ölç.
 
 ### 05 — Core ve hafif yetki
 
-**Durum:** KABULDE — 05.1–05.5 kodu ve testleri var; gerçek Windows yeteneği olmadığı için üretimde yürütülecek iş yok. Gerçek bağlantı 06'da kurulur.  
+**Durum:** TAMAMLANDI — Core ve Worker tek bir izinli yerel okumayı gerçek gözlemle doğruladı. Üretim Windows araçları 06'da bağlanır.
 **Kazanım:** Kullanıcıyı yormayan gerçek yürütme sınırı.
 
 **İş sırası**
@@ -220,7 +220,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 **Gerçek kabul:** Açık ve belirli yerel iş tek seferde; sahte dış talimat, yanlış hesap ve uydurulmuş hedef reddedilir. Açıklama yalnız gerçekten eksik bilgide. Gönderim örneği bu aşamada sözleşme testi, gerçek WhatsApp 16'da.
 
-**Kanıt / SHA:** 05.1 PR #7 (exact `7a4b204`), 05.2 PR #8 (exact `02146be`), 05.3 PR #9 (exact `56500f7`), 05.4 PR #10 (exact `bc39a74`), 05.5 PR #11 (exact `ee99560`) — her biri Windows CI SUCCESS + iş PC `passed` + `validation.exit_code=0`. Canlı: "Sesi yüzde 30'a düşür." → `Karar: task` → `Yürütülmedi: Eksik alanlar: capability, domain_id, expert_id` (katalogda gerçek kart yok, etki yok). Gönderim sözleşmesi testle sabitlendi; gerçek WhatsApp 16'da. **Açık risk:** gerçek Worker ve gerçek yetenek kartları 06'da geliyor, o yüzden şu an hiçbir görev gerçekten yürütülemez — bu bilinçli ve dürüst sınır.
+**Kanıt / SHA:** [#17](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/17) (`6ffe944`) yanlış tipte kanıtı reddetti. [#18](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/18) (`1411134`) canlı modelle geçici dosyada tek okuma ve bağımsız doğrulama yaptı. Yanlış profilde Worker çağrılmadı. Gerçek dış gönderim yapılmadı.
 
 ### 06 — Refleks ve ilk Windows araçları
 
