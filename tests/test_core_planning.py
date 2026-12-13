@@ -9,17 +9,19 @@ import threading
 import unittest
 from uuid import uuid4
 
-from jarvis.capability import Capability, CapabilityHub, EffectKind, Support, ValueKind
+from jarvis.capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
 from jarvis.catalog import Catalog, CatalogEntry
 from jarvis.core_goals import GoalCore, GoalConflict, GoalResolution, describe_resolution
-from jarvis.decision import ActionProposal, BrainDecision, DecisionKind, GoalRelation, TaskShape
+from jarvis.core import Authorization, TrustedScope
+from jarvis.decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape
 from jarvis.paths import ProfilePaths
-from jarvis.planning import PlanProposal, PlanStep
+from jarvis.planning import PlanProposal, PlanStep, StepInput
 from jarvis.plan_model import PlanUnavailable, propose_plan
 from jarvis.provider import ModelAccess, ModelRoute, ModelReply, OutputMode
 from jarvis.wire import encode_message
 from jarvis.request import RequestOrigin, RequestSource
 from jarvis.runtime import Correlation, GoalLifecycle
+from jarvis.worker import NotAuthorized, Receipt, WorkerResult, execute
 
 
 class CorePlanningTests(unittest.TestCase):
@@ -165,3 +167,109 @@ class CorePlanningTests(unittest.TestCase):
             asyncio.run(propose_plan(adapter, self.profile, replace(state, task_shape=TaskShape.DIRECT),
                                      decision, catalog, route=route))
         self.assertEqual(len(calls), 1)
+
+    def test_real_read_only_worker_chain_persists_observations_and_reuses_valid_evidence(self):
+        source = self.profile.root.parent / "number.txt"
+        source.write_text("21", encoding="utf-8")
+        capabilities = (
+            Capability("test.read", "test", "test", "Read number", Support.SUPPORTED,
+                       (), ValueKind.INTEGER, EffectKind.READ_ONLY),
+            Capability("test.calculate", "test", "test", "Calculate", Support.SUPPORTED,
+                       (ArgumentSpec("value", ValueKind.INTEGER),), ValueKind.INTEGER, EffectKind.READ_ONLY),
+            Capability("test.present", "test", "test", "Present", Support.SUPPORTED,
+                       (ArgumentSpec("value", ValueKind.INTEGER),), ValueKind.TEXT, EffectKind.READ_ONLY),
+        )
+        self.hub = CapabilityHub(capabilities)
+        catalog = Catalog(self.hub, tuple(CatalogEntry(c.capability_id, c.summary, c.summary)
+                                          for c in capabilities))
+        request, state = self.new()
+        read = PlanStep(uuid4().hex, ActionProposal("test.read"), "Oku", "Sayı okundu")
+        calc = PlanStep(uuid4().hex, ActionProposal("test.calculate"), "Hesapla", "Sonuç hesaplandı",
+                        (read.step_id,), (StepInput("value", read.step_id),))
+        output = PlanStep(uuid4().hex, ActionProposal("test.present"), "Sun", "Metin üretildi",
+                          (calc.step_id,), (StepInput("value", calc.step_id),))
+        independent = replace(read, step_id=uuid4().hex, description="Bağımsız oku")
+        installed = self.install(self.candidate(request, state, (read, calc, output, independent)), request)
+        calls = []
+        class ActualWorker:
+            async def run(self, authorization):
+                action = authorization.proposal
+                calls.append(action.capability_id)
+                if action.capability_id == "test.read":
+                    observed = int(source.read_text(encoding="utf-8"))
+                elif action.capability_id == "test.calculate":
+                    observed = action.arguments[0].value * 2
+                else:
+                    observed = f"Sonuç: {action.arguments[0].value}"
+                return WorkerResult(action.capability_id, authorization.request.request_id,
+                                    action.arguments, observed)
+        workers = {c.capability_id: ActualWorker() for c in capabilities}
+        def correlation(step, current, req):
+            return Correlation.from_request(req, goal=current.identity, plan_version=current.plan_version,
+                                            step_id=step.step_id, attempt_id=uuid4().hex)
+        def authorize_step(step, current, req, origin):
+            return self.core.authorize_plan_step(correlation(step, current, req), req, self.conv,
+                                                 origin=origin, catalog=catalog)
+        def perform(auth, origin):
+            return asyncio.run(execute(auth, workers, auth.scope, revalidate_plan=lambda candidate:
+                self.core.revalidate_plan_authorization(candidate, self.conv, origin=origin, catalog=catalog)))
+        def accept(receipt, origin):
+            return self.core.record_plan_receipt(receipt, self.conv, origin=origin, catalog=catalog)
+        with self.assertRaises(GoalConflict):
+            authorize_step(calc, installed, request, self.origin)
+        read_auth = authorize_step(read, installed, request, self.origin)
+        self.assertIsInstance(read_auth, Authorization)
+        self.assertIsInstance(authorize_step(independent, installed, request, self.origin), Authorization)
+        self.assertIsInstance(asyncio.run(execute(read_auth, workers, read_auth.scope)), NotAuthorized)
+        self.assertEqual(calls, [])
+        receipt = perform(read_auth, self.origin)
+        self.assertIsInstance(receipt, Receipt)
+        observed = accept(receipt, self.origin)
+        self.assertEqual(observed.steps[0].observed, 21)
+        self.assertEqual(observed.progress.completed, 1)
+        self.assertIsNotNone(observed.steps[0].evidence)
+        with self.assertRaises(GoalConflict):
+            accept(receipt, self.origin)
+        with self.assertRaises(ValueError):
+            self.core.record_direct(receipt, self.conv, origin=self.origin)
+        stale_auth = authorize_step(calc, observed, request, self.origin)
+        late = perform(stale_auth, self.origin)
+        new_request, revised, origin = self.change(observed)
+        # This domain check is performed on the actual source, not a model claim.
+        valid = (read.step_id,) if int(source.read_text(encoding="utf-8")) == observed.steps[0].observed else ()
+        updated = self.install(self.candidate(new_request, revised, (read, calc, output, independent)),
+                               new_request, origin, revalidated_step_ids=valid)
+        self.assertEqual(updated.steps[0], observed.steps[0])
+        before = len(calls)
+        self.assertIsInstance(perform(stale_auth, self.origin), NotAuthorized)
+        self.assertEqual(len(calls), before)
+        with self.assertRaises(GoalConflict):
+            accept(late, self.origin)
+        calc_receipt = perform(authorize_step(calc, updated, new_request, origin), origin)
+        calculated = accept(calc_receipt, origin)
+        self.assertEqual(calculated.steps[1].observed, 42)
+        presented = accept(perform(authorize_step(output, calculated, new_request, origin), origin), origin)
+        self.assertEqual(presented.steps[2].observed, "Sonuç: 42")
+        self.assertEqual(presented.lifecycle, GoalLifecycle.RUNNING)
+        self.assertEqual(presented.progress.completed, 3)
+        self.assertEqual(GoalCore(self.profile).read(state.identity.goal_id, self.conv, new_request,
+                                                    origin=origin), presented)
+        self.assertEqual(calls.count("test.read"), 1)
+
+    def test_batch_order_and_read_only_scope_are_enforced_before_worker(self):
+        request, state = self.new(TaskShape.BATCH)
+        first = PlanStep(uuid4().hex, ActionProposal("clock.read"), "İlk", "Saat okundu")
+        second = replace(first, step_id=uuid4().hex, description="İkinci")
+        installed = self.install(self.candidate(request, state, (first, second)), request)
+        catalog = Catalog(self.hub, (CatalogEntry("clock.read", "Clock", "Read"),))
+        def candidate(step):
+            return Correlation.from_request(request, goal=state.identity, plan_version=installed.plan_version,
+                                            step_id=step.step_id, attempt_id=uuid4().hex)
+        with self.assertRaises(GoalConflict):
+            self.core.authorize_plan_step(candidate(second), request, self.conv,
+                                          origin=self.origin, catalog=catalog)
+        effect = replace(self.hub.capabilities[0], effect_kind=EffectKind.LOCAL_CHANGE)
+        changed_catalog = Catalog(CapabilityHub((effect,)), catalog.entries)
+        with self.assertRaises(GoalConflict):
+            self.core.authorize_plan_step(candidate(first), request, self.conv,
+                                          origin=self.origin, catalog=changed_catalog)

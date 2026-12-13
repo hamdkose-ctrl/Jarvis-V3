@@ -41,6 +41,7 @@ class GoalStep:
     step_id: str
     lifecycle: GoalLifecycle
     evidence: tuple[ContextReference, ...] = field(default=(), repr=False)
+    observed: str | int | float | bool | None = field(default=None, repr=False)
 
     def __post_init__(self):
         require_identifier(self.step_id, "step id")
@@ -49,6 +50,12 @@ class GoalStep:
         require_references(self.evidence)
         if self.lifecycle in (GoalLifecycle.SUCCEEDED, GoalLifecycle.PARTIAL) and not self.evidence:
             raise ValueError("completed step requires evidence")
+        if type(self.observed) not in (str, int, float, bool, type(None)):
+            raise ValueError("invalid step observation")
+        if type(self.observed) is float and not isfinite(self.observed):
+            raise ValueError("invalid step observation")
+        if self.observed is not None and self.lifecycle is not GoalLifecycle.SUCCEEDED:
+            raise ValueError("unaccepted step observation")
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +102,8 @@ class GoalState:
                     or tuple(s.step_id for s in self.steps) !=
                        tuple(s.step_id for s in self.plan.steps)):
                 raise ValueError("invalid persisted plan binding")
+            if any(s.lifecycle is GoalLifecycle.SUCCEEDED and s.observed is None for s in self.steps):
+                raise ValueError("completed plan step requires accepted observation")
         if self.result_reference is not None and not isinstance(self.result_reference, ContextReference):
             raise ValueError("invalid result reference")
         if type(self.result_value) not in (str, int, float, bool, type(None)):
@@ -219,12 +228,14 @@ def _decode(raw):
             return tuple(ContextReference(**item) for item in items)
         if type(data["steps"]) is not list:
             raise ValueError("invalid stored steps")
-        if any(type(s) is not dict or set(s) != {"step_id", "lifecycle", "evidence"}
-               for s in data["steps"]):
+        if any(type(s) is not dict or set(s) not in (
+                {"step_id", "lifecycle", "evidence"},
+                {"step_id", "lifecycle", "evidence", "observed"}) for s in data["steps"]):
             raise ValueError("invalid stored step fields")
         data["steps"] = tuple(GoalStep(step_id=s["step_id"],
                                 lifecycle=GoalLifecycle(s["lifecycle"]),
-                                evidence=references(s["evidence"])) for s in data["steps"])
+                                evidence=references(s["evidence"]), observed=s.get("observed"))
+                              for s in data["steps"])
         data["evidence"] = references(data["evidence"])
         if data["result_reference"] is not None:
             data["result_reference"] = ContextReference(**data["result_reference"])
@@ -535,22 +546,125 @@ class GoalCore:
             self._write_state(db, old, new)
             return new
 
-    def assert_plan_current(self, correlation: Correlation, conversation_id: str,
-                            request: Request, *, origin: RequestOrigin):
-        """Live goal/plan fence only; stage 10 owns attempt/lease/start validation."""
+    def _check_plan_correlation(self, state, correlation, conversation_id, request):
         if (not isinstance(correlation, Correlation) or correlation.goal is None
                 or correlation.step_id is None or correlation.attempt_id is None
                 or (correlation.request_id, correlation.session_id,
                     correlation.owner_id, correlation.profile_id) !=
                    (request.request_id, request.session_id, request.owner_id, request.profile_id)):
             raise GoalConflict("invalid_plan_correlation")
-        state = self.read(correlation.goal.goal_id, conversation_id, request, origin=origin)
-        if (state.identity != correlation.goal or state.lifecycle not in RUNNABLE
+        if (state.conversation_id != conversation_id or state.identity != correlation.goal
+                or state.lifecycle not in RUNNABLE
                 or request.request_id != (state.last_request_id or state.original_request_id)
                 or state.current_plan is None or state.plan_version != correlation.plan_version
                 or not any(step.step_id == correlation.step_id for step in state.steps)):
             raise GoalConflict("stale_or_inactive_plan")
         return state
+
+    def assert_plan_current(self, correlation: Correlation, conversation_id: str,
+                            request: Request, *, origin: RequestOrigin):
+        """Live goal/plan fence only; stage 10 owns attempt/lease/start validation."""
+        if not isinstance(correlation, Correlation) or correlation.goal is None:
+            raise GoalConflict("invalid_plan_correlation")
+        state = self.read(correlation.goal.goal_id, conversation_id, request, origin=origin)
+        return self._check_plan_correlation(state, correlation, conversation_id, request)
+
+    def _bound_plan_action(self, state, correlation, origin):
+        """Resolve one selected step, not choose, schedule or start one."""
+        from .decision import TaskShape
+        from .request import check_references
+        plan = state.current_plan
+        index = next(i for i, step in enumerate(plan.steps) if step.step_id == correlation.step_id)
+        step = plan.steps[index]
+        progress = {item.step_id: item for item in state.steps}
+        if progress[step.step_id].lifecycle is not GoalLifecycle.CREATED:
+            raise GoalConflict("plan_step_not_pending")
+        dependencies = (tuple(item.step_id for item in plan.steps[:index])
+                        if plan.shape is TaskShape.BATCH else step.dependencies)
+        if any(progress[key].lifecycle is not GoalLifecycle.SUCCEEDED
+               or progress[key].observed is None for key in dependencies):
+            raise GoalConflict("plan_dependencies_incomplete")
+        action = step.bind_action({key: progress[key].observed for key in dependencies})
+        # Control references are never domain resource arguments.
+        check_references(tuple(arg.value for arg in action.arguments
+                               if isinstance(arg.value, ContextReference)),
+                         tuple(ref for ref in origin.available_references if ref.kind != GOAL_REFERENCE))
+        return action
+
+    def authorize_plan_step(self, correlation: Correlation, request: Request, conversation_id: str,
+                            *, origin: RequestOrigin, catalog):
+        """Bind the selected step to the one existing authorization boundary.
+
+        Stage 09 exercises actual read-only observations. Effectful execution,
+        attempt leases and restart reconciliation remain 10/11 responsibilities.
+        """
+        from .capability import EffectKind
+        from .core import Authorization, TrustedScope, _authorize_action
+        state = self.assert_plan_current(correlation, conversation_id, request, origin=origin)
+        action = self._bound_plan_action(state, correlation, origin)
+        if catalog.hub.get(action.capability_id).effect_kind is not EffectKind.READ_ONLY:
+            raise GoalConflict("plan_effect_not_yet_supported")
+        scope = TrustedScope(request.profile_id, request.session_id, request.owner_id)
+        verdict = _authorize_action(request, action, catalog, scope)
+        return replace(verdict, correlation=correlation) if isinstance(verdict, Authorization) else verdict
+
+    def _validate_plan_authorization(self, state, auth, conversation_id, origin, catalog):
+        from .capability import EffectKind
+        from .core import Authorization, Risk, TrustedScope
+        if not isinstance(auth, Authorization) or auth.correlation is None:
+            raise GoalConflict("plan_authorization_required")
+        request = auth.request
+        self._scope(request, origin)
+        self._check_plan_correlation(state, auth.correlation, conversation_id, request)
+        action = self._bound_plan_action(state, auth.correlation, origin)
+        capability = catalog.hub.validate(action)
+        if (auth.scope != TrustedScope(request.profile_id, request.session_id, request.owner_id)
+                or auth.risk is not Risk.READ or capability.effect_kind is not EffectKind.READ_ONLY
+                or auth.capability != capability or auth.proposal.capability_id != action.capability_id
+                or not action.matches_arguments(auth.proposal.arguments)):
+            raise GoalConflict("plan_authorization_mismatch")
+
+    def revalidate_plan_authorization(self, auth, conversation_id, *, origin: RequestOrigin, catalog):
+        """Called at the existing Worker boundary; no extra authority is granted."""
+        from .core import Authorization
+        if not isinstance(auth, Authorization) or auth.correlation is None or auth.correlation.goal is None:
+            return False
+        try:
+            state = self.read(auth.correlation.goal.goal_id, conversation_id, auth.request, origin=origin)
+            self._validate_plan_authorization(state, auth, conversation_id, origin, catalog)
+        except ValueError:
+            return False
+        return True
+
+    def record_plan_receipt(self, receipt, conversation_id, *, origin: RequestOrigin, catalog):
+        """Persist one accepted observation in the existing state using a live CAS.
+
+        The shared Worker produced the receipt. This accepts only scalar read-only
+        observations; no global success, delivery, retry or external effect is inferred.
+        """
+        from .worker import Receipt
+        if not isinstance(receipt, Receipt) or receipt.authorization.correlation is None:
+            raise GoalConflict("plan_receipt_required")
+        auth = receipt.authorization
+        self._scope(auth.request, origin)
+        require_identifier(conversation_id, "conversation id")
+        correlation = auth.correlation
+        if correlation.goal is None:
+            raise GoalConflict("plan_receipt_required")
+        if (type(receipt.observed) not in (str, int, float, bool)
+                or not auth.capability.result_kind.accepts(receipt.observed)):
+            raise GoalConflict("plan_receipt_observation_invalid")
+        with self._transaction(write=True) as db:
+            old = self._read(db, correlation.goal.goal_id)
+            self._validate_plan_authorization(old, auth, conversation_id, origin, catalog)
+            ref = ContextReference("core_receipt", ":".join((old.identity.goal_id,
+                                   str(old.plan_version), correlation.step_id, correlation.attempt_id)))
+            steps = tuple(replace(step, lifecycle=GoalLifecycle.SUCCEEDED,
+                                  evidence=(ref,), observed=receipt.observed)
+                          if step.step_id == correlation.step_id else step for step in old.steps)
+            new = replace(old, version=old.version + 1, steps=steps, lifecycle=GoalLifecycle.RUNNING)
+            self._write_state(db, old, new)
+            return new
 
     def record_direct(self, receipt, conversation_id, *, origin: RequestOrigin):
         """Record an accepted non-reflex short result, not a second execution path.
@@ -562,6 +676,8 @@ class GoalCore:
         if not isinstance(receipt, Receipt):
             raise ValueError("accepted Core receipt required")
         auth = receipt.authorization
+        if auth.correlation is not None:
+            raise ValueError("planned receipt requires plan acceptance")
         request = auth.request
         self._scope(request, origin)
         require_identifier(conversation_id, "conversation id")
