@@ -21,7 +21,7 @@ from jarvis.capability import ArgumentSpec, Capability, CapabilityHub, EffectKin
 from jarvis.catalog import Catalog, CatalogEntry
 from jarvis.context import build_context
 from jarvis.core import TrustedScope
-from jarvis.core_goals import GoalCore, GoalConflict, GoalStorageError, describe_resolution
+from jarvis.core_goals import GoalCore, GoalConflict, GoalStorageError, MAX_CARDS, describe_resolution
 from jarvis.decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape
 from jarvis.memory import Memory
 from jarvis.paths import ProfilePaths
@@ -301,3 +301,103 @@ class GoalTests(unittest.TestCase):
                          {"Piyasa": GoalLifecycle.PAUSED, "Dosya": GoalLifecycle.CREATED})
         self.assertIn("duraklatıldı", output.getvalue())
         self.assertIn("Merhaba", output.getvalue())
+
+
+    def test_source_identity_survives_restart_and_revision(self):
+        first = ContextReference("last_output", uuid4().hex)
+        second = ContextReference("last_output", uuid4().hex)
+        origin = replace(self.origin, available_references=(first, second))
+        request = self.request(origin=origin)
+        created = self.core.resolve(self.decision(request, refs=(first,)), self.conv,
+                                    origin=origin, cards=()).state
+        self.assertEqual(created.source_references, (first,))
+        core = GoalCore(self.profile)
+        self.assertEqual(core.read(created.identity.goal_id, self.conv, request,
+                                   origin=origin).source_references, (first,))
+        origin = replace(origin, available_references=(created.card.reference, second))
+        request = self.request(origin=origin)
+        revised = core.resolve(self.decision(request, GoalRelation.ADD,
+                               refs=(created.card.reference, second)), self.conv,
+                               origin=origin, cards=(created.card,)).state
+        self.assertEqual(revised.source_references, (first, second))
+        unknown = ContextReference("last_output", uuid4().hex)
+        rejected = core.resolve(self.decision(self.request(origin=origin), refs=(unknown,)),
+                                self.conv, origin=origin, cards=())
+        self.assertIsNotNone(rejected.feedback)
+
+    def test_target_question_survives_restart_and_only_exact_answer_consumes(self):
+        first, second = self.create("Bir"), self.create("İki")
+        cards = (first.card, second.card)
+        origin = replace(self.origin, available_references=tuple(c.reference for c in cards))
+        request = self.request("Onu durdur", origin=origin)
+        result = self.core.resolve(self.decision(request, GoalRelation.CANCEL, missing=("goal",)),
+                                   self.conv, origin=origin, cards=cards)
+        self.assertEqual(result.feedback.reason, "goal_selection_required")
+        core = GoalCore(self.profile)
+        question = core.questions(self.conv, self.request(), origin=self.origin)[0]
+        self.assertEqual(question.request_id, request.request_id)
+        self.assertEqual(question.relation, GoalRelation.CANCEL)
+        origin = replace(origin, available_references=origin.available_references + (question.reference,))
+        chat = BrainDecision(self.request(origin=origin), DecisionKind.CHAT, "Sohbet", reply="Selam")
+        self.assertFalse(core.resolve(chat, self.conv, origin=origin, cards=cards).handled)
+        self.assertEqual(core.questions(self.conv, self.request(), origin=self.origin), (question,))
+        wrong = self.decision(self.request(origin=origin), GoalRelation.PAUSE,
+                              refs=(question.reference, first.card.reference))
+        self.assertEqual(core.resolve(wrong, self.conv, origin=origin, cards=cards).feedback.reason,
+                         "question_relation_mismatch")
+        answer = self.decision(self.request(origin=origin), GoalRelation.CANCEL,
+                               refs=(question.reference, second.card.reference))
+        cancelled = core.resolve(answer, self.conv, origin=origin, cards=cards).state
+        self.assertEqual(cancelled.lifecycle, GoalLifecycle.CANCELLED)
+        self.assertEqual(core.questions(self.conv, self.request(), origin=self.origin), ())
+        self.assertEqual(core.read(first.identity.goal_id, self.conv, self.request(),
+                                   origin=self.origin), first)
+        replay = self.decision(self.request(origin=origin), GoalRelation.CANCEL,
+                               refs=(question.reference, first.card.reference))
+        self.assertEqual(core.resolve(replay, self.conv, origin=origin, cards=cards).feedback.reason,
+                         "stale_question")
+
+    def test_bounded_goal_pages_do_not_hide_remaining_goals(self):
+        created = [self.create(str(index)) for index in range(MAX_CARDS + 2)]
+        request = self.request()
+        first, more = self.core.card_page(self.conv, request, origin=self.origin)
+        rest, more_after = self.core.card_page(self.conv, request, origin=self.origin, offset=MAX_CARDS)
+        self.assertTrue(more)
+        self.assertFalse(more_after)
+        self.assertEqual(len(first), MAX_CARDS)
+        self.assertEqual({c.identity for c in first + rest}, {g.identity for g in created})
+        target = rest[0]
+        self.assertEqual(self.propose(target, GoalRelation.CANCEL).state.lifecycle,
+                         GoalLifecycle.CANCELLED)
+
+    def test_reference_receipt_roundtrips_as_typed_result(self):
+        ref = ContextReference("artifact", uuid4().hex)
+        capability = Capability("record.read", "records", "records", "Read",
+                                Support.SUPPORTED, (), ValueKind.REFERENCE, EffectKind.READ_ONLY)
+        catalog = Catalog(CapabilityHub((capability,)),
+                          (CatalogEntry("record.read", "Record", "Read a local record"),))
+        request = self.request("Kaydı oku")
+        decision = replace(self.decision(request, shape=TaskShape.DIRECT),
+                           action=ActionProposal("record.read"))
+        scope = TrustedScope("p", request.session_id)
+        class Reader:
+            async def run(self, auth):
+                return WorkerResult(auth.capability.capability_id, auth.request.request_id,
+                                    auth.proposal.arguments, ref)
+        receipt = asyncio.run(execute(apply(decision, catalog, scope),
+                                      {"record.read": Reader()}, scope))
+        state = self.core.record_direct(receipt, self.conv, origin=self.origin)
+        self.assertIn(ref, state.evidence)
+        self.assertEqual(GoalCore(self.profile).read(state.identity.goal_id, self.conv,
+                                                    self.request(), origin=self.origin).result_value, ref)
+
+    def test_long_source_answer_creates_goal_only_after_source_validation(self):
+        source = ContextReference("last_output", uuid4().hex)
+        origin = replace(self.origin, available_references=(source,))
+        request = self.request(origin=origin)
+        decision = self.decision(request, GoalRelation.CONTINUE, refs=(source,))
+        self.assertFalse(self.core.resolve(decision, self.conv, origin=origin, cards=(),
+                                          source_selection_valid=False).handled)
+        state = self.core.resolve(decision, self.conv, origin=origin, cards=(),
+                                  source_selection_valid=True).state
+        self.assertEqual(state.source_references, (source,))

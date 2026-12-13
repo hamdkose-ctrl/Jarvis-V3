@@ -466,6 +466,8 @@ class GoalCore:
         selected = tuple(ref for ref in request.context if ref.kind == GOAL_REFERENCE)
         if selected and (len(selected) != 1 or refs != selected):
             return self._feedback(request, "goal_selection_required")
+        if ("reference" in decision.missing_fields and not refs and not question_refs):
+            return GoalResolution()  # 03 owns observed source clarification.
         if (not refs and not question_refs and (relation is GoalRelation.NEW or
                           (relation is GoalRelation.CONTINUE and sources and source_selection_valid))):
             if decision.task_shape is TaskShape.DIRECT or decision.task_shape is None:
