@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from jarvis.brain import system_prompt
 from jarvis.capability import Capability, CapabilityHub, EffectKind, Support, ValueKind
-from jarvis.catalog import Catalog
+from jarvis.catalog import Catalog, CatalogEntry
 from jarvis.context import build_context
 from jarvis.core import TrustedScope
 from jarvis.core_goals import GoalCore, GoalConflict, GoalStorageError, describe_resolution
@@ -216,7 +216,8 @@ class GoalTests(unittest.TestCase):
         path.write_text("observed", encoding="utf-8")
         capability = Capability("record.read", "records", "records", "Read",
                                 Support.SUPPORTED, (), ValueKind.TEXT, EffectKind.READ_ONLY)
-        catalog = Catalog(CapabilityHub((capability,)))
+        catalog = Catalog(CapabilityHub((capability,)),
+                          (CatalogEntry("record.read", "Record", "Read a local test record"),))
         request = self.request("Kaydı oku")
         decision = replace(self.decision(request, shape=TaskShape.DIRECT),
                            action=ActionProposal("record.read"))
