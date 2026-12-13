@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 13 Aralık 2026 · 04.3 dal ölçümü aşağıda. 00–01 TAMAMLANDI, 02–05 KABULDE, 06 AKTİF (ayrı ajan).
+**Güncelleme:** 13 Aralık 2026 · 00–05 TAMAMLANDI. 06 AKTİF ve ayrı ajanda.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
@@ -11,9 +11,32 @@
 | Alan | Gerçek durum |
 |---|---|
 | Aktif aşama | 06 — Refleks ve ilk Windows araçları |
-| Aktif alt görev | Bu dalda 04.3 — aktarılan söz ile kullanıcının talimatını ayırma. 06 ayrı ajanda. |
-| Tamamlanan | 2/31 aşama TAMAMLANDI (00, 01). 02–05 KABULDE: kod var, gerçek üretim zinciri eksik. |
-| Açık gerçek eksikler | 04.3 yeni Türkçe hedef ve argüman doğruluğu, gerçek kota geçişi, üretim kataloğu ve gerçek Windows sonucu. Son iki iş ayrı 06 dalında. |
+| Aktif alt görev | 06 için güncel adım ve sahiplik [#16](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/16) dalındaki karttan doğrulanır. |
+| Tamamlanan | 6/31 aşama (00–05). 02–05 kabulü [#18](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/18) ile main'e alındı. |
+| Kapsam sınırı | Windows araçları ve gerçek cihaz gözlemi 06, aktif hedef 08, gelişmiş hafıza 12, gerçek mesaj gönderimi 16 kapsamındadır. |
+| Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
+| Sıradaki | 06 sahibi güncel main ile kendi dalının farkını ve kabul kanıtını karşılaştırır. Kapanmış 04.3 kartından yeniden başlama. |
+
+## 2. Devir — 00–05 kapandı
+
+13 Aralık 2026 · [#18](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/18) kabul başı `14111347f4a40baa2d190c8656d817db794c324d`, birleşme `af70c79e73c9558a9746b36da66980518d2d1a89`. [Windows acceptance](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/49051435909) ve birleşme sonrası yerel Windows doğrulamasında 143 başarılı, 1 beklenen atlama, `validation.exit_code=0`. Aşağıdaki ölçümler #18'e aittir.
+
+- 00–01 bağımsız devir ve sözleşme kanıtları #2 ve #3'te. Önceki kabul korunuyor.
+- 02 gerçek Groq kota hatasında izinli Cloudflare yanıt verdi. İptal, süre aşımı ve profil ayrımı kontrollü testlerle doğrulandı.
+- 03 dört canlı referans denemesi geçti. Yabancı profil, sorudan sonra oluşan yanıt ve ilgisiz yeni konu ayrı regresyonlarla sınandı.
+- 04 Gemini 3.5 Flash Lite ile 31 sabit ve 12 bağımsız örnekte 42/43 tam doğru. Sekiz hedef ve argüman, on iki eylemsizlik ve beş çoklu görev kontrolü geçti. Kritik yanlış öneri yok. Geçmiş işleri sorgulayan tek hata eylem üretmedi.
+- 05 canlı karar → Core → Worker ile geçici dosya bir kez okundu, gözlem bağımsız okumayla eşleşti. Yabancı profilde çağrı yok. Kullanıcının cihaz ayarları değiştirilmedi.
+
+**04.3 son düzeltme** · `d4e88b9ec58dc4e5d22816a3a3b57b70c76aae5e`. Genel bilgi edinme açıklaması geçmiş iş sorgusuyla çakışıyordu. İstem yeni işlem ile önceki sonucu ayırıyor. Canlı üç karşıt örnek önce 2/3, sonra 3/3. Brain testleri 19/19. Önceki 12 bağımsız örnek yeni ölçümde regresyon kümesidir. Bu kapanışın tam SHA, güncel canlı örneklem, yerel doğrulama ve CI kanıtı kapanış PR'ında tutulur. Kullanıcı Windows doğrulaması, en az %95 niyet/hedef ve sıfır kritik yanlış öneri koşuluyla birleştirmeye izin verdi.
+
+**04.4 ölçüm sınırı** · Sentetik katalogda 30 geçmiş turuyla 24 ve 200 kartta 5.620 karakter, 24 görünür kart ve 6 geçmiş turu ölçüldü. Bilinen tam kimlikle katalog araması 200 kartın tamamına erişti. Bu sonuç serbest dille 200 araç arasından seçim başarısını göstermez. Gerçek katalog büyüdüğünde ilgili aşamada yeniden ölçülür.
+
+## 2.1 Geçmiş kabul kayıtları
+
+Bu bölümdeki eski durumlar, engeller ve sonraki işlemler tarihî kayıtlardır. Güncel durum yukarıdaki özettir.
+
+| Adım | Önceki kanıt |
+|---|---|
 | 05.5 kabul | [PR #11](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/11) merged; exact kabul head `ee99560f438c315abc957346f74470c20856971a`, CI SUCCESS, iş PC PASSED (`validation.exit_code=0`, 132 test), merge/main `330cbb1`. |
 | 05.4 kabul | [PR #10](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/10) merged; exact kabul head `bc39a74d19a9ab2d04c236f24422fa08979a8c30`, CI SUCCESS, iş PC PASSED (`validation.exit_code=0`, 127 test), merge/main `43dda84`. |
 | 05.3 kabul | [PR #9](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/9) merged; exact kabul head `56500f77d5d0dd8948bdd6b700cdfef59e8b747f`, CI SUCCESS, iş PC PASSED (`validation.exit_code=0`, 122 test), merge/main `1236f62`. |
@@ -24,10 +47,12 @@
 | 00 kabul | [PR #2](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/2) merged; exact kabul head `e9a0bc882ed3186ed7673c10755a76c0ab9d0103`, merge/main `4cc0debf1b4d60f033e97fb3b490b296ba5117ae` |
 | 01 kabul | [PR #3](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3) merged; exact kabul head `3a418dccf8cfdfb91a5ef202e150ccb4e55caed9`, merge/main `528c51738e8988a37ebc2254d7c9c80b699cea45`, diff boş. |
 | 02 kabul | [PR #4](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4) merged; exact head `54a7906dffa91f8c3f407873d17c2fe8831cc7f8`, main `2b7369de99d5bc18679b962a329f1290a91421f6`, ağaç aynı; [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48649230846), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600789897), 66 PASS + 1 beklenen skip, exit 0. |
-| Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | Bu dalda 04.3 kataloglu alıntı ve hedef doğruluğu. 06 ayrı ajanda. |
 
-## 2. Aktif kart — 04.3 Türkçe karar kabulü
+### Geçmiş — 00–05 kapanış kartı
+
+13 Aralık 2026 · #18 kabul başı 14111347f4a40baa2d190c8656d817db794c324d, main af70c79e73c9558a9746b36da66980518d2d1a89. Önceki 42/43 ölçümde audit-1 yanlış sınıflandı. Önce tests/holdout/turkish_brain.jsonl ile geçmiş sorgusu ve yeni iş ayrımını gerçek Gemini üzerinde sınayıp src/jarvis/brain.py system_prompt → decide → wire zincirindeki belirsizliği gider. Kelime kuralı ve yeni yönlendirici yok. ROADMAP ve bu kaydı #18 kanıtıyla uzlaştır. 06 dalına, gerçek cihazlara ve ücretli servislere dokunma. Windows 3.14.11 üzerinde test_brain*.py, scripts/validate_windows.py, scripts/measure_brain_holdout.py ve aynı SHA için Windows acceptance. Kullanıcı yalnız doğrulama geçerse, niyet/hedef ≥ %95 ve kritik yanlış öneri 0 ise kapanış PR'ını birleştirmeyi onayladı.
+
+### Geçmiş — 04.3 Türkçe karar kabulü
 
 12 Aralık 2026 · 1. [#17](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/17) test başı `6ffe94457e15e91fe97ed47a13259329d160a5a2`, birleşmiş main `3c3acaf1492c5d923176e71348c72d183fce5c88` ile ağaç aynı. Üç ücretsiz rota canlı çalıştı, üçü de aktarılan sözü görev saydı. 05.4 tip düzeltmesi birleşti, 05 cihaz kabulü açık. 06 dalına müdahale yok.
 
@@ -83,7 +108,7 @@ Salt okunur inceleme yanlış oturum ve ilgisiz talimatla Authorization, yabanc�
 
 Devam: son PR başını ve raporunu doğrula. 04.3'ü kapatmadan önce yeni kullanıcı cümleleriyle önerilen eylem, hedef, görev biçimi ve referans ilişkisini aynı katalogda sınamaya devam et. 06'nın gerçek cihaz kabulünü bu dala taşıma. #18 merge yetkisi yok.
 
-## 2.1 Geçmiş kart — 05.4 sonuç kabulü
+### Geçmiş kart — 05.4 sonuç kabulü
 
 12 Aralık 2026 · 1. Temiz main `296b88dc29b6324932434996dcf01f37eb4e2932`, açık PR yok. Windows yerel `scripts/validate_windows.py --repo . --sha <HEAD> --uv <uv.exe>` sistem uv 0.13.0 ile sürüm kontrolünde durdu. İzole uv 0.13.13 ile 129 test, yalnız Windows dışı senaryo atlandı, exit 0. Bu PR kanıtı değildir.
 
