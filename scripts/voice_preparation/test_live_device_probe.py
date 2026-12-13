@@ -107,7 +107,7 @@ class DeviceTests(unittest.TestCase):
         sd = FakeSD()
 
         def signal_after_playback():
-            return perf_counter() if sd.stream.samples else None
+            return perf_counter() if sd.stream is not None and sd.stream.samples else None
 
         report = play(sd, [bytes(320)]*300, 8000, 1,
                       interrupt_at=signal_after_playback, timeout=2)
@@ -172,25 +172,45 @@ class DeviceTests(unittest.TestCase):
         self.assertEqual(generated, ["first", "new"])
         self.assertEqual(errors, [])
 
-    def test_timeout_before_first_audio_keeps_timeout(self):
-        aborted = Event()
-        class TimeoutSD(FakeSD):
-            def RawOutputStream(self, **kw):
-                stream = super().RawOutputStream(**kw)
-                abort = stream.abort
-                def signal_abort():
-                    abort()
-                    aborted.set()
-                stream.abort = signal_abort
-                return stream
+    def test_output_opens_only_after_first_pcm_is_available(self):
+        from time import sleep
+        sd = FakeSD()
+
         def late():
-            if not aborted.wait(2):
-                raise TimeoutError('expected abort did not occur')
-            yield b'\x01\x00'*160
-        sd=TimeoutSD();report=play(sd,late(),8000,1,timeout=.005)
+            sleep(.03)
+            self.assertIsNone(sd.stream)
+            yield bytes(320)
+
+        report = play(sd, late(), 8000, 1, timeout=2)
+        self.assertEqual(report['status'], 'device_completed')
+        self.assertEqual(report['handed_frames'], 160)
+
+    def test_timeout_before_first_audio_keeps_timeout(self):
+        from time import sleep
+        sd = FakeSD()
+
+        def late():
+            sleep(.04)
+            yield bytes(320)
+
+        report=play(sd,late(),8000,1,timeout=.005)
         self.assertEqual(report['status'],'timeout')
         self.assertEqual(report['handed_frames'],0)
-        self.assertTrue(sd.stream.aborted)
+        self.assertIsNone(sd.stream)
+        self.assertTrue(report['producer_stopped'])
+
+    def test_interrupt_while_buffering_never_opens_speaker(self):
+        from time import perf_counter, sleep
+        sd = FakeSD()
+
+        def late():
+            sleep(.03)
+            yield bytes(320)
+
+        report = play(sd, late(), 8000, 1, interrupt_at=perf_counter, timeout=1)
+        self.assertEqual(report['status'], 'cut_before_audio')
+        self.assertEqual(report['handed_frames'], 0)
+        self.assertIsNone(sd.stream)
         self.assertTrue(report['producer_stopped'])
 
     def test_release_crossing_first_block_is_not_lost(self):

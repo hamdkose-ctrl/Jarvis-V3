@@ -166,11 +166,13 @@ def play(sd, pcm_chunks, rate, device, *, cut_after_ms=None, interrupt_at=None,
     token = buf.begin(uuid4().hex, SEDA_VOICE_ID)
     if token is None:
         return dict(metrics, status='muted', producer_stopped=True, errors=[])
-    done, stop, producer_done, drained = Event(), Event(), Event(), Event()
+    done, stop, producer_done, drained, primed = Event(), Event(), Event(), Event(), Event()
     errors = []
     started = clock()
+    priming_bytes = min(buf.capacity, 2 * max(1, rate * 60 // 1000))
 
     def produce():
+        queued = 0
         try:
             for pcm in pcm_chunks:
                 if stop.is_set():
@@ -180,12 +182,20 @@ def play(sd, pcm_chunks, rate, device, *, cut_after_ms=None, interrupt_at=None,
                 if metrics['first_chunk_ms'] is None:
                     metrics['first_chunk_ms'] = (clock()-started)*1000
                 for i in range(0,len(pcm),buf.capacity):
+                    block = pcm[i:i+buf.capacity]
                     while not stop.is_set():
-                        result = buf.offer(token, pcm[i:i+buf.capacity])
+                        result = buf.offer(token, block)
                         if result is Offer.STALE:
                             return
                         if result is Offer.ACCEPTED:
+                            if not primed.is_set():
+                                queued += len(block)
+                                if queued >= priming_bytes:
+                                    primed.set()
                             break
+                        # A large next block can hit backpressure below the
+                        # threshold. Start draining what is already queued.
+                        primed.set()
                         stop.wait(.005)
                     if stop.is_set():
                         return
@@ -196,6 +206,7 @@ def play(sd, pcm_chunks, rate, device, *, cut_after_ms=None, interrupt_at=None,
             buf.stop(token)
         finally:
             producer_done.set()
+            primed.set()
 
     def callback(outdata, frames, timing, status):
         try:
@@ -217,24 +228,39 @@ def play(sd, pcm_chunks, rate, device, *, cut_after_ms=None, interrupt_at=None,
     thread = Thread(target=produce, daemon=True)
     outcome = 'device_completed'
     try:
-        with sd.RawOutputStream(device=device, samplerate=rate, channels=1,
+        thread.start()
+        while True:
+            ready = primed.wait(.005)
+            if errors:
+                outcome = 'producer_error'
+            elif clock() - started >= timeout:
+                outcome = 'timeout'
+            elif interrupt_at is not None and interrupt_at() is not None:
+                outcome = 'cut_before_audio'
+            elif ready and buf.active is not token:
+                outcome = 'no_audio'
+            elif not ready:
+                continue
+            break
+
+        if outcome == 'device_completed':
+            with sd.RawOutputStream(device=device, samplerate=rate, channels=1,
                                 dtype='int16', blocksize=max(1,rate//50), latency='low',
                                 callback=callback, finished_callback=done.set) as stream:
-            metrics['device_latency_ms'] = stream.latency*1000
-            thread.start()
-            while not done.wait(.005):
-                elapsed = (clock()-started)*1000
-                first = metrics['first_device_handoff_ms']
-                signal = interrupt_at() if interrupt_at is not None else None
-                cut_due = cut_after_ms is not None and first is not None and elapsed-first>=cut_after_ms
-                if errors or elapsed >= timeout*1000 or signal is not None or cut_due:
-                    outcome = 'producer_error' if errors else ('timeout' if elapsed>=timeout*1000 else 'cut')
-                    cut = clock()
-                    stop.set(); buf.stop(token); stream.abort()
-                    metrics['driver_abort_ms'] = (clock()-cut)*1000
-                    if signal is not None and outcome == 'cut':
-                        metrics['interrupt_to_driver_abort_ms'] = (clock()-signal)*1000
-                    break
+                metrics['device_latency_ms'] = stream.latency*1000
+                while not done.wait(.005):
+                    elapsed = (clock()-started)*1000
+                    first = metrics['first_device_handoff_ms']
+                    signal = interrupt_at() if interrupt_at is not None else None
+                    cut_due = cut_after_ms is not None and first is not None and elapsed-first>=cut_after_ms
+                    if errors or elapsed >= timeout*1000 or signal is not None or cut_due:
+                        outcome = 'producer_error' if errors else ('timeout' if elapsed>=timeout*1000 else 'cut')
+                        cut = clock()
+                        stop.set(); buf.stop(token); stream.abort()
+                        metrics['driver_abort_ms'] = (clock()-cut)*1000
+                        if signal is not None and outcome == 'cut':
+                            metrics['interrupt_to_driver_abort_ms'] = (clock()-signal)*1000
+                        break
     finally:
         stop.set(); buf.stop(token)
         if thread.ident is not None:
@@ -250,7 +276,7 @@ def play(sd, pcm_chunks, rate, device, *, cut_after_ms=None, interrupt_at=None,
             outcome = 'no_audio'
         elif cut_after_ms is not None or interrupt_at is not None:
             outcome = 'cut_not_exercised'
-    elif outcome == 'cut' and (thread.is_alive() or errors):
+    elif outcome in {'cut', 'cut_before_audio'} and (thread.is_alive() or errors):
         # A driver abort alone is not a successful cut if the producer failed.
         outcome = 'producer_not_stopped' if thread.is_alive() else 'producer_error'
     metrics.update(status=outcome,producer_stopped=producer_done.is_set(),errors=errors)
@@ -328,7 +354,7 @@ class VoiceOutput:
             except Exception:
                 self._disable()
                 return
-            if report["status"] not in {"cut_not_exercised", "cut"}:
+            if report["status"] not in {"cut_not_exercised", "cut", "cut_before_audio"}:
                 self._disable()
 
         self._thread = Thread(target=render, daemon=True)
