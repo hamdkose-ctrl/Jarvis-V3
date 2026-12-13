@@ -1,6 +1,11 @@
 """08: real SQLite state, scope, version fencing and common Brain context."""
 
 import asyncio
+from contextlib import closing, redirect_stdout
+import io
+from time import perf_counter
+from types import SimpleNamespace
+from unittest.mock import patch
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -11,13 +16,13 @@ import threading
 import unittest
 from uuid import uuid4
 
-from jarvis.brain import system_prompt
-from jarvis.capability import Capability, CapabilityHub, EffectKind, Support, ValueKind
+from jarvis.brain import BrainTurn, system_prompt
+from jarvis.capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
 from jarvis.catalog import Catalog, CatalogEntry
 from jarvis.context import build_context
 from jarvis.core import TrustedScope
 from jarvis.core_goals import GoalCore, GoalConflict, GoalStorageError, describe_resolution
-from jarvis.decision import ActionProposal, BrainDecision, DecisionKind, GoalRelation, TaskShape
+from jarvis.decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape
 from jarvis.memory import Memory
 from jarvis.paths import ProfilePaths
 from jarvis.permission import apply
@@ -155,16 +160,16 @@ class GoalTests(unittest.TestCase):
     def test_corrupt_and_foreign_store_fail_closed(self):
         goal = self.create()
         path = self.profile.data_dir / "goals.sqlite3"
-        with sqlite3.connect(path) as db:
+        with closing(sqlite3.connect(path)) as db, db:
             db.execute("UPDATE goals SET state=? WHERE id=?", ('{"broken":true}', goal.identity.goal_id))
         with self.assertRaises(GoalStorageError):
             self.core.cards(self.conv, self.request(), origin=self.origin)
-        with sqlite3.connect(path) as db:
+        with closing(sqlite3.connect(path)) as db, db:
             self.assertEqual(db.execute("SELECT state FROM goals").fetchone()[0], '{"broken":true}')
             db.execute("PRAGMA user_version=99")
         with self.assertRaises(GoalStorageError):
             self.core.cards(self.conv, self.request(), origin=self.origin)
-        with sqlite3.connect(path) as db:
+        with closing(sqlite3.connect(path)) as db, db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 99)
 
     def test_typed_ui_controls_use_same_reducer(self):
@@ -240,3 +245,59 @@ class GoalTests(unittest.TestCase):
                                                     origin=self.origin), result)
         with self.assertRaises(GoalConflict):
             self.core.record_direct(receipt, self.conv, origin=self.origin)
+
+    def test_explicit_goal_selection_cannot_be_overridden_by_model(self):
+        first, second = self.create("Bir"), self.create("İki")
+        origin = replace(self.origin, available_references=(first.card.reference, second.card.reference))
+        request = origin.create(uuid4().hex, datetime.now(timezone.utc), text="Bunu durdur",
+                                context=(first.card.reference,))
+        proposal = self.decision(request, GoalRelation.CANCEL, refs=(second.card.reference,),
+                                 shape=TaskShape.DIRECT)
+        result = self.core.resolve(proposal, self.conv, origin=origin, cards=(first.card, second.card))
+        self.assertEqual(result.feedback.reason, "goal_selection_required")
+        self.assertEqual(self.core.read(first.identity.goal_id, self.conv, request, origin=origin), first)
+        self.assertEqual(self.core.read(second.identity.goal_id, self.conv, request, origin=origin), second)
+
+    def test_goal_reference_cannot_be_used_as_domain_resource(self):
+        goal = self.create()
+        ref = goal.card.reference
+        capability = Capability("record.read", "records", "records", "Read",
+                                Support.SUPPORTED, (ArgumentSpec("target", ValueKind.REFERENCE),),
+                                ValueKind.TEXT, EffectKind.READ_ONLY)
+        hub = CapabilityHub((capability,))
+        request = self.request()
+        decision = replace(self.decision(request, shape=TaskShape.DIRECT),
+                           action=ActionProposal("record.read", (Argument("target", ref),)))
+        with self.assertRaises(ValueError):
+            decode_brain_decision(encode_message(decision), request=request, hub=hub,
+                                  available_references=(ref,))
+
+    def test_current_text_ingress_uses_one_decision_per_turn_and_keeps_two_goals(self):
+        from jarvis.__main__ import text_session
+        calls = []
+        async def decide(_hub, _profile, context, _catalog, **kwargs):
+            calls.append(context)
+            request = context.request
+            if len(calls) <= 2:
+                decision = self.decision(request, intent=("Piyasa" if len(calls) == 1 else "Dosya"))
+            elif len(calls) == 3:
+                first = next(card for card in context.goal_cards if card.intent == "Piyasa")
+                decision = self.decision(request, GoalRelation.PAUSE, refs=(first.reference,),
+                                         shape=TaskShape.DIRECT)
+            else:
+                decision = BrainDecision(request, DecisionKind.CHAT, "Sohbet",
+                                         reply="Merhaba.")
+            return BrainTurn(decision, 100, "test", "test")
+        output = io.StringIO()
+        with patch("sys.stdin", io.StringIO("Piyasayı araştır\nDosyayı incele\nPiyasa işini beklet\nMerhaba\n")), \
+                patch("jarvis.__main__.brain_decide", decide), redirect_stdout(output):
+            code = text_session(self.profile, perf_counter(), hub=object(),
+                                route=SimpleNamespace(provider_id="test", model_id="test"))
+        self.assertEqual(code, 0)
+        self.assertEqual(len(calls), 4)
+        conv = Memory(self.profile).conversations()[0]
+        cards = self.core.cards(conv, self.request(), origin=self.origin)
+        self.assertEqual({card.intent: card.lifecycle for card in cards},
+                         {"Piyasa": GoalLifecycle.PAUSED, "Dosya": GoalLifecycle.CREATED})
+        self.assertIn("duraklatıldı", output.getvalue())
+        self.assertIn("Merhaba", output.getvalue())

@@ -568,6 +568,7 @@ class GoalCore:
         state = self.read(correlation.goal.goal_id, conversation_id, request, origin=origin)
         if (state.identity != correlation.goal or state.lifecycle not in RUNNABLE
                 or state.current_plan is None or state.plan_version != correlation.plan_version
+                or request.request_id != (state.last_request_id or state.original_request_id)
                 or not any(step.step_id == correlation.step_id for step in state.steps)):
             raise GoalConflict("stale_or_inactive_plan")
         return state
