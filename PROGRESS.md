@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 13 Aralık 2026 · 00–06 TAMAMLANDI. 07.3 üretim konuşma ekranı ve 07 gerçek kabulü AKTİF.
+**Güncelleme:** 13 Aralık 2026 · 00–06 TAMAMLANDI. 07.1–07.2 ses engelleri ve 07.5 gerçek kabul AKTİF.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
@@ -38,13 +38,21 @@ Bu kart birleşmiş [#33](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/33) i�
 | Alan | Gerçek durum |
 |---|---|
 | Aktif aşama | 07 — Ses ve persona |
-| Aktif alt görev | 07.3 ortak konuşma ekranı; 07.5 fiziksel ölçüm ve sesli PC paritesi açık. |
+| Aktif alt görev | 07.1 kısa Türkçe komut tanıma ve 07.2 güvenilir ses kesme. 07.5 kapanış ölçümleri açık. |
 | Tamamlanan | 7/31 aşama (00–06). #33 temel denetim ve #16 Windows kabulü birleşti. |
 | Kapsam sınırı | Windows araçları ve gerçek cihaz gözlemi 06, aktif hedef 08, gelişmiş hafıza 12, gerçek mesaj gönderimi 16 kapsamındadır. |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | 07 arayüzünü bitir, ses/komut sınırlarını doğrula ve tek #29 teslimine hazırla. |
+| Sıradaki | Ölçülen hoparlör referansıyla cihazda ses kesme adayını sınayıp kısa komutları etkisiz gerçek mikrofon deneyine al. |
 
-## Aktif kart — 07.3 ortak konuşma ekranı
+## Aktif kart — 07.1/07.2 gerçek ses doğrulaması
+
+Taban #29 `e4ba52b97db897598a2cda5ffb510176343ca3dc`. Tek ekran ve ortak oturum 07.3–07.4 adayında. Windows Actions 49123261116 bu SHA'da 265 başarılı, 1 beklenen atlama, iki çıkış 0. Takılma düzeltmesi VoiceOutput sahibinde, yerel `62f92df975c84169732d84fd33e08a6ed7e06178`. Aynı başta kilitli yerel Windows 266 başarılı, 1 beklenen atlama, iki çıkış 0. Kullanıcı izole yerel profilde yazılı saat sorgusunun doğrulanmış makbuzunu hoparlörden dinledi. İlk kelime tam duyuldu, takılma yoktu (tek gerçek koşu PASS). Bu koşuda sesle kesme devre dışıydı.
+
+- **07.2 yankı:** Önceki WASAPI pilotunda akustik yankı ölçülemedi. Doğal SEDA hoparlör referansı, uygulamanın varsayılan PortAudio yolundaki mikrofonla yerel izole deneyde 15/17 pencerede eşleşti. Referansın ilk tampon teslimine göre tahmini gecikme 14,4 ms. Bu fiziksel söz kesme gecikmesi değildir. Ölçüm aracında bilinen 60 ms sentetik yankı ve yankısız giriş kontrolleri geçti. Kısa tam ifadeyi Silero ile ayırma, önceki sentetik yankı setinde en fazla 12/18 doğru durdurma, sıfır yanlış kesme ve en iyi p95 1082,5 ms verdi. Aday FAIL, runtime'a alınmadı. Sıradaki deney: aynı gerçek aygıt çiftiyle oynatılan örneklerden referans hizasını ölç ve kısa kesme ifadesini gürültü/dolgu/olumsuz cümle karşıtlarıyla doğrula. Sadece VoiceOutput'un etkin ses akışı etkilenebilir.
+- **07.1 kısa komut:** SEDA ve Microsoft Tolga ile 30'ar sentetik ses. SEDA fast ilk sette 15/30 ve Tolga'da 17/30. Baş/son boşluğu ve genlik ayarı ilk sette 13/30 ve 14/30; iyileşme yok. Apache-2.0 oayk Zipformer `adc8d7e604ee6aabd96ee3d67d7f41332547f478` 320 ms / tam bağlam 12/30 ve 13/30, Tolga 14/30 ve 15/30. Whisper Small INT8 `8f3c18b358db4d1f2fc1eae49d75cd20989e4309` aynı sırayla 9/30 ve 5/30. İki yeni modelde “Chrome aç” ve “Chrome açma” iki sette de 0/6. Genel WER veya sentetik ses gerçek kabul değildir. Yeni modeller yalnız yerel deneyde; hiçbir ses dışarı gönderilmedi. Sıradaki deney aynı kısa olumlu/olumsuz ve benzer ifadeleri gerçek mikrofonla, Windows etkisini devreye sokmadan karşılaştırmak.
+- **Kapanış:** Oynatma düzeltmesi fiziksel olarak ilk koşuda doğrulandı. Otomatik kesme, kısa komut, fiziksel dağılım ve aşama kapanış denetimi açık. Yerel deney dizini `Jarvis-V3-DevTools/voice-07-experiment`; özel kullanıcı sesi ve ham mikrofon kaydı tutulmadı. #29 taslak. Kullanıcı 07.2 yankı ölçümünü ve hoparlör denemesini tamamladı; bu adıma ait tekrar isteği yok. Tek aday hazır olduğunda toplu gerçek kabul.
+
+### Önceki dilim — 07.3 ortak konuşma ekranı
 
 Devir: Codex 2dfe908 ve yarım Tk oturumu ayrılmış kopyada korundu; güncel ana dal 5884adb ve #35 tek refleks geçmişi birleşik. 07.5'te yalnız kullanıcının açıp bitirdiği tek yerel ses turu, 06'nın dar ses/parlaklık/açma kontrollerinde aynı Brain/Core'dan geçecek. Düz ses verisi, açık bırakılan mikrofon ve söz kesme sinyali yetki değildir. Yeni model veya yeni yürütücü yok. İlk regresyon aynı model cevabının kayıt altına alınmamış seste reddini ve yakalanmış son turda yalnız bir Worker çağrısını karşılaştırır.
 
