@@ -333,6 +333,11 @@ def main() -> int:
     memory_action.add_argument("--list-preferences", action="store_true", help="Yerel kişisel tercihleri göster.")
     memory_action.add_argument("--delete-preference", metavar="KEY", help="Belirtilen yerel tercihi sil.")
     memory_action.add_argument("--list-knowledge", action="store_true", help="Kaynaklı yerel bilgileri göster.")
+    memory_action.add_argument("--list-experiences", action="store_true", help="Doğrulanmış işlem geri bildirimlerini göster.")
+    memory_action.add_argument("--record-experience", action="store_true",
+                               help="stdin JSON: conversation_id, goal_id, attempt_id, useful, feedback, expected_version (düzeltmede).")
+    memory_action.add_argument("--delete-experience", action="store_true",
+                               help="stdin JSON: attempt_id, expected_version.")
     memory_action.add_argument("--set-knowledge", action="store_true",
                                help="stdin JSON: key, value, source, expected_version (düzeltmede).")
     memory_action.add_argument("--delete-knowledge", action="store_true",
@@ -356,7 +361,8 @@ def main() -> int:
                        or args.set_preference is not None or args.list_preferences
                        or args.delete_preference is not None or args.list_knowledge
                        or args.set_knowledge or args.delete_knowledge or args.forget_knowledge_source
-                       or args.forget_conversation)
+                       or args.forget_conversation or args.list_experiences
+                       or args.record_experience or args.delete_experience)
     if args.allow_remote_recall and (route is None or managing_memory or args.configure_free is not None):
         parser.error("Uzak hafıza izni yalnız model oturumunda geçerli.")
     if managing_memory and (args.resume_conversation is not None or route is not None
@@ -416,6 +422,36 @@ def main() -> int:
                         print("JARVIS: Tercih bulunamadı.", file=sys.stderr)
                         return 1
                     print("JARVIS: Tercih silindi.")
+                elif args.list_experiences:
+                    for entry in memory.experiences(limit=1000):
+                        print(json.dumps({
+                            "attempt_id": entry.attempt_id, "goal_id": entry.goal_id,
+                            "conversation_id": entry.conversation_id,
+                            "execution_request_id": entry.execution_request_id,
+                            "capability_id": entry.capability_id, "useful": entry.useful,
+                            "feedback": entry.feedback, "version": entry.version,
+                            "updated_at": entry.updated_at.isoformat(),
+                        }, ensure_ascii=False))
+                elif args.record_experience or args.delete_experience:
+                    data = json.loads(sys.stdin.readline())
+                    if type(data) is not dict:
+                        raise ValueError("invalid experience input")
+                    if args.record_experience:
+                        required = {"conversation_id", "goal_id", "attempt_id", "useful", "feedback"}
+                        if set(data) not in (required, required | {"expected_version"}):
+                            raise ValueError("invalid experience fields")
+                        origin = RequestOrigin(uuid4().hex, "local", profile.root.name, RequestSource.TEXT)
+                        feedback_request = origin.create(uuid4().hex, datetime.now(timezone.utc),
+                                                         text=data["feedback"])
+                        entry = memory.record_experience(request=feedback_request, origin=origin, **data)
+                        print(f"JARVIS: Geri bildirim kaydedildi. Sürüm: {entry.version}")
+                    else:
+                        if set(data) != {"attempt_id", "expected_version"}:
+                            raise ValueError("invalid experience fields")
+                        if not memory.delete_experience(**data):
+                            print("JARVIS: Deneyim bulunamadı veya sürüm değişti.", file=sys.stderr)
+                            return 1
+                        print("JARVIS: Deneyim silindi.")
                 elif args.list_knowledge:
                     for entry in memory.knowledge(limit=1000):
                         print(json.dumps({
