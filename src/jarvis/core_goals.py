@@ -11,7 +11,7 @@ from math import isfinite
 import sqlite3
 from uuid import uuid4
 
-from .decision import BrainDecision, DecisionKind, GoalRelation, TaskShape
+from .decision import BrainDecision, DecisionKind, GoalRelation, TaskShape, ContractValue, require_value
 from .paths import ProfilePaths
 from .planning import PlanProposal, describe_plan, reusable_step_candidates, validate_catalog
 from .request import (ContextReference, Request, RequestOrigin, require_identifier,
@@ -41,12 +41,23 @@ class GoalStep:
     step_id: str
     lifecycle: GoalLifecycle
     evidence: tuple[ContextReference, ...] = field(default=(), repr=False)
+    attempt_id: str | None = None
+    value: ContractValue = field(default=None, repr=False)
 
     def __post_init__(self):
         require_identifier(self.step_id, "step id")
         if not isinstance(self.lifecycle, GoalLifecycle):
             raise ValueError("invalid step lifecycle")
         require_references(self.evidence)
+        require_value(self.value)
+        if self.attempt_id is not None:
+            require_identifier(self.attempt_id, "step attempt id")
+        if self.lifecycle is GoalLifecycle.RUNNING and self.attempt_id is None:
+            raise ValueError("running step requires attempt")
+        if self.lifecycle is not GoalLifecycle.RUNNING and self.attempt_id is not None:
+            raise ValueError("attempt requires running step")
+        if self.lifecycle is not GoalLifecycle.SUCCEEDED and self.value is not None:
+            raise ValueError("unaccepted step value")
         if self.lifecycle in (GoalLifecycle.SUCCEEDED, GoalLifecycle.PARTIAL) and not self.evidence:
             raise ValueError("completed step requires evidence")
 
@@ -219,12 +230,15 @@ def _decode(raw):
             return tuple(ContextReference(**item) for item in items)
         if type(data["steps"]) is not list:
             raise ValueError("invalid stored steps")
-        if any(type(s) is not dict or set(s) != {"step_id", "lifecycle", "evidence"}
+        if any(type(s) is not dict or not {"step_id", "lifecycle", "evidence"} <= set(s)
+               or not set(s) <= {"step_id", "lifecycle", "evidence", "attempt_id", "value"}
                for s in data["steps"]):
             raise ValueError("invalid stored step fields")
         data["steps"] = tuple(GoalStep(step_id=s["step_id"],
                                 lifecycle=GoalLifecycle(s["lifecycle"]),
-                                evidence=references(s["evidence"])) for s in data["steps"])
+                                evidence=references(s["evidence"]), attempt_id=s.get("attempt_id"),
+                                value=ContextReference(**s["value"]) if type(s.get("value")) is dict
+                                      else s.get("value")) for s in data["steps"])
         data["evidence"] = references(data["evidence"])
         if data["result_reference"] is not None:
             data["result_reference"] = ContextReference(**data["result_reference"])
@@ -259,7 +273,14 @@ def _reduce(state: GoalState, relation: GoalRelation, intent: str) -> GoalState:
             raise GoalConflict("paused_goal_requires_resume")
     else:
         raise GoalConflict("invalid_relation")
-    return replace(state, lifecycle=next_state, intent=new_intent,
+    # Stop accepting old attempts across pause/cancel/revision. A physical
+    # worker might still be active; the scheduler retains its reservation.
+    # Until reconciliation is available, an interrupted attempt is not retried.
+    steps = state.steps
+    if relation in (GoalRelation.PAUSE, GoalRelation.CANCEL, GoalRelation.ADD, GoalRelation.CHANGE):
+        steps = tuple(replace(step, lifecycle=GoalLifecycle.UNKNOWN, attempt_id=None)
+                      if step.lifecycle is GoalLifecycle.RUNNING else step for step in steps)
+    return replace(state, lifecycle=next_state, intent=new_intent, steps=steps,
                    version=state.version + 1, plan_version=plan_version)
 
 
@@ -550,6 +571,135 @@ class GoalCore:
                 or not any(step.step_id == correlation.step_id for step in state.steps)):
             raise GoalConflict("stale_or_inactive_plan")
         return state
+
+    def _planned_action(self, state, step_id):
+        if state.current_plan is None:
+            raise GoalConflict("stale_or_inactive_plan")
+        step = next((s for s in state.current_plan.steps if s.step_id == step_id), None)
+        if step is None:
+            raise GoalConflict("unknown_step")
+        outputs = {s.step_id: s.value for s in state.steps
+                   if s.lifecycle is GoalLifecycle.SUCCEEDED}
+        # Old evidence-only records cannot bind a value which was never stored.
+        if any(outputs.get(binding.source_step_id) is None for binding in step.inputs):
+            raise GoalConflict("dependency_output_unavailable")
+        return step.bind_action(outputs)
+
+    def claim_read_step(self, candidate, lease, book, authorization, conversation_id, *,
+                        origin: RequestOrigin, catalog):
+        """Atomic claim in the single Core CAS; initially read-only.
+
+        The caller must obtain authorization through the existing Core permission
+        path. Effectful workers are not dispatched by this preparation until the
+        real domain adapters implement the effect-boundary fence.
+        """
+        from .capability import EffectKind
+        from .core import Authorization
+        from .scheduler import candidate_current, Lease, ReadyCandidate, ReservationBook
+        if (not isinstance(candidate, ReadyCandidate) or not isinstance(lease, Lease)
+                or not isinstance(book, ReservationBook)
+                or not isinstance(authorization, Authorization)):
+            raise GoalConflict("invalid_step_claim")
+        request = authorization.request
+        self._scope(request, origin)
+        require_identifier(conversation_id, "conversation id")
+        trace = lease.correlation
+        if trace != Correlation.from_request(
+                request, goal=candidate.goal, plan_version=candidate.plan_version,
+                step_id=candidate.step_id, attempt_id=trace.attempt_id):
+            raise GoalConflict("step_correlation_mismatch")
+        if (authorization.scope.owner_id, authorization.scope.profile_id,
+                authorization.scope.session_id) != (request.owner_id, request.profile_id,
+                                                     request.session_id):
+            raise GoalConflict("step_scope_mismatch")
+        with self._transaction(write=True) as db:
+            old = self._read(db, candidate.goal.goal_id)
+            if (old.conversation_id != conversation_id or not candidate_current(candidate, old)
+                    or old.current_plan.request_id != request.request_id or not book.valid(lease)):
+                raise GoalConflict("stale_step_claim")
+            action = self._planned_action(old, candidate.step_id)
+            capability = catalog.hub.validate(action)
+            if (capability.effect_kind is not EffectKind.READ_ONLY
+                    or authorization.capability != capability
+                    or authorization.proposal.capability_id != action.capability_id
+                    or not action.matches_arguments(authorization.proposal.arguments)):
+                raise GoalConflict("step_authorization_mismatch")
+            steps = tuple(replace(s, lifecycle=GoalLifecycle.RUNNING, attempt_id=trace.attempt_id)
+                          if s.step_id == trace.step_id else s for s in old.steps)
+            new = replace(old, lifecycle=GoalLifecycle.RUNNING, steps=steps,
+                          version=old.version + 1)
+            self._write_state(db, old, new)
+            return new
+
+    def _claimed_step(self, db, lease, request, conversation_id):
+        trace = lease.correlation
+        state = self._read(db, trace.goal.goal_id)
+        if (state.identity != trace.goal or state.conversation_id != conversation_id
+                or state.lifecycle not in RUNNABLE or state.current_plan is None
+                or state.plan_version != trace.plan_version
+                or state.current_plan.request_id != request.request_id
+                or trace != Correlation.from_request(request, goal=state.identity,
+                    plan_version=state.plan_version, step_id=trace.step_id,
+                    attempt_id=trace.attempt_id)):
+            raise GoalConflict("stale_or_inactive_attempt")
+        step = next((s for s in state.steps if s.step_id == trace.step_id), None)
+        if (step is None or step.lifecycle is not GoalLifecycle.RUNNING
+                or step.attempt_id != trace.attempt_id):
+            raise GoalConflict("stale_or_inactive_attempt")
+        return state, step
+
+    def assert_read_claim(self, lease, book, request, conversation_id, *, origin):
+        self._scope(request, origin)
+        with self._transaction() as db:
+            state, _ = self._claimed_step(db, lease, request, conversation_id)
+            if not book.valid(lease):
+                raise GoalConflict("expired_attempt")
+            return state
+
+    def finish_read_step(self, lease, book, authorization, outcome, conversation_id, *,
+                         origin, catalog):
+        """Accept only the existing Worker boundary's matching Receipt.
+
+        Called once the actual Worker returned. Non-receipts are failures,
+        never fabricated evidence. No retry or external effect is implemented here.
+        """
+        from .capability import EffectKind
+        from .core import Authorization
+        from .worker import Receipt
+        if not isinstance(authorization, Authorization):
+            raise GoalConflict("invalid_step_authorization")
+        request = authorization.request
+        self._scope(request, origin)
+        with self._transaction(write=True) as db:
+            old, step = self._claimed_step(db, lease, request, conversation_id)
+            if not book.valid(lease):
+                raise GoalConflict("expired_attempt")
+            action = self._planned_action(old, step.step_id)
+            capability = catalog.hub.validate(action)
+            if (capability.effect_kind is not EffectKind.READ_ONLY
+                    or authorization.capability != capability
+                    or authorization.proposal.capability_id != action.capability_id
+                    or not action.matches_arguments(authorization.proposal.arguments)):
+                raise GoalConflict("step_authorization_mismatch")
+            accepted = (isinstance(outcome, Receipt) and outcome.authorization == authorization
+                        and outcome.observed is not None
+                        and capability.result_kind.accepts(outcome.observed))
+            evidence = (ContextReference("core_receipt", lease.correlation.attempt_id),) if accepted else ()
+            finished = replace(step, lifecycle=GoalLifecycle.SUCCEEDED if accepted else GoalLifecycle.FAILED,
+                               attempt_id=None, evidence=evidence,
+                               value=outcome.observed if accepted else None)
+            steps = tuple(finished if s.step_id == step.step_id else s for s in old.steps)
+            complete = all(s.lifecycle is GoalLifecycle.SUCCEEDED for s in steps)
+            # GoalState stays runnable while independent branches can proceed.
+            # Final failure/partial aggregation and durable reconciliation follow
+            # the real plan and effect integration; don't invent completion.
+            new = replace(old, steps=steps, version=old.version + 1,
+                          lifecycle=GoalLifecycle.SUCCEEDED if complete else GoalLifecycle.RUNNING,
+                          evidence=tuple(ref for s in steps for ref in s.evidence) if complete else (),
+                          result_reference=ContextReference("goal_receipt", old.identity.goal_id)
+                                           if complete else None)
+            self._write_state(db, old, new)
+            return new
 
     def record_direct(self, receipt, conversation_id, *, origin: RequestOrigin):
         """Record an accepted non-reflex short result, not a second execution path.
