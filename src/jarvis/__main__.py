@@ -55,8 +55,9 @@ def profile_owner(profile: ProfilePaths):
         yield
 
 
-def record(log, session_id, event, status, started, *, request=None, error_code=None):
-    trace = Correlation(session_id) if request is None else Correlation.from_request(request)
+def record(log, session_id, event, status, started, *, request=None, error_code=None, goal=None):
+    work = {} if goal is None else {"goal": goal.identity, "plan_version": goal.plan_version}
+    trace = Correlation(session_id) if request is None else Correlation.from_request(request, **work)
     entry = RuntimeEvent(
         correlation=trace, component="application", event=event,
         timestamp=datetime.now(timezone.utc),
@@ -169,16 +170,20 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 else:
                     decision = turn.decision
                     record(log, session_id, "brain.decided", "ok", received, request=request)
+                    print(f"JARVIS: Karar: {decision.kind.value}; istem={turn.prompt_chars} karakter.", flush=True)
                     goal_resolution = goal_core.resolve(decision, conversation_id, origin=origin,
                                                        cards=context.goal_cards)
                     if goal_resolution.handled:
                         response = describe_resolution(goal_resolution)
                         record(log, session_id, "goal.resolved", "waiting" if goal_resolution.feedback else "ok",
-                               received, request=request)
+                               received, request=request, goal=goal_resolution.state,
+                               error_code=None if goal_resolution.feedback is None else
+                               "goal." + goal_resolution.feedback.reason)
                     else:
                         pending = context.open_question
                         unresolved = False
-                        if pending and decision.relation is GoalRelation.CONTINUE and decision.references:
+                        if (pending and decision.relation is GoalRelation.CONTINUE and decision.references
+                                and not any(ref.kind == GOAL_REFERENCE for ref in decision.references)):
                             unresolved = (len(decision.references) != 1 or
                                           decision.references[0] not in context.question_outputs)
                             if not unresolved and not decision.missing_fields:
@@ -188,7 +193,6 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         if source_refs and not unresolved:
                             resolved = [context.resolve(ref).status.value for ref in source_refs]
                             print("JARVIS: Kaynak: " + ",".join(resolved), flush=True)
-                        print(f"JARVIS: Karar: {decision.kind.value}; istem={turn.prompt_chars} karakter.", flush=True)
                         if unresolved or ("reference" in decision.missing_fields
                                           and context.requires_user_question()):
                             if pending is None:
