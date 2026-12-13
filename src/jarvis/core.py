@@ -1,8 +1,8 @@
-"""One Core authority: it decides whether a proposal may act, and nothing else.
+"""One Core authority: permission before execution, verified result acceptance after it.
 
 Brain and expert output is a proposal, never permission. Core validation reads the
 trusted Request, the same Catalog every other component reads, and the profile scope.
-It never executes an effect; 05.4 adds the typed Worker call behind this verdict.
+It never executes an effect; the domain owns the observation and Core accepts it.
 """
 
 from dataclasses import dataclass, field
@@ -12,6 +12,7 @@ from .capability import Capability, EffectKind
 from .datapolicy import DataSource, Payload, evaluate
 from .decision import ActionProposal, BrainDecision, DecisionKind
 from .request import Request, require_text
+from .runtime import Correlation, EffectState, ResultStatus, WorkerResult
 
 
 class Refusal(StrEnum):
@@ -76,6 +77,55 @@ class Refused:
 
 
 type Verdict = Authorization | PendingConfirmation | Refused
+
+
+@dataclass(frozen=True, slots=True)
+class Receipt:
+    """Core-accepted observation; the canonical result is not copied."""
+
+    authorization: Authorization = field(repr=False)
+    result: WorkerResult = field(repr=False)
+
+    @property
+    def observed(self):
+        return self.result.value
+
+
+@dataclass(frozen=True, slots=True)
+class Mismatch:
+    reason: str
+    result: WorkerResult | None = field(default=None, repr=False)
+
+
+def accept_result(authorization: Authorization, expected: Correlation, result: object,
+                  *, verify) -> Receipt | Mismatch:
+    """Accept only the authorized attempt and a domain-verified observation."""
+    if not isinstance(authorization, Authorization) or not isinstance(expected, Correlation):
+        return Mismatch("Yetkili yürütme kimliği yok.")
+    request = authorization.request
+    if (expected.request_id, expected.session_id, expected.owner_id, expected.profile_id) != (
+            request.request_id, request.session_id, request.owner_id, request.profile_id
+    ) or expected.attempt_id is None:
+        return Mismatch("Yürütme kimliği yetkiyle eşleşmiyor.")
+    if not isinstance(result, WorkerResult):
+        return Mismatch("Worker sonucu tipli değil.")
+    if not result.matches_execution(expected, authorization.proposal):
+        return Mismatch("Sonuç bu yetkili deneme ve argümanlara ait değil.", result)
+    if result.status is not ResultStatus.SUCCEEDED:
+        return Mismatch("Tamamlanma kanıtlanmadı.", result)
+    if not result.matches_value_kind(authorization.capability.result_kind):
+        return Mismatch("Gözlenen değer katalogdaki sonuç türüne uymuyor; tamamlanma kanıtlanmadı.", result)
+    required_effect = (EffectState.NONE if authorization.capability.effect_kind is EffectKind.READ_ONLY
+                       else EffectState.CONFIRMED)
+    if result.effect is not required_effect or not result.evidence or not callable(verify):
+        return Mismatch("Etki veya kanıt doğrulanmadı.", result)
+    try:
+        verified = verify(authorization, result)
+    except Exception:
+        return Mismatch("Alan gözlemi doğrulanamadı.", result)
+    if verified is not True:
+        return Mismatch("Alan gözlemi doğrulanamadı.", result)
+    return Receipt(authorization, result)
 
 
 def _risk_for(capability: Capability) -> Risk:

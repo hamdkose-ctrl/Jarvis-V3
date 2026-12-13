@@ -24,6 +24,9 @@ Bu kart yalnız `fix/00-05-architecture-closeout` dalının aktif düzeltme işi
 
 - Dördüncü dilim M-006/009: Memory tek işlem içinde geçmiş, tercih, açık soru ve sorudan önceki sınırlı kaynakları okur; Context tek aday/gösterim sahibi olur, Brain aynı kırpılmış görünümü kullanır. Önceki gerçek kaynakların kimliği, ait olduğu konuşma ve cevap zamanı korunur; eski kaynak kendiliğinden seçim/izin değildir. Mevcut soru için yeni motor veya yeni veri tabanı yok. Kullanıcı kalan 8 bulguyu açıkça bu dala verdi; #16 koordinasyon yorumu 7668046612, #16 ve 07–13 dalları değiştirilmez, ortak değişiklikler temel PR sonrası sırayla entegre edilir. Karşıt gerçek SQLite ve model kontrollü text-session testleri ile Windows CI gerekir.
 
+- Dördüncü checkpoint: M-006/009 `e94c8cc`, tek Memory snapshot ve Context kaynak koruması, eski soru kaynakları için 24 araya giren tur regresyonu. Canlı model ölçümü değil.
+- M-001/004: ortak runtime.WorkerResult tek sözleşme, argümanlar/attempt zorunlu eşleşmesi; Worker yalnız taşıma, Core.accept_result tek Receipt üretimi, alan doğrulayıcısı olmadan yürütme yok. Gerçek alan/cihaz verifier entegrasyonu #16 sahibiyle sıralı; şu aşama sentetik Worker ve gerçek dosya okuma regresyonu. Wire ve Core aynı kanonik nesne/kimlik kontrolü; 08–11 taslaklarına yazılmadı. Güncel CI açık.
+
 ## 1. İlk okunacak özet
 
 **Güncel kabul:** GitHub Actions `Windows acceptance` güncel PR başının tam SHA'sında başarılı olmalı ve doğrulama raporu `validation.exit_code=0` göstermeli. Aşağıdaki eski iş PC sonuçları tarihî kanıttır; yeni PR için zorunluluk veya güncel PASS değildir. Ürüne özel gerçek cihaz/model senaryoları ayrıca kanıtlanır.
