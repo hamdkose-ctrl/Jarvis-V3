@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from .candidates import CandidateSnapshot, ReferenceResolution, resolve_reference
 from .catalog import Catalog
 from .core_goals import GoalCard, MAX_CARDS
-from .memory import HistoryTurn, Knowledge, Memory, OpenQuestion, Preference
+from .memory import Experience, HistoryTurn, Knowledge, Memory, OpenQuestion, Preference
 from .request import ContextReference, Request, RequestOrigin, require_identifier, require_references
 
 
@@ -43,6 +43,7 @@ class ConversationContext:
     goal_cards: tuple[GoalCard, ...] = field(default=(), repr=False)
     recalled_knowledge: tuple[Knowledge, ...] = field(default=(), repr=False)
     recalled_events: tuple[HistoryTurn, ...] = field(default=(), repr=False)
+    recalled_experiences: tuple[Experience, ...] = field(default=(), repr=False)
 
     def __post_init__(self) -> None:
         require_identifier(self.conversation_id, "conversation id")
@@ -61,6 +62,10 @@ class ConversationContext:
                 isinstance(item, Knowledge) and item.updated_at <= self.request.created_at
                 for item in self.recalled_knowledge):
             raise ValueError("invalid recalled knowledge")
+        if type(self.recalled_experiences) is not tuple or not all(
+                isinstance(item, Experience) and item.updated_at <= self.request.created_at
+                for item in self.recalled_experiences):
+            raise ValueError("invalid recalled experience")
         if type(self.recalled_events) is not tuple or not all(
                 isinstance(item, HistoryTurn) and item.reply is None
                 and (item.request.owner_id, item.request.profile_id) ==
@@ -158,10 +163,10 @@ def build_context(memory: Memory, conversation_id: str, request: Request, *,
     history, preferences = memory.context_data(conversation_id, request, limit=history_limit)
     if type(include_recall) is not bool:
         raise ValueError("invalid recall policy")
-    knowledge, events = memory.recall(conversation_id, request, exclude=tuple(
-        item.request.request_id for item in history[-MODEL_HISTORY_LIMIT:])) if include_recall else ((), ())
+    knowledge, events, experiences = memory.recall(conversation_id, request, exclude=tuple(
+        item.request.request_id for item in history[-MODEL_HISTORY_LIMIT:])) if include_recall else ((), (), ())
     context = ConversationContext(conversation_id, request, history, preferences, candidates, catalog,
-                                  memory.open_question(conversation_id), goal_cards, knowledge, events)
+                                  memory.open_question(conversation_id), goal_cards, knowledge, events, experiences)
     if not set(context.goal_references) <= set(origin.available_references):
         raise ValueError("goal not observed by trusted origin")
     return context
