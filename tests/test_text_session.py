@@ -112,6 +112,25 @@ class TextSessionTests(unittest.TestCase):
         self.assertIn("Kaynak: resolved", output)
         self.assertIsNone(self.memory.open_question(self.conversation))
 
+    def test_pending_question_keeps_original_sources_after_many_unrelated_turns(self):
+        self.session("Bir renk söyle\nBaşka renk\nBunu açıkla\n",
+                     {"reply": "Mavi"}, {"reply": "Yeşil"},
+                     dict(kind="task", missing_fields=["reference"]))
+        first = self.memory.history(self.conversation)[0]
+        selected = [{"kind": "last_output", "reference_id": first.request.request_id}]
+        # More than both the model and old default history limits.
+        self.session("Başka konu\n" * 24, *({} for _ in range(24)))
+        recent = self.memory.history(self.conversation)[-1].request.request_id
+        rejected = self.session("Önceki sorum için bunu kastettim\n",
+                                dict(relation="continue", references=[
+                                    {"kind": "last_output", "reference_id": recent}]))
+        self.assertIn("Hangi önceki yanıtı", rejected)
+        self.assertIsNotNone(self.memory.open_question(self.conversation))
+        output = self.session("İlk renk yanıtını kastettim\n",
+                              dict(relation="continue", references=selected))
+        self.assertIn("Kaynak: resolved", output)
+        self.assertIsNone(self.memory.open_question(self.conversation))
+
     def test_unresolved_task_asks_without_repeating_a_claim_of_success(self):
         output = self.session("Taşı, hayır taşıma\n",
                               dict(kind="task", task_shape="direct", missing_fields=["işlem"],

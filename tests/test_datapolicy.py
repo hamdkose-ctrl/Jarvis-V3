@@ -48,6 +48,18 @@ class DataPolicyTests(unittest.TestCase):
         self.assertFalse(policy.allowed)
         self.assertIs(policy.exit, DataExit.OTHER_PROFILE)
 
+        for source in (DataSource.USER, DataSource.PROFILE_RECORD):
+            for external in (False, True):
+                for explicit in (False, True):
+                    with self.subTest(source=source, external=external, explicit=explicit):
+                        policy = evaluate((payload("notum", source, "p"),),
+                                          scope_profile="p", target_profile="other",
+                                          external_recipient=external,
+                                          explicit_user_instruction=explicit)
+                        self.assertFalse(policy.allowed)
+                        self.assertIs(policy.exit, DataExit.OTHER_PROFILE)
+                        self.assertFalse(policy.asks_user)
+
     def test_in_profile_and_user_explicit_exit_are_allowed(self):
         inside = evaluate((payload("notum", DataSource.PROFILE_RECORD, "p"),),
                           scope_profile="p", target_profile="p", external_recipient=False,

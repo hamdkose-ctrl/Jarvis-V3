@@ -2,9 +2,11 @@
 
 from dataclasses import dataclass, field
 
-from .capability import Capability, CapabilityHub
+from .capability import Capability, CapabilityCard, CapabilityHub
 from .candidates import Candidate, CandidateKind
 from .request import require_text
+from .paths import ProfilePaths
+from .provider import ModelHealth, ProviderHub
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,6 +21,14 @@ class CatalogEntry:
         require_text(self.entry_id, "catalog entry id")
         require_text(self.title, "catalog title")
         require_text(self.summary, "catalog summary")
+
+
+@dataclass(frozen=True, slots=True)
+class CapabilityHealthView:
+    """Declared tool support and observed model health; no authorization."""
+
+    tools: tuple[CapabilityCard, ...]
+    models: tuple[ModelHealth, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +52,12 @@ class Catalog:
     def cards(self) -> tuple[CatalogEntry, ...]:
         """Short Brain view: id, title and one-line summary for every area."""
         return self.entries
+
+    def health(self, providers: ProviderHub, profile: ProfilePaths) -> CapabilityHealthView:
+        """Compose the existing owners' views without probing or caching again."""
+        if not isinstance(providers, ProviderHub):
+            raise ValueError("trusted provider hub required")
+        return CapabilityHealthView(self.hub.cards(), providers.health(profile))
 
     def capability(self, capability_id: str) -> Capability:
         return self.hub.get(capability_id)

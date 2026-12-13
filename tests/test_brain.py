@@ -7,13 +7,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from jarvis.brain import (BrainContractError, MAX_HISTORY, decide, system_prompt,
+from jarvis.brain import (BrainContractError, decide, system_prompt,
                           task_preview)
 from jarvis.candidates import Candidate, CandidateKind, CandidateSnapshot
 from jarvis.capability import (ArgumentSpec, Capability, CapabilityHub, EffectKind, Support,
                                ValueKind)
 from jarvis.catalog import Catalog, CatalogEntry
-from jarvis.context import build_context
+from jarvis.context import MAX_HISTORY, build_context
 from jarvis.decision import DecisionKind
 from jarvis.memory import Memory
 from jarvis.paths import ProfilePaths

@@ -15,12 +15,11 @@ from time import perf_counter
 from uuid import uuid4
 
 from .paths import ProfilePaths, development_profile
-from .memory import HistoryTurn, Memory
-from .brain import MAX_HISTORY, BrainContractError, decide as brain_decide, task_preview
-from .candidates import Candidate, CandidateKind, CandidateSnapshot
+from .memory import Memory
+from .brain import BrainContractError, decide as brain_decide, task_preview
 from .catalog import Catalog
 from .capability import CapabilityHub
-from .context import build_context
+from .context import MAX_HISTORY, build_context
 from .decision import DecisionKind, GoalRelation
 from .core import Refused, TrustedScope, describe as core_describe
 from .permission import apply as permission_apply
@@ -72,17 +71,6 @@ def write_event(log, entry):
     log.flush()
 
 
-def observed_candidates(history: tuple[HistoryTurn, ...], request, conversation_id: str,
-                        *, limit=MAX_HISTORY) -> CandidateSnapshot:
-    """Only facts this adapter actually knows: the safe local conversation history."""
-    turns = tuple(turn for turn in history[-limit:] if turn.reply is not None)
-    return CandidateSnapshot(
-        request.owner_id, request.profile_id, request.created_at,
-        tuple(Candidate(CandidateKind.LAST_OUTPUT, turn.request.request_id,
-                        conversation_id + ":" + turn.request.created_at.isoformat(),
-                        "local_conversation_history") for turn in turns))
-
-
 def core_reason(verdict) -> str:
     """Stable event code only: no argument values, no user text."""
     if isinstance(verdict, Refused):
@@ -130,12 +118,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     print(f"JARVIS: Konuşma: {conversation_id}", flush=True)
                 memory.record_request(conversation_id, request, origin=origin)
                 # Only answers that already existed when this turn was typed are observable.
-                observed = observed_candidates(memory.context_data(
-                    conversation_id, request)[0], request, conversation_id)
-                origin = RequestOrigin(session_id, "local", profile.root.name,
-                                       RequestSource.TEXT, observed.references())
                 context = build_context(memory, conversation_id, request, origin=origin,
-                                        candidates=observed)
+                                        history_limit=MAX_HISTORY, observe_outputs=True)
                 request = context.request
                 record(log, request.session_id, "request.received",
                        "not_processed" if route is None else "ok", received, request=request)
@@ -181,14 +165,18 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                       and context.requires_user_question()):
                         if pending is None:
                             memory.ask(conversation_id, request.request_id,
-                                       reference_kind=observed.candidates[0].kind.value,
+                                       reference_kind=context.available_references[0].kind,
                                        asked_at=datetime.now(timezone.utc))
                             record(log, session_id, "reference.question", "waiting", received,
                                    request=request)
                         response = "Hangi önceki yanıtı kastediyorsun?"
                     elif decision.kind is DecisionKind.TASK:
                         verdict = permission_apply(decision, catalog,
-                                                   TrustedScope(profile.root.name, session_id))
+                                                   TrustedScope(
+                                                       profile.root.name, session_id,
+                                                       request_id=request.request_id,
+                                                       available_references=tuple(dict.fromkeys(
+                                                           context.selected_references + context.available_references))))
                         record(log, session_id, "core.verdict", "ok", received,
                                request=request, error_code=core_reason(verdict))
                         # This entry point has no execution receipt. A proposal is not a result.

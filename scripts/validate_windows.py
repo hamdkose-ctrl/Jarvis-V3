@@ -21,6 +21,15 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_brain_measurement.BrainMeasurementTests.test_corpus_gate_distinguishes_complete_failed_and_unmeasured",
+    "test_brain_measurement.BrainMeasurementTests.test_acceptance_requires_exact_clean_source_and_complete_measurement",
+    "test_catalog.CatalogTests.test_health_view_uses_existing_tool_and_model_declarations",
+    "test_provider.ProviderTests.test_health_reports_observations_and_active_cooldown_without_probing",
+    "test_text_session.TextSessionTests.test_pending_question_keeps_original_sources_after_many_unrelated_turns",
+    "test_core.CoreTests.test_target_device_account_and_operation_must_match_trusted_binding",
+    "test_core.CoreTests.test_direct_core_and_expert_reject_unobserved_and_stale_references",
+    "test_core.CoreTests.test_argument_provenance_is_not_inferred_from_model_or_action_binding",
+    "test_worker.WorkerTests.test_actual_core_refusals_never_reach_worker",
     "test_candidates.CandidateTests.test_observed_candidates_are_the_only_accepted_references",
     "test_candidates.CandidateTests.test_unknown_or_wrong_identity_never_becomes_a_reference",
     "test_catalog.CatalogTests.test_cards_stay_short_and_capability_keeps_its_full_schema",

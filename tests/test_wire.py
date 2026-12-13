@@ -110,6 +110,17 @@ class WireTests(unittest.TestCase):
                     {"name": "account", "value": {"kind": "account", "reference_id": "invented"}}]}}):
             with self.subTest(edits=edits), self.assertRaises(ValueError):
                 decode_brain_decision(change(self.decision, **edits), request=self.request, hub=self.hub)
+        for invalid in (None, 1, True, "invalid", [], ["request_id"], [{}], [["x"]]):
+            for message, decoder, kwargs in (
+                (self.decision, decode_brain_decision, {}),
+                (proposal, decode_expert_proposal, {"expected_expert_id": "files"}),
+            ):
+                with self.subTest(payload=invalid, decoder=decoder.__name__):
+                    envelope = json.loads(encode_message(message))
+                    envelope["payload"] = invalid
+                    with self.assertRaises(ValueError):
+                        decoder(json.dumps(envelope), request=self.request,
+                                hub=self.hub, **kwargs)
         with self.assertRaises(ValueError):
             decode_brain_decision(raw, request=self.request, hub=CapabilityHub())
         with self.assertRaises(ValueError):
@@ -126,25 +137,26 @@ class WireTests(unittest.TestCase):
                                          step_id=uuid4().hex, attempt_id=uuid4().hex)
         evidence = ContextReference("observation", "observed")
         result = WorkerResult(trace, self.entry.capability_id, ResultStatus.SUCCEEDED,
-                              EffectState.NONE, "result", (evidence,))
+                              EffectState.NONE, "result", (evidence,), arguments=self.action.arguments)
         raw = encode_message(result)
-        self.assertEqual(decode_worker_result(raw, expected=trace, capability=self.entry,
+        self.assertEqual(decode_worker_result(raw, expected=trace, capability=self.entry, proposal=self.action,
                          available_references=(evidence,)), result)
         for edits in ({"capability_id": "invented"}, {"value": True},
-                      {"evidence": []}, {"effect": "confirmed"},
+                      {"evidence": []}, {"effect": "confirmed"}, {"arguments": []},
                       {"evidence": [{"kind": "observation", "reference_id": "invented"}]}):
             with self.subTest(edits=edits), self.assertRaises(ValueError):
-                decode_worker_result(change(result, **edits), expected=trace, capability=self.entry,
+                decode_worker_result(change(result, **edits), expected=trace, capability=self.entry, proposal=self.action,
                                      available_references=(evidence,))
         for expected in (replace(trace, plan_version=3), replace(trace, attempt_id=uuid4().hex)):
             with self.assertRaises(ValueError):
-                decode_worker_result(raw, expected=expected, capability=self.entry,
+                decode_worker_result(raw, expected=expected, capability=self.entry, proposal=self.action,
                                      available_references=(evidence,))
         unknown = WorkerResult(trace, "test.read", ResultStatus.UNKNOWN,
-                               EffectState.UNKNOWN, problem=RuntimeProblem("effect_unknown"))
+                               EffectState.UNKNOWN, problem=RuntimeProblem("effect_unknown"),
+                               arguments=self.action.arguments)
         changed = replace(self.entry, effect_kind=EffectKind.LOCAL_CHANGE)
         self.assertEqual(decode_worker_result(encode_message(unknown), expected=trace,
-                                             capability=changed), unknown)
+                                             capability=changed, proposal=self.action), unknown)
         event = RuntimeEvent(trace, "worker", "work.progress", self.request.created_at, 2.5,
                              EventStatus.PROGRESS, source=RequestSource.TEXT, progress=Progress(1, 2))
         restored = decode_runtime_event(encode_message(event), expected=trace,
