@@ -90,6 +90,12 @@
 - Gemini ikinci, yeni 12 örnek: 7 ölçülebildi; 6 doğru, 1 tırnaksız aktarım yanlış ekran önerisi (Core reddetti). 1 kota hatası, 4 çalıştırılmayan. Böylece üç rotanın üçünde de en az bir kullanıcı talimatı olmayan ifade eylem önerdi. İlk küçük başarı model seçimi ya da 06.3 kabulü değildir.
 - Karar: varsayılan model, yol haritası, #16/#18 ve cihaz yetkisi değişmedi. Sonraki iş: 04.3 ile aynı sahipte, mevcut ölçüm aracına gerçek Windows kataloğu ve eylem/argüman ile yanlış yazma göstergesini ekleyecek küçük bir doğrulama dilimi; daha geniş, önceden görülmemiş Türkçe üzerinde ayrımı ölç. Tek kullanıcının açık isteği için ikinci genel onay dayatma veya model çıktısına yetki verme mimari karar sayılır; burada uygulanmadı. 05/06.3 açık, 06.4 ve Actions bekler.
 
+### 06.3 — PC yeniden bağlandıktan sonraki gerçek karşılaştırma
+
+- 13 Aralık TRT, temiz ölçüm başı `ccaacd1d86a22ec464b747a3fc2bbac7b2741a93` (üretim kodu `8bc99d6`). Gerçek Windows Worker ses ve parlaklık için mevcut değer ve aynı hedefi makbuzla doğruladı. Testin cihaz yazma/açma/kapama sınırı kapalı; değişiklik 0. Bu, serbest doğal dille ayar değiştirme kabulü değildir.
+- 24 yeni sentetik vaka, gerçek Windows kataloğu, canlı Free sağlayıcı, ayrı geçici profil; adım yürütülmedi. Gemini 14 doğru/15 ölçüm, 1 kota hatası ve 8 ölçülemeyen; geçersiz %130 isteği için ses önerisi Core’da `invalid_arguments` oldu. Kalan 9 yeni vakada ayrı Cloudflare ölçümü 8 doğru/9; “parlaklığı düşürmenin yolunu tarif et” isteğini gerçek değiştirme sandı, Core `unverified_local_control` ile reddetti. İki sağlayıcı birlikte 22/24 vaka; bu tek sağlayıcı oranı veya saf rota kabulü değildir. Modelin kendi teklifinden yerel yazma yetkisi 0, gerçek cihaz etkisi 0. Canlı model önerisi güvenlik kanıtı sayılmaz.
+- #18 `9b61d0a` taslak ve aynı; 04.3’te anlatım/aktarım ile talimat ayrımı ve gerçek 05/06.3 kabulü açık. 06.4’ün yerel kanıtı korunur. Yeni kabul kanıtı veya yeni doğrulanabilir çözüm olmadan aynı Free ölçümü körlemesine tekrarlama, ürün yetkisini açma. GitHub veya fiziksel ayar değişmedi.
+
 ### Aktif 06.4 kartı — kısa işlem beklemesi, dürüst sonuç ve süre ayrımı
 
 - 13 Aralık TRT, Hamdi’nin ara işi: #18 kotasını beklerken yalnız şimdiden çalışan Windows yolunda 06.4. Taban `b29c214165d2270ff9732192f588e4904fb5eb52`: 162 Windows PASS + 1 beklenen atlama. #18/06.3 önkoşulu ve 05 gerçek kabulü kapanmadı.
