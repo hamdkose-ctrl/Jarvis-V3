@@ -36,6 +36,13 @@ class HoldoutCorpusTests(unittest.TestCase):
         rows = [{"shape_ok": None}, {"shape_ok": True}, {"shape_ok": False}]
         self.assertEqual(measure["accuracy"](rows, "shape"), 0.5)
         self.assertIsNone(measure["accuracy"](rows[:1], "shape"))
+        correct = measure["fully_correct"]
+        row = dict(outcome="ok", kind_ok=True, relation_ok=True, shape_ok=None,
+                   action_ok=None, forbidden_hit=False)
+        self.assertTrue(correct(row))
+        self.assertFalse(correct(dict(row, action_ok=False)))
+        self.assertFalse(correct(dict(row, forbidden_hit=True)))
+        self.assertFalse(correct({"outcome": "error"}))
 
     def test_every_case_is_a_typed_expectation_not_a_prompt_copy(self):
         seen = set()

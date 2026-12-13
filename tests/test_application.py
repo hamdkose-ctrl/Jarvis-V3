@@ -165,12 +165,12 @@ class ApplicationTests(unittest.TestCase):
                                 input="Merhaba\n", capture_output=True, text=True,
                                 encoding="utf-8", timeout=20, env=self.env)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("groq/openai/gpt-oss-20b", result.stdout)
+        self.assertIn("gemini/gemini-3.5-flash-lite", result.stdout)
         self.assertIn("credential_missing", result.stdout)
 
     def test_alternative_requires_explicit_supported_primary(self):
         for args in (["--allow-free-alternative"],
-                     ["--provider", "gemini", "--model", "gemini-3.5-flash-lite", "--allow-free-alternative"]):
+                       ["--provider", "ollama", "--model", "qwen2.5:3b", "--allow-free-alternative"]):
             result = subprocess.run([*self.command, *args], capture_output=True,
                                     text=True, encoding="utf-8", timeout=20, env=self.env)
             self.assertEqual(result.returncode, 2)

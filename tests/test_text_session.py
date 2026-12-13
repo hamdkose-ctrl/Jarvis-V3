@@ -59,7 +59,8 @@ class TextSessionTests(unittest.TestCase):
     def test_two_independent_turns_keep_actual_provider(self):
         self.session("Merhaba\nBir renk söyle\n", {}, {"reply": "Mavi"})
         turns = self.memory.history(self.conversation)
-        self.assertEqual([turn.reply for turn in turns], ["Merhaba", "Mavi"])
+        self.assertTrue(turns[0].reply.endswith("Merhaba"))
+        self.assertTrue(turns[1].reply.endswith("Mavi"))
         self.assertTrue(all((t.reply_provider, t.reply_model) == ("second", "two") for t in turns))
         self.assertIsNone(self.memory.open_question(self.conversation))
 
@@ -85,8 +86,16 @@ class TextSessionTests(unittest.TestCase):
         output = self.session("Selam\nBunu özetle\nBaşka bir konu\n", {},
                               dict(kind="task", missing_fields=["reference"]), {})
         self.assertEqual(output.count("Hangi önceki yanıtı"), 1)
-        self.assertIn("model yanıtı, işlem yürütülmedi", output)
+        self.assertIn("Model yanıtı, işlem yürütülmedi", output)
         turns = self.memory.history(self.conversation)
         self.assertEqual(self.memory.open_question(self.conversation).request_id,
                          turns[1].request.request_id)
-        self.assertEqual(turns[-1].reply, "Merhaba")
+        self.assertTrue(turns[-1].reply.endswith("Merhaba"))
+
+    def test_non_task_model_text_has_no_execution_status_in_history(self):
+        for kind in ("chat", "explanation", "audit"):
+            with self.subTest(kind=kind):
+                output = self.session("Ne oldu?\n", dict(kind=kind, reply="Dosyayı taşıdım."))
+                saved = self.memory.history(self.conversation)[-1].reply
+                self.assertTrue(saved.startswith("Model yanıtı, işlem yürütülmedi: "))
+                self.assertIn(saved, output)

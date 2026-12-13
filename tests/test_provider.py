@@ -281,7 +281,11 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
     async def test_typed_class_selection_and_unsupported_modalities(self):
         from jarvis.provider_catalog import provider_hub
         hub = provider_hub()
-        for task_class in (ModelClass.BRAIN, ModelClass.RESEARCH, ModelClass.TEACHER,
+        brain = hub.route_for(ModelClass.BRAIN)
+        self.assertEqual(brain.provider_id, "gemini")
+        self.assertEqual(tuple(item.provider_id for item in hub.alternatives_for(brain, ModelClass.BRAIN)),
+                         ("cloudflare", "groq"))
+        for task_class in (ModelClass.RESEARCH, ModelClass.TEACHER,
                            ModelClass.MATH, ModelClass.CODE):
             route = hub.route_for(task_class)
             self.assertEqual(route.provider_id, "groq")
@@ -305,7 +309,8 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
     async def test_typed_class_uses_single_hub_and_limits_alternative(self):
         alternate = ModelRoute("alternate", "alternate-model", ModelAccess.FREE_REMOTE)
         other_adapter = RecordingAdapter()
-        primary = ProviderBinding(self.route, self.adapter, (ModelClass.BRAIN,), preferred=True)
+        primary = ProviderBinding(self.route, self.adapter, (ModelClass.BRAIN,),
+                                  preferred_for=(ModelClass.BRAIN,))
         secondary = ProviderBinding(alternate, other_adapter, (ModelClass.CODE,))
         hub = ProviderHub((primary, secondary), alternatives=((self.route, alternate),))
         ProfileSecrets(self.profile).write(self.route.provider_id, "primary-key")
@@ -321,7 +326,23 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
             generate.assert_awaited_once()
         self.assertEqual(other_adapter.calls, [])
         with self.assertRaises(ValueError):
-            ProviderHub((primary, replace(secondary, task_classes=(ModelClass.BRAIN,), preferred=True)))
+            ProviderHub((primary, replace(secondary, task_classes=(ModelClass.BRAIN,),
+                                          preferred_for=(ModelClass.BRAIN,))))
+
+    async def test_brain_preference_does_not_reorder_other_classes(self):
+        other = ModelRoute("alternate", "other", ModelAccess.FREE_REMOTE)
+        tasks = (ModelClass.BRAIN, ModelClass.CODE)
+        brain = ProviderBinding(self.route, self.adapter, tasks, preferred_for=(ModelClass.BRAIN,))
+        code = ProviderBinding(other, RecordingAdapter(), tasks, preferred_for=(ModelClass.CODE,))
+        hub = ProviderHub((code, brain))
+        self.assertEqual(hub.route_for(ModelClass.BRAIN), self.route)
+        self.assertEqual(hub.route_for(ModelClass.CODE), other)
+        self.assertEqual(hub.route_for(ModelClass.BRAIN, provider_id=other.provider_id,
+                                       model_id=other.model_id), other)
+        with self.assertRaises(ValueError):
+            replace(brain, preferred_for=(ModelClass.RESEARCH,))
+        with self.assertRaises(ValueError):
+            replace(brain, preferred_for=("brain",))
 
     async def test_three_free_routes_are_ordered_bounded_and_profile_scoped(self):
         second = ModelRoute("second", "second-model", ModelAccess.FREE_REMOTE)

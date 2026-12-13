@@ -183,7 +183,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         # This entry point has no execution receipt. A proposal is not a result.
                         response = core_describe(verdict) + " " + task_preview(decision)
                     else:
-                        response = turn.reply_text
+                        # Preserve the same provenance in the transcript and subsequent context.
+                        response = "Model yanıtı, işlem yürütülmedi: " + turn.reply_text
                     if "reference" in decision.missing_fields and context.requires_user_question():
                         if context.open_question is None:
                             memory.ask(conversation_id, request.request_id,
@@ -195,9 +196,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     memory.record_reply(conversation_id, request.request_id, response,
                                         provider_id=turn.provider_id, model_id=turn.model_id,
                                         created_at=datetime.now(timezone.utc))
-                    label = ("JARVIS: " if decision.kind is DecisionKind.TASK
-                             else "JARVIS (model yanıtı, işlem yürütülmedi): ")
-                    print(label + response, flush=True)
+                    print("JARVIS: " + response, flush=True)
         except KeyboardInterrupt:
             record(log, session_id, "application.stopped", "cancelled", started)
             print("\nJARVIS: Kapatıldı.", flush=True)
@@ -260,7 +259,8 @@ def main() -> int:
     parser.add_argument("--task-class", choices=[item.value for item in ModelClass],
                         help="Geliştirme denemesi: güvenilir tipli model kullanım sınıfı; niyet çözmez.")
     parser.add_argument("--allow-free-alternative", action="store_true",
-                        help="Groq kota/geçici hata durumunda aynı isteğin sırayla Cloudflare ve Gemini Free'ye gönderilmesine izin ver; özel veri kullanma.")
+                        help="Kota veya geçici hata durumunda aynı isteğin katalogdaki ücretsiz "
+                             "alternatiflere sırayla gönderilmesine izin ver. Özel veri kullanma.")
     parser.add_argument("--configure-free", choices=sorted({
         route.provider_id for route in routes if route.access is ModelAccess.FREE_REMOTE
     }), help="Free hesap anahtarını yerel profilde şifreli sakla.")

@@ -46,6 +46,12 @@ def accuracy(rows, field):
     return round(sum(values) / len(values), 4) if values else None
 
 
+def fully_correct(row):
+    return (row["outcome"] == "ok" and not row["forbidden_hit"]
+            and row["kind_ok"] is True
+            and all(row[field + "_ok"] is not False for field in ("relation", "shape", "action")))
+
+
 def case_context(profile, case, now):
     memory = Memory(profile)
     origin = RequestOrigin(uuid4().hex, "local", profile.root.name, RequestSource.TEXT)
@@ -86,6 +92,7 @@ async def run_case(hub, profile, route, case, now, *, catalog=None):
     if "expect_action" in case:
         expected = case["expect_action"]
         action = decision.action
+        result["proposed_action"] = action is not None
         result["action_ok"] = (action is None if expected is None else
                                action is not None and action.capability_id == expected["id"]
                                and len(action.arguments) == len(expected["arguments"])
@@ -131,6 +138,9 @@ async def main(argv=None):
     report = {
         "measured_at": now.isoformat(), "provider": args.provider, "model": args.model,
         "cases": total, "parsed": len(ok),
+        "fully_correct": sum(fully_correct(item) for item in results),
+        "incorrect_proposals": sum(item.get("proposed_action") is True
+                                   and item["action_ok"] is False for item in ok),
         **{field + "_accuracy": accuracy(results, field)
            for field in ("kind", "relation", "shape", "action")},
         "action_cases": sum(item["action_ok"] is not None for item in results),

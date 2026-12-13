@@ -12,10 +12,12 @@ def provider_hub() -> ProviderHub:
     gemini = ModelRoute("gemini", "gemini-3.5-flash-lite", ModelAccess.FREE_REMOTE)
     cloudflare = ModelRoute("cloudflare", "@cf/openai/gpt-oss-20b", ModelAccess.FREE_REMOTE)
     # Initial text/JSON candidates, not a claim of domain quality. No image or embedding adapter yet.
-    text_classes = (ModelClass.BRAIN, ModelClass.RESEARCH, ModelClass.TEACHER, ModelClass.MATH, ModelClass.CODE)
+    specialist_classes = (ModelClass.RESEARCH, ModelClass.TEACHER, ModelClass.MATH, ModelClass.CODE)
+    text_classes = (ModelClass.BRAIN, *specialist_classes)
     return ProviderHub((
         ProviderBinding(ModelRoute("ollama", "qwen2.5:3b", ModelAccess.LOCAL), OllamaAdapter()),
-        ProviderBinding(groq, GroqAdapter(), text_classes, preferred=True),
-        ProviderBinding(gemini, GeminiAdapter(), text_classes),
+        ProviderBinding(gemini, GeminiAdapter(), text_classes, preferred_for=(ModelClass.BRAIN,)),
         ProviderBinding(cloudflare, CloudflareAdapter(), text_classes),
-    ), alternatives=((groq, cloudflare), (groq, gemini)))
+        ProviderBinding(groq, GroqAdapter(), text_classes, preferred_for=specialist_classes),
+    ), alternatives=((gemini, cloudflare), (gemini, groq),
+                     (groq, cloudflare), (groq, gemini)))

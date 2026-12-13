@@ -77,6 +77,12 @@ Salt okunur inceleme yanlış oturum ve ilgisiz talimatla Authorization, yabanc�
 
 14. 13 Aralık · Kullanıcı ücretsiz Brain rotalarının anlama başarısıyla sıralanmasını istedi. Yalnız sistem metnini uzatmak sonuç vermedi. Aynı çağrıda kullanıcı girdisini JSON verisi olarak sınırlayıp dış cümleye göre değerlendirmesini isteyince altı karşıt örnekte üç sağlayıcı da aktarılan emirleri eylemden ayırdı. Groq yazılı sayıda yanlış hedef üretti. Sırada aynı 23+8 vakada önce yasak karar/yanlış hedef, sonra ortak doğru karar, eşitlikte gecikme karşılaştırması ve ölçüme göre src/jarvis/provider_catalog.py sırası. Kullanıcının açık model seçimi korunacak. Denetçi sohbet iddiasının kayıtta doğrulanmış sonuç gibi görünebildiğini işaretledi. Görev çıktısı ve sohbet kaynağı ayrı doğrulanacak.
 
+15. 13 Aralık · ca70b09707cd709f2764c297161fdf2ad4fdffc5 üzerindeki aynı istemle önce 8 sentetik katalog vakası, sonra 23 Türkçe karar. İlk 16 ortak kararda Gemini ve Cloudflare 15/16 (medyan 789 ve 5155,5 ms), Groq 13/16 (1347,5 ms). Katalogda beklenen eylem ve argüman eşleşmesi sırasıyla 8/8, 8/8 ve 6/8. Groq sonraki vakada kota bildirdi. Cloudflare geniş kümede çeviriyi görev saydı. Ölçüm adayları gerçek etki üretmedi. Bunlar ortak karşılaştırma, aşama kabulü değil.
+
+16. 02.4 Brain için Gemini → Cloudflare → Groq. Uzman sınıfları ve açık seçim korunuyor. Testler: görev sınıfları ayrımı RED → 17 sağlayıcı testi geçti. Boş Windows profiliyle gerçek CLI'da varsayılan Brain, izinli alternatif sırası, matematik ve açık Groq seçimi doğrulandı. Görünen sohbet kaynağı geçmişte de korunuyor. Üç görev dışı türde etiket eksikliği RED → 5 oturum testi geçti. Model metni yine yanlış iddia içerebilir, hiçbir yanıt işlem kanıtı değildir. Sonuç kaynağı yalnız Worker gözlemidir. Tam sonuçlar ve son HEAD CI kaydı [#18](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/18) üzerinde tutulacak.
+
+Devam: son PR başını ve raporunu doğrula. 04.3'ü kapatmadan önce yeni kullanıcı cümleleriyle önerilen eylem, hedef, görev biçimi ve referans ilişkisini aynı katalogda sınamaya devam et. 06'nın gerçek cihaz kabulünü bu dala taşıma. #18 merge yetkisi yok.
+
 ## 2.1 Geçmiş kart — 05.4 sonuç kabulü
 
 12 Aralık 2026 · 1. Temiz main `296b88dc29b6324932434996dcf01f37eb4e2932`, açık PR yok. Windows yerel `scripts/validate_windows.py --repo . --sha <HEAD> --uv <uv.exe>` sistem uv 0.13.0 ile sürüm kontrolünde durdu. İzole uv 0.13.13 ile 129 test, yalnız Windows dışı senaryo atlandı, exit 0. Bu PR kanıtı değildir.
