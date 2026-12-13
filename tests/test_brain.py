@@ -142,6 +142,8 @@ class BrainDecideTests(BrainCase):
         class CaptureHub:
             async def generate(self, call, **kwargs):
                 calls.append(call.messages[0].text)
+                if "candidates" in json.loads(call.messages[1].text.split("\nClassify", 1)[0]):
+                    return ModelReply("model", '{"ids":["knowledge:0"]}', "capture")
                 return ModelReply("model", answer, "capture")
         remote = ModelRoute("capture", "model", ModelAccess.FREE_REMOTE)
         for route, fallback, consent, expected in (
@@ -155,6 +157,39 @@ class BrainDecideTests(BrainCase):
             self.assertEqual("private specimen" in calls[-1], expected)
             self.assertEqual(("knowledge", str(fact.version)) in result.memory_sources, expected)
             self.assertIs(result.decision.kind, DecisionKind.CHAT)
+
+    async def test_semantic_recall_selects_nonliteral_data_and_rejects_invented_ids(self):
+        useful = self.memory.set_knowledge("vehicle", "turquoise", source="fixture",
+                                           updated_at=datetime.now(timezone.utc))
+        unrelated = self.memory.set_knowledge("orchid", "water weekly", source="fixture",
+                                              updated_at=datetime.now(timezone.utc))
+        req = self.origin.create(uuid4().hex, datetime.now(timezone.utc), text="Arabam ne renkti?")
+        self.memory.record_request(self.conversation, req, origin=self.origin)
+        context = build_context(self.memory, self.conversation, req, origin=self.origin,
+                                include_recall=True)
+        self.assertEqual(set(context.recalled_knowledge), {useful, unrelated})
+        # Neither fact contains a literal query word. The semantic selector, not
+        # a word gate, determines which candidate reaches the decision.
+        candidate_id = "knowledge:" + str(context.recalled_knowledge.index(useful))
+        answer = self.decision(req, reply="Turkuaz.")
+        calls = []
+        class CaptureHub:
+            def __init__(self, selection):
+                self.selection = selection
+            async def generate(self, call, **kwargs):
+                calls.append(call)
+                return ModelReply("model", self.selection if len(calls) % 2 == 1 else answer, "capture")
+        for selection, expected in ((json.dumps({"ids": [candidate_id]}), True),
+                                    ('{"ids":["invented"]}', False),
+                                    ('{"ids":[]}', False)):
+            result = await decide(CaptureHub(selection), self.profile, context, self.catalog,
+                                  route=self.route)
+            prompt = calls[-1].messages[0].text
+            self.assertEqual("turquoise" in prompt, expected)
+            self.assertNotIn("water weekly", prompt)
+            self.assertEqual(("knowledge", str(useful.version)) in result.memory_sources, expected)
+            self.assertEqual(result.decision.references, ())
+        self.assertEqual(len(calls), 6)
 
     async def test_chat_decision_uses_json_mode_and_returns_only_a_proposal(self):
         context = self.ask("Merhaba, nasılsın?")
