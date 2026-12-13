@@ -23,7 +23,7 @@ class DesktopObservationTests(unittest.TestCase):
     def test_stable_foreground_uses_process_identity_not_title(self):
         first = observation()
         changed_title = observation(title="another title")
-        result = self.observe((101,), (first, changed_title), (101, 101))
+        result = self.observe((101,), (first, changed_title), (101, 101, 101))
         self.assertTrue(result.complete)
         self.assertEqual(result.foreground, first.identity)
         self.assertEqual(result.windows, (first,))
@@ -49,6 +49,12 @@ class DesktopObservationTests(unittest.TestCase):
         self.assertIsNone(result.foreground)
         self.assertEqual(len(result.windows), 1)
 
+    def test_focus_change_during_last_identity_read_is_rejected(self):
+        item = observation()
+        result = self.observe((101,), (item, item), (101, 101, 102))
+        self.assertFalse(result.complete)
+        self.assertIsNone(result.foreground)
+
     def test_missing_foreground_recheck_cannot_succeed(self):
         result = self.observe((101,), (observation(), None), (101, 101))
         self.assertFalse(result.complete)
@@ -65,6 +71,53 @@ class DesktopObservationTests(unittest.TestCase):
                 patch.object(desktop, "_enumerate_handles", side_effect=OSError("failed")):
             with self.assertRaises(OSError):
                 desktop.WindowsDevice().observe_desktop()
+
+
+class ControlObservationTests(unittest.TestCase):
+    def setUp(self):
+        self.item = observation()
+        self.window = self.item.identity
+        self.row = {"runtime_id": [42, 101], "automation_id": "entry",
+                    "name": "private name", "control_type": "ControlType.Edit",
+                    "enabled": True, "offscreen": False, "password": False,
+                    "patterns": ["value"]}
+
+    def test_control_read_is_bound_to_same_window_and_metadata_is_private(self):
+        payload = {"complete": True, "controls": [self.row]}
+        with patch.object(desktop, "_inspect_window", return_value=self.item), \
+                patch.object(desktop, "_uia_read", return_value=payload) as read:
+            result = desktop.WindowsDevice().observe_controls(self.window)
+        self.assertTrue(result.complete)
+        self.assertEqual(result.controls[0].runtime_id, (42, 101))
+        self.assertNotIn("private name", repr(result))
+        read.assert_called_once_with(self.window)
+
+    def test_stale_window_is_rejected_before_uia(self):
+        with patch.object(desktop, "_inspect_window", return_value=observation(started=5)), \
+                patch.object(desktop, "_uia_read") as read:
+            with self.assertRaises(OSError):
+                desktop.WindowsDevice().observe_controls(self.window)
+            read.assert_not_called()
+
+    def test_window_changed_during_read_is_rejected(self):
+        with patch.object(desktop, "_inspect_window", side_effect=(
+                self.item, observation(started=5))), \
+                patch.object(desktop, "_uia_read", return_value={
+                    "complete": True, "controls": [self.row]}):
+            with self.assertRaises(OSError):
+                desktop.WindowsDevice().observe_controls(self.window)
+
+    def test_invalid_duplicate_and_password_metadata_rejected(self):
+        for rows in ([self.row, self.row], [{**self.row, "runtime_id": [True]}],
+                     [{**self.row, "password": True}],
+                     [{**self.row, "patterns": ["unknown"]}]):
+            with self.subTest(rows=rows), self.assertRaises(OSError):
+                desktop._parse_controls(self.window, {"complete": True, "controls": rows})
+
+    def test_partial_control_tree_is_explicit(self):
+        result = desktop._parse_controls(self.window, {
+            "complete": False, "controls": [self.row]})
+        self.assertFalse(result.complete)
 
 
 if __name__ == "__main__":
