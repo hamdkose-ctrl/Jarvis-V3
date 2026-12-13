@@ -7,6 +7,7 @@ arguments and an observable value. Anything else is a mismatch, never a success.
 
 from dataclasses import dataclass, field
 from enum import StrEnum
+from inspect import isawaitable
 from typing import Protocol, runtime_checkable
 
 from .core import Authorization, TrustedScope, Risk
@@ -103,9 +104,14 @@ async def execute(verdict: object, workers, scope: TrustedScope, *, revalidate_p
     worker = workers.get(capability_id) if hasattr(workers, "get") else None
     if worker is None:
         return NotAuthorized("Bu yetenek için kayıtlı Worker yok.")
-    if verdict.correlation is not None and (
-            not callable(revalidate_plan) or revalidate_plan(verdict) is not True):
-        return NotAuthorized("Plan artık geçerli değil; hiçbir Worker çağrılmadı.")
+    if verdict.correlation is not None:
+        if not callable(revalidate_plan):
+            return NotAuthorized("Plan artık geçerli değil; hiçbir Worker çağrılmadı.")
+        valid = revalidate_plan(verdict)
+        if isawaitable(valid):
+            valid = await valid
+        if valid is not True:
+            return NotAuthorized("Plan artık geçerli değil; hiçbir Worker çağrılmadı.")
     if verdict.correlation is not None and verdict.risk is Risk.LOCAL_CHANGE:
         if not isinstance(worker, GuardedLocalWorker) or not callable(admit_local):
             return NotAuthorized("Yerel değişiklik için canlı etki kontrolü gerekli.")

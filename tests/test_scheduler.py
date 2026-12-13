@@ -312,7 +312,12 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
                                              exclusive=("desktop:session",), deadline_s=1))
         try:
             await self.wait_started("read_a")
-            await asyncio.sleep(1.1)
+            async def expired():
+                while self.current(request, state).lifecycle is GoalLifecycle.RUNNING:
+                    await asyncio.sleep(0.02)
+            await asyncio.wait_for(expired(), 5)
+            self.assertEqual(self.current(request, state).lifecycle, GoalLifecycle.FAILED)
+            self.assertFalse(a.done())  # physical worker is still gated
             self.assertIsNone(await self.run_step(req2, ready_candidates(second)[0], "read_b",
                                                  exclusive=("desktop:session",)))
             self.assertEqual(self.count["read_b"], 0)
@@ -322,6 +327,39 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.current(request, state).lifecycle, GoalLifecycle.FAILED)
         self.assertFalse(self.current(request, state).steps[0].evidence)
 
+
+    async def test_worker_self_cancel_does_not_leave_running_state(self):
+        request, state = self.plan("read_a")
+        class Reader:
+            async def run(self, auth):
+                raise asyncio.CancelledError()
+        result = await self.scheduler.run_step(ready_candidates(state)[0], request, self.conv,
+            origin=self.origin, catalog=self.catalog, workers={"read_a": Reader()})
+        self.assertEqual(result.lifecycle, GoalLifecycle.FAILED)
+        self.assertFalse(result.steps[0].evidence)
+
+    async def test_manual_dispatch_respects_accepted_plan_deadline(self):
+        request = self.origin.create(uuid4().hex, datetime.now(timezone.utc), text="Oku")
+        decision = BrainDecision(request, DecisionKind.TASK, "Oku", GoalRelation.NEW,
+                                 task_shape=TaskShape.LONG)
+        state = self.core.resolve(decision, self.conv, origin=self.origin, cards=()).state
+        plan = PlanProposal(state.identity, state.version, TaskShape.LONG, request.request_id,
+                            steps=(PlanStep(uuid4().hex, ActionProposal("read_a"),
+                                            "Oku", "observed", wait_limit_s=1),))
+        state = self.core.install_plan(plan, request, self.conv, origin=self.origin, catalog=self.catalog)
+        task = asyncio.create_task(self.run_step(request, ready_candidates(state)[0], "read_a",
+                                                  deadline_s=60))
+        try:
+            await self.wait_started("read_a")
+            async def expired():
+                while self.current(request, state).lifecycle is GoalLifecycle.RUNNING:
+                    await asyncio.sleep(0.02)
+            await asyncio.wait_for(expired(), 5)
+            self.assertEqual(self.current(request, state).lifecycle, GoalLifecycle.FAILED)
+            self.assertFalse(task.done())
+        finally:
+            self.gate.set()
+        await task
 
     def local_plan(self):
         capability = Capability("fixture.local", "files", "files", "Write fixture",

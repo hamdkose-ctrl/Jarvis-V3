@@ -844,7 +844,7 @@ class GoalCore:
         return new
 
     def abandon_step(self, lease, book, request, conversation_id, *, origin, catalog):
-        """Only after actual Worker exit; never accept its late result."""
+        """Close an expired/finished attempt; the scheduler retains physical leases until exit."""
         from .capability import EffectKind
         self._scope(request, origin)
         if not book.contains(lease):

@@ -219,6 +219,15 @@ class ReservationBook:
             entry.expires = min(max(entry.expires, now + ttl), entry.deadline)
             return True
 
+    def revoke(self, lease: Lease) -> bool:
+        """Fence precisely this attempt without releasing its physical resources."""
+        with self._lock:
+            entry = self._lookup(lease)
+            if entry is None:
+                return False
+            entry.revoked = True
+            return True
+
     def revoke_goal(self, goal: GoalIdentity, *, plan_version: int | None = None) -> None:
         """On Core pause/cancel/revision; revocation cannot be undone by resume."""
         if not isinstance(goal, GoalIdentity) or (plan_version is not None and
@@ -276,6 +285,12 @@ class CanonicalScheduler:
                                                   allow_local_change=allow_local_change)
         except GoalConflict:
             return None
+        state = await asyncio.to_thread(self.core.read, candidate.goal.goal_id, conversation_id,
+                                        request, origin=origin)
+        if not candidate_current(candidate, state):
+            return None
+        step = next(s for s in state.current_plan.steps if s.step_id == candidate.step_id)
+        deadline_s = min(_seconds(deadline_s), step.wait_limit_s)
         task, _ = await self._start_read_step(candidate, authorization, conversation_id,
             origin=origin, catalog=catalog, workers=workers, exclusive=exclusive,
             demands=demands, capacity=capacity, deadline_s=deadline_s)
@@ -377,18 +392,38 @@ class CanonicalScheduler:
             # off the event loop, and return only after their physical work exits.
             admitted.set()
             worker = asyncio.create_task(execute(authorization, workers, authorization.scope,
-                revalidate_plan=lambda auth: core.revalidate_plan_authorization(
+                revalidate_plan=lambda auth: asyncio.to_thread(core.revalidate_plan_authorization,
                     auth, conversation_id, origin=origin, catalog=catalog, lease=lease, book=book),
                 admit_local=lambda: core.revalidate_local_effect(authorization, conversation_id,
                     origin=origin, catalog=catalog, lease=lease, book=book)))
             done, _ = await asyncio.wait((worker,), timeout=deadline_s)
-            timed_out = not done
+            if not done:
+                # Deadline closes acceptance now, not when a stuck driver
+                # eventually returns. Physical reservation remains occupied.
+                book.revoke(lease)
+                try:
+                    status = await asyncio.to_thread(core.abandon_step, lease, book,
+                        request, conversation_id, origin=origin, catalog=catalog)
+                except GoalConflict:
+                    status = None
+                try:
+                    await asyncio.shield(worker)
+                except asyncio.CancelledError:
+                    if not worker.cancelled() or asyncio.current_task().cancelling():
+                        raise
+                except Exception:
+                    pass
+                return status
             try:
                 result = await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                if not worker.cancelled() or asyncio.current_task().cancelling():
+                    raise
+                result = None
             except Exception:
                 result = None
             try:
-                if timed_out or not book.valid(lease):
+                if not book.valid(lease):
                     return await asyncio.to_thread(core.abandon_step, lease, book,
                         request, conversation_id, origin=origin, catalog=catalog)
                 return await asyncio.to_thread(core.finish_step, lease, book,
