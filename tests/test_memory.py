@@ -116,7 +116,7 @@ class MemoryTests(unittest.TestCase):
         self.assertIsNone(migrated.open_question(conv))
         self.assertEqual([turn.request for turn in migrated.history(conv)], [self.request])
         with closing(sqlite3.connect(migrated._path)) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 6)
 
     def test_explicit_preference_update_delete_and_profile_isolation(self):
         first = self.memory.set_preference("yanıt_uzunluğu", "kısa", updated_at=self.now)
@@ -168,7 +168,7 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(reopened.preferences(), (preference,))
         self.assertEqual(reopened.history(conv)[0].request, self.request)
         with closing(sqlite3.connect(self.memory._path)) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 6)
 
     def test_recall_older_relevant_events_and_facts_and_forget_sources(self):
         old_conv = self.memory.create_conversation(self.now)
@@ -208,14 +208,14 @@ class MemoryTests(unittest.TestCase):
         self.memory.record_request(a, old, origin=self.origin)
         fact = self.memory.set_knowledge("plant", "old fact", source=a, updated_at=self.now)
         first = self.origin.create(uuid4().hex, self.now + timedelta(seconds=1), text="ask")
-        second = self.origin.create(uuid4().hex, self.now + timedelta(seconds=2), text="follow up")
+        second = self.origin.create(uuid4().hex, self.now + timedelta(seconds=3), text="follow up")
         for req in (first, second):
             self.memory.record_request(b, req, origin=self.origin)
         kwargs = dict(provider_id="p", model_id="m", created_at=self.now + timedelta(seconds=3))
         self.memory.record_reply(b, first.request_id, "old fact", **kwargs,
                                  memory_sources=(("knowledge", str(fact.version)), ("event", old.request_id)))
         self.memory.record_reply(b, second.request_id, "derived old fact", **kwargs,
-                                 memory_sources=(("event", first.request_id),))
+                                 memory_sources=(("reply", first.request_id),))
         corrected = self.memory.set_knowledge("plant", "new fact", source=a,
                                             updated_at=self.now + timedelta(seconds=4),
                                             expected_version=fact.version)
@@ -240,7 +240,7 @@ class MemoryTests(unittest.TestCase):
             db.commit()
         self.assertEqual(Memory(self.profile).knowledge(), (fact,))
         with closing(sqlite3.connect(self.memory._path)) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 6)
 
     def test_v4_migration_preserves_reply_provenance(self):
         conv = self.memory.create_conversation(self.now)
@@ -293,6 +293,23 @@ class MemoryTests(unittest.TestCase):
                                                 updated_at=self.now)
         self.assertTrue(self.memory.forget_conversation(conv))
         self.assertEqual(self.memory.knowledge(), (independent,))
+
+    def test_forget_only_follows_visible_reply_dependency_not_user_event(self):
+        conv = self.memory.create_conversation(self.now)
+        fact = self.memory.set_knowledge("plant", "private", source="source", updated_at=self.now)
+        first = self.origin.create(uuid4().hex, self.now, text="ordinary user statement")
+        second = self.origin.create(uuid4().hex, self.now + timedelta(seconds=1), text="ask about statement")
+        third = self.origin.create(uuid4().hex, self.now + timedelta(seconds=2), text="ask about answer")
+        for req in (first, second, third):
+            self.memory.record_request(conv, req, origin=self.origin)
+        self.memory.record_reply(conv, first.request_id, "private", provider_id="p", model_id="m",
+            created_at=self.now, memory_sources=(("knowledge", str(fact.version)),))
+        self.memory.record_reply(conv, second.request_id, "independent", provider_id="p", model_id="m",
+            created_at=second.created_at, memory_sources=(("event", first.request_id),))
+        self.memory.record_reply(conv, third.request_id, "derived", provider_id="p", model_id="m",
+            created_at=third.created_at, memory_sources=(("reply", first.request_id),))
+        self.assertTrue(self.memory.delete_knowledge(fact.key, expected_version=fact.version))
+        self.assertEqual([t.reply for t in self.memory.history(conv)], [None, "independent", None])
 
     def test_foreign_database_and_unknown_schema_fail_without_overwrite(self):
         self.memory.create_conversation(self.now)
