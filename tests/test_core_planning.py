@@ -1,4 +1,5 @@
 """09: real persisted plan and CAS integration; no fake execution or scheduler."""
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -9,10 +10,14 @@ import unittest
 from uuid import uuid4
 
 from jarvis.capability import Capability, CapabilityHub, EffectKind, Support, ValueKind
+from jarvis.catalog import Catalog, CatalogEntry
 from jarvis.core_goals import GoalCore, GoalConflict, GoalResolution, describe_resolution
 from jarvis.decision import ActionProposal, BrainDecision, DecisionKind, GoalRelation, TaskShape
 from jarvis.paths import ProfilePaths
 from jarvis.planning import PlanProposal, PlanStep
+from jarvis.plan_model import PlanUnavailable, propose_plan
+from jarvis.provider import ModelAccess, ModelRoute, ModelReply, OutputMode
+from jarvis.wire import encode_message
 from jarvis.request import RequestOrigin, RequestSource
 from jarvis.runtime import Correlation, GoalLifecycle
 
@@ -131,3 +136,32 @@ class CorePlanningTests(unittest.TestCase):
         current = self.core.read(state.identity.goal_id, self.conv, request, origin=self.origin)
         self.assertEqual(current.version, state.version + 1)
         self.assertEqual(current.plan_version, state.plan_version + 1)
+
+    def test_model_plan_uses_existing_route_and_never_runs_direct_or_empty_catalog(self):
+        request, state = self.new()
+        decision = BrainDecision(request, DecisionKind.TASK, request.text,
+                                 GoalRelation.NEW, task_shape=TaskShape.LONG)
+        proposal = self.candidate(request, state)
+        catalog = Catalog(self.hub, (CatalogEntry("clock.read", "Clock", "Read clock"),))
+        route = ModelRoute("test", "test-model", ModelAccess.LOCAL)
+        calls = []
+        class Adapter:
+            async def generate(self, call, **kwargs):
+                calls.append((call, kwargs))
+                return ModelReply(route.model_id, encode_message(proposal), route.provider_id)
+        adapter = Adapter()
+        result = asyncio.run(propose_plan(adapter, self.profile, state, decision, catalog,
+                                          route=route))
+        self.assertEqual(result, proposal)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0].output, OutputMode.JSON)
+        self.assertEqual(calls[0][1]["provider_id"], route.provider_id)
+        self.assertEqual(self.core.read(state.identity.goal_id, self.conv, request,
+                                        origin=self.origin), state)
+        with self.assertRaises(PlanUnavailable):
+            asyncio.run(propose_plan(adapter, self.profile, state, decision,
+                                     Catalog(CapabilityHub()), route=route))
+        with self.assertRaises(PlanUnavailable):
+            asyncio.run(propose_plan(adapter, self.profile, replace(state, task_shape=TaskShape.DIRECT),
+                                     decision, catalog, route=route))
+        self.assertEqual(len(calls), 1)

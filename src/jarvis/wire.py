@@ -191,8 +191,10 @@ def _available(request, extra):
 
 def _validate_action(action, hub, references):
     entry = hub.validate(action)
+    # Goal references are control targets, not domain resource arguments.
     check_references(tuple(arg.value for arg in action.arguments
-                           if isinstance(arg.value, ContextReference)), references)
+                           if isinstance(arg.value, ContextReference)),
+                     tuple(ref for ref in references if ref.kind != "goal"))
     return entry
 
 

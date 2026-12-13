@@ -161,6 +161,7 @@ def validate_catalog(proposal: PlanProposal, hub: CapabilityHub, *,
         raise ValueError("invalid plan or catalog")
     if expected_expert_id is not None:
         require_text(expected_expert_id, "expected expert id")
+    available_references = tuple(ref for ref in available_references if ref.kind != "goal")
     for step in proposal.steps:
         if expected_expert_id is not None and hub.get(step.action.capability_id).expert_id != expected_expert_id:
             raise ValueError("capability owner mismatch")

@@ -54,7 +54,8 @@ async def propose_plan(provider, profile, state, decision: BrainDecision, catalo
         '"inputs":[{"argument_name":"alan","source_step_id":"<upstream id>"}],'
         '"resources":[],"retry_limit":0,"wait_limit_s":60}]}}'
     )
-    references = decision.request.context + tuple(available_references)
+    references = tuple(ref for ref in decision.request.context + tuple(available_references)
+                       if ref.kind != "goal")
     # Previous plan descriptions/ids are context, not new user authority. Actual
     # worker results, private file contents and credentials are never sent here.
     previous = () if state.plan is None else tuple(

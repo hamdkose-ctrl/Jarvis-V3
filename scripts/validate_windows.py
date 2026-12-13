@@ -21,6 +21,20 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_planning.PlanningTests.test_direct_uses_no_plan_and_batch_is_flat",
+    "test_planning.PlanningTests.test_dependency_layers_and_typed_output_chain",
+    "test_planning.PlanningTests.test_duplicate_unknown_self_and_cycle_rejected",
+    "test_planning.PlanningTests.test_revision_fence_compares_owner_profile_goal_and_version",
+    "test_planning.PlanningTests.test_revision_reuses_only_unchanged_accepted_dependency_closure",
+    "test_planning.PlanningTests.test_plan_wire_binds_trusted_request_and_snapshot",
+    "test_core_planning.CorePlanningTests.test_plan_is_persisted_in_existing_goal_and_preview_has_no_completion",
+    "test_core_planning.CorePlanningTests.test_user_revision_invalidates_old_plan_and_rejects_old_request",
+    "test_core_planning.CorePlanningTests.test_plan_candidate_for_unrelated_or_cancelled_goal_is_rejected",
+    "test_core_planning.CorePlanningTests.test_two_concurrent_plan_candidates_have_one_cas_winner",
+    "test_core_planning.CorePlanningTests.test_model_plan_uses_existing_route_and_never_runs_direct_or_empty_catalog",
+    "test_core_goals.GoalTests.test_explicit_goal_selection_cannot_be_overridden_by_model",
+    "test_core_goals.GoalTests.test_goal_reference_cannot_be_used_as_domain_resource",
+    "test_core_goals.GoalTests.test_current_text_ingress_uses_one_decision_per_turn_and_keeps_two_goals",
     "test_core_goals.GoalTests.test_two_goals_reopen_and_independent_control",
     "test_core_goals.GoalTests.test_no_last_goal_guess_and_feedback_bound_to_request",
     "test_core_goals.GoalTests.test_wrong_owner_and_other_conversation_rejected",
