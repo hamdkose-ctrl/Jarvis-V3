@@ -106,6 +106,7 @@ class MemoryTests(unittest.TestCase):
         conv = self.memory.create_conversation(self.now)
         self.memory.record_request(conv, self.request, origin=self.origin)
         with closing(sqlite3.connect(self.memory._path)) as db:
+            db.execute("DROP TABLE knowledge")
             db.execute("DROP TABLE questions")
             db.execute("PRAGMA user_version = 1")
             db.commit()
@@ -113,7 +114,7 @@ class MemoryTests(unittest.TestCase):
         self.assertIsNone(migrated.open_question(conv))
         self.assertEqual([turn.request for turn in migrated.history(conv)], [self.request])
         with closing(sqlite3.connect(migrated._path)) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
 
     def test_explicit_preference_update_delete_and_profile_isolation(self):
         first = self.memory.set_preference("yanıt_uzunluğu", "kısa", updated_at=self.now)
@@ -128,6 +129,42 @@ class MemoryTests(unittest.TestCase):
         self.assertTrue(reopened.delete_preference(first.key))
         self.assertFalse(reopened.delete_preference(first.key))
         self.assertEqual(Memory(self.profile).preferences(), ())
+
+    def test_sourced_knowledge_correction_deletion_and_profile_isolation(self):
+        first = self.memory.set_knowledge("plant", "wrong", source="source-a", updated_at=self.now)
+        reopened = Memory(self.profile)
+        self.assertEqual(reopened.knowledge(), (first,))
+        self.assertEqual(Memory(self.other).knowledge(), ())
+        self.assertNotIn("wrong", repr(first))
+        with self.assertRaises(ValueError):
+            reopened.set_knowledge("plant", "new", source="source-b", updated_at=self.now)
+        corrected = reopened.set_knowledge("plant", "new", source="source-b", updated_at=self.now,
+                                           expected_version=first.version)
+        self.assertGreater(corrected.version, first.version)
+        self.assertEqual(reopened.knowledge(), (corrected,))
+        self.assertFalse(reopened.delete_knowledge("plant", expected_version=first.version))
+        self.assertEqual(reopened.delete_knowledge_source("source-a"), 0)
+        self.assertEqual(reopened.delete_knowledge_source("source-b"), 1)
+        self.assertEqual(Memory(self.profile).knowledge(), ())
+        fresh = reopened.set_knowledge("plant", "other", source="source-c", updated_at=self.now)
+        self.assertGreater(fresh.version, corrected.version)
+        self.assertFalse(reopened.delete_knowledge("plant", expected_version=corrected.version))
+        self.assertTrue(reopened.delete_knowledge("plant", expected_version=fresh.version))
+
+    def test_v2_migration_preserves_existing_preference_and_history(self):
+        conv = self.memory.create_conversation(self.now)
+        self.memory.record_request(conv, self.request, origin=self.origin)
+        preference = self.memory.set_preference("length", "short", updated_at=self.now)
+        with closing(sqlite3.connect(self.memory._path)) as db:
+            db.execute("DROP TABLE knowledge")
+            db.execute("PRAGMA user_version = 2")
+            db.commit()
+        reopened = Memory(self.profile)
+        self.assertEqual(reopened.knowledge(), ())
+        self.assertEqual(reopened.preferences(), (preference,))
+        self.assertEqual(reopened.history(conv)[0].request, self.request)
+        with closing(sqlite3.connect(self.memory._path)) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
 
     def test_foreign_database_and_unknown_schema_fail_without_overwrite(self):
         self.memory.create_conversation(self.now)
