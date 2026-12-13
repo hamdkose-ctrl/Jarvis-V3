@@ -689,17 +689,45 @@ class GoalCore:
                                attempt_id=None, evidence=evidence,
                                value=outcome.observed if accepted else None)
             steps = tuple(finished if s.step_id == step.step_id else s for s in old.steps)
-            complete = all(s.lifecycle is GoalLifecycle.SUCCEEDED for s in steps)
-            # GoalState stays runnable while independent branches can proceed.
-            # Final failure/partial aggregation and durable reconciliation follow
-            # the real plan and effect integration; don't invent completion.
-            new = replace(old, steps=steps, version=old.version + 1,
-                          lifecycle=GoalLifecycle.SUCCEEDED if complete else GoalLifecycle.RUNNING,
-                          evidence=tuple(ref for s in steps for ref in s.evidence) if complete else (),
-                          result_reference=ContextReference("goal_receipt", old.identity.goal_id)
-                                           if complete else None)
-            self._write_state(db, old, new)
-            return new
+            return self._commit_read_steps(db, old, steps)
+
+    def _commit_read_steps(self, db, old, steps):
+        from .scheduler import ready_candidates
+        new = replace(old, steps=steps, version=old.version + 1,
+                      lifecycle=GoalLifecycle.RUNNING)
+        if all(s.lifecycle is GoalLifecycle.SUCCEEDED for s in steps):
+            lifecycle = GoalLifecycle.SUCCEEDED
+        elif ready_candidates(new) or any(s.lifecycle is GoalLifecycle.RUNNING for s in steps):
+            lifecycle = GoalLifecycle.RUNNING
+        elif any(s.lifecycle is GoalLifecycle.UNKNOWN for s in steps):
+            lifecycle = GoalLifecycle.UNKNOWN
+        elif any(s.lifecycle is GoalLifecycle.SUCCEEDED for s in steps):
+            lifecycle = GoalLifecycle.PARTIAL
+        else:
+            lifecycle = GoalLifecycle.FAILED
+        if lifecycle in (GoalLifecycle.SUCCEEDED, GoalLifecycle.PARTIAL):
+            new = replace(new, lifecycle=lifecycle,
+                          evidence=tuple(ref for s in steps for ref in s.evidence),
+                          result_reference=ContextReference("goal_receipt", old.identity.goal_id))
+        else:
+            new = replace(new, lifecycle=lifecycle)
+        self._write_state(db, old, new)
+        return new
+
+    def abandon_read_step(self, lease, book, request, conversation_id, *, origin, catalog):
+        """Only after actual read-only Worker exit; never accept its late result."""
+        from .capability import EffectKind
+        self._scope(request, origin)
+        if not book.contains(lease):
+            raise GoalConflict("unknown_reservation")
+        with self._transaction(write=True) as db:
+            old, step = self._claimed_step(db, lease, request, conversation_id)
+            action = self._planned_action(old, step.step_id)
+            if catalog.hub.validate(action).effect_kind is not EffectKind.READ_ONLY:
+                raise GoalConflict("effect_reconciliation_required")
+            steps = tuple(replace(s, lifecycle=GoalLifecycle.FAILED, attempt_id=None)
+                          if s.step_id == step.step_id else s for s in old.steps)
+            return self._commit_read_steps(db, old, steps)
 
     def record_direct(self, receipt, conversation_id, *, origin: RequestOrigin):
         """Record an accepted non-reflex short result, not a second execution path.
