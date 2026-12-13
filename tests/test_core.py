@@ -135,17 +135,21 @@ class CoreTests(unittest.TestCase):
                             ArgumentSpec("level", ValueKind.INTEGER)),
                            ValueKind.INTEGER, EffectKind.LOCAL_CHANGE)
         other = replace(entry, capability_id="device.reset")
-        binding = Instruction(self.request, action)
+        device_request = self.origin.create(uuid4().hex, datetime.now(timezone.utc),
+                                            text="Ekranı bu hesapta yüzde 45 yap.")
+        binding = Instruction(device_request, action)
         for changed in (
             replace(action, capability_id=other.capability_id),
             replace(action, arguments=(Argument("device", "audio"), *action.arguments[1:])),
             replace(action, arguments=(action.arguments[0], Argument("account", "local-b"), action.arguments[2])),
             replace(action, arguments=(*action.arguments[:2], Argument("level", 60))),
         ):
-            decision = self.decision(action=changed, expert="pc", domain="pc")
+            decision = replace(self.decision(action=changed, expert="pc", domain="pc"),
+                               request=device_request)
             self.assertIs(authorize(decision, catalog(entry, other), self.scope,
                                     instruction=binding).reason, Refusal.SCOPE_MISMATCH)
-        decision = self.decision(action=action, expert="pc", domain="pc")
+        decision = replace(self.decision(action=action, expert="pc", domain="pc"),
+                           request=device_request)
         self.assertIs(authorize(decision, catalog(entry), self.scope).reason,
                       Refusal.UNVERIFIED_ACTION)
         self.assertIsInstance(authorize(decision, catalog(entry), self.scope, instruction=binding),

@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
+from jarvis import brain as brain_module
 from jarvis.brain import BrainContractError, decide
 from jarvis.capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
 from jarvis.catalog import Catalog, CatalogEntry
@@ -32,7 +33,7 @@ def checkout_identity():
     try:
         sha = subprocess.run(["git", "rev-parse", "--verify", "HEAD"], cwd=REPO,
                              check=True, capture_output=True, text=True, timeout=10).stdout.strip()
-        status = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=REPO,
+        status = subprocess.run(["git", "status", "--porcelain", "--untracked-files=normal"], cwd=REPO,
                                 check=True, capture_output=True, text=True, timeout=10).stdout
     except (OSError, subprocess.SubprocessError):
         return None, False
@@ -155,7 +156,7 @@ async def main(argv=None):
     parser.add_argument("--catalog-check", action="store_true",
                         help="Measure typed proposals on synthetic library records.")
     parser.add_argument("--require-acceptance", action="store_true",
-                        help="Exit nonzero unless the full measured corpus passes its gate.")
+                        help="Exit nonzero unless the full corpus passes on the same clean source checkout.")
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--delay", type=float, default=4.0)
     args = parser.parse_args(argv)
@@ -200,6 +201,7 @@ async def main(argv=None):
     report["source_sha"] = before[0]
     report["end_sha"] = after[0]
     report["exact_source"] = (exact_source(before, after)
+                              and Path(brain_module.__file__).resolve() == REPO / "src" / "jarvis" / "brain.py"
                               and hashlib.sha256(corpus.read_bytes()).hexdigest() == corpus_digest)
     report["corpus"] = corpus.name
     report["corpus_sha256"] = corpus_digest

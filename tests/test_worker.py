@@ -136,6 +136,24 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
             step = await execute(authorization, {"clock.read": worker}, self.scope,
                                  verifiers={"clock.read": lambda *_: proof})
             self.assertIsInstance(step, Mismatch)
+        # A well-formed failure/partial/unknown effect never produces a success receipt.
+        for override in (
+                {"status": ResultStatus.UNKNOWN, "effect": EffectState.UNKNOWN,
+                 "value": None, "evidence": (), "problem": RuntimeProblem("effect_unknown")},
+                {"status": ResultStatus.PARTIAL, "problem": RuntimeProblem("partial_observation")},
+                {"effect": EffectState.CONFIRMED"}):
+            step = await self.dispatch(authorization, ClockWorker(override=override))
+            self.assertIsInstance(step, Mismatch)
+        # A local-change result with no confirmed effect cannot be accepted either.
+        decision = self.decision()
+        local = replace(self.capability, effect_kind=EffectKind.LOCAL_CHANGE)
+        local_catalog = Catalog(CapabilityHub((local,)), self.catalog.entries)
+        allowed = authorize(decision, local_catalog, self.scope,
+                            instruction=Instruction(decision.request, ActionProposal(
+                                "clock.read", (Argument("zone", "local"),))))
+        self.assertIsInstance(allowed, Authorization)
+        step = await self.dispatch(allowed, ClockWorker())
+        self.assertIsInstance(step, Mismatch)
 
     async def test_without_core_authority_or_worker_nothing_runs(self):
         step = await execute(Refused("not_a_task", "x"), {"clock.read": ClockWorker()}, self.scope)
