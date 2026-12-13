@@ -8,16 +8,21 @@ from .provider import ModelAccess, ModelClass, ModelRoute, ProviderBinding, Prov
 
 
 def provider_hub() -> ProviderHub:
-    groq = ModelRoute("groq", "openai/gpt-oss-20b", ModelAccess.FREE_REMOTE)
+    groq_20 = ModelRoute("groq", "openai/gpt-oss-20b", ModelAccess.FREE_REMOTE)
+    groq_120 = ModelRoute("groq", "openai/gpt-oss-120b", ModelAccess.FREE_REMOTE)
+    groq = GroqAdapter()
     gemini = ModelRoute("gemini", "gemini-3.5-flash-lite", ModelAccess.FREE_REMOTE)
     cloudflare = ModelRoute("cloudflare", "@cf/openai/gpt-oss-20b", ModelAccess.FREE_REMOTE)
     # Initial text/JSON candidates, not a claim of domain quality. No image or embedding adapter yet.
-    specialist_classes = (ModelClass.RESEARCH, ModelClass.TEACHER, ModelClass.MATH, ModelClass.CODE)
-    text_classes = (ModelClass.BRAIN, *specialist_classes)
+    general = (ModelClass.RESEARCH, ModelClass.TEACHER)
+    technical = (ModelClass.MATH, ModelClass.CODE)
+    text_classes = (ModelClass.BRAIN, *general, *technical)
     return ProviderHub((
         ProviderBinding(ModelRoute("ollama", "qwen2.5:3b", ModelAccess.LOCAL), OllamaAdapter()),
         ProviderBinding(gemini, GeminiAdapter(), text_classes, preferred_for=(ModelClass.BRAIN,)),
         ProviderBinding(cloudflare, CloudflareAdapter(), text_classes),
-        ProviderBinding(groq, GroqAdapter(), text_classes, preferred_for=specialist_classes),
-    ), alternatives=((gemini, cloudflare), (gemini, groq),
-                     (groq, cloudflare), (groq, gemini)))
+        ProviderBinding(groq_20, groq, text_classes, preferred_for=general),
+        ProviderBinding(groq_120, groq, text_classes, preferred_for=technical),
+    ), alternatives=((gemini, cloudflare), (gemini, groq_20),
+                     (groq_20, cloudflare), (groq_20, gemini),
+                     (groq_120, cloudflare), (groq_120, gemini)))

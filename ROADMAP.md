@@ -145,6 +145,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 - 02.5 Gerçek model adı, çağrı süresi, token, hata ve kota görünümü; sır ve özel metin loga dökülmez. Model yüklemesini talebe ve gerçek kapasiteye göre yönet.
 - 13 Aralık kullanıcı kararı: Özel API bağlantısı ileride kullanıcı sağlayıcıyı, modeli ve anahtarı belirlediğinde ele alınacak. Şu an ücretli bağlantı etkinleştirilmez. Anahtar kaydı otomatik ücretli geçiş izni vermez. Ücretsiz ve yerel varsayımlar korunur.
 - 13 Aralık 02.4 güncellemesi: Brain seçimi Türkçe anlama başarısına göre yapılır. Önce yanlış eylem ve hedef, sonra tam karar doğruluğu, eşitlikte gecikme değerlendirilir. Brain için önceki geçici sıranın yerini Gemini → Cloudflare → Groq aldı. Bu tercih diğer görev sınıflarını değiştirmez. Yedek rotalar yalnız izinli kota ve geçici hata koşullarında kullanılır.
+- 13 Aralık 02.4 kullanıcı kararı: Göreve göre Groq Free GPT-OSS 120B de kullanılabilir. Kod ve matematik sınıflarında ilk tercih 120B, araştırma ve Hoca için 20B. Açık model seçimi öncelikli. Bu bir katalog tercihidir. Uzmanların uçtan uca kalitesi kendi aşamalarında ölçülür.
 
 **Bu aşamadaki araştırma ve koşullu deneyler**
 

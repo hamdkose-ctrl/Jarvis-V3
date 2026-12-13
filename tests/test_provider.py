@@ -289,6 +289,12 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
                            ModelClass.MATH, ModelClass.CODE):
             route = hub.route_for(task_class)
             self.assertEqual(route.provider_id, "groq")
+            expected = "120b" if task_class in (ModelClass.MATH, ModelClass.CODE) else "20b"
+            self.assertEqual(route.model_id, "openai/gpt-oss-" + expected)
+            for size in ("20b", "120b"):
+                model = "openai/gpt-oss-" + size
+                self.assertEqual(hub.route_for(task_class, provider_id="groq",
+                                               model_id=model).model_id, model)
             self.assertEqual(tuple(item.provider_id for item in hub.alternatives_for(route, task_class)),
                              ("cloudflare", "gemini"))
             self.assertEqual(hub.route_for(task_class, provider_id="gemini",
