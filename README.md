@@ -93,4 +93,8 @@ Kilitli derleme paketi önbellekteyse `--offline` eklenebilir. Yerel sonuç GitH
 
 Tek tipli Worker, Core kararıyla WMI üzerinden tek etkin ve desteklenen paneli ve standart Program Files kurulumlarındaki Chrome veya Edge'i de denetler. Açık bir pencere varsa yenisini başlatmaz. Kapatma yalnız tek doğrulanmış görünür pencereye normal kapatma isteği gönderir. Süreç zorla sonlandırılmaz. Doğrulanan durum pencere görünürlüğüdür. Arka plan süreçleri çalışabilir.
 
-Yerel, etkileşimli Windows terminalinde doğrulanmış Gemini Brain rotasıyla açık bir doğal komut ikinci onay beklemez. Örnekler: “Ekranı 45 yap ama sesi değiştirme” ve “Chrome'u aç”. Core, aynı isteğin yerel kaynağını, ortamını ve açık değeri veya tek destekli uygulama kimliğini doğrular. Başka sağlayıcı, borudan gelen yazı veya belirsiz hedef bu yolun yetkisini almaz. Uygulamayı kapatma yalnız güvenilir tipli kontrole açıktır. Saat/tarih ve kesin ses refleksleri model çağırmaz. Jarvis ancak Windows aynı hedefi okuyup sonucu doğruladıysa başarı bildirir.
+## 06.3 — Tipli terminal kontrolü
+
+`python -m jarvis --control clock.read local` doğrudan Windows saatini okur. Aynı biçimle `pc.set_volume` ve `pc.set_brightness` bir tam sayı, `pc.open_app` ve `pc.close_app` ise `chrome` veya `edge` alır. Uygulama ve ayar kontrolleri gerçek PC'yi etkiler. Bu ayrı bir model veya yürütme yolu değildir: açık kontrol, aynı Core ve Windows Worker ile doğrulanır. Yalnız doğrulanmış sonuçta çıkış kodu 0'dır.
+
+Etkileşimli Windows terminalinde doğrulanmış Gemini rotasındaki serbest «Ekranı 45 yap ama sesi değiştirme» veya «Chrome'u aç» gibi açık tek komutlar ikinci onay istemez. Yalnız ses, parlaklık ve kayıtlı uygulamayı açma bu kapsamdadır; kapatma tipli kontroldür. Core gerçek istek, kapsam, hedef ve değeri kontrol eder, Windows'un okuduğu sonuçtan sonra başarı bildirir. Cümlenin anlamını tek Brain yorumlar; olası yorum hatası bağımsız ikinci bir modelle denetlenmez.

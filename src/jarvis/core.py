@@ -10,7 +10,7 @@ from enum import StrEnum
 
 from .capability import Capability, EffectKind
 from .datapolicy import DataSource, Payload, evaluate
-from .decision import ActionProposal, BrainDecision, DecisionKind, ExpertProposal
+from .decision import ActionProposal, BrainDecision, DecisionKind, ExpertProposal, GoalRelation, TaskShape
 from .level_evidence import binds_level_target, requested_percent
 from .request import (ContextReference, Request, RequestSource, check_references, require_identifier,
                       require_references, require_text)
@@ -69,12 +69,13 @@ class TrustedScope:
 
 @dataclass(frozen=True, slots=True)
 class Instruction:
-    """Trusted ingress/domain binding, never decoded from Brain or expert output."""
+    """Trusted typed action or local ingress; neither is decoded from model output."""
 
     request: Request = field(repr=False)
     action: ActionProposal | None = field(default=None, repr=False)
     missing: tuple[str, ...] = ()
     argument_payloads: tuple[tuple[str, Payload], ...] = field(default=(), repr=False)
+    local_console: bool = False
 
     def __post_init__(self):
         if not isinstance(self.request, Request) or (
@@ -82,6 +83,10 @@ class Instruction:
             raise ValueError("invalid instruction")
         if type(self.missing) is not tuple:
             raise ValueError("invalid instruction gaps")
+        if type(self.local_console) is not bool or (self.local_console and (
+                self.request.source is not RequestSource.TEXT or self.request.owner_id != "local"
+                or self.action is not None or self.missing or self.argument_payloads)):
+            raise ValueError("invalid local console attestation")
         for name in self.missing:
             require_text(name, "instruction gap")
         if len(set(self.missing)) != len(self.missing):
@@ -278,6 +283,23 @@ def authorize(decision: BrainDecision | ExpertProposal | Instruction, catalog, s
                        + ", ".join(instruction.missing), proposal)
     risk = _risk_for(capability)
     external = risk is Risk.EXTERNAL
+    # Brain is the only semantic interpreter. This exception binds a proposal to an
+    # actual local user's request and checked data, not an independent reading of intent.
+    direct = (
+        risk is Risk.LOCAL_CHANGE and capability.domain_id == "pc"
+        and capability.allow_direct_local_text and isinstance(decision, BrainDecision)
+        and instruction is not None and instruction.local_console
+        and scope.request_id == request.request_id
+        and decision.task_shape is TaskShape.DIRECT and decision.relation is GoalRelation.NEW
+        and not references
+    )
+    if direct:
+        spec = capability.arguments[0]
+        expected = (("set", capability.local_level_subject, values[spec.name])
+                    if spec.requires_request_percent else ("open", values[spec.name], None))
+        effect = decision.local_effect
+        if effect is None or (effect.operation, effect.target, effect.value) != expected:
+            return Refused(Refusal.UNVERIFIED_ACTION, "Modelin işlem ve hedef bilgisi uyuşmadı.", proposal)
     known_sources = dict(instruction.argument_payloads) if bound else {}
     arguments = tuple((arg.name, known_sources.get(arg.name, Payload(DataSource.MODEL, arg.value)))
                       for arg in proposal.arguments if type(arg.value) is str)
@@ -289,7 +311,7 @@ def authorize(decision: BrainDecision | ExpertProposal | Instruction, catalog, s
         if policy.asks_user:
             return PendingConfirmation(capability, proposal, policy.reason)
         return Refused(Refusal.DATA_POLICY, policy.reason, proposal)
-    if not bound:
+    if not (bound or direct):
         return Refused(Refusal.UNVERIFIED_ACTION, "İşlem ve hedef güvenilir alan girdisiyle doğrulanmadı.", proposal)
     return Authorization(capability, proposal, request, scope, risk, arguments)
 

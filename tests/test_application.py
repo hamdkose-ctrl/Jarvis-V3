@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import os
 import queue
@@ -42,6 +42,61 @@ class ApplicationTests(unittest.TestCase):
         return [json.loads(line) for line in
                 (self.root / "logs" / "events.jsonl").read_text(encoding="utf-8").splitlines()]
 
+
+    def test_typed_control_clock_runs_at_real_cli_without_model(self):
+        result = subprocess.run(
+            self.command + ["--control", "clock.read", "local"], input="",
+            capture_output=True, text=True, encoding="utf-8", timeout=20, env=self.env,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r"clock\.read; gözlenen=\d{2}:\d{2}:\d{2}")
+        events = self.records()
+        steps = [event for event in events if event["event"] in
+                 {"request.received", "core.verdict", "worker.result"}]
+        self.assertEqual([event["event"] for event in steps],
+                         ["request.received", "core.verdict", "worker.result"])
+        self.assertEqual({event["source"] for event in steps}, {"ui"})
+        self.assertEqual(len({event["request_id"] for event in steps}), 1)
+        self.assertTrue(all(not event["event"].startswith(("brain.", "model."))
+                            for event in events))
+
+    def test_typed_control_fails_when_windows_does_not_verify_the_effect(self):
+        from jarvis.__main__ import main
+        from jarvis.windows_device import Level
+
+        stdout = StringIO()
+        stderr = StringIO()
+        with patch.dict(os.environ, {"LOCALAPPDATA": self.temp.name}), redirect_stdout(stdout), redirect_stderr(stderr), \
+                patch("sys.argv", ["jarvis", "--control", "pc.set_brightness", "45"]), \
+                patch("jarvis.__main__.WindowsDevice") as device, \
+                patch("jarvis.__main__.brain_decide") as model:
+            device.return_value.read_level.side_effect = [Level("panel", 22), Level("other", 45)]
+            self.assertEqual(main(), 1)
+            device.return_value.write_level.assert_called_once_with("pc.set_brightness", "panel", 45)
+            model.assert_not_called()
+        self.assertIn("etki belirsiz", stdout.getvalue())
+        self.assertNotIn("gözlenen=45", stdout.getvalue())
+        self.assertEqual(stderr.getvalue(), "")
+        self.assertEqual(self.records()[-1]["status"], "error")
+
+    def test_typed_control_has_no_fallback_to_text_or_other_capabilities(self):
+        cases = (["--control", "pc.set_volume", "1_0"],
+                 ["--control", "pc.set_brightness", "101"],
+                 ["--control", "pc.open_app", "notepad"],
+                 ["--control", "mail.send", "anything"],
+                 ["--control", "clock.read", "local", "--list-conversations"],
+                 ["--cont", "clock.read", "local"])
+        for args in cases:
+            with self.subTest(args=args):
+                result = subprocess.run(
+                    self.command + args, input="", capture_output=True,
+                    text=True, encoding="utf-8", timeout=20, env=self.env,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("Yapıldı:", result.stdout)
+        result = self.run_app("--control clock.read local\n")
+        self.assertNotIn("Yapıldı:", result.stdout)
+        self.assertNotIn("worker.result", [event["event"] for event in self.records()])
 
     def test_clear_local_text_level_runs_without_reasking(self):
         stdout, writes, calls = self._exercise_natural_level(terminal=True)
