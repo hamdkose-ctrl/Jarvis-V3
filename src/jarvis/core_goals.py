@@ -502,6 +502,29 @@ class GoalCore:
     def _feedback(self, request, reason, fields=("goal",)):
         return GoalResolution(feedback=BrainFeedback(request.request_id, reason, fields))
 
+    def _source_answer(self, db, conversation_id, question_id):
+        row = db.execute(
+            "SELECT a.answered_by, m.goal_id FROM source_answers a "
+            "JOIN mutations m ON a.answered_by=m.request_id "
+            "WHERE a.conversation=? AND a.question_id=?",
+            (conversation_id, question_id)).fetchone()
+        if row is None:
+            return None
+        state = self._read(db, row[1])
+        if state.conversation_id != conversation_id or state.original_request_id != row[0]:
+            raise GoalStorageError("source answer scope mismatch")
+        return GoalResolution(state=state, source_answered_by=row[0])
+
+    def committed_source_answer(self, conversation_id, question_id, request, *, origin):
+        """Read committed answer provenance before a recovered source question is shown."""
+        self._scope(request, origin)
+        require_identifier(conversation_id, "conversation id")
+        require_identifier(question_id, "source question id")
+        if not self._path.exists():
+            return None
+        with self._transaction() as db:
+            return self._source_answer(db, conversation_id, question_id)
+
     def resolve(self, decision: BrainDecision, conversation_id, *, origin: RequestOrigin,
                 cards: tuple[GoalCard, ...], source_selection_valid=True,
                 source_question_id=None) -> GoalResolution:
@@ -555,19 +578,9 @@ class GoalCore:
                     if source_question_id is not None:
                         if relation is not GoalRelation.CONTINUE or not sources or not source_selection_valid:
                             raise GoalConflict("invalid_source_answer")
-                        previous = db.execute(
-                            "SELECT answered_by FROM source_answers WHERE conversation=? AND question_id=?",
-                            (conversation_id, source_question_id)).fetchone()
+                        previous = self._source_answer(db, conversation_id, source_question_id)
                         if previous is not None:
-                            answer_id = previous[0]
-                            row = db.execute("SELECT goal_id FROM mutations WHERE request_id=?",
-                                             (answer_id,)).fetchone()
-                            if row is None:
-                                raise GoalStorageError("source answer missing mutation")
-                            old = self._read(db, row[0])
-                            if old.conversation_id != conversation_id:
-                                raise GoalStorageError("source answer scope mismatch")
-                            return GoalResolution(state=old, source_answered_by=answer_id)
+                            return previous
                     self._insert(db, state, request.request_id)
                     if source_question_id is not None:
                         db.execute("INSERT INTO source_answers VALUES (?, ?, ?)",

@@ -44,6 +44,7 @@ REQUIRED_TESTS = frozenset({
     "test_core_goals.GoalTests.test_pending_target_question_rejects_new_and_changed_candidates",
     "test_core_goals.GoalTests.test_source_question_commit_recovery_reuses_original_goal",
     "test_core_goals.GoalTests.test_overflow_text_retrieves_literal_title_without_selecting_for_brain",
+    "test_core_goals.GoalTests.test_ingress_reconciles_committed_source_answer_before_brain",
     "test_candidates.CandidateTests.test_observed_candidates_are_the_only_accepted_references",
     "test_candidates.CandidateTests.test_unknown_or_wrong_identity_never_becomes_a_reference",
     "test_catalog.CatalogTests.test_cards_stay_short_and_capability_keeps_its_full_schema",

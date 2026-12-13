@@ -139,6 +139,18 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 cards, more, questions, goal_store_failed = (), False, (), False
                 if route is not None:
                     try:
+                        # Core may have committed a long goal before Memory closed its
+                        # source question. Reconcile that exact original answer before
+                        # the model sees the question again, even on an unrelated turn.
+                        pending = memory.open_question(conversation_id)
+                        while pending is not None:
+                            committed = goal_core.committed_source_answer(
+                                conversation_id, pending.request_id, request, origin=origin)
+                            if committed is None:
+                                break
+                            memory.answer_question(conversation_id, pending.request_id,
+                                                   answered_by=committed.source_answered_by)
+                            pending = memory.open_question(conversation_id)
                         cards, more = goal_core.relevant_cards(conversation_id, request, origin=origin)
                         questions = goal_core.questions(conversation_id, request, origin=origin)
                     except GoalStorageError:

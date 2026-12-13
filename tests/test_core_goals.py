@@ -536,3 +536,39 @@ class GoalTests(unittest.TestCase):
         self.assertEqual(result.feedback.reason, "goal_selection_required")
         self.assertEqual(self.core.read(target.identity.goal_id, self.conv, request,
                                        origin=origin).lifecycle, GoalLifecycle.CREATED)
+
+
+    def test_ingress_reconciles_committed_source_answer_before_brain(self):
+        from jarvis.__main__ import text_session
+        memory = Memory(self.profile)
+        self.conv = memory.create_conversation(datetime.now(timezone.utc))
+        question_request = self.request("Hangi kaynak?")
+        memory.record_request(self.conv, question_request, origin=self.origin)
+        memory.ask(self.conv, question_request.request_id, reference_kind="last_output",
+                   asked_at=question_request.created_at)
+        source = ContextReference("last_output", uuid4().hex)
+        origin = replace(self.origin, available_references=(source,))
+        answer = self.request("İlk kaynak", origin=origin)
+        memory.record_request(self.conv, answer, origin=origin)
+        committed = self.core.resolve(
+            self.decision(answer, GoalRelation.CONTINUE, refs=(source,)),
+            self.conv, origin=origin, cards=(), source_question_id=question_request.request_id)
+        self.assertIsNotNone(committed.state)
+        self.assertIsNotNone(memory.open_question(self.conv))
+        calls = []
+        async def decide(_hub, _profile, context, _catalog, **kwargs):
+            calls.append(context)
+            self.assertIsNone(context.open_question)
+            return BrainTurn(BrainDecision(context.request, DecisionKind.CHAT,
+                                           "Sohbet", reply="Selam"), 100, "test", "test")
+        output = io.StringIO()
+        with patch("sys.stdin", io.StringIO("Selam\n")), \
+                patch("jarvis.__main__.brain_decide", decide), redirect_stdout(output):
+            code = text_session(self.profile, perf_counter(), hub=object(),
+                                route=SimpleNamespace(provider_id="test", model_id="test"),
+                                conversation_id=self.conv)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(calls), 1)
+        self.assertIsNone(memory.open_question(self.conv))
+        self.assertEqual(self.core.cards(self.conv, self.request(), origin=self.origin),
+                         (committed.state.card,))
