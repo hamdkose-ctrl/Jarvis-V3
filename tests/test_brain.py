@@ -66,6 +66,13 @@ class BrainCase(unittest.IsolatedAsyncioTestCase):
 
 
 class BrainPromptTests(BrainCase):
+    def test_action_schema_comes_from_the_catalog(self):
+        context = self.ask("Merhaba")
+        prompt = system_prompt(self.catalog, context)
+        self.assertIn("target:text", prompt)
+        self.assertIn('"capability_id"', prompt)
+        self.assertNotIn("target:text", system_prompt(Catalog(CapabilityHub()), context))
+
     def test_prompt_is_bounded_and_keeps_the_request_out_of_it(self):
         for index in range(12):
             old = self.origin.create(uuid4().hex, datetime.now(timezone.utc),
@@ -108,6 +115,7 @@ class BrainPromptTests(BrainCase):
                                     RequestSource.TEXT, snapshot.references())
         prompt = system_prompt(self.catalog, self.ask("onu aç", candidates=snapshot))
         self.assertIn("Gözlenen adaylar", prompt)
+        self.assertIn('{"kind": "selected_file", "reference_id": "f1"}', prompt)
         self.assertIn("seçim değil", prompt)
         self.assertNotIn("Seçili referanslar:", prompt)
 
@@ -130,6 +138,8 @@ class BrainDecideTests(BrainCase):
         turn = await self.call(context, self.decision(context.request, reply="İyiyim, teşekkürler."))
         self.assertIs(turn.decision.kind, DecisionKind.CHAT)
         self.assertEqual(turn.reply_text, "İyiyim, teşekkürler.")
+        self.assertEqual((turn.provider_id, turn.model_id),
+                         (self.route.provider_id, self.route.model_id))
         self.assertGreater(turn.prompt_chars, 0)
         self.assertIsNone(turn.decision.action)
         route, call, _ = self.adapter.calls[0]

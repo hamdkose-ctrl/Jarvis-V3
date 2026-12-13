@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 
 from .capability import Capability, EffectKind
+from .datapolicy import DataSource, Payload, evaluate
 from .decision import ActionProposal, BrainDecision, DecisionKind
 from .level_evidence import requested_percent
 from .request import Request, RequestSource, require_text
@@ -21,29 +22,13 @@ class Refusal(StrEnum):
     UNKNOWN_CAPABILITY = "unknown_capability"
     UNSUPPORTED_CAPABILITY = "unsupported_capability"
     OWNER_MISMATCH = "owner_mismatch"
-    SCOPE_MISMATCH = "scope_mismatch"
     INVALID_ARGUMENTS = "invalid_arguments"
+    SCOPE_MISMATCH = "scope_mismatch"
     UNVERIFIED_LOCAL_CONTROL = "unverified_local_control"
-    EXTERNAL_NEEDS_CONFIRMATION = "external_needs_confirmation"
     DATA_POLICY = "data_policy"
 
 
 UNTRUSTED_PROPOSAL = "Brain önerisi yetki değildir; hiçbir eylem yürütülmedi."
-
-# A chat/explanation/audit answer may describe, but never report, completed work.
-# Any effect claim belongs to a real Core receipt, which the CLI does not have yet.
-_PAST_CLAIM = ("düşürdüm", "açtım", "kapattım", "sildim", "kıstım", "artırdım", "değiştirdim",
-               "gönderdim", "yaptım", "ayarladım", "başlattım", "durdurdum", "kaydettim",
-               "tamamlandı", "tamamladım", "yükledim", "indirdim", "oluşturdum", "taşıdım")
-
-
-def is_unverified_claim(kind, reply: str | None) -> bool:
-    """True only for a heard effect claim outside a task decision."""
-    if reply is None or getattr(kind, "value", kind) == "task":
-        return False
-    flat = " ".join(reply.casefold().split())
-    return any(claim in flat for claim in _PAST_CLAIM)
-
 
 class Risk(StrEnum):
     READ = "read"
@@ -121,16 +106,17 @@ def _risk_for(capability: Capability) -> Risk:
 
 
 def authorize(decision: BrainDecision, catalog, scope: TrustedScope, *,
-              allow_external: bool = False,
+              external_request: Request | None = None,
+              external_action: ActionProposal | None = None,
+              target_profile: str | None = None,
               trusted_control: TrustedLocalControl | None = None) -> Verdict:
     """The single Core entry: structural scope + catalog + argument validation."""
     if not isinstance(decision, BrainDecision):
         raise ValueError("a decision is required")
     if not isinstance(scope, TrustedScope):
         raise ValueError("a trusted scope is required")
-    if type(allow_external) is not bool:
-        raise ValueError("invalid external decision")
-    if not scope.matches(decision.request):
+    request = decision.request
+    if not scope.matches(request):
         return Refused(Refusal.SCOPE_MISMATCH, "İstek bu kullanıcı, profil ve oturuma ait değil.")
     if decision.kind is not DecisionKind.TASK:
         return Refused(Refusal.NOT_A_TASK, "Sohbet/açıklama kararı eylem değildir.")
@@ -141,21 +127,18 @@ def authorize(decision: BrainDecision, catalog, scope: TrustedScope, *,
     if proposal is None:
         return Refused(Refusal.MISSING_ACTION, "Bu görev için dar tipli eylem önerisi yok.")
     try:
-        capability = catalog.hub.get(proposal.capability_id)
-    except ValueError:
-        return Refused(Refusal.UNKNOWN_CAPABILITY, "Bu yetenek katalogda yok.", proposal)
+        capability = catalog.hub.validate(proposal)
+    except ValueError as error:
+        reason = {"unknown capability": Refusal.UNKNOWN_CAPABILITY,
+                  "unsupported capability": Refusal.UNSUPPORTED_CAPABILITY}.get(
+                      str(error), Refusal.INVALID_ARGUMENTS)
+        return Refused(reason, "Argüman veya yetenek doğrulanmadı: " + str(error), proposal)
     if decision.expert_id is not None and decision.expert_id != capability.expert_id:
         return Refused(Refusal.OWNER_MISMATCH,
                        "Öneri, seçilen uzmanın alanına ait değil.", proposal)
     if decision.domain_id is not None and decision.domain_id != capability.domain_id:
         return Refused(Refusal.OWNER_MISMATCH,
                        "Öneri, seçilen alanın dışında.", proposal)
-    try:
-        catalog.hub.validate(proposal)
-    except ValueError as error:
-        reason = (Refusal.UNSUPPORTED_CAPABILITY if str(error) == "unsupported capability"
-                  else Refusal.INVALID_ARGUMENTS)
-        return Refused(reason, "Argüman veya yetenek doğrulanmadı: " + str(error), proposal)
     values = {argument.name: argument.value for argument in proposal.arguments}
     for spec in capability.arguments:
         if spec.requires_request_percent and spec.name in values:
@@ -172,9 +155,22 @@ def authorize(decision: BrainDecision, catalog, scope: TrustedScope, *,
         return Refused(Refusal.UNVERIFIED_LOCAL_CONTROL,
                        "Cihaz işlemi için kullanıcıdan doğrudan doğrulanmış komut gerekir.", proposal)
     risk = _risk_for(capability)
-    if risk is Risk.EXTERNAL and not allow_external:
-        return PendingConfirmation(capability, proposal,
-                                   "Dış etki için kullanıcı onayı gerekir.")
+    external = risk is Risk.EXTERNAL
+    explicit = external_request is not None or external_action is not None
+    if explicit and not (
+            external and external_request == request and isinstance(external_action, ActionProposal)
+            and external_action.capability_id == proposal.capability_id
+            and external_action.matches_arguments(proposal.arguments)):
+        return Refused(Refusal.SCOPE_MISMATCH, "Talimat bu istek ve hedefle eşleşmiyor.", proposal)
+    payloads = [Payload(DataSource.USER, request.text)]
+    payloads.extend(Payload(DataSource.USER, arg.value)
+                    for arg in proposal.arguments if type(arg.value) is str)
+    policy = evaluate(payloads, scope_profile=scope.profile_id, target_profile=target_profile,
+                      external_recipient=external, explicit_user_instruction=explicit)
+    if not policy.allowed:
+        if policy.asks_user:
+            return PendingConfirmation(capability, proposal, policy.reason)
+        return Refused(Refusal.DATA_POLICY, policy.reason, proposal)
     return Authorization(capability, proposal, decision.request, scope, risk)
 
 

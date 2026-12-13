@@ -16,14 +16,15 @@ from uuid import uuid4
 
 from .paths import ProfilePaths, development_profile
 from .memory import HistoryTurn, Memory
-from .brain import BrainContractError, decide as brain_decide
+from .brain import MAX_HISTORY, BrainContractError, decide as brain_decide
 from .candidates import Candidate, CandidateKind, CandidateSnapshot
+from .context import build_context
+from .core import (Authorization, Refusal, Refused, TrustedLocalControl, TrustedScope,
+                   describe as core_describe)
+from .decision import BrainDecision, DecisionKind, GoalRelation, TaskShape
 from .windows_device import WindowsDevice
 from .windows_worker import WindowsWorker
 from .worker import Receipt, describe as step_describe, execute
-from .context import build_context
-from .core import Authorization, Refused, TrustedLocalControl, TrustedScope, describe as core_describe, is_unverified_claim
-from .decision import BrainDecision, DecisionKind, GoalRelation, TaskShape
 from .permission import apply as permission_apply
 from .credentials import CredentialError, ProfileSecrets
 from .provider import ModelAccess, ModelClass, ProviderError
@@ -79,9 +80,9 @@ def write_event(log, entry):
 
 
 def observed_candidates(history: tuple[HistoryTurn, ...], request, conversation_id: str,
-                        *, limit=3) -> CandidateSnapshot:
+                        *, limit=MAX_HISTORY) -> CandidateSnapshot:
     """Only facts this adapter actually knows: the safe local conversation history."""
-    turns = tuple(turn for turn in history if turn.reply is not None)[-limit:]
+    turns = tuple(turn for turn in history[-limit:] if turn.reply is not None)
     return CandidateSnapshot(
         request.owner_id, request.profile_id, request.created_at,
         tuple(Candidate(CandidateKind.LAST_OUTPUT, turn.request.request_id,
@@ -131,7 +132,8 @@ def report_core_verdict(log, decision, catalog, scope, received, *, workers, tru
                started, finished=finished, request=decision.request,
                error_code=None if accepted else "worker.unverified")
         response = step_describe(step)
-    print("JARVIS: " + response, flush=True)
+    if isinstance(verdict, Refused) and verdict.reason is Refusal.MISSING_DATA:
+        response = response.rstrip(".") + ". Netleştirir misin?"
     return response
 
 
@@ -186,8 +188,10 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     decision = BrainDecision(
                         request, DecisionKind.TASK, "exact_reflex", relation=GoalRelation.NEW,
                         task_shape=TaskShape.DIRECT, action=proposal)
-                    report_core_verdict(log, decision, catalog, scope, received, workers=worker.registry,
-                                        trusted_control=TrustedLocalControl(request, proposal))
+                    response = report_core_verdict(log, decision, catalog, scope, received,
+                                                   workers=worker.registry,
+                                                   trusted_control=TrustedLocalControl(request, proposal))
+                    print("JARVIS: " + response, flush=True)
                     continue
                 # Only answers that already existed when this turn was typed are observable.
                 observed = observed_candidates(memory.context_data(
@@ -199,11 +203,6 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 request = context.request
                 record(log, request.session_id, "request.received",
                        "not_processed" if route is None else "ok", received, request=request)
-                if request.context:
-                    # An explicit answer closes exactly this question; nothing else does.
-                    if context.open_question is not None:
-                        memory.answer_question(conversation_id, context.open_question.request_id,
-                                               answered_by=request.request_id)
                 if route is None:
                     print(f"JARVIS: İstek alındı ({request.request_id}); henüz işlenemiyor.", flush=True)
                     continue
@@ -230,33 +229,36 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 else:
                     decision = turn.decision
                     record(log, session_id, "brain.decided", "ok", received, request=request)
-                    resolved = [context.resolve(reference).status.value
-                                for reference in context.request.context]
-                    if resolved:
+                    pending = context.open_question
+                    unresolved = False
+                    if pending and decision.relation is GoalRelation.CONTINUE and decision.references:
+                        unresolved = (len(decision.references) != 1 or
+                                      decision.references[0] not in context.question_outputs)
+                        if not unresolved and not decision.missing_fields:
+                            memory.answer_question(conversation_id, pending.request_id,
+                                                   answered_by=request.request_id)
+                    if decision.references and not unresolved:
+                        resolved = [context.resolve(ref).status.value for ref in decision.references]
                         print("JARVIS: Kaynak: " + ",".join(resolved), flush=True)
                     print(f"JARVIS: Karar: {decision.kind.value}; istem={turn.prompt_chars} karakter.", flush=True)
-                    if "reference" in decision.missing_fields and context.requires_user_question():
-                        # Candidates and an older question do not block an independent turn.
-                        if context.open_question is None:
+                    if unresolved or ("reference" in decision.missing_fields
+                                      and context.requires_user_question()):
+                        if pending is None:
                             memory.ask(conversation_id, request.request_id,
                                        reference_kind=observed.candidates[0].kind.value,
                                        asked_at=datetime.now(timezone.utc))
                             record(log, session_id, "reference.question", "waiting", received,
                                    request=request)
                         response = "Hangi önceki yanıtı kastediyorsun?"
-                        print("JARVIS: " + response, flush=True)
                     elif decision.kind is DecisionKind.TASK:
                         response = report_core_verdict(log, decision, catalog, scope, received,
                                                        workers=worker.registry)
                     else:
-                        response = ("Etki yok: hiçbir işlem yürütülmedi."
-                                    if is_unverified_claim(decision.kind, turn.reply_text)
-                                    else turn.reply_text)
-                        if response:
-                            print("JARVIS: " + response, flush=True)
+                        response = "Model yanıtı, işlem yürütülmedi: " + turn.reply_text
                     memory.record_reply(conversation_id, request.request_id, response,
-                                        provider_id=route.provider_id, model_id=route.model_id,
+                                        provider_id=turn.provider_id, model_id=turn.model_id,
                                         created_at=datetime.now(timezone.utc))
+                    print("JARVIS: " + response, flush=True)
         except KeyboardInterrupt:
             record(log, session_id, "application.stopped", "cancelled", started)
             print("\nJARVIS: Kapatıldı.", flush=True)
@@ -319,7 +321,8 @@ def main() -> int:
     parser.add_argument("--task-class", choices=[item.value for item in ModelClass],
                         help="Geliştirme denemesi: güvenilir tipli model kullanım sınıfı; niyet çözmez.")
     parser.add_argument("--allow-free-alternative", action="store_true",
-                        help="Groq kota/geçici hata durumunda aynı isteğin sırayla Cloudflare ve Gemini Free'ye gönderilmesine izin ver; özel veri kullanma.")
+                        help="Kota veya geçici hata durumunda aynı isteğin katalogdaki ücretsiz "
+                             "alternatiflere sırayla gönderilmesine izin ver. Özel veri kullanma.")
     parser.add_argument("--configure-free", choices=sorted({
         route.provider_id for route in routes if route.access is ModelAccess.FREE_REMOTE
     }), help="Free hesap anahtarını yerel profilde şifreli sakla.")

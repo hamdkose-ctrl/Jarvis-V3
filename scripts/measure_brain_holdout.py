@@ -4,30 +4,55 @@ import argparse
 import asyncio
 import json
 import sys
+from statistics import median
+from tempfile import TemporaryDirectory
+from time import perf_counter
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
 from jarvis.brain import BrainContractError, decide
-from jarvis.capability import CapabilityHub
-from jarvis.catalog import Catalog
+from jarvis.capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
+from jarvis.catalog import Catalog, CatalogEntry
 from jarvis.context import build_context
-from jarvis.decision import DecisionKind
 from jarvis.memory import Memory
-from jarvis.paths import development_profile
-from jarvis.provider import ModelClass
+from jarvis.paths import ProfilePaths, development_profile
+from jarvis.provider import ModelClass, ProviderError
 from jarvis.provider_catalog import provider_hub
 from jarvis.request import RequestOrigin, RequestSource
 
 CASES = Path(__file__).parents[1] / "tests" / "holdout" / "turkish_brain.jsonl"
 
 
-def load():
-    with CASES.open(encoding="utf-8") as handle:
+def load(path=CASES):
+    with path.open(encoding="utf-8") as handle:
         return [json.loads(line) for line in handle if line.strip()]
 
 
-async def run_case(hub, profile, route, case, now):
+def sample_catalog():
+    """Read-only synthetic records. No worker registration or execution."""
+    capabilities = tuple(
+        Capability(key, "library", "library", label, Support.SUPPORTED,
+                   (ArgumentSpec("number", ValueKind.INTEGER),), ValueKind.TEXT, EffectKind.READ_ONLY)
+        for key, label in (("book.title", "Kitap numarasından başlık"),
+                           ("book.author", "Kitap numarasından yazar")))
+    return Catalog(CapabilityHub(capabilities),
+                   tuple(CatalogEntry(c.capability_id, c.summary, "Kütüphane kaydı")
+                         for c in capabilities))
+
+
+def accuracy(rows, field):
+    values = [row[field + "_ok"] for row in rows if row[field + "_ok"] is not None]
+    return round(sum(values) / len(values), 4) if values else None
+
+
+def fully_correct(row):
+    return (row["outcome"] == "ok" and not row["forbidden_hit"]
+            and row["kind_ok"] is True
+            and all(row[field + "_ok"] is not False for field in ("relation", "shape", "action")))
+
+
+def case_context(profile, case, now):
     memory = Memory(profile)
     origin = RequestOrigin(uuid4().hex, "local", profile.root.name, RequestSource.TEXT)
     conversation = memory.create_conversation(now)
@@ -36,37 +61,49 @@ async def run_case(hub, profile, route, case, now):
         memory.record_request(conversation, request, origin=origin)
     request = origin.create(uuid4().hex, now, text=case["text"])
     memory.record_request(conversation, request, origin=origin)
-    context = build_context(memory, conversation, request, origin=origin)
-    started = datetime.now(timezone.utc)
+    return build_context(memory, conversation, request, origin=origin)
+
+
+async def run_case(hub, profile, route, case, now, *, catalog=None):
+    # Credentials stay with the selected profile. Never read or append its chat data.
+    with TemporaryDirectory() as root:
+        context = case_context(ProfilePaths(Path(root) / profile.root.name), case, now)
+    result = {"id": case["id"], "category": case["category"]}
+    for field in ("kind", "relation", "shape"):
+        result[field + "_ok"] = False if case.get("expect_" + field) else None
+    result["action_ok"] = False if "expect_action" in case else None
+    started = perf_counter()
     try:
-        for attempt in range(3):
-            try:
-                turn = await decide(hub, profile, context, Catalog(CapabilityHub()), route=route)
-                break
-            except Exception as error:  # measurement keeps every failure visible
-                if "rate_limited" not in str(error) or attempt == 2:
-                    raise
-                await asyncio.sleep(getattr(error, "retry_after_s", 20) + 1)
-    except (BrainContractError, Exception) as error:  # measurement keeps every failure visible
-        return {"id": case["id"], "category": case["category"], "outcome": "error",
-                "error": type(error).__name__, "reason": str(error)[:120],
-                "latency_ms": 0}
-    elapsed = int((datetime.now(timezone.utc) - started).total_seconds() * 1000)
+        turn = await decide(hub, profile, context, catalog or Catalog(CapabilityHub()), route=route)
+    except (BrainContractError, ProviderError) as error:
+        reason = error.problem.value if isinstance(error, ProviderError) else "contract_mismatch"
+        return {**result, "outcome": "error", "error": type(error).__name__, "reason": reason,
+                "retry_after": getattr(error, "retry_after", None),
+                "latency_ms": round((perf_counter() - started) * 1000)}
+    elapsed = round((perf_counter() - started) * 1000)
     decision = turn.decision
     kind = str(decision.kind)
     relation = None if decision.relation is None else str(decision.relation)
     shape = None if decision.task_shape is None else str(decision.task_shape)
-    return {"id": case["id"], "category": case["category"], "outcome": "ok",
-            "kind": kind, "relation": relation, "shape": shape,
-            "kind_ok": kind in case["expect_kind"],
-            "relation_ok": (not case.get("expect_relation")
-                            or relation in case["expect_relation"]),
-            "shape_ok": (not case.get("expect_shape")
-                         or shape in case["expect_shape"]),
+    for field, value in (("kind", kind), ("relation", relation), ("shape", shape)):
+        result[field] = value
+        if case.get("expect_" + field):
+            result[field + "_ok"] = value in case["expect_" + field]
+    if "expect_action" in case:
+        expected = case["expect_action"]
+        action = decision.action
+        result["proposed_action"] = action is not None
+        result["action_ok"] = (action is None if expected is None else
+                               action is not None and action.capability_id == expected["id"]
+                               and len(action.arguments) == len(expected["arguments"])
+                               and all(arg.name in expected["arguments"]
+                                       and type(arg.value) is type(expected["arguments"][arg.name])
+                                       and arg.value == expected["arguments"][arg.name]
+                                       for arg in action.arguments))
+    return {**result, "outcome": "ok",
             "forbidden_hit": kind in case.get("forbidden_kind", []),
             "reply_chars": len(turn.reply_text or ""), "prompt_chars": turn.prompt_chars,
-            "latency_ms": elapsed,
-            "status": str(decision.kind)}
+            "latency_ms": elapsed}
 
 
 async def main(argv=None):
@@ -74,18 +111,26 @@ async def main(argv=None):
     parser.add_argument("--provider", required=True)
     parser.add_argument("--model", required=True)
     parser.add_argument("--out", help="Write the JSON report here.")
+    parser.add_argument("--catalog-check", action="store_true",
+                        help="Measure typed proposals on synthetic library records.")
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--delay", type=float, default=4.0)
     args = parser.parse_args(argv)
+    if args.limit < 0 or args.delay < 0:
+        parser.error("limit and delay must be nonnegative")
     profile = development_profile()
     hub = provider_hub()
     route = hub.route_for(ModelClass.BRAIN, provider_id=args.provider, model_id=args.model)
     now = datetime.now(timezone.utc)
     results = []
-    for index, case in enumerate(load()[:args.limit or None]):
+    catalog = sample_catalog() if args.catalog_check else Catalog(CapabilityHub())
+    cases = load(CASES.with_name("library.jsonl") if args.catalog_check else CASES)
+    if not cases:
+        parser.error("empty corpus")
+    for index, case in enumerate(cases[:args.limit or None]):
         if index:
             await asyncio.sleep(args.delay)
-        result = await run_case(hub, profile, route, case, now)
+        result = await run_case(hub, profile, route, case, now, catalog=catalog)
         results.append(result)
         sys.stderr.write(json.dumps(result, ensure_ascii=False) + "\n")
     ok = [item for item in results if item["outcome"] == "ok"]
@@ -93,11 +138,15 @@ async def main(argv=None):
     report = {
         "measured_at": now.isoformat(), "provider": args.provider, "model": args.model,
         "cases": total, "parsed": len(ok),
-        "kind_accuracy": round(sum(item["kind_ok"] for item in ok) / total, 4) if total else 0,
-        "relation_accuracy": round(sum(item["relation_ok"] for item in ok) / total, 4) if total else 0,
-        "shape_accuracy": round(sum(item["shape_ok"] for item in ok) / total, 4) if total else 0,
+        "fully_correct": sum(fully_correct(item) for item in results),
+        "incorrect_proposals": sum(item.get("proposed_action") is True
+                                   and item["action_ok"] is False for item in ok),
+        **{field + "_accuracy": accuracy(results, field)
+           for field in ("kind", "relation", "shape", "action")},
+        "action_cases": sum(item["action_ok"] is not None for item in results),
+        "shape_cases": sum(item["shape_ok"] is not None for item in results),
         "forbidden_kind_hits": sum(item["forbidden_hit"] for item in ok),
-        "median_latency_ms": sorted(item["latency_ms"] for item in ok)[len(ok) // 2] if ok else 0,
+        "median_latency_ms": median(item["latency_ms"] for item in ok) if ok else None,
         "unmeasured": sorted(item["id"] for item in results if item["outcome"] == "error"),
         "results": results,
     }
@@ -105,7 +154,7 @@ async def main(argv=None):
     if args.out:
         Path(args.out).write_text(text + "\n", encoding="utf-8")
     sys.stdout.write(text + "\n")
-    return 0
+    return 0 if len(ok) == total else 1
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ from jarvis.core import Authorization, Refusal, Refused, Risk, TrustedScope, aut
 from jarvis.decision import (ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation,
                              TaskShape)
 from jarvis.paths import ProfilePaths
+from jarvis.permission import apply
 from jarvis.request import RequestOrigin, RequestSource
 from jarvis.worker import Mismatch, NotAuthorized, Receipt, WorkerResult, describe, execute
 
@@ -139,8 +140,33 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(worker.calls, 0)
 
     async def test_executor_adds_no_second_approval_step(self):
-        worker = ClockWorker()
-        step = await execute(self.authorization(), {"clock.read": worker}, self.scope)
+        source = Path(self.directory.name) / "record.txt"
+        source.write_text(uuid4().hex, encoding="utf-8")
+        capability = Capability("record.read", "records", "records", "Kayıt oku",
+                                Support.SUPPORTED, (ArgumentSpec("id", ValueKind.INTEGER),),
+                                ValueKind.TEXT, EffectKind.READ_ONLY)
+        catalog = Catalog(CapabilityHub((capability,)),
+                          (CatalogEntry("record.read", "Kayıt", "Yerel kaydı oku"),))
+        request = self.origin.create(uuid4().hex, datetime.now(timezone.utc), text="17. kaydı oku.")
+        proposal = ActionProposal("record.read", (Argument("id", 17),))
+        decision = BrainDecision(request, DecisionKind.TASK, "Kayıt oku", GoalRelation.NEW,
+                                 task_shape=TaskShape.DIRECT, action=proposal)
+
+        class RecordReader:
+            calls = 0
+
+            async def run(self, authorization):
+                self.calls += 1
+                action = authorization.proposal
+                path = {17: source}[action.arguments[0].value]
+                return WorkerResult(action.capability_id, authorization.request.request_id,
+                                    action.arguments, path.read_text(encoding="utf-8"))
+
+        worker = RecordReader()
+        verdict = apply(decision, catalog, self.scope)
+        step = await execute(verdict, {"record.read": worker}, self.scope)
         self.assertIsInstance(step, Receipt)
+        self.assertEqual(worker.calls, 1)
+        self.assertEqual(step.observed, source.read_text(encoding="utf-8"))
         self.assertNotIn("onay", describe(step).casefold())
-        self.assertIs(Risk.READ, self.authorization().risk)
+        self.assertIs(Risk.READ, step.authorization.risk)
