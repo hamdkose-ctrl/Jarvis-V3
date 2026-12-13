@@ -30,7 +30,10 @@ class FakeInput:
 
 class FakeSD:
     class CallbackStop(Exception): pass
-    def __init__(self): self.stream=None
+    def __init__(self, *, cadence=.001, on_buffer=None):
+        self.stream=None
+        self.cadence=cadence
+        self.on_buffer=on_buffer
     def RawOutputStream(self, **kw):
         self.stream=FakeOutput(self,kw);return self.stream
 
@@ -42,9 +45,13 @@ class FakeOutput:
     def __enter__(self):
         def run():
             try:
-                while not self.stop.wait(.001):
+                while not self.stop.wait(self.sd.cadence):
                     data=bytearray(2*self.kw['blocksize'])
-                    self.kw['callback'](data,self.kw['blocksize'],None,SimpleNamespace(output_underflow=False))
+                    try:
+                        self.kw['callback'](data,self.kw['blocksize'],None,SimpleNamespace(output_underflow=False))
+                    finally:
+                        if self.sd.on_buffer is not None:
+                            self.sd.on_buffer(bytes(data))
                     self.samples+=len(data)//2
             except self.sd.CallbackStop: pass
             finally: self.kw['finished_callback']()
@@ -92,6 +99,18 @@ class DeviceTests(unittest.TestCase):
         sd=FakeSD();report=play(sd,[b'\x01\x00'*160],8000,1,timeout=2)
         self.assertEqual(report['status'],'device_completed');self.assertEqual(report['handed_frames'],160)
         self.assertTrue(sd.stream.closed);self.assertIsNone(report['physical_first_sound_ms'])
+    def test_play_does_not_insert_silence_between_ready_pcm_chunks(self):
+        output = []
+        sd = FakeSD(cadence=.02, on_buffer=output.append)
+        first = b'\x01\x00' * 720  # 90 ms, midway through a 20 ms callback.
+        next_chunk = b'\x02\x00' * 1600
+        report = play(sd, [first, next_chunk], 8000, 1, timeout=3)
+        pcm = b''.join(output)
+        self.assertEqual(report['status'], 'device_completed')
+        self.assertEqual(report['handed_frames'], 2320)
+        self.assertEqual(pcm[1436:1444], b'\x01\x00' * 2 + b'\x02\x00' * 2)
+        self.assertTrue(pcm.startswith(first + next_chunk))
+
     def test_play_cut(self):
         sd=FakeSD();report=play(sd,[b'\x01\x00'*160]*300,8000,1,cut_after_ms=10,timeout=2)
         self.assertEqual(report['status'],'cut');self.assertTrue(sd.stream.aborted);self.assertTrue(report['producer_stopped'])

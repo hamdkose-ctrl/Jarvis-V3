@@ -170,6 +170,10 @@ def play(sd, pcm_chunks, rate, device, *, cut_after_ms=None, interrupt_at=None,
     errors = []
     started = clock()
     priming_bytes = min(buf.capacity, 2 * max(1, rate * 60 // 1000))
+    callback_frames = max(1, rate // 50)
+    # Refill in device-sized pieces. Waiting for room for a full queue's
+    # worth of ready PCM lets a partially filled callback pad a gap.
+    refill_bytes = min(buf.capacity, 2 * callback_frames)
 
     def produce():
         queued = 0
@@ -181,8 +185,8 @@ def play(sd, pcm_chunks, rate, device, *, cut_after_ms=None, interrupt_at=None,
                     raise ValueError('invalid PCM16 block')
                 if metrics['first_chunk_ms'] is None:
                     metrics['first_chunk_ms'] = (clock()-started)*1000
-                for i in range(0,len(pcm),buf.capacity):
-                    block = pcm[i:i+buf.capacity]
+                for i in range(0, len(pcm), refill_bytes):
+                    block = pcm[i:i+refill_bytes]
                     while not stop.is_set():
                         result = buf.offer(token, block)
                         if result is Offer.STALE:
@@ -247,7 +251,7 @@ def play(sd, pcm_chunks, rate, device, *, cut_after_ms=None, interrupt_at=None,
 
         if outcome == 'device_completed':
             with sd.RawOutputStream(device=device, samplerate=rate, channels=1,
-                                dtype='int16', blocksize=max(1,rate//50), latency='low',
+                                dtype='int16', blocksize=callback_frames, latency='low',
                                 callback=callback, finished_callback=done.set) as stream:
                 metrics['device_latency_ms'] = stream.latency*1000
                 while not done.wait(.005):

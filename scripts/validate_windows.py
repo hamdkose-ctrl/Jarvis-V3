@@ -56,6 +56,7 @@ REQUIRED_TESTS = frozenset({
     "test_live_device_probe.DeviceTests.test_old_callback_cannot_drain_new_pcm",
     "test_live_device_probe.DeviceTests.test_pcm",
     "test_live_device_probe.DeviceTests.test_play_completes",
+    "test_live_device_probe.DeviceTests.test_play_does_not_insert_silence_between_ready_pcm_chunks",
     "test_live_device_probe.DeviceTests.test_play_cut",
     "test_live_device_probe.DeviceTests.test_external_interrupt_aborts_only_active_stream",
     "test_live_device_probe.DeviceTests.test_muted_output_skips_device_and_unmute_plays_a_new_response",
