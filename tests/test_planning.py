@@ -12,7 +12,8 @@ from jarvis.planning import (
     PlanProposal, PlanStep, StepInput, describe_plan, reusable_step_candidates,
     validate_catalog,
 )
-from jarvis.runtime import GoalIdentity
+from jarvis.runtime import GoalIdentity, GoalLifecycle
+from jarvis.request import ContextReference
 
 
 def make_step(capability="read", *, dependencies=(), arguments=(), inputs=()):
@@ -48,17 +49,17 @@ class PlanningTests(unittest.TestCase):
     def test_direct_uses_no_plan_and_batch_is_flat(self):
         direct = ActionProposal("read")
         with self.assertRaises(ValueError):
-            PlanProposal(self.goal, 1, TaskShape.DIRECT, batch=(direct,))
+            PlanProposal(self.goal, 1, TaskShape.DIRECT, steps=(self.read,))
         with self.assertRaises(ValueError):
-            PlanProposal(self.goal, 1, TaskShape.SCHEDULED, batch=(direct,))
+            PlanProposal(self.goal, 1, TaskShape.SCHEDULED, steps=(self.read,))
         batch = PlanProposal(self.goal, 1, TaskShape.BATCH,
-                             batch=(direct, ActionProposal("read_text")))
-        self.assertEqual(batch.batch[0], direct)
+                             steps=(self.read, self.other))
+        self.assertEqual(batch.steps[0].action, direct)
         validate_catalog(batch, catalog())
         with self.assertRaises(ValueError):
             batch.dependency_layers()
         with self.assertRaises(ValueError):
-            PlanProposal(self.goal, 1, TaskShape.BATCH, batch=(direct,), steps=(self.read,))
+            PlanProposal(self.goal, 1, TaskShape.BATCH, steps=(self.read, self.calculate))
 
     def test_dependency_layers_and_typed_output_chain(self):
         plan = self.plan(self.output, self.calculate, self.other, self.read)
@@ -123,13 +124,18 @@ class PlanningTests(unittest.TestCase):
             validate_catalog(self.plan(self.read), unsupported)
 
     def test_revision_fence_compares_owner_profile_goal_and_version(self):
-        proposal = self.plan(self.read, version=2)
-        self.assertTrue(proposal.matches_snapshot(self.goal, 2))
-        self.assertFalse(proposal.matches_snapshot(self.goal, 1))
-        self.assertFalse(proposal.matches_snapshot(self.goal, True))
-        self.assertFalse(proposal.matches_snapshot(replace(self.goal, owner_id="other"), 2))
-        self.assertFalse(proposal.matches_snapshot(replace(self.goal, profile_id="other"), 2))
-        self.assertFalse(proposal.matches_snapshot(replace(self.goal, goal_id=uuid4().hex), 2))
+        proposal = replace(self.plan(self.read, version=3), base_plan_version=2)
+        running = GoalLifecycle.RUNNING
+        self.assertTrue(proposal.matches_snapshot(self.goal, 3, 2, running))
+        self.assertFalse(proposal.matches_snapshot(self.goal, 4, 2, running))
+        self.assertFalse(proposal.matches_snapshot(self.goal, 3, 1, running))
+        self.assertFalse(proposal.matches_snapshot(self.goal, True, 2, running))
+        self.assertFalse(proposal.matches_snapshot(self.goal, 3, True, running))
+        for status in (GoalLifecycle.PAUSED, GoalLifecycle.CANCELLED, GoalLifecycle.SUCCEEDED):
+            self.assertFalse(proposal.matches_snapshot(self.goal, 3, 2, status))
+        self.assertFalse(proposal.matches_snapshot(replace(self.goal, owner_id="other"), 3, 2, running))
+        self.assertFalse(proposal.matches_snapshot(replace(self.goal, profile_id="other"), 3, 2, running))
+        self.assertFalse(proposal.matches_snapshot(replace(self.goal, goal_id=uuid4().hex), 3, 2, running))
 
     def test_revision_reuses_only_unchanged_accepted_dependency_closure(self):
         previous = self.plan(self.read, self.other, self.calculate, self.output)
@@ -161,6 +167,35 @@ class PlanningTests(unittest.TestCase):
         plan = self.plan(step, self.calculate, self.output)
         self.assertEqual(describe_plan(plan), "Önerilen plan: Saati oku → calculate → output")
         action = ActionProposal("read", (Argument("secret", "private"),))
-        batch = PlanProposal(self.goal, 1, TaskShape.BATCH, batch=(action,))
+        batch = PlanProposal(self.goal, 1, TaskShape.BATCH,
+                             steps=(replace(self.read, action=action),))
         self.assertNotIn("private", describe_plan(batch))
         self.assertNotIn("tamamlandı", describe_plan(plan))
+
+    def test_batch_revision_preserves_only_unchanged_prefix(self):
+        previous = PlanProposal(self.goal, 1, TaskShape.BATCH,
+                                steps=(self.read, self.other))
+        accepted = (self.read.step_id, self.other.step_id)
+        reordered = PlanProposal(self.goal, 2, TaskShape.BATCH,
+                                 steps=(self.other, self.read))
+        self.assertEqual(reusable_step_candidates(previous, reordered, accepted), ())
+        changed = replace(self.other, acceptance="new criterion")
+        revised = PlanProposal(self.goal, 2, TaskShape.BATCH,
+                               steps=(self.read, changed))
+        self.assertEqual(reusable_step_candidates(previous, revised, accepted),
+                         (self.read.step_id,))
+
+    def test_plan_literal_references_must_be_observed(self):
+        ref = ContextReference("file", "actual")
+        hub = CapabilityHub((Capability("read_file", "files", "files", "read",
+                            Support.SUPPORTED,
+                            (ArgumentSpec("file", ValueKind.REFERENCE, reference_kind="file"),),
+                            ValueKind.TEXT, EffectKind.READ_ONLY),))
+        step = make_step("read_file", arguments=(Argument("file", ref),))
+        proposal = self.plan(step)
+        with self.assertRaises(ValueError):
+            validate_catalog(proposal, hub)
+        validate_catalog(proposal, hub, available_references=(ref,))
+        with self.assertRaises(ValueError):
+            validate_catalog(proposal, hub,
+                             available_references=(ContextReference("file", "other"),))
