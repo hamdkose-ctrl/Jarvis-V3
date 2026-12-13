@@ -1,18 +1,28 @@
 """Stage 10 preparation; no claims of live Worker or device acceptance."""
 
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from datetime import datetime, timezone
+from pathlib import Path
+import tempfile
 from threading import Barrier
 import unittest
 from uuid import uuid4
 
-from jarvis.core_goals import GoalState, GoalStep
-from jarvis.decision import ActionProposal, TaskShape
+from jarvis.core_goals import GoalCore, GoalState, GoalStep
+from jarvis.capability import Capability, CapabilityHub, EffectKind, Support, ValueKind
+from jarvis.catalog import Catalog, CatalogEntry
+from jarvis.core import TrustedScope
+from jarvis.paths import ProfilePaths
+from jarvis.permission import apply
+from jarvis.worker import WorkerResult
+from jarvis.decision import ActionProposal, BrainDecision, DecisionKind, GoalRelation, TaskShape
 from jarvis.planning import PlanProposal, PlanStep
-from jarvis.request import ContextReference
+from jarvis.request import ContextReference, RequestOrigin, RequestSource
 from jarvis.runtime import Correlation, GoalIdentity, GoalLifecycle
 from jarvis.scheduler import (
-    CapacityDemand, ReservationBook, candidate_current, ready_candidates,
+    CanonicalScheduler, CapacityDemand, ReservationBook, candidate_current, ready_candidates,
 )
 
 
@@ -49,7 +59,7 @@ class SchedulerReadinessTests(unittest.TestCase):
     def test_batch_remains_ordered(self):
         state = self.state(TaskShape.BATCH)
         self.assertEqual([c.step_id for c in ready_candidates(state)], [self.first.step_id])
-        running = replace(state, steps=(replace(state.steps[0], lifecycle=GoalLifecycle.RUNNING),
+        running = replace(state, steps=(replace(state.steps[0], lifecycle=GoalLifecycle.RUNNING, attempt_id=uuid4().hex),
                                         state.steps[1]))
         self.assertEqual(ready_candidates(running), ())
 
@@ -152,3 +162,154 @@ class ReservationTests(unittest.TestCase):
             leases = list(pool.map(reserve, ("file:a", "file:b")))
         self.assertEqual(len(leases), 2)
         self.assertNotEqual(leases[0], leases[1])
+
+
+class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
+    """Real SQLite CAS and file observations; controllable async Worker timing."""
+
+    async def asyncSetUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.core = GoalCore(ProfilePaths(self.root / "p"))
+        self.origin = RequestOrigin(uuid4().hex, "local", "p", RequestSource.TEXT)
+        self.conv = uuid4().hex
+        self.catalog = Catalog(CapabilityHub(tuple(
+            Capability(key, "files", "files", key, Support.SUPPORTED, (),
+                       ValueKind.TEXT, EffectKind.READ_ONLY) for key in ("read_a", "read_b")
+        )), tuple(CatalogEntry(key, key, "Read a fixture") for key in ("read_a", "read_b")))
+        self.scheduler = CanonicalScheduler(self.core)
+        self.addAsyncCleanup(self.scheduler.drain)
+        self.gate = asyncio.Event()
+        async def release_gate():
+            self.gate.set()
+        self.addAsyncCleanup(release_gate)
+        self.started = {key: asyncio.Event() for key in ("read_a", "read_b")}
+        self.count = {key: 0 for key in self.started}
+        test = self
+
+        class Reader:
+            async def run(self, auth):
+                key = auth.capability.capability_id
+                test.count[key] += 1
+                test.started[key].set()
+                await test.gate.wait()
+                value = await asyncio.to_thread((test.root / key).read_text, encoding="utf-8")
+                return WorkerResult(key, auth.request.request_id, auth.proposal.arguments, value)
+
+        for key in self.started:
+            (self.root / key).write_text(key, encoding="utf-8")
+        self.workers = {key: Reader() for key in self.started}
+
+    def plan(self, *keys):
+        request = self.origin.create(uuid4().hex, datetime.now(timezone.utc), text="Dosyaları oku")
+        decision = BrainDecision(request, DecisionKind.TASK, "Oku", GoalRelation.NEW,
+                                 task_shape=TaskShape.LONG)
+        state = self.core.resolve(decision, self.conv, origin=self.origin, cards=()).state
+        plan = PlanProposal(state.identity, state.version, TaskShape.LONG, request.request_id,
+                            steps=tuple(PlanStep(uuid4().hex, ActionProposal(key), key, "observed")
+                                        for key in keys))
+        state = self.core.install_plan(plan, request, self.conv, origin=self.origin,
+                                       hub=self.catalog.hub)
+        return request, state
+
+    def current(self, request, state):
+        return self.core.read(state.identity.goal_id, self.conv, request, origin=self.origin)
+
+    def auth(self, request, key):
+        return apply(BrainDecision(request, DecisionKind.TASK, key, GoalRelation.NEW,
+                                   task_shape=TaskShape.DIRECT, action=ActionProposal(key)),
+                     self.catalog, TrustedScope("p", request.session_id))
+
+    def run_step(self, request, candidate, key, **kw):
+        return self.scheduler.run_read_step(candidate, self.auth(request, key), self.conv,
+                   origin=self.origin, catalog=self.catalog, workers=self.workers, **kw)
+
+    async def wait_started(self, key):
+        await asyncio.wait_for(self.started[key].wait(), 5)
+
+    async def test_independent_real_reads_and_duplicate_start(self):
+        request, state = self.plan("read_a", "read_b")
+        first = ready_candidates(state)[0]
+        a = asyncio.create_task(self.run_step(request, first, "read_a", exclusive=("file:a",)))
+        try:
+            await self.wait_started("read_a")
+            self.assertIsNone(await self.run_step(request, first, "read_a"))
+            live = self.current(request, state)
+            second = ready_candidates(live)[0]
+            b = asyncio.create_task(self.run_step(request, second, "read_b", exclusive=("file:b",)))
+            await self.wait_started("read_b")
+            self.assertFalse(a.done())
+            self.assertFalse(b.done())
+        finally:
+            self.gate.set()
+        await asyncio.gather(a, b)
+        current = self.current(request, state)
+        self.assertEqual(current.lifecycle, GoalLifecycle.SUCCEEDED)
+        self.assertEqual([s.value for s in current.steps], ["read_a", "read_b"])
+        self.assertEqual(self.count, {"read_a": 1, "read_b": 1})
+
+    async def test_conflicting_resource_waits_and_ui_await_can_end(self):
+        req1, first = self.plan("read_a")
+        req2, second = self.plan("read_b")
+        a = asyncio.create_task(self.run_step(req1, ready_candidates(first)[0], "read_a",
+                                             exclusive=("desktop:session",)))
+        try:
+            await self.wait_started("read_a")
+            a.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await a
+            self.assertIsNone(await self.run_step(req2, ready_candidates(second)[0], "read_b",
+                                                 exclusive=("desktop:session",)))
+            self.assertEqual(self.count["read_b"], 0)
+        finally:
+            self.gate.set()
+        await self.scheduler.drain()
+        self.assertEqual(self.current(req1, first).lifecycle, GoalLifecycle.SUCCEEDED)
+        await self.run_step(req2, ready_candidates(second)[0], "read_b",
+                            exclusive=("desktop:session",))
+        self.assertEqual(self.current(req2, second).lifecycle, GoalLifecycle.SUCCEEDED)
+
+    def cancel(self, state):
+        origin = replace(self.origin, available_references=(state.card.reference,))
+        request = origin.create(uuid4().hex, datetime.now(timezone.utc), text="Bu hedefi iptal et")
+        decision = BrainDecision(request, DecisionKind.TASK, "İptal", GoalRelation.CANCEL,
+                                 task_shape=TaskShape.DIRECT, references=(state.card.reference,))
+        result = self.core.resolve(decision, self.conv, origin=origin, cards=(state.card,))
+        self.assertIsNotNone(result.state)
+
+    async def test_cancel_after_scan_and_late_result_rejected(self):
+        request, state = self.plan("read_a")
+        candidate = ready_candidates(state)[0]
+        self.cancel(state)
+        self.assertIsNone(await self.run_step(request, candidate, "read_a"))
+        self.assertEqual(self.count["read_a"], 0)
+        request, state = self.plan("read_a")
+        a = asyncio.create_task(self.run_step(request, ready_candidates(state)[0], "read_a"))
+        try:
+            await self.wait_started("read_a")
+            self.cancel(self.current(request, state))
+        finally:
+            self.gate.set()
+        self.assertIsNone(await a)
+        result = self.current(request, state)
+        self.assertEqual(result.lifecycle, GoalLifecycle.CANCELLED)
+        self.assertFalse(result.steps[0].evidence)
+        self.assertEqual(self.count["read_a"], 1)
+
+    async def test_expired_result_does_not_free_resource_until_exit(self):
+        request, state = self.plan("read_a")
+        req2, second = self.plan("read_b")
+        a = asyncio.create_task(self.run_step(request, ready_candidates(state)[0], "read_a",
+                                             exclusive=("desktop:session",), deadline_s=1))
+        try:
+            await self.wait_started("read_a")
+            await asyncio.sleep(1.1)
+            self.assertIsNone(await self.run_step(req2, ready_candidates(second)[0], "read_b",
+                                                 exclusive=("desktop:session",)))
+            self.assertEqual(self.count["read_b"], 0)
+        finally:
+            self.gate.set()
+        await a
+        self.assertEqual(self.current(request, state).lifecycle, GoalLifecycle.FAILED)
+        self.assertFalse(self.current(request, state).steps[0].evidence)
