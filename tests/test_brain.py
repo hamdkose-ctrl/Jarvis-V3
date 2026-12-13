@@ -127,6 +127,35 @@ class BrainDecideTests(BrainCase):
         self.adapter.answer = answer
         return await decide(self.providers, self.profile, context, self.catalog, route=self.route)
 
+    async def test_recalled_data_requires_remote_consent_and_never_adds_references(self):
+        fact = self.memory.set_knowledge("orkide", "private specimen", source="fixture",
+                                         updated_at=datetime.now(timezone.utc))
+        req = self.origin.create(uuid4().hex, datetime.now(timezone.utc), text="orkide bakım")
+        self.memory.record_request(self.conversation, req, origin=self.origin)
+        context = build_context(self.memory, self.conversation, req, origin=self.origin,
+                                include_recall=True)
+        self.assertEqual(context.recalled_knowledge, (fact,))
+        self.assertEqual(context.available_references, ())
+        self.assertEqual(context.goal_references, ())
+        calls = []
+        answer = self.decision(req)
+        class CaptureHub:
+            async def generate(self, call, **kwargs):
+                calls.append(call.messages[0].text)
+                return ModelReply("model", answer, "capture")
+        remote = ModelRoute("capture", "model", ModelAccess.FREE_REMOTE)
+        for route, fallback, consent, expected in (
+                (self.route, False, False, True),
+                (self.route, True, False, False),
+                (remote, False, False, False),
+                (remote, False, True, True)):
+            result = await decide(CaptureHub(), self.profile, context, self.catalog,
+                                  route=route, allow_alternative=fallback,
+                                  allow_remote_recall=consent)
+            self.assertEqual("private specimen" in calls[-1], expected)
+            self.assertEqual(("knowledge", str(fact.version)) in result.memory_sources, expected)
+            self.assertIs(result.decision.kind, DecisionKind.CHAT)
+
     async def test_chat_decision_uses_json_mode_and_returns_only_a_proposal(self):
         context = self.ask("Merhaba, nasılsın?")
         turn = await self.call(context, self.decision(context.request, reply="İyiyim, teşekkürler."))
