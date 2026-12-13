@@ -2,7 +2,9 @@
 
 import argparse
 import asyncio
+import hashlib
 import json
+import subprocess
 import sys
 from statistics import median
 from tempfile import TemporaryDirectory
@@ -21,7 +23,32 @@ from jarvis.provider import ModelClass, ProviderError
 from jarvis.provider_catalog import provider_hub
 from jarvis.request import RequestOrigin, RequestSource
 
-CASES = Path(__file__).parents[1] / "tests" / "holdout" / "turkish_brain.jsonl"
+REPO = Path(__file__).resolve().parents[1]
+CASES = REPO / "tests" / "holdout" / "turkish_brain.jsonl"
+
+
+def checkout_identity():
+    """Development evidence only; no git dependency in the production path."""
+    try:
+        sha = subprocess.run(["git", "rev-parse", "--verify", "HEAD"], cwd=REPO,
+                             check=True, capture_output=True, text=True, timeout=10).stdout.strip()
+        status = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=REPO,
+                                check=True, capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None, False
+    if len(sha) != 40 or any(char not in "0123456789abcdef" for char in sha):
+        return None, False
+    return sha, not status.strip()
+
+
+def exact_source(start, end):
+    return start[0] is not None and start == end and start[1] is True
+
+
+def acceptance_exit(report):
+    if not report["measurement_complete"]:
+        return 1
+    return 0 if report["corpus_gate"] == "pass" and report["exact_source"] else 2
 
 
 def load(path=CASES):
@@ -140,7 +167,10 @@ async def main(argv=None):
     now = datetime.now(timezone.utc)
     results = []
     catalog = sample_catalog() if args.catalog_check else Catalog(CapabilityHub())
-    cases = load(CASES.with_name("library.jsonl") if args.catalog_check else CASES)
+    corpus = CASES.with_name("library.jsonl") if args.catalog_check else CASES
+    before = checkout_identity()
+    corpus_digest = hashlib.sha256(corpus.read_bytes()).hexdigest()
+    cases = load(corpus)
     if not cases:
         parser.error("empty corpus")
     for index, case in enumerate(cases[:args.limit or None]):
@@ -166,17 +196,22 @@ async def main(argv=None):
         "unmeasured": sorted(item["id"] for item in results if item["outcome"] == "error"),
         "results": results,
     }
+    after = checkout_identity()
+    report["source_sha"] = before[0]
+    report["end_sha"] = after[0]
+    report["exact_source"] = (exact_source(before, after)
+                              and hashlib.sha256(corpus.read_bytes()).hexdigest() == corpus_digest)
+    report["corpus"] = corpus.name
+    report["corpus_sha256"] = corpus_digest
     report["measurement_complete"] = len(ok) == total
     report["corpus_gate"] = corpus_gate(report, complete_corpus=total == len(cases))
     text = json.dumps(report, ensure_ascii=False, indent=2)
     if args.out:
         Path(args.out).write_text(text + "\n", encoding="utf-8")
     sys.stdout.write(text + "\n")
-    if not report["measurement_complete"]:
-        return 1
-    if args.require_acceptance and report["corpus_gate"] != "pass":
-        return 2
-    return 0
+    if args.require_acceptance:
+        return acceptance_exit(report)
+    return 0 if report["measurement_complete"] else 1
 
 
 if __name__ == "__main__":

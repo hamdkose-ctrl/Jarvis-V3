@@ -10,7 +10,9 @@ from uuid import uuid4
 from jarvis.capability import (ArgumentSpec, Capability, CapabilityHub, EffectKind, Support,
                                ValueKind)
 from jarvis.catalog import Catalog, CatalogEntry
-from jarvis.core import Authorization, Instruction, Mismatch, Receipt, Refused, Risk, TrustedScope, authorize
+from jarvis.core import (Authorization, Instruction, Mismatch, PendingConfirmation, Receipt,
+                         Refusal, Refused, Risk, TrustedScope, authorize)
+from jarvis.datapolicy import DataSource, Payload
 from jarvis.decision import (ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation,
                              TaskShape)
 from jarvis.paths import ProfilePaths
@@ -147,6 +149,35 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
                               NotAuthorized)
         self.assertEqual(worker.calls, 0)
 
+    async def test_actual_core_refusals_never_reach_worker(self):
+        decision = self.decision()
+        bound = Instruction(decision.request, ActionProposal("clock.read", (Argument("zone", "local"),)))
+        worker = ClockWorker()
+        wrong_target = replace(decision, action=ActionProposal("clock.read", (Argument("zone", "other"),)))
+        forged_ref = replace(decision, references=(ContextReference("account", "invented"),))
+        external = replace(self.capability, effect_kind=EffectKind.EXTERNAL_CHANGE)
+        external_catalog = Catalog(CapabilityHub((external,)), self.catalog.entries)
+        verdicts = (
+            (authorize(decision, self.catalog, self.scope), Refusal.UNVERIFIED_ACTION),
+            (authorize(wrong_target, self.catalog, self.scope, instruction=bound), Refusal.SCOPE_MISMATCH),
+            (authorize(forged_ref, self.catalog, self.scope, instruction=bound), Refusal.INVALID_REFERENCE),
+            (authorize(decision, self.catalog, self.scope, instruction=bound, target_profile="other"),
+             Refusal.DATA_POLICY),
+            (authorize(decision, external_catalog, self.scope, instruction=bound), None),
+            (authorize(decision, self.catalog, self.scope, instruction=Instruction(
+                decision.request, bound.action, argument_payloads=(
+                    ("zone", Payload(DataSource.PROFILE_RECORD, "local", "other")),))),
+             Refusal.DATA_POLICY),
+        )
+        for verdict, reason in verdicts:
+            if reason is None:
+                self.assertIsInstance(verdict, PendingConfirmation)
+            else:
+                self.assertIsInstance(verdict, Refused)
+                self.assertIs(verdict.reason, reason)
+            self.assertIsInstance(await self.dispatch(verdict, worker), NotAuthorized)
+        self.assertEqual(worker.calls, 0)
+
     async def test_executor_adds_no_second_approval_step(self):
         source = Path(self.directory.name) / "record.txt"
         source.write_text(uuid4().hex, encoding="utf-8")
@@ -162,13 +193,15 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
 
         class RecordReader:
             calls = 0
+            override = None
 
             async def run(self, authorization, *, correlation):
                 self.calls += 1
                 action = authorization.proposal
                 path = {17: source}[action.arguments[0].value]
                 return WorkerResult(correlation, action.capability_id, ResultStatus.SUCCEEDED,
-                                    EffectState.NONE, path.read_text(encoding="utf-8"),
+                                    EffectState.NONE, (path.read_text(encoding="utf-8")
+                                                       if self.override is None else self.override),
                                     (ContextReference("observation", correlation.attempt_id),),
                                     arguments=action.arguments)
 
@@ -186,3 +219,8 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(step.observed, source.read_text(encoding="utf-8"))
         self.assertNotIn("onay", describe(step).casefold())
         self.assertIs(Risk.READ, step.authorization.risk)
+        worker.override = "invented observation"
+        rejected = await execute(verdict, {"record.read": worker}, self.scope,
+                                 verifiers={"record.read": verify_record})
+        self.assertIsInstance(rejected, Mismatch)
+        self.assertEqual(worker.calls, 2)

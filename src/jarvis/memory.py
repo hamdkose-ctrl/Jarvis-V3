@@ -295,7 +295,7 @@ class Memory:
                                  ORDER BY sequence DESC LIMIT ?""", (conversation_id, limit)).fetchall()
             return tuple(self._turn(row) for row in reversed(rows))
 
-    def context_data(self, conversation_id: str, request: Request, *, limit=20, question_limit=6):
+    def context_data(self, conversation_id: str, request: Request, *, limit=20, question_limit):
         """Read history, preferences and pending reference sources in one transaction."""
         limit = self._limit(limit)
         question_limit = self._limit(question_limit)

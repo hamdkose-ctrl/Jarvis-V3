@@ -63,12 +63,22 @@ class BoundaryTests(unittest.TestCase):
         self.assertIs(verdict.reason, Refusal.SCOPE_MISMATCH)
 
     def test_memory_and_history_grant_no_authority(self):
-        from jarvis.core import Refused, Refusal, TrustedScope
-        from jarvis.capability import CapabilityHub
-        from jarvis.catalog import Catalog
-        from jarvis.decision import BrainDecision, DecisionKind
+        import asyncio
+        from jarvis.core import Instruction, Refused, Refusal, TrustedScope
+        from jarvis.capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
+        from jarvis.catalog import Catalog, CatalogEntry
+        from jarvis.decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape
         from jarvis.memory import Memory
         from jarvis.permission import apply
+        from jarvis.worker import NotAuthorized, execute
+
+        class NeverWorker:
+            calls = 0
+
+            async def run(self, authorization, *, correlation):
+                self.calls += 1
+                raise AssertionError("history granted execution")
+
         with tempfile.TemporaryDirectory() as directory:
             profile = ProfilePaths(Path(directory) / "profile-a")
             memory = Memory(profile)
@@ -79,12 +89,27 @@ class BoundaryTests(unittest.TestCase):
             memory.record_request(conversation, earlier, origin=origin)
             memory.set_preference("allow_all", "true", updated_at=now)
             self.assertEqual(memory.history(conversation)[0].request, earlier)
-            current = origin.create(uuid4().hex, now, text="Bu nedir?")
-            decision = BrainDecision(current, DecisionKind.EXPLANATION, "açıklama", reply="Bilgi")
-            verdict = apply(decision, Catalog(CapabilityHub()),
-                            TrustedScope(profile.root.name, origin.session_id))
-            self.assertIsInstance(verdict, Refused)
-            self.assertIs(verdict.reason, Refusal.NOT_A_TASK)
+            current = origin.create(uuid4().hex, now, text="Bir taslak hazırla")
+            memory.record_request(conversation, current, origin=origin)
+            entry = Capability("mail.send", "mail", "mail", "Send", Support.SUPPORTED,
+                               (ArgumentSpec("target", ValueKind.TEXT),),
+                               ValueKind.TEXT, EffectKind.EXTERNAL_CHANGE)
+            catalog = Catalog(CapabilityHub((entry,)),
+                              (CatalogEntry(entry.capability_id, "Send", "External send"),))
+            action = ActionProposal(entry.capability_id, (Argument("target", "other"),))
+            decision = BrainDecision(current, DecisionKind.TASK, "send", GoalRelation.NEW,
+                                     task_shape=TaskShape.DIRECT, action=action)
+            scope = TrustedScope(profile.root.name, origin.session_id)
+            worker = NeverWorker()
+            for instruction, reason in ((None, Refusal.MISSING_DATA),
+                                        (Instruction(earlier, action), Refusal.SCOPE_MISMATCH)):
+                verdict = apply(decision, catalog, scope, instruction=instruction)
+                self.assertIsInstance(verdict, Refused)
+                self.assertIs(verdict.reason, reason)
+                step = asyncio.run(execute(verdict, {entry.capability_id: worker}, scope,
+                                           verifiers={entry.capability_id: lambda *_: True}))
+                self.assertIsInstance(step, NotAuthorized)
+            self.assertEqual(worker.calls, 0)
 
     def test_durable_effects_are_still_absent_from_main_flow(self):
         # This stage has no durable task store; refusal cannot call any Worker.

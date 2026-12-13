@@ -26,3 +26,17 @@ class BrainMeasurementTests(unittest.TestCase):
         self.assertEqual(measurement.corpus_gate(report, complete_corpus=False), "unmeasured")
         self.assertEqual(measurement.corpus_gate(dict(report, cases=0, parsed=0),
                                                 complete_corpus=True), "unmeasured")
+
+    def test_acceptance_requires_exact_clean_source_and_complete_measurement(self):
+        sha = "a" * 40
+        self.assertTrue(measurement.exact_source((sha, True), (sha, True)))
+        for before, after in (((sha, True), ("b" * 40, True)),
+                              ((sha, False), (sha, False)),
+                              ((None, False), (None, False)),
+                              ((sha, True), (sha, False))):
+            self.assertFalse(measurement.exact_source(before, after))
+        report = {"measurement_complete": True, "corpus_gate": "pass", "exact_source": True}
+        self.assertEqual(measurement.acceptance_exit(report), 0)
+        self.assertEqual(measurement.acceptance_exit(dict(report, exact_source=False)), 2)
+        self.assertEqual(measurement.acceptance_exit(dict(report, corpus_gate="fail")), 2)
+        self.assertEqual(measurement.acceptance_exit(dict(report, measurement_complete=False)), 1)
