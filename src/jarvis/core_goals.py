@@ -281,11 +281,9 @@ def _reduce(state: GoalState, relation: GoalRelation, intent: str) -> GoalState:
             raise GoalConflict("paused_goal_requires_resume")
     else:
         raise GoalConflict("invalid_relation")
-    # Only read-only attempts can be claimed in this stage's current path.
-    # Revoke their attempt identity on pause/revision; the reservation remains
-    # occupied until actual physical exit. A fresh read requires a resumed or
-    # revised valid plan, never the old attempt. Effectful claims must extend
-    # this reducer before admission; their uncertain outcome cannot be reset.
+    # Revoke attempt identity on pause/revision; the reservation remains
+    # occupied until actual physical exit. Reads can resume; an interrupted
+    # local mutation is uncertain and cannot be blindly repeated.
     steps = state.steps
     if relation in (GoalRelation.PAUSE, GoalRelation.CANCEL, GoalRelation.ADD, GoalRelation.CHANGE):
         target = GoalLifecycle.CANCELLED if relation is GoalRelation.CANCEL else GoalLifecycle.CREATED
@@ -673,8 +671,8 @@ class GoalCore:
                             *, origin: RequestOrigin, catalog, allow_local_change=False):
         """Bind the selected step to the one existing authorization boundary.
 
-        Stage 09 exercises actual read-only observations. Effectful execution,
-        attempt leases and restart reconciliation remain 10/11 responsibilities.
+        Local changes require explicit trusted runtime opt-in and a guarded
+        registered adapter. External changes and durable reconciliation remain excluded.
         """
         from .capability import EffectKind
         from .core import Authorization, TrustedScope, _authorize_action
@@ -825,6 +823,11 @@ class GoalCore:
             lifecycle = GoalLifecycle.SUCCEEDED
         elif any(s.lifecycle is GoalLifecycle.UNKNOWN for s in steps):
             lifecycle = GoalLifecycle.UNKNOWN
+            # Fail closed on outstanding siblings while their physical leases
+            # remain held. Their late outcomes cannot change this terminal goal.
+            new = replace(new, steps=tuple(replace(s, lifecycle=GoalLifecycle.UNKNOWN
+                          if s.local_effect else GoalLifecycle.CANCELLED, attempt_id=None)
+                          if s.lifecycle is GoalLifecycle.RUNNING else s for s in steps))
         elif ready_candidates(new) or any(s.lifecycle is GoalLifecycle.RUNNING for s in steps):
             lifecycle = GoalLifecycle.RUNNING
         elif any(s.lifecycle is GoalLifecycle.SUCCEEDED for s in steps):
@@ -854,7 +857,7 @@ class GoalCore:
             target = GoalLifecycle.UNKNOWN if step.local_effect and book.effect_started(lease) else GoalLifecycle.FAILED
             steps = tuple(replace(s, lifecycle=target, attempt_id=None)
                           if s.step_id == step.step_id else s for s in old.steps)
-            return self._commit_read_steps(db, old, steps)
+            return self._commit_steps(db, old, steps)
 
     def record_direct(self, receipt, conversation_id, *, origin: RequestOrigin):
         """Record an accepted non-reflex short result, not a second execution path.
