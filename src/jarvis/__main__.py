@@ -250,7 +250,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             response = "Model yanıtı, işlem yürütülmedi: " + turn.reply_text
                     memory.record_reply(conversation_id, request.request_id, response,
                                         provider_id=turn.provider_id, model_id=turn.model_id,
-                                        created_at=datetime.now(timezone.utc))
+                                        created_at=datetime.now(timezone.utc),
+                                        memory_sources=turn.memory_sources)
                     print("JARVIS: " + response, flush=True)
         except KeyboardInterrupt:
             record(log, session_id, "application.stopped", "cancelled", started)
@@ -324,7 +325,7 @@ def main() -> int:
                         help="İlgili geçmiş hafıza ve kaynaklı bilgilerin seçilen uzak modele gönderilmesine izin ver.")
     memory_action = parser.add_mutually_exclusive_group()
     memory_action.add_argument("--forget-conversation", action="store_true",
-                               help="stdin: konuşma kimliği. Konuşmayı ve doğrudan bağlı bilgileri sil.")
+                               help="stdin: konuşma kimliği. Konuşma içeriğini ve bağlı bilgileri sil; hedef kimliğini koru.")
     memory_action.add_argument("--list-conversations", action="store_true", help="Yerel konuşma kimliklerini listele.")
     memory_action.add_argument("--show-conversation", metavar="ID", help="Seçilen yerel konuşmanın son 20 kaydını göster.")
     memory_action.add_argument("--set-preference", metavar="KEY",
@@ -381,7 +382,7 @@ def main() -> int:
                     if not memory.forget_conversation(sys.stdin.readline().strip()):
                         print("JARVIS: Konuşma bulunamadı.", file=sys.stderr)
                         return 1
-                    print("JARVIS: Konuşma ve doğrudan bağlı bilgileri silindi.")
+                    print("JARVIS: Konuşma içeriği ve bağlı bilgiler silindi; hedef kimliği korundu.")
                 elif args.list_conversations:
                     for conversation_id in memory.conversations():
                         print(conversation_id)
