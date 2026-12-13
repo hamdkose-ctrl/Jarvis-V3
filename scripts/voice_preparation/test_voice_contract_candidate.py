@@ -2,7 +2,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from jarvis.voice_input import CaptureGate
-from voice_contract_candidate import PlaybackBuffer, Offer
+from jarvis.voice_output import PlaybackBuffer, Offer
 
 A = b'\x11\x11' * 3
 B = b'\x22\x22' * 3

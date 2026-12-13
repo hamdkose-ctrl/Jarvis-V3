@@ -367,7 +367,7 @@ class ApplicationTests(unittest.TestCase):
 
         received = []
 
-        def microphone(origin, model_dir, device):
+        def microphone(origin, model_dir, device, *, output):
             for text in ("Şu an saat kaç?", "Ekranı yüzde 48 yap."):
                 gate = CaptureGate()
                 handle = gate.begin(origin.profile_id, origin.session_id)
@@ -388,9 +388,10 @@ class ApplicationTests(unittest.TestCase):
         route = SimpleNamespace(provider_id="gemini", model_id="gemini-3.5-flash-lite")
         with redirect_stdout(stdout), patch("jarvis.__main__.microphone_requests", new=microphone), \
                 patch("jarvis.__main__.brain_decide", new=answer), \
+                patch("jarvis.__main__.VoiceOutput.open") as open_voice, \
                 patch.object(WindowsDevice, "write_level") as write:
             self.assertEqual(text_session(ProfilePaths(self.root), 0, hub=None, route=route,
-                                          voice_model_dir=self.root), 0)
+                                          voice_model_dir=self.root, speech_model_dir=self.root), 0)
         write.assert_not_called()
         self.assertEqual(received, [RequestSource.VOICE, RequestSource.VOICE])
         self.assertRegex(stdout.getvalue(), r"clock.read; gözlenen=\d\d:\d\d:\d\d")
@@ -401,6 +402,10 @@ class ApplicationTests(unittest.TestCase):
         turns = memory.history(memory.conversations()[0])
         self.assertEqual([turn.request.source for turn in turns], received)
         self.assertRegex(turns[0].reply, r"clock.read; gözlenen=\d\d:\d\d:\d\d")
+        output = open_voice.return_value
+        self.assertEqual([call.args[0] for call in output.speak.call_args_list],
+                         [turn.reply for turn in turns])
+        output.stop.assert_called_once_with()
 
     def test_written_model_report_cannot_execute_or_store_a_success_claim(self):
         from jarvis.decision import ActionProposal, Argument, GoalRelation, TaskShape

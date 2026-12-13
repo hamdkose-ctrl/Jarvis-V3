@@ -185,7 +185,7 @@ class VoiceInputError(RuntimeError):
     """The local microphone or recognizer could not deliver a final utterance."""
 
 
-def microphone_requests(origin, model_dir, device=None):
+def microphone_requests(origin, model_dir, device=None, *, output=None):
     """Capture only after explicit local interaction and yield one final per turn."""
     try:
         import sounddevice as sd
@@ -202,9 +202,19 @@ def microphone_requests(origin, model_dir, device=None):
         raise VoiceInputError("Mikrofon, yerel model veya ses bağımlılıkları kullanılamıyor.") from None
 
     while True:
-        print("JARVIS: Konuşmak için Enter, çıkmak için başka bir tuş ve Enter.", flush=True)
-        if sys.stdin.readline() not in ("\n", "\r\n"):
+        options = " Sessize al: m. Sesi aç: u." if output is not None else ""
+        print("JARVIS: Konuşmak için Enter, çıkmak için q ve Enter." + options, flush=True)
+        line = sys.stdin.readline()
+        if not line or line.strip().lower() == "q":
             return
+        choice = line.strip().lower()
+        if choice:
+            if output is not None and choice in ("m", "u"):
+                output.set_muted(choice == "m")
+                print("JARVIS: " + ("Ses kapalı." if choice == "m" else "Ses açık."), flush=True)
+            continue
+        if output is not None:
+            output.stop()
         stop, ready = Event(), Event()
         results = []
 

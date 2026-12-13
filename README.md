@@ -97,4 +97,13 @@ Tek tipli Worker, Core kararıyla WMI üzerinden tek etkin ve desteklenen paneli
 
 `python -m jarvis --control clock.read local` doğrudan Windows saatini okur. Aynı biçimle `pc.set_volume` ve `pc.set_brightness` bir tam sayı, `pc.open_app` ve `pc.close_app` ise `chrome` veya `edge` alır. Uygulama ve ayar kontrolleri gerçek PC'yi etkiler. Bu ayrı bir model veya yürütme yolu değildir: açık kontrol, aynı Core ve Windows Worker ile doğrulanır. Yalnız doğrulanmış sonuçta çıkış kodu 0'dır.
 
+Sesli oturum, seçili yerel SEDA modellerini ve isteğe bağlı `voice` bağımlılıklarını kullanır. Model dizinleri önceden hazırlanır. Mikrofon yalnız Enter ile açılır ve sonraki Enter ile kapanır. `m` sesi susturur, `u` sesi geri açar, `q` oturumu kapatır. Yeni konuşma önceki yanıtın sesini durdurur.
+
+```powershell
+uv sync --locked --extra voice
+uv run --locked --extra voice python -m jarvis --task-class brain --voice-model-dir 'C:\Models\seda-v0.2' --speech-model-dir 'C:\Models\seda-tts-v0.1'
+```
+
+Varsayılan mikrofon ve çıkış aygıtı kullanılır. `--microphone` ve `--speaker` ile aygıt numarası seçilebilir. SEDA sentetik ses kullanır. Eğitim sesi Ahenk TTS, CC BY 4.0.
+
 Etkileşimli Windows terminalinde doğrulanmış Gemini rotasındaki serbest «Ekranı 45 yap ama sesi değiştirme» veya «Chrome'u aç» gibi açık tek komutlar ikinci onay istemez. Yalnız ses, parlaklık ve kayıtlı uygulamayı açma bu kapsamdadır; kapatma tipli kontroldür. Core gerçek istek, kapsam, hedef ve değeri kontrol eder, Windows'un okuduğu sonuçtan sonra başarı bildirir. Cümlenin anlamını tek Brain yorumlar; olası yorum hatası bağımsız ikinci bir modelle denetlenmez.

@@ -5,7 +5,7 @@ from threading import Event, Thread
 from types import SimpleNamespace
 from jarvis.voice_input import BLOCK, capture, pcm_to_float
 from live_device_probe import play, model_fingerprint, summarize_live
-from voice_contract_candidate import PlaybackBuffer
+from jarvis.voice_output import PlaybackBuffer
 
 
 class FakeRecognizer:
@@ -117,9 +117,9 @@ class DeviceTests(unittest.TestCase):
         self.assertTrue(report['producer_stopped'])
 
     def test_muted_output_skips_device_and_unmute_plays_a_new_response(self):
-        from live_device_probe import EXPERIMENT_VOICE
+        from jarvis.voice_output import SEDA_VOICE_ID
         sd = FakeSD()
-        buf = PlaybackBuffer(EXPERIMENT_VOICE, 8000)
+        buf = PlaybackBuffer(SEDA_VOICE_ID, 8000)
         buf.set_muted(True)
 
         def must_not_generate():
@@ -134,6 +134,43 @@ class DeviceTests(unittest.TestCase):
         report = play(sd, [bytes(320)], 8000, 1, playback=buf, timeout=2)
         self.assertEqual(report['status'], 'device_completed')
         self.assertEqual(report['handed_frames'], 160)
+
+    def test_session_mute_stops_current_voice_and_only_new_output_resumes(self):
+        from unittest.mock import patch
+        from jarvis.voice_output import VoiceOutput
+        started = Event()
+        stopped = Event()
+        errors = []
+        generated = []
+
+        def played(sd, chunks, rate, device, *, playback, interrupt_at):
+            generated.append(next(chunks))
+            started.set()
+            for _ in range(100):
+                if interrupt_at() is not None:
+                    stopped.set()
+                    return {"status": "cut"}
+                Event().wait(.01)
+            return {"status": "timeout"}
+
+        session = VoiceOutput(None, SimpleNamespace(sample_rate=8000), 0,
+                              on_error=lambda: errors.append(True))
+        with patch("jarvis.voice_output.play", side_effect=played), \
+                patch("jarvis.voice_output.chunks_pcm", side_effect=lambda voice, text: iter([text])):
+            try:
+                session.speak("first")
+                self.assertTrue(started.wait(1))
+                session.set_muted(True)
+                self.assertTrue(stopped.is_set())
+                session.speak("muted")
+                session.set_muted(False)
+                started.clear()
+                session.speak("new")
+                self.assertTrue(started.wait(1))
+            finally:
+                session.stop()
+        self.assertEqual(generated, ["first", "new"])
+        self.assertEqual(errors, [])
 
     def test_timeout_before_first_audio_keeps_timeout(self):
         aborted = Event()

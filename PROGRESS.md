@@ -44,7 +44,11 @@ Bu kart birleşmiş [#33](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/33) i�
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
 | Sıradaki | #29 Windows hazırlık testleri ve 07.1 adaylarının aynı ölçüm koşullarında doğrulanması. |
 
-## Aktif kart — 07.4 ortak sesli istek girişi
+## Aktif kart — 07.2 doğrulanmış yanıtın sesli sunumu
+
+Taban #29 `46cd47b`. Ortak oturumdan gerçek sesli saat makbuzu ve Windows kabulü var. İlk işlem deneyin PlaybackBuffer ve sürücü yolunu `src/jarvis/voice_output.py` sahibine taşımak. `__main__.py` aynı saklanan yanıtı ekrana ve seçili yerel sese verir. Mikrofon başlatma önceki sesi keser. Sessize al ve geri aç terminalde tipli kontrollerdir ve eski yanıt yeniden canlanmaz. Sürücü arızasında yazılı yanıt ve görev sonucu korunur. `voice_input.py`, mevcut deney ve testleri, isteğe bağlı kilit dahil ses paketi değişir. Sürekli VAD ile söz kesme, persona arayüzü ve 07 geneli ayrıca açık. Önce sahte sürücüyle kapanış ve tek ses yolu, ardından Windows ve kullanıcıyla gerçek hoparlör denemesi.
+
+### Önceki dilim — 07.4 ortak sesli istek girişi
 
 Tek yerel sesli istek dilimi. Mevcut mikrofon yakalama ve kesin transkript sahipliği adaydan üretime taşınır. Açık terminal kontrolüyle başlat/bitir. `voice_input.py` kesin `RequestSource.VOICE` isteğini üretir. `__main__.py` tek mevcut Memory → Brain → Core → Worker yolunu kullanır. İlk kabul salt okunur saat/tarih. 06'nın serbest yazıdan değişiklik izni ses için genişletilmez. Sessizlik veya sürücü hatasında istek yok. Önce gerçek oturumda karşıt regresyon, ardından yerel Windows ve canlı modelle fiziksel mikrofon. Üretim TTS, sürekli dinleme, persona arayüzü ve 07'nin bütünü bu ilk dilimden sonra ayrı kabul edilir. 06 geçmiş düzeltmesi #35 açık olduğundan ortak başlangıç dosyası sonraki entegrasyonda onun kaydını koruyacak.
 

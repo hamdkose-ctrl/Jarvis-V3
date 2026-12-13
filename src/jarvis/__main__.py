@@ -33,6 +33,7 @@ from .provider_http import valid_bearer, valid_cloudflare_account
 from .reflex import propose_reflex
 from .request import RequestOrigin, RequestSource, UIInput
 from .voice_input import VoiceInputError, microphone_requests
+from .voice_output import VoiceOutput
 from .runtime import Correlation, EventStatus, RuntimeEvent, RuntimeProblem
 
 
@@ -174,7 +175,7 @@ def run_local_control(profile, started, proposal):
 
 def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                  allow_alternative=False, task_class=None, conversation_id=None,
-                 voice_model_dir=None, microphone=None) -> int:
+                 voice_model_dir=None, microphone=None, speech_model_dir=None, speaker=None) -> int:
     memory = Memory(profile)
     if conversation_id is not None:
         memory.require_conversation(conversation_id)
@@ -187,8 +188,20 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
     worker = WindowsWorker(WindowsDevice())
     catalog = worker.catalog
     interactive = source is RequestSource.TEXT and sys.stdin.isatty()
+    output = None
+    if speech_model_dir is not None:
+        def output_error():
+            print("JARVIS: Ses çıkışı kullanılamıyor. Yanıtlar ekranda devam edecek.",
+                  file=sys.stderr, flush=True)
+        output = VoiceOutput.open(speech_model_dir, speaker, on_error=output_error)
+
+    def publish(response):
+        print("JARVIS: " + response, flush=True)
+        if output is not None:
+            output.speak(response)
+
     if source is RequestSource.VOICE:
-        requests = microphone_requests(origin, voice_model_dir, microphone)
+        requests = microphone_requests(origin, voice_model_dir, microphone, output=output)
     else:
         requests = (origin.create(uuid4().hex, datetime.now(timezone.utc), text=line.removesuffix("\n"))
                     for line in sys.stdin if line.strip())
@@ -223,7 +236,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     control = Instruction(request, proposal)
                     response, _ = report_core_verdict(log, control, catalog, scope, received,
                                                    worker=worker)
-                    print("JARVIS: " + response, flush=True)
+                    publish(response)
                     continue
                 # Only answers that already existed when this turn was typed are observable.
                 context = build_context(memory, conversation_id, request, origin=origin,
@@ -296,7 +309,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     memory.record_reply(conversation_id, request.request_id, response,
                                         provider_id=turn.provider_id, model_id=turn.model_id,
                                         created_at=datetime.now(timezone.utc))
-                    print("JARVIS: " + response, flush=True)
+                    publish(response)
         except KeyboardInterrupt:
             record(log, session_id, "application.stopped", "cancelled", started)
             print("\nJARVIS: Kapatıldı.", flush=True)
@@ -310,6 +323,9 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
             record(log, session_id, "application.failed", "error", started,
                    error_code="session_io_error")
             raise
+        finally:
+            if output is not None:
+                output.stop()
         record(log, session_id, "application.stopped", "ok", started)
         print("JARVIS: Kapatıldı.", flush=True)
         return 0
@@ -371,6 +387,8 @@ def main() -> int:
     parser.add_argument("--resume-conversation", help="Yerel konuşmayı kimliğiyle yeniden aç.")
     parser.add_argument("--voice-model-dir", type=Path, help="Yerel SEDA modeliyle mikrofon girişi.")
     parser.add_argument("--microphone", type=int, help="Açıkça seçilen yerel mikrofon numarası.")
+    parser.add_argument("--speech-model-dir", type=Path, help="Yanıtları seçilen yerel SEDA TTS sesiyle oku.")
+    parser.add_argument("--speaker", type=int, help="Açıkça seçilen yerel çıkış aygıtı numarası.")
     memory_action = parser.add_mutually_exclusive_group()
     memory_action.add_argument("--list-conversations", action="store_true", help="Yerel konuşma kimliklerini listele.")
     memory_action.add_argument("--show-conversation", metavar="ID", help="Seçilen yerel konuşmanın son 20 kaydını göster.")
@@ -408,6 +426,11 @@ def main() -> int:
                        or args.delete_preference is not None)
     if args.microphone is not None and (args.voice_model_dir is None or args.microphone < 0):
         parser.error("Mikrofon seçimi geçerli bir ses modeli dizini gerektirir.")
+    if args.speaker is not None and (args.speech_model_dir is None or args.speaker < 0):
+        parser.error("Hoparlör seçimi yerel TTS modeli gerektirir.")
+    if args.speech_model_dir is not None and (
+            args.voice_model_dir is None or not args.speech_model_dir.is_dir()):
+        parser.error("Sesli yanıt için mikrofon girişi ve yerel TTS modeli gerekli.")
     if args.voice_model_dir is not None and (
             managing_memory or control is not None or args.configure_free is not None
             or route is None or not args.voice_model_dir.is_dir() or not sys.stdin.isatty()):
@@ -470,7 +493,8 @@ def main() -> int:
             return text_session(profile, started, hub=hub, route=route,
                                 allow_alternative=args.allow_free_alternative, task_class=task_class,
                                 conversation_id=args.resume_conversation,
-                                voice_model_dir=args.voice_model_dir, microphone=args.microphone)
+                                voice_model_dir=args.voice_model_dir, microphone=args.microphone,
+                                speech_model_dir=args.speech_model_dir, speaker=args.speaker)
     except ProfileInUse:
         print("JARVIS: Bu profil zaten açık.", file=sys.stderr, flush=True)
         return 2
