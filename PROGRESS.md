@@ -5,6 +5,13 @@
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
 
+## 11 hazırlık kartı — izole dal (13 Aralık 2026)
+
+- Taban: #28 `4759eb44256165cbeb762ea578f8dad534610ecf` (10 taslak); #25 güncel base ayrışmış, 06–10 kabulü tamamlanmamış. Sadece bağımsız hazırlık; main ve diğer ajan dalları değişmez. Aşama durumu BAŞLANMADI; gerçek kabul ve merge yok.
+- Aktif 11.1: GoalCore SQLite transaction/CAS ile attempt kaydı atomik tutulacak. GoalState tek durum otoritesi; ExecutionRecord tarih/kanıt, ikinci executor veya outbox değil. Mevcut scheduler yalnız read-only Worker çalıştırıyor; gerçek effect niyeti/receipt ancak yetkili domain adapter ve 10 effect-fence hazır olunca bağlanır. WorkerResult'ın runtime ve worker tanımları ayrışmış, yeni üçüncü sözleşme eklenmez.
+- Dosyalar: src/jarvis/core_goals.py, tests/test_scheduler.py, scripts/validate_windows.py (gerekirse keşif). İlk adım read-only claim/finish ve kullanıcı mutasyonu sınırında gerçek attempt kimliği ve kayıt tutarlılığı. Sonra 11.2 restart (yalnız tek profil süreç kilidi altında), 11.3 artifact domain doğrulaması, 11.4 tek sonuç sunumu, 11.5 gerçek kesinti ve 11.6 aynı Core/Scheduler yolunu kullanma. Dış etki/gerçek kullanıcı verisi, yeni yetenek, 12+ kapsam dışı.
+- 11.2–11.6 kabul: intent yazıldıktan sonra crash, etki sonrası receipt öncesi unknown (salt okunur reconcile), receipt+Core CAS sonrası UI kesintisinde tekrar yok; yanlış owner/plan/attempt ve bozuk artifact reddi. Gerçek dosya etkisi ve restart ayrı ölçüm. Hazırlıkta hiçbir canlı etki yok. Hedefli unittest ve Windows acceptance exact SHA; cihaz ve gerçek kullanıcı senaryoları ayrı. Özgün 8 Aralık araştırma dosyası bulunamadı; ROADMAP §5 BRAIN-07/08/09/10, OTO-1–2/7–9 ve ARCHITECTURE çapraz eşlemesi kullanıldı.
+
 ## 10 hazırlık kartı — izole dal (13 Aralık 2026)
 
 - Taban: 09 taslak #25 `01e76bf553320049f3c2ffb1fdffb36ddefa11c8`; 08 #27 ayrışmış, 06/07 kabul edilmemiş. Main `b0328ba1d81dd4787d41d2d34cb703533c8419c9`; 10 yalnız hazırlık, başka dallara yazılmayacak.
