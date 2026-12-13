@@ -60,6 +60,20 @@ class DesktopObservationTests(unittest.TestCase):
         self.assertFalse(result.complete)
         self.assertIsNone(result.foreground)
 
+    def test_invalid_window_identity_never_calls_native_read(self):
+        from dataclasses import replace
+        item = observation().identity
+        for invalid in (replace(item, pid=True), replace(item, handle=True),
+                        replace(item, process_started=0), replace(item, thread_id=-1),
+                        replace(item, path=Path("relative.exe"))):
+            with self.subTest(invalid=invalid), \
+                    patch.object(desktop, "_inspect_window") as inspect:
+                with self.assertRaises(OSError):
+                    desktop.WindowsDevice().observe_controls(invalid)
+                with self.assertRaises(OSError):
+                    desktop.WindowsDevice().observe_window_context(invalid)
+                inspect.assert_not_called()
+
     def test_existing_browser_path_uses_same_native_identity(self):
         item = observation()
         with patch.object(desktop, "_inspect_window", return_value=item) as inspect:
@@ -113,6 +127,18 @@ class ControlObservationTests(unittest.TestCase):
                      [{**self.row, "patterns": ["unknown"]}]):
             with self.subTest(rows=rows), self.assertRaises(OSError):
                 desktop._parse_controls(self.window, {"complete": True, "controls": rows})
+
+    def test_native_uia_request_binds_process_lifetime(self):
+        import json
+        import subprocess
+        payload = '{"complete":true,"controls":[]}'
+        with patch.object(desktop, "_system_powershell", return_value=Path("powershell.exe")), \
+                patch.object(desktop.subprocess, "run",
+                             return_value=subprocess.CompletedProcess([], 0, payload, "")) as run:
+            desktop._uia_read(self.window)
+        request = json.loads(run.call_args.kwargs["input"])
+        self.assertEqual(request, {"handle": self.window.handle, "pid": self.window.pid,
+                                  "process_started": self.window.process_started})
 
     def test_partial_control_tree_is_explicit(self):
         result = desktop._parse_controls(self.window, {

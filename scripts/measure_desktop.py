@@ -6,6 +6,7 @@ Optional: --tesseract C:\...\tesseract.exe (locally installed tur+eng).
 Only a disposable form owned by this measurement is observed/rendered.
 """
 import argparse
+import base64
 from contextlib import contextmanager
 import json
 import os
@@ -104,7 +105,7 @@ def _fixture():
         # Fixed script; the temporary path is data, not interpolated code.
         process = subprocess.Popen(
             [str(_system_powershell()), "-NoProfile", "-STA", "-NonInteractive",
-             "-Command", FIXTURE],
+             "-EncodedCommand", base64.b64encode(FIXTURE.encode("utf-16-le")).decode("ascii")],
             env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
         try:
@@ -114,7 +115,7 @@ def _fixture():
                 if process.poll() is not None or monotonic() >= deadline:
                     raise OSError("fixture unavailable")
                 sleep(0.05)
-            record = json.loads(ready.read_text(encoding="utf-8"))
+            record = json.loads(ready.read_text(encoding="utf-8-sig"))
             if (type(record) is not dict or type(record.get("pid")) is not int
                     or record["pid"] != process.pid
                     or type(record.get("handle")) is not int or record["handle"] <= 0
@@ -134,7 +135,13 @@ def _fixture():
                     process.wait(timeout=5)
 
 
+def _require_repeats(repeats):
+    if type(repeats) is not int or not 1 <= repeats <= 3:
+        raise ValueError("one to three attempts required")
+
+
 def measure_uia(process, handle, repeats):
+    _require_repeats(repeats)
     device = WindowsDevice()
     timings = []
     correct = 0
@@ -173,6 +180,7 @@ def measure_uia(process, handle, repeats):
 
 
 def measure_ocr(executable, image, repeats):
+    _require_repeats(repeats)
     scope = "synthetic_form_render_not_screen_capture"
     if executable is None:
         return {"method": "tesseract", "scope": scope, "status": "unmeasured",

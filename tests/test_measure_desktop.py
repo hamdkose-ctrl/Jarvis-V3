@@ -20,6 +20,14 @@ class DesktopMeasurementTests(unittest.TestCase):
         self.assertEqual(score("Istanbul 42\nBaşvuru 170\n"), 0)
         self.assertEqual(score("İstanbul 42\nİstanbul 42\n"), 1)
 
+    def test_invalid_repeat_count_never_creates_a_pass(self):
+        for repeats in (0, -1, True, 4, 1.0):
+            with self.subTest(repeats=repeats):
+                with self.assertRaises(ValueError):
+                    uia(Mock(), 1, repeats)
+                with self.assertRaises(ValueError):
+                    ocr(None, Path("fixture.png"), repeats)
+
     def test_missing_ocr_is_unmeasured_not_success(self):
         self.assertEqual(ocr(None, Path("fixture.png"), 1)["status"], "unmeasured")
         self.assertEqual(ocr(Path("missing.exe"), Path("fixture.png"), 1)["status"],

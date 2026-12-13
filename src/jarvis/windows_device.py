@@ -25,6 +25,17 @@ class Window:
     thread_id: int = 0
 
 
+def _require_window_identity(window):
+    if (not isinstance(window, Window) or not isinstance(window.path, Path)
+            or not window.path.is_absolute()
+            or any(type(value) is not int or value <= 0 for value in (
+                window.pid, window.handle, window.process_started, window.thread_id))
+            or window.pid > 0xffffffff or window.thread_id > 0xffffffff
+            or window.handle > 0x7fffffffffffffff
+            or window.process_started > 0x7fffffffffffffff):
+        raise OSError("observed window identity required")
+
+
 @dataclass(frozen=True)
 class WindowObservation:
     identity: Window
@@ -198,7 +209,8 @@ def _inspect_window(handle, *, browser_only=False, details=True):
                      ct.byref(kernel_time), ct.byref(user_time)):
             raise OSError("unverified process lifetime")
         started = (created.dwHighDateTime << 32) | created.dwLowDateTime
-        if not started or not image.value:
+        if (not started or not image.value
+                or exited.dwHighDateTime or exited.dwLowDateTime):
             raise OSError("incomplete process identity")
         title, dpi, minimized, maximized, bounds = "", None, False, False, None
         if details:
@@ -218,7 +230,11 @@ def _inspect_window(handle, *, browser_only=False, details=True):
         # is still possible; a UIA element must also be re-resolved before effect.
         latest_pid = wt.DWORD()
         latest_name = ct.create_unicode_buffer(256)
-        if (process_id(hwnd, ct.byref(latest_pid)) != thread
+        if (not times(process, ct.byref(created), ct.byref(exited),
+                      ct.byref(kernel_time), ct.byref(user_time))
+                or exited.dwHighDateTime or exited.dwLowDateTime
+                or ((created.dwHighDateTime << 32) | created.dwLowDateTime) != started
+                or process_id(hwnd, ct.byref(latest_pid)) != thread
                 or latest_pid.value != pid.value or not visible(hwnd)
                 or not classname(hwnd, latest_name, len(latest_name))
                 or latest_name.value != name.value):
@@ -291,9 +307,7 @@ def _observe_desktop():
 
 
 def _observe_window_context(window):
-    if (not isinstance(window, Window) or window.process_started <= 0
-            or window.thread_id <= 0 or window.handle <= 0):
-        raise OSError("observed window identity required")
+    _require_window_identity(window)
     activity = _last_input_tick()
     foreground = _foreground_handle()
     first = _inspect_window(window.handle)
@@ -383,8 +397,9 @@ def select_control(tree, runtime_id):
     """Typed selection from actual observations, never fuzzy target inference."""
     if not isinstance(tree, ControlTree) or not tree.complete or not tree.controls:
         raise OSError("complete control tree required")
-    if (type(runtime_id) is not tuple or not runtime_id
-            or any(type(part) is not int for part in runtime_id)):
+    if (type(runtime_id) is not tuple or not 1 <= len(runtime_id) <= 64
+            or any(type(part) is not int or not -(2**31) <= part < 2**31
+                   for part in runtime_id)):
         raise ValueError("invalid runtime identity")
     items = [item for item in tree.controls if item.runtime_id == runtime_id]
     if len(items) != 1:
@@ -395,16 +410,22 @@ def select_control(tree, runtime_id):
 
 
 # UIA is local and read-only here. The native root is selected from a previously
-# observed Window, not an HWND or script supplied by the model. No control value
-# (including password contents) is fetched. Bound traversal and process time.
+# observed Window, not an HWND or script supplied by the model. No values in
+# discovery; an explicit state read fetches only the selected non-password control.
+# Bound traversal and process time.
 _UIA_READ = r"""
 $ErrorActionPreference = 'Stop'
 [Console]::InputEncoding = [Text.Encoding]::UTF8
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $request = [Console]::ReadLine() | ConvertFrom-Json
-$root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr][long]$request.handle)
-if ($null -eq $root -or $root.Current.ProcessId -ne $request.pid) { throw 'wrong root' }
+$process = [Diagnostics.Process]::GetProcessById([int]$request.pid)
+try {
+    if ($process.HasExited -or $process.StartTime.ToFileTimeUtc() -ne [long]$request.process_started) {
+        throw 'wrong process lifetime'
+    }
+    $root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr][long]$request.handle)
+    if ($null -eq $root -or $root.Current.ProcessId -ne $request.pid) { throw 'wrong root' }
 $walker = [Windows.Automation.TreeWalker]::ControlViewWalker
 $queue = [Collections.Generic.Queue[Windows.Automation.AutomationElement]]::new()
 $queue.Enqueue($root)
@@ -486,12 +507,18 @@ if ($null -ne $request.target) {
         throw 'unsupported state pattern'
     }
 }
-@{controls=@($controls.ToArray()); complete=$complete; state=$state} | ConvertTo-Json -Depth 5 -Compress
+    if ($process.HasExited -or $root.Current.ProcessId -ne $request.pid) {
+        throw 'process changed'
+    }
+    @{controls=@($controls.ToArray()); complete=$complete; state=$state} | ConvertTo-Json -Depth 5 -Compress
+} finally { $process.Dispose() }
 """
 
 
 def _uia_read(window, *, target=None, pattern=None):
-    request = {"handle": window.handle, "pid": window.pid}
+    _require_window_identity(window)
+    request = {"handle": window.handle, "pid": window.pid,
+               "process_started": window.process_started}
     if target is not None:
         control = target.control
         request["target"] = {
@@ -549,10 +576,7 @@ def _parse_controls(window, payload):
 
 
 def _observe_controls(window):
-    if (not isinstance(window, Window) or type(window.handle) is not int
-            or window.handle <= 0 or window.process_started <= 0
-            or window.thread_id <= 0):
-        raise OSError("observed window identity required")
+    _require_window_identity(window)
     before = _inspect_window(window.handle)
     if before is None or before.identity != window:
         raise OSError("target window changed")
@@ -568,6 +592,7 @@ def _observe_control_state(target, pattern):
             or pattern not in target.control.patterns or target.control.password):
         raise OSError("unsupported control state")
     window = target.window
+    _require_window_identity(window)
     before = _inspect_window(window.handle)
     if before is None or before.identity != window:
         raise OSError("target window changed")
