@@ -586,6 +586,43 @@ class GoalCore:
             raise GoalConflict("dependency_output_unavailable")
         return step.bind_action(outputs)
 
+    def authorize_read_candidate(self, candidate, request, conversation_id, *,
+                                 origin, catalog):
+        """Derive a read-only typed action from the installed plan, not new NLU.
+
+        This reuses the existing permission boundary. Actual domain references
+        must already be observed in the trusted origin; a plan's words are not
+        evidence of a resource or authority to read it.
+        """
+        from .capability import EffectKind
+        from .core import Authorization, TrustedScope
+        from .permission import apply
+        from .request import check_references
+        from .scheduler import ReadyCandidate, candidate_current
+        if not isinstance(candidate, ReadyCandidate):
+            raise GoalConflict("invalid_ready_candidate")
+        state = self.read(candidate.goal.goal_id, conversation_id, request, origin=origin)
+        if (not candidate_current(candidate, state)
+                or state.current_plan.request_id != request.request_id):
+            raise GoalConflict("stale_step_candidate")
+        action = self._planned_action(state, candidate.step_id)
+        capability = catalog.hub.validate(action)
+        if capability.effect_kind is not EffectKind.READ_ONLY:
+            raise GoalConflict("effect_fence_required")
+        check_references(tuple(arg.value for arg in action.arguments
+                               if isinstance(arg.value, ContextReference)),
+                         origin.available_references)
+        # A typed projection of the already accepted plan, not a second model
+        # classification; Core's ordinary permission check remains the owner.
+        decision = BrainDecision(request, DecisionKind.TASK, state.intent, GoalRelation.NEW,
+                                 domain_id=capability.domain_id, expert_id=capability.expert_id,
+                                 task_shape=TaskShape.DIRECT, action=action)
+        verdict = apply(decision, catalog, TrustedScope(request.profile_id,
+                        request.session_id, request.owner_id))
+        if not isinstance(verdict, Authorization):
+            raise GoalConflict("step_not_authorized")
+        return verdict
+
     def claim_read_step(self, candidate, lease, book, authorization, conversation_id, *,
                         origin: RequestOrigin, catalog):
         """Atomic claim in the single Core CAS; initially read-only.
