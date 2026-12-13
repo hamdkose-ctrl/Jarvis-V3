@@ -12,7 +12,8 @@ Bu kart yalnız `fix/00-05-architecture-closeout` dalının aktif düzeltme işi
 - İlk çakışmayan dilim: M-002 profil çıkışı (05.3, datapolicy sahibi), M-008 bozuk JSON (01.5/04.2, wire sahibi). Başarı: diğer hedef profil her çıkış biçiminde reddedilir; bozuk payload tek ValueError sınırına düşer; gerçek Core reddinde Worker çağrılmaz; geçerli girişler korunur.
 - Dosyalar: src/jarvis/datapolicy.py, src/jarvis/wire.py, tests/test_datapolicy.py, tests/test_wire.py, tests/test_core.py. Mevcut zorunlu test kimlikleri içinde karşıt vakalar. Yeni motor/katman yok. 06 ortak Core/Worker/Brain yazmaları ayrı tutulur; koordinasyon #16 yorum 7664906491. 08–09 taslak wire farkı entegrasyonda korunmalı.
 - Sıra: gerçek kod ve eski davranışı doğrula, davranış regresyonu ekle, sahipte kök nedeni düzelt, exact SHA Windows acceptance ve rapor exit kodu; ardından ortak sahiplik doğrulanınca M-001/004, M-003/007, M-005 ve kalan bağlam/sağlayıcı/ölçüm/temizlik bulguları. 06 veya sonraki aşama özellikleri kapsam dışı. Canlı model ve gerçek cihaz kabulü ayrı.
-- Risk: 06'nın Core/Worker/Brain değişiklikleriyle örtüşen ortak mimari iş bekler; sonraki taslaklar kabul değildir. Henüz yeni test çalıştırılmadı. Sonraki kesin işlem: M-002 ve M-008 karşıt vakalarını ekle ve mevcut tek politika/ayrıştırıcıyı düzelt.
+- Checkpoint: M-002 karşıt politika/Core testleri `a0e782b`, `98f70aa`; M-008 Brain/Expert bozuk payload karşıt vakaları `f2047bb`. Politika düzeltmesi `5cf203e`, wire düzeltmesi `a031865`. Hedef profil reddi dış gönderimden önce uygulanır; payload tipi ortak ayrıştırıcıda doğrulanır. Test yürütülmedi; RED/GREEN henüz kanıtlanmadı.
+- Risk: 06'nın Core/Worker/Brain değişiklikleriyle örtüşen ortak mimari iş bekler; sonraki taslaklar kabul değildir. Sonraki kesin işlem: taslak PR aç, exact SHA Windows CI ve raporu doğrula; 06 ile ortak sözleşme sahipliğini kesinleştir. 00–05 yeniden kabul edilmedi.
 
 ## 1. İlk okunacak özet
 
