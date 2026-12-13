@@ -60,7 +60,9 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
         "Son üçünde action=null. Çelişkili bir eylem isteğinde iki seçenekten birini uygulama. "
         "kind=task, action=null, missing_fields içinde eksik kararı belirt ve açıklama iste.",
         "task_shape task dışında null. Task ise intent içinde istenen işlemleri kısaca belirt ve "
-        "kapsamını araçlardan bağımsız seç. scheduled: ileri zamana bağlı. "
+        "kapsamını araçlardan bağımsız seç. Yalnız yapılması istenen işlemleri say. "
+        "Bir şeyi aynı bırakmak veya bir eylemi yapmamak olumlu işlemin sınırıdır, ikinci iş değildir. "
+        "scheduled: ileri zamana bağlı. "
         "long: önce bilgi toplama, sonra bu veriden seçim, analiz, gruplama veya çıktı üretme "
         "gibi bağımlı adımlar. Tek bir sonuç istenmesi işi tek adım yapmaz. "
         "batch: birbirinin sonucuna ihtiyaç duymayan ayrı işlemler veya ayrı hedeflere sorgular. "

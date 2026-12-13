@@ -29,6 +29,8 @@
 
 **Birleşim RED/GREEN:** Worker'ın çağırdığı ortak kapsam metodu ana dalda inline kalmıştı; birleştirmede CLI/Worker bu nedenle durdu. Core ve Worker aynı kapsam karşılaştırmasını kullanır. Test ikizleri Brain'in gerçek sağlayıcı alanlarını taşır. 179 yerel Windows testi, 178 geçti + 1 beklenen Windows dışı atlama, hata 0. Kullanıcı cihazı üzerinde değişiklik yok. Birleşik temiz SHA'nın ortak doğrulaması ayrı kaydedilir.
 
+**06.3 canlı RED:** Yerelde temiz birleşik 7b08f1e, kilitli Windows doğrulaması 8/8, 178 geçti + 1 beklenen atlama, iki çıkış kodu 0. Gemini Free ile Windows kataloğunda 12/12 ölçüm, 11/12 tam doğru, yanlış teklif 0. Yol haritasındaki “ekranı 45 yap ama sesi değiştirme” isteği batch seçildi ve geçerli ekran teklifi çıkmadı. Etki ve Worker çağrısı 0. Aynı tek Brain istemi, yapılması istenen işlem sayısını dokunulmaması istenen hedef/kısıttan ayıracak; yeni kelime kuralları yok. Karşıt gerçek batch, yöntem ve aktarım değişmemeli.
+
 ## 2. Devir — 00–05 kapandı
 
 13 Aralık 2026 · [#18](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/18) kabul başı `14111347f4a40baa2d190c8656d817db794c324d`, birleşme `af70c79e73c9558a9746b36da66980518d2d1a89`. [Windows acceptance](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/49051435909) ve birleşme sonrası yerel Windows doğrulamasında 143 başarılı, 1 beklenen atlama, `validation.exit_code=0`. Aşağıdaki ölçümler #18'e aittir.
