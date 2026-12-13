@@ -21,6 +21,10 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_desktop_observation.DesktopObservationTests.test_invalid_window_identity_never_calls_native_read",
+    "test_desktop_observation.ControlObservationTests.test_native_uia_request_binds_process_lifetime",
+    "test_measure_desktop.DesktopMeasurementTests.test_invalid_repeat_count_never_creates_a_pass",
+    "test_measure_desktop.DesktopMeasurementTests.test_native_powershell_scripts_parse_without_running_actions",
     "test_desktop_observation.DesktopObservationTests.test_reused_pid_and_handle_rejected",
     "test_desktop_observation.ControlObservationTests.test_stale_window_is_rejected_before_uia",
     "test_desktop_observation.ControlStateTests.test_reused_id_wrong_root_or_changed_control_is_not_verified",

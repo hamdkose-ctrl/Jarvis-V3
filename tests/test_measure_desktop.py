@@ -20,6 +20,23 @@ class DesktopMeasurementTests(unittest.TestCase):
         self.assertEqual(score("Istanbul 42\nBaşvuru 170\n"), 0)
         self.assertEqual(score("İstanbul 42\nİstanbul 42\n"), 1)
 
+    def test_native_powershell_scripts_parse_without_running_actions(self):
+        # Real Windows PowerShell parser, not a mock or a real device effect.
+        parser = (
+            "$ErrorActionPreference='Stop'; "
+            "[Console]::InputEncoding=[Text.Encoding]::UTF8; "
+            "$tokens=$null; $errors=$null; "
+            "[void][System.Management.Automation.Language.Parser]::ParseInput("
+            "[Console]::In.ReadToEnd(), [ref]$tokens, [ref]$errors); "
+            "if ($errors.Count -ne 0) { exit 1 }; exit 0")
+        for source in (desktop._UIA_READ, measure["FIXTURE"]):
+            with self.subTest(script="uia" if source == desktop._UIA_READ else "fixture"):
+                result = subprocess.run(
+                    [str(desktop._system_powershell()), "-NoProfile", "-NonInteractive",
+                     "-Command", parser], input=source, encoding="utf-8",
+                    capture_output=True, timeout=20)
+                self.assertEqual(result.returncode, 0, "PowerShell parser rejected script")
+
     def test_invalid_repeat_count_never_creates_a_pass(self):
         for repeats in (0, -1, True, 4, 1.0):
             with self.subTest(repeats=repeats):
