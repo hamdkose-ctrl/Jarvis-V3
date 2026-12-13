@@ -323,6 +323,67 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.current(request, state).steps[0].evidence)
 
 
+    def local_plan(self):
+        capability = Capability("fixture.local", "files", "files", "Write fixture",
+                                Support.SUPPORTED, (), ValueKind.TEXT, EffectKind.LOCAL_CHANGE)
+        self.catalog = Catalog(CapabilityHub((capability,)),
+                               (CatalogEntry("fixture.local", "Write", "Write fixture"),))
+        request, state = self.plan("fixture.local")
+        return request, state
+
+    async def test_guarded_local_worker_checks_effect_once_and_observes_real_file(self):
+        request, state = self.local_plan()
+        path = self.root / "local-effect.txt"
+        calls = []
+        class Writer:
+            async def run_guarded(self, auth, admit):
+                calls.append(admit())
+                if calls[-1] is not True:
+                    raise RuntimeError("not admitted")
+                path.write_text("observed", encoding="utf-8")
+                calls.append(admit())
+                return WorkerResult(auth.capability.capability_id, auth.request.request_id,
+                                    auth.proposal.arguments, path.read_text(encoding="utf-8"))
+        workers = {"fixture.local": Writer()}
+        candidate = ready_candidates(state)[0]
+        kwargs = dict(origin=self.origin, catalog=self.catalog, workers=workers,
+                      allow_local_change=True)
+        self.assertIsNone(await self.scheduler.run_step(candidate, request, self.conv, **kwargs))
+        self.assertFalse(path.exists())
+        result = await self.scheduler.run_step(candidate, request, self.conv,
+                                                exclusive=("file:fixture",), **kwargs)
+        self.assertEqual(calls, [True, False])
+        self.assertEqual(result.lifecycle, GoalLifecycle.SUCCEEDED)
+        self.assertEqual(result.steps[0].observed, "observed")
+
+    async def test_cancel_before_local_effect_prevents_real_write(self):
+        request, state = self.local_plan()
+        path = self.root / "local-effect.txt"
+        started, proceed = asyncio.Event(), asyncio.Event()
+        calls = []
+        class Writer:
+            async def run_guarded(self, auth, admit):
+                started.set()
+                await proceed.wait()
+                calls.append(admit())
+                if calls[-1]:
+                    path.write_text("unexpected", encoding="utf-8")
+                return WorkerResult(auth.capability.capability_id, auth.request.request_id,
+                                    auth.proposal.arguments, None)
+        task = asyncio.create_task(self.scheduler.run_step(
+            ready_candidates(state)[0], request, self.conv, origin=self.origin,
+            catalog=self.catalog, workers={"fixture.local": Writer()},
+            allow_local_change=True, exclusive=("file:fixture",)))
+        try:
+            await asyncio.wait_for(started.wait(), 5)
+            self.cancel(self.current(request, state))
+        finally:
+            proceed.set()
+        self.assertIsNone(await task)
+        self.assertEqual(calls, [False])
+        self.assertFalse(path.exists())
+        self.assertEqual(self.current(request, state).lifecycle, GoalLifecycle.UNKNOWN)
+
     async def test_ready_driver_runs_independent_steps_without_manual_rescan(self):
         request, state = self.plan("read_a", "read_b")
         task = asyncio.create_task(self.scheduler.run_ready_reads(

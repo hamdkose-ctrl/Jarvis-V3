@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Protocol, runtime_checkable
 
-from .core import Authorization, TrustedScope
+from .core import Authorization, TrustedScope, Risk
 from .decision import Argument
 from .request import require_text
 
@@ -48,6 +48,18 @@ class Worker(Protocol):
 
 
 @runtime_checkable
+class GuardedLocalWorker(Protocol):
+    """Registered adapter: check admit immediately before the local mutation.
+
+    A false check must perform no mutation; after a true check no await or
+    unrelated work may intervene before the synchronous mutation. Observe the
+    actual result afterwards. A plain run method is not this contract.
+    """
+    async def run_guarded(self, authorization: Authorization, admit) -> WorkerResult:
+        ...
+
+
+@runtime_checkable
 class ObservationVerifier(Protocol):
     """Optional developer-owned domain check for an existing read-only observation.
 
@@ -81,7 +93,7 @@ class NotAuthorized:
 type Step = Receipt | Mismatch | NotAuthorized
 
 
-async def execute(verdict: object, workers, scope: TrustedScope, *, revalidate_plan=None) -> Step:
+async def execute(verdict: object, workers, scope: TrustedScope, *, revalidate_plan=None, admit_local=None) -> Step:
     """One typed call. Core's verdict is required; nothing else is permission."""
     if not isinstance(verdict, Authorization):
         return NotAuthorized("Core yetki vermedi; hiçbir Worker çağrılmadı.")
@@ -94,7 +106,14 @@ async def execute(verdict: object, workers, scope: TrustedScope, *, revalidate_p
     if verdict.correlation is not None and (
             not callable(revalidate_plan) or revalidate_plan(verdict) is not True):
         return NotAuthorized("Plan artık geçerli değil; hiçbir Worker çağrılmadı.")
-    result = await worker.run(verdict)
+    if verdict.correlation is not None and verdict.risk is Risk.LOCAL_CHANGE:
+        if not isinstance(worker, GuardedLocalWorker) or not callable(admit_local):
+            return NotAuthorized("Yerel değişiklik için canlı etki kontrolü gerekli.")
+        result = await worker.run_guarded(verdict, admit_local)
+    elif verdict.correlation is not None and verdict.risk is not Risk.READ:
+        return NotAuthorized("Bu planın dış işlemi desteklenmiyor.")
+    else:
+        result = await worker.run(verdict)
     if not isinstance(result, WorkerResult):
         return Mismatch("Worker sonucu tipli değil.")
     if result.capability_id != capability_id:
