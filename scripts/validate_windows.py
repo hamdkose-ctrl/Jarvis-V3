@@ -36,6 +36,7 @@ REQUIRED_TESTS = frozenset({
     "test_core_planning.CorePlanningTests.test_batch_order_and_read_only_scope_are_enforced_before_worker",
     "test_core_planning.CorePlanningTests.test_revision_drops_stale_source_and_does_not_keep_unverified_dependents",
     "test_core_planning.CorePlanningTests.test_revision_verifier_cannot_commit_over_concurrent_cancel",
+    "test_core_planning.CorePlanningTests.test_text_ingress_real_provider_boundary_and_registered_observation_revision",
     "test_core_goals.GoalTests.test_explicit_goal_selection_cannot_be_overridden_by_model",
     "test_core_goals.GoalTests.test_goal_reference_cannot_be_used_as_domain_resource",
     "test_core_goals.GoalTests.test_current_text_ingress_uses_one_decision_per_turn_and_keeps_two_goals",
