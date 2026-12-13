@@ -39,6 +39,8 @@ REQUIRED_TESTS = frozenset({
     "test_core_goals.GoalTests.test_bounded_goal_pages_do_not_hide_remaining_goals",
     "test_core_goals.GoalTests.test_reference_receipt_roundtrips_as_typed_result",
     "test_core_goals.GoalTests.test_long_source_answer_creates_goal_only_after_source_validation",
+    "test_core_goals.GoalTests.test_text_ingress_keeps_goal_question_across_restart_and_independent_chat",
+    "test_core_goals.GoalTests.test_unavailable_goal_store_does_not_close_chat_or_allow_goal_mutation",
     "test_candidates.CandidateTests.test_observed_candidates_are_the_only_accepted_references",
     "test_candidates.CandidateTests.test_unknown_or_wrong_identity_never_becomes_a_reference",
     "test_catalog.CatalogTests.test_cards_stay_short_and_capability_keeps_its_full_schema",

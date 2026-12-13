@@ -337,6 +337,9 @@ class GoalTests(unittest.TestCase):
         question = core.questions(self.conv, self.request(), origin=self.origin)[0]
         self.assertEqual(question.request_id, request.request_id)
         self.assertEqual(question.relation, GoalRelation.CANCEL)
+        forged_replay = self.decision(request, GoalRelation.CANCEL, refs=(first.card.reference,))
+        self.assertEqual(core.resolve(forged_replay, self.conv, origin=origin, cards=cards).feedback.reason,
+                         "duplicate_request")
         origin = replace(origin, available_references=origin.available_references + (question.reference,))
         chat = BrainDecision(self.request(origin=origin), DecisionKind.CHAT, "Sohbet", reply="Selam")
         self.assertFalse(core.resolve(chat, self.conv, origin=origin, cards=cards).handled)
@@ -367,6 +370,10 @@ class GoalTests(unittest.TestCase):
         self.assertEqual(len(first), MAX_CARDS)
         self.assertEqual({c.identity for c in first + rest}, {g.identity for g in created})
         target = rest[0]
+        origin = replace(self.origin, available_references=(target.reference,))
+        selected = origin.create(uuid4().hex, datetime.now(timezone.utc), text="Bunu durdur",
+                                 context=(target.reference,))
+        self.assertIn(target, self.core.cards(self.conv, selected, origin=origin))
         self.assertEqual(self.propose(target, GoalRelation.CANCEL).state.lifecycle,
                          GoalLifecycle.CANCELLED)
 
@@ -401,3 +408,70 @@ class GoalTests(unittest.TestCase):
         state = self.core.resolve(decision, self.conv, origin=origin, cards=(),
                                   source_selection_valid=True).state
         self.assertEqual(state.source_references, (source,))
+
+
+    def test_text_ingress_keeps_goal_question_across_restart_and_independent_chat(self):
+        from jarvis.__main__ import text_session
+        memory = Memory(self.profile)
+        self.conv = memory.create_conversation(datetime.now(timezone.utc))
+        first, second = self.create("Piyasa"), self.create("Dosya")
+        calls = []
+        async def decide(_hub, _profile, context, _catalog, **kwargs):
+            calls.append(context)
+            request = context.request
+            if len(calls) == 1:
+                decision = self.decision(request, GoalRelation.CANCEL, missing=("goal",),
+                                         shape=TaskShape.DIRECT)
+            elif len(calls) == 2:
+                self.assertEqual(len(context.goal_questions), 1)
+                self.assertIn(context.goal_questions[0].reference.reference_id,
+                              system_prompt(_catalog, context))
+                decision = BrainDecision(request, DecisionKind.CHAT, "Sohbet", reply="Selam")
+            else:
+                question, = context.goal_questions
+                decision = self.decision(request, GoalRelation.CANCEL,
+                                         refs=(question.reference, second.card.reference),
+                                         shape=TaskShape.DIRECT)
+            return BrainTurn(decision, 100, "test", "test")
+        output = io.StringIO()
+        for utterances in ("Onu durdur\n", "Selam\nDosya olanı\n"):
+            with patch("sys.stdin", io.StringIO(utterances)), \
+                    patch("jarvis.__main__.brain_decide", decide), redirect_stdout(output):
+                code = text_session(self.profile, perf_counter(), hub=object(),
+                                    route=SimpleNamespace(provider_id="test", model_id="test"),
+                                    conversation_id=self.conv)
+            self.assertEqual(code, 0)
+        self.assertEqual(len(calls), 3)
+        self.assertIn("Hangi hedefi", output.getvalue())
+        self.assertIn("Selam", output.getvalue())
+        self.assertEqual(self.core.questions(self.conv, self.request(), origin=self.origin), ())
+        self.assertEqual(self.core.read(first.identity.goal_id, self.conv, self.request(),
+                                       origin=self.origin), first)
+        self.assertEqual(self.core.read(second.identity.goal_id, self.conv, self.request(),
+                                       origin=self.origin).lifecycle, GoalLifecycle.CANCELLED)
+
+    def test_unavailable_goal_store_does_not_close_chat_or_allow_goal_mutation(self):
+        from jarvis.__main__ import text_session
+        memory = Memory(self.profile)
+        self.conv = memory.create_conversation(datetime.now(timezone.utc))
+        goal = self.create()
+        path = self.profile.data_dir / "goals.sqlite3"
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("UPDATE goals SET state=? WHERE id=?", ("not JSON", goal.identity.goal_id))
+        calls = []
+        async def decide(_hub, _profile, context, _catalog, **kwargs):
+            calls.append(context)
+            decision = (self.decision(context.request) if len(calls) == 1 else
+                        BrainDecision(context.request, DecisionKind.CHAT, "Sohbet", reply="Selam"))
+            return BrainTurn(decision, 100, "test", "test")
+        output = io.StringIO()
+        with patch("sys.stdin", io.StringIO("Yeni iş\nSelam\n")), \
+                patch("jarvis.__main__.brain_decide", decide), redirect_stdout(output):
+            code = text_session(self.profile, perf_counter(), hub=object(),
+                                route=SimpleNamespace(provider_id="test", model_id="test"),
+                                conversation_id=self.conv)
+        self.assertEqual(code, 0)
+        self.assertIn("Hedef kayıtlarına erişilemiyor", output.getvalue())
+        self.assertIn("Selam", output.getvalue())
+        with closing(sqlite3.connect(path)) as db:
+            self.assertEqual(db.execute("SELECT state FROM goals").fetchall(), [("not JSON",)])

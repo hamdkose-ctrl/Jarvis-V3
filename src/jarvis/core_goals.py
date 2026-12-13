@@ -263,6 +263,10 @@ def _reduce(state: GoalState, relation: GoalRelation, intent: str, sources=()) -
     elif relation is GoalRelation.CONTINUE:
         if next_state is GoalLifecycle.PAUSED:
             raise GoalConflict("paused_goal_requires_resume")
+        combined = tuple(dict.fromkeys(source_refs + sources))
+        if combined != source_refs:
+            source_refs = combined
+            plan_version += 1
     else:
         raise GoalConflict("invalid_relation")
     return replace(state, lifecycle=next_state, intent=new_intent,
@@ -351,8 +355,10 @@ class GoalCore:
         return self._row(db.execute(
             "SELECT id, conversation, version, state FROM goals WHERE id=?", (goal_id,)).fetchone())
 
-    def _no_duplicate(self, db, request_id):
-        if db.execute("SELECT 1 FROM mutations WHERE request_id=?", (request_id,)).fetchone():
+    def _no_duplicate(self, db, request_id, *, allow_question=False):
+        if (db.execute("SELECT 1 FROM mutations WHERE request_id=?", (request_id,)).fetchone()
+                or (not allow_question and db.execute(
+                    "SELECT 1 FROM goal_questions WHERE request_id=?", (request_id,)).fetchone())):
             raise GoalConflict("duplicate_request")
 
     def _insert(self, db, state, request_id):
@@ -384,7 +390,22 @@ class GoalCore:
                 "SELECT id, conversation, version, state FROM goals WHERE conversation=? "
                 f"ORDER BY json_extract(state, '$.lifecycle') IN ({marks}), id LIMIT ? OFFSET ?",
                 (conversation_id, *terminal, MAX_CARDS + 1, offset)).fetchall()
-            return tuple(self._row(row).card for row in rows[:MAX_CARDS]), len(rows) > MAX_CARDS
+            cards = tuple(self._row(row).card for row in rows[:MAX_CARDS])
+            more = len(rows) > MAX_CARDS
+            # A trusted typed selection can name a card outside the current page.
+            selected = tuple(ref for ref in request.context if ref.kind == GOAL_REFERENCE)
+            if len(selected) == 1 and selected[0] not in tuple(c.reference for c in cards):
+                goal_id, separator, _ = selected[0].reference_id.partition(":")
+                if separator:
+                    require_identifier(goal_id, "selected goal id")
+                    row = db.execute("SELECT id, conversation, version, state FROM goals "
+                                     "WHERE id=? AND conversation=?", (goal_id, conversation_id)).fetchone()
+                    if row is not None:
+                        card = self._row(row).card
+                        if card.reference == selected[0]:
+                            more = more or len(cards) == MAX_CARDS
+                            cards = (card,) + cards[:MAX_CARDS - 1]
+            return cards, more
 
     def cards(self, conversation_id, request: Request, *, origin: RequestOrigin, offset=0):
         return self.card_page(conversation_id, request, origin=origin, offset=offset)[0]
@@ -415,14 +436,14 @@ class GoalCore:
         from dataclasses import asdict
         question = GoalQuestion(conversation_id, request.request_id, relation, intent, sources)
         with self._transaction(write=True) as db:
-            self._no_duplicate(db, request.request_id)
-            row = db.execute("SELECT request_id, conversation, relation, intent, sources "
+            self._no_duplicate(db, request.request_id, allow_question=True)
+            row = db.execute("SELECT request_id, conversation, relation, intent, sources, answered_by "
                              "FROM goal_questions WHERE request_id=?", (question.request_id,)).fetchone()
             if row is None:
                 db.execute("INSERT INTO goal_questions VALUES (?, ?, ?, ?, ?, NULL)",
                            (question.request_id, conversation_id, relation.value, intent,
                             json.dumps([asdict(ref) for ref in sources], ensure_ascii=True)))
-            elif self._question_row(row) != question:
+            elif row[-1] is not None or self._question_row(row[:-1]) != question:
                 raise GoalConflict("duplicate_request")
         return self._feedback(request, "goal_selection_required")
 
@@ -430,6 +451,8 @@ class GoalCore:
         self._scope(request, origin)
         require_identifier(goal_id, "goal id")
         require_identifier(conversation_id, "conversation id")
+        if not self._path.exists():
+            raise GoalConflict("unknown_goal")
         with self._transaction() as db:
             state = self._read(db, goal_id)
             if state.conversation_id != conversation_id:
@@ -452,6 +475,8 @@ class GoalCore:
                 (self._owner_id, self._profile_id, conversation_id)
                 and c.reference in origin.available_references for c in cards):
             raise ValueError("untrusted goal cards")
+        if type(source_selection_valid) is not bool:
+            raise ValueError("invalid source selection verdict")
         if decision.kind is not DecisionKind.TASK:
             return GoalResolution()
         relation = decision.relation
@@ -463,6 +488,9 @@ class GoalCore:
             return self._feedback(request, "unobserved_goal")
         if explicit_sources and not set(explicit_sources) <= set(sources):
             return self._feedback(request, "missing_data", ("reference",))
+        selected_questions = tuple(ref for ref in request.context if ref.kind == GOAL_QUESTION_REFERENCE)
+        if selected_questions and (len(selected_questions) != 1 or question_refs != selected_questions):
+            return self._feedback(request, "goal_selection_required")
         selected = tuple(ref for ref in request.context if ref.kind == GOAL_REFERENCE)
         if selected and (len(selected) != 1 or refs != selected):
             return self._feedback(request, "goal_selection_required")
@@ -578,6 +606,8 @@ class GoalCore:
             raise ValueError("receipt scope mismatch")
         if receipt.observed is None or not auth.capability.result_kind.accepts(receipt.observed):
             raise ValueError("invalid receipt observation")
+        if isinstance(receipt.observed, ContextReference) and receipt.observed.kind in CONTROL_REFERENCES:
+            raise ValueError("control reference is not a result artifact")
         ref = ContextReference("core_receipt", request.request_id)
         evidence = (ref, receipt.observed) if isinstance(receipt.observed, ContextReference) else (ref,)
         state = GoalState(GoalIdentity(uuid4().hex, self._owner_id, self._profile_id),
