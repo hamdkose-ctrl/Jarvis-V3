@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from .candidates import CandidateSnapshot, ReferenceResolution, resolve_reference
 from .catalog import Catalog
 from .core_goals import GoalCard, MAX_CARDS
-from .memory import HistoryTurn, Memory, OpenQuestion, Preference
+from .memory import HistoryTurn, Knowledge, Memory, OpenQuestion, Preference
 from .request import ContextReference, Request, RequestOrigin, require_identifier, require_references
 
 
@@ -40,6 +40,8 @@ class ConversationContext:
     catalog: Catalog | None = field(default=None, repr=False)
     open_question: OpenQuestion | None = field(default=None, repr=False)
     goal_cards: tuple[GoalCard, ...] = field(default=(), repr=False)
+    recalled_knowledge: tuple[Knowledge, ...] = field(default=(), repr=False)
+    recalled_events: tuple[HistoryTurn, ...] = field(default=(), repr=False)
 
     def __post_init__(self) -> None:
         require_identifier(self.conversation_id, "conversation id")
@@ -54,6 +56,18 @@ class ConversationContext:
         if type(self.preferences) is not tuple or not all(
                 isinstance(item, Preference) for item in self.preferences):
             raise ValueError("invalid context preferences")
+        if type(self.recalled_knowledge) is not tuple or not all(
+                isinstance(item, Knowledge) and item.updated_at <= self.request.created_at
+                for item in self.recalled_knowledge):
+            raise ValueError("invalid recalled knowledge")
+        if type(self.recalled_events) is not tuple or not all(
+                isinstance(item, HistoryTurn) and item.reply is None
+                and (item.request.owner_id, item.request.profile_id) ==
+                (self.request.owner_id, self.request.profile_id)
+                and item.request.created_at < self.request.created_at
+                and item.request.request_id != self.request.request_id
+                for item in self.recalled_events):
+            raise ValueError("invalid recalled events")
         if self.candidates is not None and not isinstance(self.candidates, CandidateSnapshot):
             raise ValueError("invalid context candidates")
         if self.catalog is not None and not isinstance(self.catalog, Catalog):
@@ -124,7 +138,8 @@ def build_context(memory: Memory, conversation_id: str, request: Request, *,
                   origin: RequestOrigin, history_limit=DEFAULT_HISTORY_LIMIT,
                   candidates: CandidateSnapshot | None = None,
                   catalog: Catalog | None = None,
-                  goal_cards: tuple[GoalCard, ...] = ()) -> ConversationContext:
+                  goal_cards: tuple[GoalCard, ...] = (),
+                  include_recall: bool = False) -> ConversationContext:
     """Assemble one package from existing owners; it never creates or infers data."""
     if not isinstance(memory, Memory) or not isinstance(origin, RequestOrigin):
         raise ValueError("trusted context owners required")
@@ -140,8 +155,12 @@ def build_context(memory: Memory, conversation_id: str, request: Request, *,
     if catalog is not None and not isinstance(catalog, Catalog):
         raise ValueError("trusted catalog required")
     history, preferences = memory.context_data(conversation_id, request, limit=history_limit)
+    if type(include_recall) is not bool:
+        raise ValueError("invalid recall policy")
+    knowledge, events = memory.recall(conversation_id, request, exclude=tuple(
+        item.request.request_id for item in history[-6:])) if include_recall else ((), ())
     context = ConversationContext(conversation_id, request, history, preferences, candidates, catalog,
-                                  memory.open_question(conversation_id), goal_cards)
+                                  memory.open_question(conversation_id), goal_cards, knowledge, events)
     if not set(context.goal_references) <= set(origin.available_references):
         raise ValueError("goal not observed by trusted origin")
     return context
