@@ -6,7 +6,6 @@ import errno
 import getpass
 import json
 import os
-import secrets
 import sqlite3
 import sys
 import warnings
@@ -22,8 +21,8 @@ from .candidates import Candidate, CandidateKind, CandidateSnapshot
 from .context import build_context
 from .core import (Authorization, Refusal, Refused, TrustedLocalControl, TrustedScope,
                    describe as core_describe)
-from .decision import DecisionKind, GoalRelation, TaskShape
-from .windows_device import APPLICATIONS, WindowsDevice
+from .decision import DecisionKind, GoalRelation
+from .windows_device import WindowsDevice
 from .windows_worker import WindowsWorker
 from .worker import Receipt, describe as step_describe, execute
 from .permission import apply as permission_apply
@@ -32,13 +31,11 @@ from .provider import ModelAccess, ModelClass, ProviderError
 from .provider_catalog import provider_hub
 from .provider_http import valid_bearer, valid_cloudflare_account
 from .reflex import propose_reflex
-from .request import RequestOrigin, RequestSource, UIInput
+from .request import RequestOrigin, RequestSource
 from .runtime import Correlation, EventStatus, RuntimeEvent, RuntimeProblem
 
 
 _WINDOWS_WAIT_NOTICE_SECONDS = 0.5
-_LOCAL_CONFIRM_SECONDS = 30.0
-_LOCAL_CONFIRM_COMMAND = ":uygula"
 
 
 class ProfileInUse(Exception):
@@ -137,27 +134,7 @@ def report_core_verdict(log, decision, catalog, scope, received, *, workers):
         response = step_describe(step)
     if isinstance(verdict, Refused) and verdict.reason is Refusal.MISSING_DATA:
         response = response.rstrip(".") + ". Netleştirir misin?"
-    return response, verdict
-
-
-def local_control_preview(decision, verdict):
-    # Present only a single supported, already validated local proposal.
-    if (not isinstance(verdict, Refused) or verdict.reason is not Refusal.UNVERIFIED_LOCAL_CONTROL
-            or decision.task_shape is not TaskShape.DIRECT or decision.relation is not GoalRelation.NEW
-            or decision.references or decision.request.context):
-        return None
-    action = verdict.proposal
-    if action is None or len(action.arguments) != 1:
-        return None
-    value = action.arguments[0].value
-    name = action.capability_id
-    if name == "pc.set_volume":
-        return f"Çıkış sesi: %{value}"
-    if name == "pc.set_brightness":
-        return f"Ekran parlaklığı: %{value}"
-    if name in ("pc.open_app", "pc.close_app") and value in APPLICATIONS:
-        return f"{value.title()} {'aç' if name == 'pc.open_app' else 'kapat'}"
-    return None
+    return response
 
 
 def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
@@ -172,16 +149,12 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
     scope = TrustedScope(origin.profile_id, origin.session_id, origin.owner_id)
     worker = WindowsWorker(WindowsDevice())
     catalog = worker.catalog
-    attached_console = sys.stdin.isatty()
-    pending_local = None
     with (profile.log_dir / "events.jsonl").open("a", encoding="utf-8") as log:
         record(log, session_id, "application.started", "ok", started)
         print("JARVIS: Yazılı giriş açık. " + (
             "Model seçilmedi. Kesin saat, tarih ve ses komutları etkin." if route is None
             else f"Model denemesi: {route.provider_id}/{route.model_id}. "
-                 + ("Cihaz değişikliklerinde önce hedefi ve değeri gösteririm." if attached_console
-                    else "Yalnız doğrulanmış kesin komutlar ve salt okunur işlemler yürütülür.")),
-              flush=True)
+                 "Yalnız doğrulanmış kesin komutlar ve salt okunur işlemler yürütülür."), flush=True)
         if conversation_id is not None:
             print(f"JARVIS: Konuşma: {conversation_id}", flush=True)
         if allow_alternative:
@@ -192,30 +165,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
         try:
             for line in sys.stdin:
                 received = perf_counter()
-                entry = line.strip()
-                if not entry:
+                if not line.strip():
                     continue
-                prior, pending_local = pending_local, None
-                # This is a one-use terminal control, not a natural-language classifier.
-                if entry.partition(" ")[0] == _LOCAL_CONFIRM_COMMAND:
-                    if (attached_console and prior is not None
-                            and entry == f"{_LOCAL_CONFIRM_COMMAND} {prior[1]}"
-                            and received <= prior[2]):
-                        chosen = prior[0]
-                        local = RequestOrigin(session_id, scope.owner_id, scope.profile_id,
-                                              RequestSource.UI)
-                        confirmed = local.create(uuid4().hex, datetime.now(timezone.utc),
-                                                 ui=UIInput(chosen.capability_id))
-                        memory.record_request(conversation_id, confirmed, origin=local)
-                        record(log, session_id, "request.received", "ok", received, request=confirmed)
-                        control = TrustedLocalControl(confirmed, chosen)
-                        response, _ = report_core_verdict(log, control, catalog, scope, received,
-                                                          workers=worker.registry)
-                        print("JARVIS: " + response, flush=True)
-                    else:
-                        print("JARVIS: Geçerli cihaz onayı yok; ayar değişmedi.", flush=True)
-                    continue
-                # A new topic discards the pending device proposal without consuming the turn.
                 # The existing local OS-user profile is the only input scope.
                 # This label is not remote identity or permission verification.
                 request = origin.create(
@@ -235,8 +186,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     record(log, session_id, "reflex.matched", "ok", reflex_started,
                            finished=reflex_finished, request=request)
                     control = TrustedLocalControl(request, proposal)
-                    response, _ = report_core_verdict(log, control, catalog, scope, received,
-                                                      workers=worker.registry)
+                    response = report_core_verdict(log, control, catalog, scope, received,
+                                                   workers=worker.registry)
                     print("JARVIS: " + response, flush=True)
                     continue
                 # Only answers that already existed when this turn was typed are observable.
@@ -297,15 +248,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                    request=request)
                         response = "Hangi önceki yanıtı kastediyorsun?"
                     elif decision.kind is DecisionKind.TASK:
-                        response, verdict = report_core_verdict(log, decision, catalog, scope,
-                                                               received, workers=worker.registry)
-                        preview = local_control_preview(decision, verdict) if attached_console else None
-                        if preview is not None:
-                            token = secrets.token_hex(3)
-                            pending_local = (verdict.proposal, token, perf_counter() + _LOCAL_CONFIRM_SECONDS)
-                            print(f"JARVIS: {preview}. Uygulamak için {_LOCAL_CONFIRM_COMMAND} {token}.",
-                                  flush=True)
-                            response = preview + ". Henüz uygulanmadı."
+                        response = report_core_verdict(log, decision, catalog, scope, received,
+                                                       workers=worker.registry)
                     else:
                         response = "Model yanıtı, işlem yürütülmedi: " + turn.reply_text
                     memory.record_reply(conversation_id, request.request_id, response,
