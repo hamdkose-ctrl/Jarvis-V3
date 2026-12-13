@@ -220,7 +220,7 @@ class CanonicalScheduler:
     worker await completion really means physical exit (including native work).
     """
 
-    def __init__(self, core: GoalCore, *, reservations=None):
+    def __init__(self, core: GoalCore, *, reservations=None, resource_probe=None):
         if not isinstance(core, GoalCore):
             raise ValueError("GoalCore required")
         self.core = core
@@ -228,10 +228,11 @@ class CanonicalScheduler:
         if not isinstance(self.reservations, ReservationBook):
             raise ValueError("invalid reservation book")
         self._tasks: set[asyncio.Task] = set()
+        self._resource_probe = resource_probe
 
     async def run_read_step(self, candidate, authorization, conversation_id, *,
                             origin, catalog, workers, exclusive=(), demands=(),
-                            capacity=(), deadline_s=60):
+                            capacity=None, deadline_s=60):
         """Return accepted state, or None for a stale/blocked candidate.
 
         UI cancellation cancels only its await. The owned work drains while
@@ -247,6 +248,17 @@ class CanonicalScheduler:
         trace = Correlation.from_request(authorization.request, goal=candidate.goal,
                     plan_version=candidate.plan_version, step_id=candidate.step_id,
                     attempt_id=uuid4().hex)
+        # Measure outside the event loop and reservation lock. An absent or
+        # unmeasured resource cannot grant admission for a declared demand.
+        if capacity is None:
+            if demands and self._resource_probe is not None:
+                from .resource_probe import ResourceSnapshot
+                observation = await asyncio.to_thread(self._resource_probe.sample)
+                if not isinstance(observation, ResourceSnapshot):
+                    raise ValueError("invalid resource snapshot")
+                capacity = observation.admission_budget()
+            else:
+                capacity = ()
         lease = self.reservations.try_reserve(
             trace, exclusive=exclusive, demands=demands, capacity=capacity,
             ttl_s=deadline_s, deadline_s=deadline_s)
