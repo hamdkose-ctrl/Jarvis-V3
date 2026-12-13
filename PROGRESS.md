@@ -35,6 +35,8 @@
 
 **Tipli kontrol RED/GREEN:** Gerçek tipli UI isteği önce yazı arayan BrainDecision/authorize yolunda reddedildi. Şimdi izin/Core aynı katalog ve Worker yolunu kullanarak doğrudan güvenilir tipli kontrolü kabul eder; sahte Brain kararı ve tekrarlanan kanıt parametresi kalktı. Yanlış UI işlemi, yabancı oturum, taşan/Boolean değer ve modelden gelen yazma reddedilir. 181 yerel Windows testinden 180 geçti, bir beklenen Windows dışı atlama. Tipli devre kabulü ile serbest dille eylem yetkisi ayrı koşullardır.
 
+**06.3 gerçek etki adayı (yerel, henüz ürün kararı değil):** Serbest metinde Brain bir tek hedef/değer önerir ama Core modelden yetki üretmez. Yerel etkileşimli terminalde açık hedef ve seçilen değer gösterilir; 30 saniye geçerli tek seferlik açık seçim mevcut tipli kontrole dönüşür. Araya başka iş girmesi, süre aşımı, yanlış yüzde, ikinci deneme veya borudan giriş değişiklik üretmez. Modelin yanıtı ya da terminal metni hedef/yürütme kanıtı değildir. Kesin refleks aynı hızlı yol; yeni dil kalıbı, yeni izin otoritesi ve dış iş yok. RED'de doğru doğal öneri reddedilip kontrol metni modele gidiyordu. GREEN altı doğal akış, bir doğrulanmış Windows Worker çağrısı ve tekrar/iptal karşıtları. Bu aday için tam Windows ve kontrollü fiziksel test ayrı. Ürün kararı ve 06 son kabulü açık; GitHub'a gönderilmedi.
+
 ## 2. Devir — 00–05 kapandı
 
 13 Aralık 2026 · [#18](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/18) kabul başı `14111347f4a40baa2d190c8656d817db794c324d`, birleşme `af70c79e73c9558a9746b36da66980518d2d1a89`. [Windows acceptance](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/49051435909) ve birleşme sonrası yerel Windows doğrulamasında 143 başarılı, 1 beklenen atlama, `validation.exit_code=0`. Aşağıdaki ölçümler #18'e aittir.

@@ -159,9 +159,6 @@ def authorize(decision: BrainDecision | TrustedLocalControl, catalog, scope: Tru
                            "İstenen düzey doğrulanmış 0–100 tam yüzdesi değil.", proposal)
     risk = _risk_for(capability)
     external = risk is Risk.EXTERNAL
-    if (typed and external) or (capability.requires_trusted_control and not typed):
-        return Refused(Refusal.UNVERIFIED_LOCAL_CONTROL,
-                       "Cihaz işlemi için kullanıcıdan doğrudan doğrulanmış komut gerekir.", proposal)
     explicit = external_request is not None or external_action is not None
     if explicit and not (
             external and external_request == request and isinstance(external_action, ActionProposal)
@@ -177,6 +174,9 @@ def authorize(decision: BrainDecision | TrustedLocalControl, catalog, scope: Tru
         if policy.asks_user:
             return PendingConfirmation(capability, proposal, policy.reason)
         return Refused(Refusal.DATA_POLICY, policy.reason, proposal)
+    if (typed and external) or (capability.requires_trusted_control and not typed):
+        return Refused(Refusal.UNVERIFIED_LOCAL_CONTROL,
+                       "Cihaz işlemi için kullanıcıdan doğrudan doğrulanmış komut gerekir.", proposal)
     return Authorization(capability, proposal, decision.request, scope, risk)
 
 
