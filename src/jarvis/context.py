@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 
 from .candidates import CandidateSnapshot, ReferenceResolution, resolve_reference
 from .catalog import Catalog
-from .core_goals import GoalCard, MAX_CARDS
+from .core_goals import GoalCard, GoalQuestion, MAX_CARDS
 from .memory import HistoryTurn, Memory, OpenQuestion, Preference
 from .request import ContextReference, Request, RequestOrigin, require_identifier, require_references
 
@@ -40,6 +40,8 @@ class ConversationContext:
     catalog: Catalog | None = field(default=None, repr=False)
     open_question: OpenQuestion | None = field(default=None, repr=False)
     goal_cards: tuple[GoalCard, ...] = field(default=(), repr=False)
+    goal_questions: tuple[GoalQuestion, ...] = field(default=(), repr=False)
+    more_goal_cards: bool = False
 
     def __post_init__(self) -> None:
         require_identifier(self.conversation_id, "conversation id")
@@ -70,10 +72,16 @@ class ConversationContext:
             raise ValueError("invalid goal cards")
         if len({card.identity.goal_id for card in self.goal_cards}) != len(self.goal_cards):
             raise ValueError("duplicate goal cards")
+        if (type(self.more_goal_cards) is not bool or type(self.goal_questions) is not tuple
+                or len(self.goal_questions) > MAX_CARDS or not all(
+                    isinstance(q, GoalQuestion) and q.conversation_id == self.conversation_id
+                    and q.request_id != self.request.request_id for q in self.goal_questions)
+                or len({q.request_id for q in self.goal_questions}) != len(self.goal_questions)):
+            raise ValueError("invalid goal questions or page")
 
     @property
     def goal_references(self) -> tuple[ContextReference, ...]:
-        return tuple(card.reference for card in self.goal_cards)
+        return tuple(card.reference for card in self.goal_cards) + tuple(q.reference for q in self.goal_questions)
 
     @property
     def selected_references(self) -> tuple[ContextReference, ...]:
@@ -124,7 +132,8 @@ def build_context(memory: Memory, conversation_id: str, request: Request, *,
                   origin: RequestOrigin, history_limit=DEFAULT_HISTORY_LIMIT,
                   candidates: CandidateSnapshot | None = None,
                   catalog: Catalog | None = None,
-                  goal_cards: tuple[GoalCard, ...] = ()) -> ConversationContext:
+                  goal_cards: tuple[GoalCard, ...] = (),
+                  goal_questions: tuple[GoalQuestion, ...] = (), more_goal_cards=False) -> ConversationContext:
     """Assemble one package from existing owners; it never creates or infers data."""
     if not isinstance(memory, Memory) or not isinstance(origin, RequestOrigin):
         raise ValueError("trusted context owners required")
@@ -141,7 +150,8 @@ def build_context(memory: Memory, conversation_id: str, request: Request, *,
         raise ValueError("trusted catalog required")
     history, preferences = memory.context_data(conversation_id, request, limit=history_limit)
     context = ConversationContext(conversation_id, request, history, preferences, candidates, catalog,
-                                  memory.open_question(conversation_id), goal_cards)
+                                  memory.open_question(conversation_id), goal_cards,
+                                   goal_questions, more_goal_cards)
     if not set(context.goal_references) <= set(origin.available_references):
         raise ValueError("goal not observed by trusted origin")
     return context

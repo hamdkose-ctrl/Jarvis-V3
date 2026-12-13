@@ -192,7 +192,7 @@ def _validate_action(action, hub, references):
     # Goal references are control targets, not domain resource arguments.
     check_references(tuple(arg.value for arg in action.arguments
                            if isinstance(arg.value, ContextReference)),
-                     tuple(ref for ref in references if ref.kind != "goal"))
+                     tuple(ref for ref in references if ref.kind not in ("goal", "goal_question")))
     return entry
 
 

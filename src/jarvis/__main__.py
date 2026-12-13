@@ -21,7 +21,8 @@ from .candidates import Candidate, CandidateKind, CandidateSnapshot
 from .catalog import Catalog
 from .capability import CapabilityHub
 from .context import build_context
-from .core_goals import GOAL_REFERENCE, GoalCore, describe_resolution
+from .core_goals import (CONTROL_REFERENCES, BrainFeedback, GoalCore, GoalResolution,
+                         GoalStorageError, describe_resolution)
 from .decision import DecisionKind, GoalRelation
 from .core import Refused, TrustedScope, describe as core_describe
 from .permission import apply as permission_apply
@@ -135,12 +136,20 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 # Only answers that already existed when this turn was typed are observable.
                 observed = observed_candidates(memory.context_data(
                     conversation_id, request)[0], request, conversation_id)
-                cards = goal_core.cards(conversation_id, request, origin=origin) if route is not None else ()
+                cards, more, questions, goal_store_failed = (), False, (), False
+                if route is not None:
+                    try:
+                        cards, more = goal_core.card_page(conversation_id, request, origin=origin)
+                        questions = goal_core.questions(conversation_id, request, origin=origin)
+                    except GoalStorageError:
+                        cards, more, questions, goal_store_failed = (), False, (), True
                 origin = RequestOrigin(session_id, "local", profile.root.name,
                                        RequestSource.TEXT, observed.references() +
-                                       tuple(card.reference for card in cards))
+                                       tuple(card.reference for card in cards) +
+                                       tuple(q.reference for q in questions))
                 context = build_context(memory, conversation_id, request, origin=origin,
-                                        candidates=observed, goal_cards=cards)
+                                        candidates=observed, goal_cards=cards,
+                                        goal_questions=questions, more_goal_cards=more)
                 request = context.request
                 record(log, request.session_id, "request.received",
                        "not_processed" if route is None else "ok", received, request=request)
@@ -171,9 +180,27 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     decision = turn.decision
                     record(log, session_id, "brain.decided", "ok", received, request=request)
                     print(f"JARVIS: Karar: {decision.kind.value}; istem={turn.prompt_chars} karakter.", flush=True)
-                    goal_resolution = goal_core.resolve(decision, conversation_id, origin=origin,
-                                                       cards=context.goal_cards)
+                    source_answer = (context.open_question is not None and
+                                     decision.relation is GoalRelation.CONTINUE and
+                                     bool(decision.references) and not any(
+                                         ref.kind in CONTROL_REFERENCES for ref in decision.references))
+                    source_valid = (not source_answer or
+                                    (len(decision.references) == 1 and
+                                     decision.references[0] in context.question_outputs))
+                    try:
+                        if goal_store_failed and decision.kind is DecisionKind.TASK:
+                            raise GoalStorageError("goal store unavailable")
+                        goal_resolution = goal_core.resolve(decision, conversation_id, origin=origin,
+                                                           cards=context.goal_cards,
+                                                           source_selection_valid=source_valid)
+                    except GoalStorageError:
+                        goal_resolution = GoalResolution(feedback=BrainFeedback(
+                            request.request_id, "goal_store_unavailable", ("goal",)))
                     if goal_resolution.handled:
+                        if (goal_resolution.state is not None and source_answer and source_valid
+                                and not decision.missing_fields):
+                            memory.answer_question(conversation_id, context.open_question.request_id,
+                                                   answered_by=request.request_id)
                         response = describe_resolution(goal_resolution)
                         record(log, session_id, "goal.resolved", "waiting" if goal_resolution.feedback else "ok",
                                received, request=request, goal=goal_resolution.state,
@@ -183,13 +210,13 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         pending = context.open_question
                         unresolved = False
                         if (pending and decision.relation is GoalRelation.CONTINUE and decision.references
-                                and not any(ref.kind == GOAL_REFERENCE for ref in decision.references)):
+                                and not any(ref.kind in CONTROL_REFERENCES for ref in decision.references)):
                             unresolved = (len(decision.references) != 1 or
                                           decision.references[0] not in context.question_outputs)
                             if not unresolved and not decision.missing_fields:
                                 memory.answer_question(conversation_id, pending.request_id,
                                                        answered_by=request.request_id)
-                        source_refs = tuple(ref for ref in decision.references if ref.kind != GOAL_REFERENCE)
+                        source_refs = tuple(ref for ref in decision.references if ref.kind not in CONTROL_REFERENCES)
                         if source_refs and not unresolved:
                             resolved = [context.resolve(ref).status.value for ref in source_refs]
                             print("JARVIS: Kaynak: " + ",".join(resolved), flush=True)

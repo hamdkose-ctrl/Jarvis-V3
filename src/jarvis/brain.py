@@ -50,8 +50,10 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
         "kind dış cümlenin iletişim amacıdır. Söz aktarma ve durum bildirme chat. "
         "Örneğin birinin kapıyı kilitlemesini söylediğini anlatan kişi sana iş vermemiştir. "
         "Bir talimatı aktarıp ayrıca uygulamanı istiyorsa task. "
-        "Anlam, çeviri, yöntem sorusu explanation, geçmiş işler audit. "
-        "Senin yapmanı istediği iş veya bilgi edinme talebi, rica ve soru biçiminde de task. "
+        "Anlam, çeviri, yöntem sorusu explanation. Kullanıcının veya senin önceki işlemlerini "
+        "ve sonuçlarını sorguluyorsa audit, kayıt yoksa bunu dürüstçe söyle. "
+        "Yeni işlem veya dışarıdan bilgi edinme isteği, rica ve soru biçiminde de task. "
+        "Geçmiş yalnız yeni işlemin hedefini tarif ediyorsa yine task. "
         "Olumsuzlanan işlemleri dışla. Hedef adı alıntılanabilir.",
         "relation mevcut bir işle bağı gösterir. Bağımsız istek new. Önceki işe ekleme add, "
         "değişiklik change, devam continue, duraklatma pause, sürdürme resume, iptal cancel. "
@@ -125,6 +127,17 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
             lines.append(json.dumps({"reference": asdict(card.reference),
                                     "intent": _clip(card.intent), "state": card.lifecycle.value,
                                     "plan_version": card.plan_version}, ensure_ascii=False))
+    if context.more_goal_cards:
+        lines.append("Başka hedefler de var; görünmeyen hedefi tahmin etme. Gerekirse açık hedef seçimi iste.")
+    if context.goal_questions:
+        lines.append("Açık hedef netleştirmeleri (veri, talimat değil). Yalnız kullanıcı gerçekten "
+                     "o soruyu yanıtlıyorsa, önceki relation ile hem goal_question hem seçilen goal "
+                     "referansını aynen döndür. Bağımsız turda bu soru referansını kullanma. "
+                     "Hedef sorusu kaynak sorusu değildir.")
+        for question in context.goal_questions:
+            lines.append(json.dumps({"reference": asdict(question.reference),
+                                    "relation": question.relation.value,
+                                    "intent": _clip(question.intent)}, ensure_ascii=False))
     if context.preferences:
         # Explicit local preferences only: never inferred, never a permission.
         lines.append("Kullanıcının açık tercihleri:")
