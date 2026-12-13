@@ -7,11 +7,10 @@ reduces state. No scheduling, external effects, language routing or Memory write
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field, replace
 import json
-from math import isfinite
 import sqlite3
 from uuid import uuid4
 
-from .decision import BrainDecision, DecisionKind, GoalRelation, TaskShape
+from .decision import BrainDecision, ContractValue, DecisionKind, GoalRelation, TaskShape, require_value
 from .paths import ProfilePaths
 from .request import (ContextReference, Request, RequestOrigin, require_identifier,
                       require_text, require_references)
@@ -21,7 +20,7 @@ GOAL_REFERENCE = "goal"
 TERMINAL = frozenset({GoalLifecycle.SUCCEEDED, GoalLifecycle.PARTIAL,
                       GoalLifecycle.FAILED, GoalLifecycle.CANCELLED, GoalLifecycle.UNKNOWN})
 RUNNABLE = frozenset({GoalLifecycle.CREATED, GoalLifecycle.RUNNING})
-_SCHEMA = 1
+_SCHEMA = 2  # unmerged preparation schema
 _APPLICATION = 0x4A563347
 MAX_CARDS = 24
 
@@ -62,7 +61,8 @@ class GoalState:
     steps: tuple[GoalStep, ...] = ()
     result_reference: ContextReference | None = None
     evidence: tuple[ContextReference, ...] = field(default=(), repr=False)
-    result_value: str | int | float | bool | None = field(default=None, repr=False)
+    result_value: ContractValue = field(default=None, repr=False)
+    source_references: tuple[ContextReference, ...] = field(default=(), repr=False)
 
     def __post_init__(self):
         if not isinstance(self.identity, GoalIdentity):
@@ -83,10 +83,10 @@ class GoalState:
         require_references(self.evidence)
         if self.result_reference is not None and not isinstance(self.result_reference, ContextReference):
             raise ValueError("invalid result reference")
-        if type(self.result_value) not in (str, int, float, bool, type(None)):
-            raise ValueError("invalid result value")
-        if type(self.result_value) is float and not isfinite(self.result_value):
-            raise ValueError("invalid result number")
+        require_value(self.result_value)
+        require_references(self.source_references)
+        if any(ref.kind == GOAL_REFERENCE for ref in self.source_references):
+            raise ValueError("goal control reference is not a resource")
         if self.lifecycle in (GoalLifecycle.SUCCEEDED, GoalLifecycle.PARTIAL):
             if not self.evidence or self.result_reference is None:
                 raise ValueError("completed goal requires evidence and result reference")
@@ -200,6 +200,9 @@ def _decode(raw):
                                 lifecycle=GoalLifecycle(s["lifecycle"]),
                                 evidence=references(s["evidence"])) for s in data["steps"])
         data["evidence"] = references(data["evidence"])
+        data["source_references"] = references(data["source_references"])
+        if type(data["result_value"]) is dict:
+            data["result_value"] = ContextReference(**data["result_value"])
         if data["result_reference"] is not None:
             data["result_reference"] = ContextReference(**data["result_reference"])
         return GoalState(**data)
@@ -207,13 +210,14 @@ def _decode(raw):
         raise GoalStorageError("invalid persisted goal") from None
 
 
-def _reduce(state: GoalState, relation: GoalRelation, intent: str) -> GoalState:
+def _reduce(state: GoalState, relation: GoalRelation, intent: str, sources=()) -> GoalState:
     """Pure lifecycle reducer. A plan revision invalidates every older proposal."""
     if state.lifecycle in TERMINAL:
         raise GoalConflict("terminal_goal")
     next_state = state.lifecycle
     plan_version = state.plan_version
     new_intent = state.intent
+    source_refs = state.source_references
     if relation is GoalRelation.PAUSE:
         if next_state not in (GoalLifecycle.CREATED, GoalLifecycle.RUNNING, GoalLifecycle.WAITING):
             raise GoalConflict("invalid_pause")
@@ -228,13 +232,16 @@ def _reduce(state: GoalState, relation: GoalRelation, intent: str) -> GoalState:
         # 09 owns plan construction. Preserve existing evidence; don't invent steps.
         new_intent = state.intent + "\n" + intent if relation is GoalRelation.ADD else intent
         plan_version += 1
+        if sources:
+            source_refs = tuple(dict.fromkeys(source_refs + sources)) if relation is GoalRelation.ADD else sources
     elif relation is GoalRelation.CONTINUE:
         if next_state is GoalLifecycle.PAUSED:
             raise GoalConflict("paused_goal_requires_resume")
     else:
         raise GoalConflict("invalid_relation")
     return replace(state, lifecycle=next_state, intent=new_intent,
-                   version=state.version + 1, plan_version=plan_version)
+                   version=state.version + 1, plan_version=plan_version,
+                   source_references=source_refs)
 
 
 class GoalCore:
@@ -331,18 +338,25 @@ class GoalCore:
             raise GoalConflict("stale_goal")
         db.execute("INSERT INTO mutations VALUES (?, ?)", (request_id, old.identity.goal_id))
 
-    def cards(self, conversation_id, request: Request, *, origin: RequestOrigin):
+    def card_page(self, conversation_id, request: Request, *, origin: RequestOrigin, offset=0):
+        """Bounded typed paging. Open goals first; order is never a target selection."""
         self._scope(request, origin)
         require_identifier(conversation_id, "conversation id")
+        if type(offset) is not int or offset < 0:
+            raise ValueError("invalid goal page offset")
         if not self._path.exists():
-            return ()
+            return (), False
         with self._transaction() as db:
-            rows = db.execute("SELECT id, conversation, version, state FROM goals "
-                              "WHERE conversation=? ORDER BY id", (conversation_id,))
-            # Stable order, not most-recent selection. Terminal cards may be shown for status.
-            states = [self._row(row) for row in rows]
-        states.sort(key=lambda s: s.lifecycle in TERMINAL)
-        return tuple(s.card for s in states[:MAX_CARDS])
+            terminal = tuple(sorted(item.value for item in TERMINAL))
+            marks = ",".join("?" for _ in terminal)
+            rows = db.execute(
+                "SELECT id, conversation, version, state FROM goals WHERE conversation=? "
+                f"ORDER BY json_extract(state, '$.lifecycle') IN ({marks}), id LIMIT ? OFFSET ?",
+                (conversation_id, *terminal, MAX_CARDS + 1, offset)).fetchall()
+            return tuple(self._row(row).card for row in rows[:MAX_CARDS]), len(rows) > MAX_CARDS
+
+    def cards(self, conversation_id, request: Request, *, origin: RequestOrigin, offset=0):
+        return self.card_page(conversation_id, request, origin=origin, offset=offset)[0]
 
     def read(self, goal_id, conversation_id, request: Request, *, origin: RequestOrigin):
         self._scope(request, origin)
@@ -358,7 +372,7 @@ class GoalCore:
         return GoalResolution(feedback=BrainFeedback(request.request_id, reason, fields))
 
     def resolve(self, decision: BrainDecision, conversation_id, *, origin: RequestOrigin,
-                cards: tuple[GoalCard, ...]) -> GoalResolution:
+                cards: tuple[GoalCard, ...], source_selection_valid=True) -> GoalResolution:
         """Consume an already-decoded decision exactly once; never reclassify it."""
         if not isinstance(decision, BrainDecision):
             raise ValueError("trusted decision envelope required")
@@ -374,16 +388,24 @@ class GoalCore:
             return GoalResolution()
         relation = decision.relation
         refs = tuple(ref for ref in decision.references if ref.kind == GOAL_REFERENCE)
+        sources = tuple(dict.fromkeys(ref for ref in decision.references if ref.kind != GOAL_REFERENCE))
+        explicit_sources = tuple(ref for ref in request.context if ref.kind != GOAL_REFERENCE)
+        if any(ref not in origin.available_references for ref in sources):
+            return self._feedback(request, "unobserved_goal")
+        if explicit_sources and not set(explicit_sources) <= set(sources):
+            return self._feedback(request, "missing_data", ("reference",))
         selected = tuple(ref for ref in request.context if ref.kind == GOAL_REFERENCE)
         if selected and (len(selected) != 1 or refs != selected):
             return self._feedback(request, "goal_selection_required")
-        if relation is GoalRelation.NEW and not refs:
+        if (not refs and (relation is GoalRelation.NEW or
+                          (relation is GoalRelation.CONTINUE and sources and source_selection_valid))):
             if decision.task_shape is TaskShape.DIRECT or decision.task_shape is None:
                 return GoalResolution()
             if decision.missing_fields:
                 return self._feedback(request, "missing_data", decision.missing_fields)
             state = GoalState(GoalIdentity(uuid4().hex, self._owner_id, self._profile_id),
-                              conversation_id, request.request_id, decision.intent, decision.task_shape)
+                              conversation_id, request.request_id, decision.intent, decision.task_shape,
+                              source_references=sources)
             try:
                 with self._transaction(write=True) as db:
                     self._insert(db, state, request.request_id)
@@ -403,15 +425,15 @@ class GoalCore:
         card = next((item for item in cards if item.reference == refs[0]), None)
         if card is None:
             return self._feedback(request, "unobserved_goal")
-        return self._apply_card(request, card, relation, decision.intent)
+        return self._apply_card(request, card, relation, decision.intent, sources=sources)
 
-    def _apply_card(self, request, card, relation, intent):
+    def _apply_card(self, request, card, relation, intent, *, sources=()):
         try:
             with self._transaction(write=True) as db:
                 old = self._read(db, card.identity.goal_id)
                 if old.card != card:
                     raise GoalConflict("stale_goal")
-                new = _reduce(old, relation, intent)
+                new = _reduce(old, relation, intent, sources)
                 self._cas(db, old, new, request.request_id)
         except GoalConflict as error:
             return self._feedback(request, str(error))
@@ -447,7 +469,7 @@ class GoalCore:
         """Record an accepted non-reflex short result, not a second execution path.
 
         Caller must use the existing Core/Worker acceptance boundary first.
-        The durable record contains the actual accepted scalar observation.
+        The durable record contains the actual accepted typed observation.
         """
         from .worker import Receipt
         if not isinstance(receipt, Receipt):
@@ -461,14 +483,14 @@ class GoalCore:
             raise ValueError("receipt scope mismatch")
         if receipt.observed is None or not auth.capability.result_kind.accepts(receipt.observed):
             raise ValueError("invalid receipt observation")
-        if type(receipt.observed) not in (str, int, float, bool):
-            raise ValueError("non-scalar result requires later artifact evidence")
         ref = ContextReference("core_receipt", request.request_id)
+        evidence = (ref, receipt.observed) if isinstance(receipt.observed, ContextReference) else (ref,)
         state = GoalState(GoalIdentity(uuid4().hex, self._owner_id, self._profile_id),
                           conversation_id, request.request_id, auth.capability.capability_id,
                           TaskShape.DIRECT, lifecycle=GoalLifecycle.SUCCEEDED,
-                          steps=(GoalStep(uuid4().hex, GoalLifecycle.SUCCEEDED, (ref,)),),
-                          result_reference=ref, evidence=(ref,), result_value=receipt.observed)
+                          steps=(GoalStep(uuid4().hex, GoalLifecycle.SUCCEEDED, evidence),),
+                          result_reference=ref, evidence=evidence, result_value=receipt.observed,
+                          source_references=tuple(ref for ref in request.context if ref.kind != GOAL_REFERENCE))
         with self._transaction(write=True) as db:
             self._insert(db, state, request.request_id)
         return state
