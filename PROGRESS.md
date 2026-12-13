@@ -5,6 +5,14 @@
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
 
+## 12 hazırlık kartı — izole dal (13 Aralık 2026)
+
+- Taban: #30 `86f49177cb14aaa4a488b4c1be3410a088fc3460`; 03 kabul edilmiş, 08 ve 11 henüz kabul edilmemiş. Yalnız bağımsız Memory hazırlığı; main, diğer ajan dalları, aktif 06 kartı ve ROADMAP durumları değişmez.
+- Aktif 12.1: mevcut Memory SQLite sahibinde kaynaklı bilgi kaydı, profil, zaman, sürüm, düzeltme/silme. Mevcut tercih ve konuşma kayıtlarını çoğaltma; GoalState/ExecutionRecord doğrulaması olmadan deneyim öğrenmesini açma. Dosyalar: src/jarvis/memory.py, tests/test_memory.py. İlk adım şema 2→3 güvenli geçiş ve gerçek geçici disk testleri.
+- 12.2–12.5: 03 ortak aday retrieval ve Brain veri sınırları; tek persona, doğrulanmış deneyim ve kullanıcı geri bildirimi; yerel yönetim. Kaynak silme sonrası sızıntı, başka profil ve açık görev otoritesi karşıt testleri. Önkoşullar kabul edilmeden canlı deneyim bağlantısı veya üretim kabulü yok.
+- Araştırma: özgün 8 Aralık defteri depo/kütüphane/geçmiş aramasında bulunmadı. ROADMAP 03.5/12 ve ARCHITECTURE bağlayıcı. Özgün makaleler: Reflexion (https://arxiv.org/abs/2303.11366), ExpeL (https://arxiv.org/abs/2308.10144), Harness² (https://arxiv.org/abs/2610.14224). Sırasıyla tek deneme geri bildirimi, birden çok görevden deneyim, geliştirici kontrollü harness iyileştirme karşılaştırılacak. Kullanıcı verisi yok, ağırlık/kod/izin otomatik değişimi yok. Henüz deney ölçümü yapılmadı.
+- Doğrulama: unittest discover -s tests -p test_memory.py; ortak Windows acceptance exact SHA, canlı Türkçe ve gerçek kullanıcı kabulü ayrı. CI ve bağımsız inceleme henüz yok. Merge yok.
+
 ## 11 hazırlık kartı — izole dal (13 Aralık 2026)
 
 - Taban: #28 `4759eb44256165cbeb762ea578f8dad534610ecf` (10 taslak); #25 güncel base ayrışmış, 06–10 kabulü tamamlanmamış. Sadece bağımsız hazırlık; main ve diğer ajan dalları değişmez. Aşama durumu BAŞLANMADI; gerçek kabul ve merge yok.
