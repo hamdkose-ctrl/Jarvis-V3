@@ -21,6 +21,12 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_desktop_observation.DesktopObservationTests.test_reused_pid_and_handle_rejected",
+    "test_desktop_observation.ControlObservationTests.test_stale_window_is_rejected_before_uia",
+    "test_desktop_observation.ControlStateTests.test_reused_id_wrong_root_or_changed_control_is_not_verified",
+    "test_desktop_observation.WindowContextTests.test_focus_or_input_changes_during_read_rejected",
+    "test_measure_desktop.DesktopMeasurementTests.test_uia_never_inspects_controls_of_a_foreign_process",
+    "test_measure_desktop.DesktopMeasurementTests.test_ocr_failed_or_wrong_result_never_reports_pass",
     "test_brain.BrainPromptTests.test_prompt_exposes_typed_action_schema_to_model",
     "test_application.ApplicationTests.test_natural_read_uses_worker_receipt_instead_of_model_claim",
     "test_application.ApplicationTests.test_natural_reads_keep_working_when_a_reference_is_pending",
