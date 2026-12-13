@@ -19,12 +19,13 @@ from .request import (ContextReference, Request, RequestOrigin, require_identifi
                       require_text, require_references)
 from .runtime import Correlation, GoalIdentity, GoalLifecycle, Progress
 from .wire import decode_plan_record
+from .worker import ArtifactEvidence
 
 GOAL_REFERENCE = "goal"
 TERMINAL = frozenset({GoalLifecycle.SUCCEEDED, GoalLifecycle.PARTIAL,
                       GoalLifecycle.FAILED, GoalLifecycle.CANCELLED, GoalLifecycle.UNKNOWN})
 RUNNABLE = frozenset({GoalLifecycle.CREATED, GoalLifecycle.RUNNING})
-_SCHEMA = 3
+_SCHEMA = 4
 _APPLICATION = 0x4A563347
 MAX_CARDS = 24
 
@@ -58,6 +59,7 @@ class ExecutionRecord:
     evidence: ContextReference | None = None
     observed: ContractValue = field(default=None, repr=False)
     problem: str | None = None
+    artifact: ArtifactEvidence | None = field(default=None, repr=False)
 
     def __post_init__(self):
         for value, name in ((self.attempt_id, "attempt"), (self.step_id, "step"),
@@ -79,6 +81,21 @@ class ExecutionRecord:
             require_code(self.problem)
             if self.status not in (AttemptStatus.REJECTED, AttemptStatus.INTERRUPTED):
                 raise ValueError("unexpected attempt problem")
+        if self.artifact is not None and (
+                not isinstance(self.artifact, ArtifactEvidence)
+                or self.status is not AttemptStatus.ACCEPTED
+                or self.artifact.reference != self.observed
+                or (self.artifact.owner_id, self.artifact.profile_id, self.artifact.request_id) !=
+                   (self.goal.owner_id, self.goal.profile_id, self.request_id)):
+            raise ValueError("artifact record scope mismatch")
+
+
+def _artifact_from_json(raw):
+    if raw is None:
+        return None
+    data = json.loads(raw)
+    data["reference"] = ContextReference(**data["reference"])
+    return ArtifactEvidence(**data)
 
 
 def _observation_json(value):
@@ -109,7 +126,8 @@ def _create_attempt_table(db):
         capability TEXT NOT NULL,
         status TEXT NOT NULL CHECK(status IN ('started','accepted','rejected','interrupted')),
         observed TEXT,
-        problem TEXT)""")
+        problem TEXT,
+        artifact TEXT)""")
     db.execute("CREATE INDEX execution_goal ON executions(goal_id)")
 
 
@@ -417,12 +435,14 @@ class GoalCore:
                             raise GoalStorageError("goal database scope mismatch")
                         _create_attempt_table(db)
                         db.execute(f"PRAGMA user_version = {_SCHEMA}")
-                    elif version == 2 and app == _APPLICATION:
+                    elif version in (2, 3) and app == _APPLICATION:
                         if db.execute("SELECT owner, profile FROM scope").fetchall() != [
                                 (self._owner_id, self._profile_id)]:
                             raise GoalStorageError("goal database scope mismatch")
-                        db.execute("ALTER TABLE executions ADD COLUMN observed TEXT")
-                        db.execute("ALTER TABLE executions ADD COLUMN problem TEXT")
+                        if version == 2:
+                            db.execute("ALTER TABLE executions ADD COLUMN observed TEXT")
+                            db.execute("ALTER TABLE executions ADD COLUMN problem TEXT")
+                        db.execute("ALTER TABLE executions ADD COLUMN artifact TEXT")
                         db.execute(f"PRAGMA user_version = {_SCHEMA}")
                     elif version != _SCHEMA or app != _APPLICATION:
                         raise GoalStorageError("unsupported goal database")
@@ -491,7 +511,8 @@ class GoalCore:
                    (trace.attempt_id, trace.goal.goal_id, trace.plan_version, trace.step_id,
                     trace.request_id, capability_id, AttemptStatus.STARTED))
 
-    def _finish_record(self, db, trace, capability_id, status, *, observed=None, problem=None):
+    def _finish_record(self, db, trace, capability_id, status, *,
+                       observed=None, problem=None, artifact=None):
         if status is AttemptStatus.ACCEPTED:
             if observed is None or problem is not None:
                 raise GoalConflict("missing_accepted_observation")
@@ -502,11 +523,19 @@ class GoalCore:
             require_code(problem)
         else:
             raise GoalConflict("invalid_attempt_completion")
+        if isinstance(observed, ContextReference):
+            if (not isinstance(artifact, ArtifactEvidence) or artifact.reference != observed
+                    or (artifact.owner_id, artifact.profile_id, artifact.request_id) !=
+                       (trace.owner_id, trace.profile_id, trace.request_id)):
+                raise GoalConflict("unverified_artifact")
+        elif artifact is not None:
+            raise GoalConflict("unexpected_artifact")
         result = db.execute(
-            "UPDATE executions SET status=?, observed=?, problem=? "
+            "UPDATE executions SET status=?, observed=?, problem=?, artifact=? "
             "WHERE attempt=? AND goal_id=? AND plan_version=? "
             "AND step_id=? AND request_id=? AND capability=? AND status=?",
             (status, None if observed is None else _observation_json(observed), problem,
+             None if artifact is None else json.dumps(asdict(artifact), ensure_ascii=True),
              trace.attempt_id, trace.goal.goal_id, trace.plan_version, trace.step_id,
              trace.request_id, capability_id, AttemptStatus.STARTED))
         if result.rowcount != 1:
@@ -522,16 +551,16 @@ class GoalCore:
             if state.conversation_id != conversation_id:
                 raise GoalConflict("goal_conversation_mismatch")
             rows = db.execute(
-                "SELECT attempt, plan_version, step_id, request_id, capability, status, observed, problem "
+                "SELECT attempt, plan_version, step_id, request_id, capability, status, observed, problem, artifact "
                 "FROM executions WHERE goal_id=? ORDER BY rowid", (goal_id,))
             try:
                 return tuple(ExecutionRecord(attempt, state.identity, plan, step, req, cap,
                                AttemptStatus(status),
                                ContextReference("core_receipt", attempt)
                                if status == AttemptStatus.ACCEPTED else None,
-                               _observation_from_json(observed), problem)
-                             for attempt, plan, step, req, cap, status, observed, problem in rows)
-            except (TypeError, ValueError):
+                               _observation_from_json(observed), problem, _artifact_from_json(artifact))
+                             for attempt, plan, step, req, cap, status, observed, problem, artifact in rows)
+            except (TypeError, ValueError, KeyError, AttributeError):
                 raise GoalStorageError("invalid execution record") from None
 
     def recover_after_process_exit(self) -> int:
@@ -865,11 +894,13 @@ class GoalCore:
                 raise GoalConflict("step_authorization_mismatch")
             accepted = (isinstance(outcome, Receipt) and outcome.authorization == authorization
                         and outcome.observed is not None
-                        and capability.result_kind.accepts(outcome.observed))
+                        and capability.result_kind.accepts(outcome.observed)
+                        and outcome.verified_observation())
             self._finish_record(db, lease.correlation, capability.capability_id,
                                 AttemptStatus.ACCEPTED if accepted else AttemptStatus.REJECTED,
                                 observed=outcome.observed if accepted else None,
-                                problem=None if accepted else "worker_result_not_accepted")
+                                problem=None if accepted else "worker_result_not_accepted",
+                                artifact=outcome.artifact if accepted else None)
             evidence = (ContextReference("core_receipt", lease.correlation.attempt_id),) if accepted else ()
             finished = replace(step, lifecycle=GoalLifecycle.SUCCEEDED if accepted else GoalLifecycle.FAILED,
                                attempt_id=None, evidence=evidence,

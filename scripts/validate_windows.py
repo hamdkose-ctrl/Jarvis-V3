@@ -37,6 +37,8 @@ REQUIRED_TESTS = frozenset({
     "test_scheduler.SchedulerExecutionTests.test_execution_record_survives_reopen_and_matches_receipt",
     "test_scheduler.SchedulerExecutionTests.test_execution_record_interrupted_not_late_success",
     "test_scheduler.SchedulerExecutionTests.test_process_exit_before_receipt_never_retries_and_after_receipt_stays_done",
+    "test_scheduler.SchedulerExecutionTests.test_verified_artifact_is_persisted_with_goal_and_provenance",
+    "test_worker.WorkerTests.test_reference_requires_openable_scoped_domain_evidence",
     "test_planning.PlanningTests.test_direct_uses_no_plan_and_batch_is_flat",
     "test_planning.PlanningTests.test_dependency_layers_and_typed_output_chain",
     "test_planning.PlanningTests.test_duplicate_unknown_self_and_cycle_rejected",

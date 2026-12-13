@@ -18,7 +18,7 @@ from jarvis.catalog import Catalog, CatalogEntry
 from jarvis.core import TrustedScope
 from jarvis.paths import ProfilePaths
 from jarvis.permission import apply
-from jarvis.worker import WorkerResult
+from jarvis.worker import ArtifactEvidence, WorkerResult
 from jarvis.decision import ActionProposal, BrainDecision, DecisionKind, GoalRelation, TaskShape
 from jarvis.planning import PlanProposal, PlanStep
 from jarvis.request import ContextReference, RequestOrigin, RequestSource
@@ -436,3 +436,43 @@ asyncio.run(work())
             self.assertEqual(reopened.recover_after_process_exit(), 0)
             self.assertEqual(reopened.read(state.identity.goal_id, self.conv, request,
                                            origin=self.origin), recovered)
+
+    async def test_verified_artifact_is_persisted_with_goal_and_provenance(self):
+        from hashlib import sha256
+        ref = ContextReference("artifact", uuid4().hex)
+        path = self.root / "read_a"
+        old = self.catalog.hub.get("read_a")
+        capability = replace(old, result_kind=ValueKind.REFERENCE)
+        self.catalog = Catalog(CapabilityHub((capability,)), (self.catalog.entries[0],))
+
+        class Reader:
+            async def run(self, auth):
+                return WorkerResult("read_a", auth.request.request_id, auth.proposal.arguments, ref)
+
+            async def verify_artifact(self, auth, observed):
+                return ArtifactEvidence(observed, auth.request.owner_id, auth.request.profile_id,
+                                        auth.request.request_id, str(path),
+                                        sha256(path.read_bytes()).hexdigest())
+
+        self.workers = {"read_a": Reader()}
+        request, state = self.plan("read_a")
+        result = await self.run_step(request, ready_candidates(state)[0], "read_a")
+        self.assertEqual(result.lifecycle, GoalLifecycle.SUCCEEDED)
+        reopened = GoalCore(ProfilePaths(self.root / "p"))
+        records = reopened.execution_records(state.identity.goal_id, self.conv,
+                                             request, origin=self.origin)
+        self.assertEqual(records[0].observed, ref)
+        self.assertEqual(records[0].artifact.reference, ref)
+        self.assertEqual(records[0].artifact.profile_id, "p")
+        self.assertEqual(records[0].artifact.request_id, request.request_id)
+        self.assertEqual(records[0].artifact.version, sha256(path.read_bytes()).hexdigest())
+        self.assertEqual(reopened.read(state.identity.goal_id, self.conv, request,
+                                       origin=self.origin).steps[0].value, ref)
+        path.unlink()
+        request, state = self.plan("read_a")
+        failed = await self.run_step(request, ready_candidates(state)[0], "read_a")
+        self.assertEqual(failed.lifecycle, GoalLifecycle.FAILED)
+        records = reopened.execution_records(state.identity.goal_id, self.conv,
+                                             request, origin=self.origin)
+        self.assertEqual(records[0].status, AttemptStatus.REJECTED)
+        self.assertIsNone(records[0].artifact)

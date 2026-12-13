@@ -11,7 +11,7 @@ from typing import Protocol, runtime_checkable
 
 from .core import Authorization, TrustedScope
 from .decision import Argument
-from .request import require_text
+from .request import ContextReference, require_identifier, require_text
 
 
 class Outcome(StrEnum):
@@ -48,11 +48,44 @@ class Worker(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
+class ArtifactEvidence:
+    """Domain-verified output identity and provenance, not permission to open it."""
+
+    reference: ContextReference
+    owner_id: str
+    profile_id: str
+    request_id: str
+    source: str = field(repr=False)
+    version: str
+
+    def __post_init__(self):
+        if not isinstance(self.reference, ContextReference):
+            raise ValueError("artifact reference required")
+        for value, name in ((self.owner_id, "owner"), (self.profile_id, "profile"),
+                            (self.source, "source"), (self.version, "version")):
+            require_text(value, name)
+        require_identifier(self.request_id, "request id")
+
+    def matches(self, authorization, observed):
+        request = authorization.request
+        return (self.reference == observed and
+                (self.owner_id, self.profile_id, self.request_id) ==
+                (request.owner_id, request.profile_id, request.request_id))
+
+
+@dataclass(frozen=True, slots=True)
 class Receipt:
     """Accepted proof of one effect: capability, request, arguments and observation."""
 
     authorization: Authorization = field(repr=False)
     observed: object = field(repr=False)
+    artifact: ArtifactEvidence | None = field(default=None, repr=False)
+
+    def verified_observation(self):
+        if isinstance(self.observed, ContextReference):
+            return (isinstance(self.artifact, ArtifactEvidence)
+                    and self.artifact.matches(self.authorization, self.observed))
+        return self.artifact is None
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,7 +125,19 @@ async def execute(verdict: object, workers, scope: TrustedScope) -> Step:
         return Mismatch("Gözlenen değer yok; etki kanıtlanmadı.", result)
     if not verdict.capability.result_kind.accepts(result.observed):
         return Mismatch("Gözlenen değer katalogdaki sonuç türüne uymuyor.", result)
-    return Receipt(verdict, result.observed)
+    artifact = None
+    if isinstance(result.observed, ContextReference):
+        # A registered domain adapter must observe the real resource, not just an ID.
+        verify = getattr(worker, "verify_artifact", None)
+        if not callable(verify):
+            return Mismatch("Çıktının doğrulayıcısı yok.", result)
+        try:
+            artifact = await verify(verdict, result.observed)
+        except (OSError, ValueError):
+            return Mismatch("Çıktı açılamadı veya doğrulanamadı.", result)
+        if not isinstance(artifact, ArtifactEvidence) or not artifact.matches(verdict, result.observed):
+            return Mismatch("Çıktı kimliği veya kapsamı doğrulanamadı.", result)
+    return Receipt(verdict, result.observed, artifact)
 
 
 def describe(step: Step) -> str:

@@ -15,8 +15,8 @@ from jarvis.decision import (ActionProposal, Argument, BrainDecision, DecisionKi
                              TaskShape)
 from jarvis.paths import ProfilePaths
 from jarvis.permission import apply
-from jarvis.request import RequestOrigin, RequestSource
-from jarvis.worker import Mismatch, NotAuthorized, Receipt, WorkerResult, describe, execute
+from jarvis.request import ContextReference, RequestOrigin, RequestSource
+from jarvis.worker import ArtifactEvidence, Mismatch, NotAuthorized, Receipt, WorkerResult, describe, execute
 
 
 class ClockWorker:
@@ -149,3 +149,32 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(step.observed, source.read_text(encoding="utf-8"))
         self.assertNotIn("onay", describe(step).casefold())
         self.assertIs(Risk.READ, step.authorization.risk)
+
+    async def test_reference_requires_openable_scoped_domain_evidence(self):
+        from hashlib import sha256
+        source = Path(self.directory.name) / "artifact.txt"
+        source.write_text("verified", encoding="utf-8")
+        reference = ContextReference("artifact", uuid4().hex)
+        capability = replace(self.capability, result_kind=ValueKind.REFERENCE)
+        catalog = Catalog(CapabilityHub((capability,)), self.catalog.entries)
+        verdict = authorize(self.decision(), catalog, self.scope)
+        worker = ClockWorker(observed=reference)
+        self.assertIsInstance(await execute(verdict, {"clock.read": worker}, self.scope), Mismatch)
+
+        class VerifiedWorker(ClockWorker):
+            async def verify_artifact(self, auth, observed):
+                content = source.read_bytes()
+                return ArtifactEvidence(observed, auth.request.owner_id,
+                                        auth.request.profile_id, auth.request.request_id,
+                                        str(source), sha256(content).hexdigest())
+
+        worker = VerifiedWorker(observed=reference)
+        receipt = await execute(verdict, {"clock.read": worker}, self.scope)
+        self.assertIsInstance(receipt, Receipt)
+        self.assertTrue(receipt.verified_observation())
+        self.assertEqual(receipt.artifact.version, sha256(source.read_bytes()).hexdigest())
+        self.assertFalse(replace(receipt, artifact=replace(receipt.artifact, profile_id="other"))
+                         .verified_observation())
+        self.assertFalse(replace(receipt, artifact=None).verified_observation())
+        source.unlink()
+        self.assertIsInstance(await execute(verdict, {"clock.read": worker}, self.scope), Mismatch)
