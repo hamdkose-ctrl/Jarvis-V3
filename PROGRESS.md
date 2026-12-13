@@ -39,6 +39,14 @@
 
 **06.3 tek adımlı aday:** Aynı yazılı giriş, aktif yerel terminalden orijinal isteği model çağrısından önce bağlar. Tek Brain yorumlar; yetki taşımaz. Core yalnız ölçülmüş sağlayıcıdan gelen, yeni ve tek belirli işlem için bağlanmış aynı istekle yüzdesi açık ses/parlaklığı; katalogdan istek metninde doğrulanan tek uygulama kimliği varsa açmayı işler. Boru, yanlış sağlayıcı/oturum, önceki referans, yanlış yüzde, bilinmeyen/iki uygulama ve geri döndürmesi belirsiz kapatma doğrudan yürütülmez. Yalnız uygulama kimliği literal veridir; genel anlam için hiçbir kelime kalıbı eklenmedi. Yeni sentetik ölçümde 11/11 doğru, yanlış teklif 0; ayrı bir örnek sağlayıcı yanıtı yüzünden ölçülemedi. Testte ayar ve açma adayları aynı Windows Worker; gerçek etki kanıtı ve birleşik 06 kabulü ayrı. Kullanıcıdan test istenmiyor.
 
+**06 yerel aşama sonu, ürün başı 927a9e15ac56bc10a7c8c34f2f902384dcb7e669:** Ek seçim yok; yol haritasının kapsamı aynı. Net komut için yerel izin ve gerçek Windows geri okuması doğrulandı. Aynı Windows sürümünde:
+- Kilitli yerel kabul 8/8, 184 başarılı + 1 beklenen Windows dışı atlama; validation/test exit 0.
+- Gerçek Gemini ile bir sentetik doğal cümle, gerçek ekran %100→99→100; aynı panel ve iki okuma makbuzu. Kontrollü Brain ile tek doğal ses isteği gerçek çıkışta %60→59→60; canlı Gemini ses yolu ayrı cihaz ikiziyle doğrulandı. Ek onay, dış veri veya açık kullanıcı uygulaması değişmedi.
+- Canlı Gemini ile mevcut gerçek Chrome penceresi doğru yol ve aynı pencere sayesinde doğrulandı; yeni pencere yok. Edge'in kurulu kimliği ile ayrı boş profilde gerçek yerel pencere açılıp gözlendi; yalnız test penceresi kapandı. Yalnız test profili için başlatma parametreleri izolasyon; eski gerçek standart başlatma/normal kapatma kanıtı korunur.
+- Canlı Gemini → gerçek Core/Worker + cihaz ikizi 8/8; ses ve Chrome tek doğru işlem, yöntem, aktarma, olumsuzluk, koşul, belirsizlik ve örnek iddia karşıtlarında 0 çağrı. Önceki 15/15 anlama ve son 11 ölçülmüş 0 yanlış, bir sağlayıcı hatası ayrı (başarı sayılmadı).
+- Model olmadan 17 gerçek saat/tarih makbuzu; refleks iç medyan 0,006 ms, en çok 0,016 ms, Windows çağrısı medyanı 0,215 ms; “sus” görev iptal etmedi. Yavaş işlem, başarısız makbuz, Ctrl+C ve yanlış birleşik refleks zorunlu testte.
+- Gönderim: tek #16 taslağına aşama sonu Windows Actions için bir kez. CI geçmeden tamamlandı/merge sayma; önceki #18/26 üretim kabulü korunur. Sonraki aşama başlamadı.
+
 ## 2. Devir — 00–05 kapandı
 
 13 Aralık 2026 · [#18](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/18) kabul başı `14111347f4a40baa2d190c8656d817db794c324d`, birleşme `af70c79e73c9558a9746b36da66980518d2d1a89`. [Windows acceptance](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/49051435909) ve birleşme sonrası yerel Windows doğrulamasında 143 başarılı, 1 beklenen atlama, `validation.exit_code=0`. Aşağıdaki ölçümler #18'e aittir.
