@@ -47,6 +47,18 @@ class Worker(Protocol):
         ...
 
 
+@runtime_checkable
+class ObservationVerifier(Protocol):
+    """Optional developer-owned domain check for an existing read-only observation.
+
+    Must inspect the same authorized source, return exact True only for still
+    valid evidence and never modify the source or dispatch the planned action.
+    """
+    def verify_observation(self, authorization: Authorization, observed: object,
+                           evidence: tuple) -> bool:
+        ...
+
+
 @dataclass(frozen=True, slots=True)
 class Receipt:
     """Accepted proof of one effect: capability, request, arguments and observation."""

@@ -273,6 +273,7 @@ def decode_plan_proposal(raw: str, *, request: Request, goal: GoalIdentity,
                          version: int, plan_version: int, lifecycle: GoalLifecycle,
                          shape: TaskShape, hub: CapabilityHub,
                          expected_expert_id: str | None = None,
+                         expected_domain_id: str | None = None,
                          available_references: tuple[ContextReference, ...] = ()) -> PlanProposal:
     """Decode against caller-owned snapshot and shape; never install or dispatch.
 
@@ -300,7 +301,8 @@ def decode_plan_proposal(raw: str, *, request: Request, goal: GoalIdentity,
         raise ValueError("plan snapshot mismatch")
     validate_catalog(proposal, hub,
                      available_references=_available(request, available_references),
-                     expected_expert_id=expected_expert_id)
+                     expected_expert_id=expected_expert_id,
+                     expected_domain_id=expected_domain_id)
     return proposal
 
 

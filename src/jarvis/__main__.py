@@ -96,10 +96,15 @@ def core_reason(verdict) -> str:
 
 
 def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
-                 allow_alternative=False, task_class=None, conversation_id=None) -> int:
+                 allow_alternative=False, task_class=None, conversation_id=None,
+                 catalog=None, workers=None) -> int:
     memory = Memory(profile)
     goal_core = GoalCore(profile)
-    catalog = Catalog(CapabilityHub())
+    # The trusted ingress passes the one developer-owned catalog and worker registry.
+    # Until 06 registers real tools, the default is deliberately empty.
+    catalog = Catalog(CapabilityHub()) if catalog is None else catalog
+    if not isinstance(catalog, Catalog):
+        raise ValueError("trusted catalog required")
     if conversation_id is not None:
         memory.require_conversation(conversation_id)
     profile.log_dir.mkdir(parents=True, exist_ok=True)
@@ -189,7 +194,9 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                     on_event=lambda event: write_event(log, event)))
                                 state = goal_core.install_plan(
                                     proposal, request, conversation_id, origin=origin,
-                                    hub=catalog.hub, expected_expert_id=decision.expert_id)
+                                    catalog=catalog, workers=workers,
+                                    expected_expert_id=decision.expert_id,
+                                    expected_domain_id=decision.domain_id)
                                 response = describe_resolution(GoalResolution(state=state))
                                 record(log, session_id, "plan.installed", "ok", received, request=request, goal=state)
                             except PlanUnavailable as error:
