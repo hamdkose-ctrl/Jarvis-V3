@@ -283,6 +283,10 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
         hub = provider_hub()
         brain = hub.route_for(ModelClass.BRAIN)
         self.assertEqual(brain.provider_id, "gemini")
+        local = hub.route_for(ModelClass.BRAIN, provider_id="ollama", model_id="qwen2.5:3b")
+        self.assertIs(local.access, ModelAccess.LOCAL)
+        self.assertEqual(hub.alternatives_for(local, ModelClass.BRAIN), ())
+        self.assertNotIn(local, hub.alternatives_for(brain, ModelClass.BRAIN))
         self.assertEqual(tuple(item.provider_id for item in hub.alternatives_for(brain, ModelClass.BRAIN)),
                          ("cloudflare", "groq"))
         for task_class in (ModelClass.RESEARCH, ModelClass.TEACHER,
