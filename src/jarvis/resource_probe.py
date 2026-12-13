@@ -1,14 +1,15 @@
 """Windows resource observations for the canonical scheduler.
 
 No GPU, driver or optional model is required for basic work. Unknown observations
-are not zero, and never interpreted as infinite capacity. GPU adapters can later
-supply actual device-specific observations from a measured supported backend.
+are not zero and never interpreted as infinite capacity. NVIDIA telemetry is
+optional and only used for an unambiguous single NVIDIA device.
 """
 
 from dataclasses import dataclass
 import ctypes
 import os
 from threading import Lock
+from pathlib import Path
 
 from .scheduler import CapacityDemand
 
@@ -66,10 +67,84 @@ def _available_cpu(previous, current, logical_cpus):
     return logical_cpus * 1000 * idle // total
 
 
+class _NvmlMemory(ctypes.Structure):
+    _fields_ = [(name, ctypes.c_ulonglong) for name in ("total", "free", "used")]
+
+
+class _NvmlUtilization(ctypes.Structure):
+    _fields_ = [("gpu", ctypes.c_uint), ("memory", ctypes.c_uint)]
+
+
+def _gpu_observation(memory, utilization):
+    free = (int(memory.free) if memory is not None and
+            memory.total > 0 and memory.free <= memory.total else None)
+    available = (1000 - int(utilization.gpu) * 10 if utilization is not None
+                 and utilization.gpu <= 100 else None)
+    return free, available
+
+
+class NvidiaResourceProbe:
+    """Optional NVML read-only telemetry, not a CUDA allocation guarantee.
+
+    NVIDIA NVML API: https://docs.nvidia.com/deploy/nvml-api/latest/
+    Only an unambiguous single NVIDIA GPU is admitted under generic VRAM/GPU
+    resource keys. Multi-device scheduling needs explicit device identities.
+    Load only the Windows driver DLL from System32; never PATH or the cwd.
+    """
+
+    def __init__(self, *, _library=None):
+        if _library is None:
+            if os.name != "nt":
+                raise OSError("Windows NVML unavailable")
+            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+            system_dir = kernel.GetSystemDirectoryW
+            system_dir.argtypes = [ctypes.c_wchar_p, ctypes.c_uint]
+            system_dir.restype = ctypes.c_uint
+            buffer = ctypes.create_unicode_buffer(32768)
+            size = system_dir(buffer, len(buffer))
+            if not 0 < size < len(buffer):
+                raise OSError("Windows system directory unavailable")
+            _library = ctypes.CDLL(str(Path(buffer.value) / "nvml.dll"),
+                                   winmode=0x00000800)
+        self._lib = _library
+        self._lock = Lock()
+        signatures = {
+            "nvmlInit_v2": [],
+            "nvmlShutdown": [],
+            "nvmlDeviceGetCount_v2": [ctypes.POINTER(ctypes.c_uint)],
+            "nvmlDeviceGetHandleByIndex_v2": [ctypes.c_uint, ctypes.POINTER(ctypes.c_void_p)],
+            "nvmlDeviceGetMemoryInfo": [ctypes.c_void_p, ctypes.POINTER(_NvmlMemory)],
+            "nvmlDeviceGetUtilizationRates": [ctypes.c_void_p, ctypes.POINTER(_NvmlUtilization)],
+        }
+        for name, arguments in signatures.items():
+            method = getattr(self._lib, name)
+            method.argtypes = arguments
+            method.restype = ctypes.c_int
+
+    def sample(self):
+        with self._lock:
+            lib = self._lib
+            if lib.nvmlInit_v2() != 0:
+                return None, None
+            try:
+                count, handle = ctypes.c_uint(), ctypes.c_void_p()
+                if (lib.nvmlDeviceGetCount_v2(ctypes.byref(count)) != 0 or count.value != 1
+                        or lib.nvmlDeviceGetHandleByIndex_v2(0, ctypes.byref(handle)) != 0
+                        or not handle.value):
+                    return None, None
+                memory, utilization = _NvmlMemory(), _NvmlUtilization()
+                mem_ok = lib.nvmlDeviceGetMemoryInfo(handle, ctypes.byref(memory)) == 0
+                util_ok = lib.nvmlDeviceGetUtilizationRates(handle, ctypes.byref(utilization)) == 0
+                return _gpu_observation(memory if mem_ok else None,
+                                        utilization if util_ok else None)
+            finally:
+                lib.nvmlShutdown()
+
+
 class WindowsResourceProbe:
     """Sample on admission events; no polling thread or model calls."""
 
-    def __init__(self):
+    def __init__(self, *, gpu_probe=None):
         if os.name != "nt":
             raise OSError("Windows resource probe unavailable")
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -81,6 +156,12 @@ class WindowsResourceProbe:
         self._times.restype = ctypes.c_int
         self._previous = None
         self._lock = Lock()
+        if gpu_probe is None:
+            try:
+                gpu_probe = NvidiaResourceProbe()
+            except (OSError, AttributeError):
+                pass
+        self._gpu_probe = gpu_probe
 
     def sample(self) -> ResourceSnapshot:
         with self._lock:
@@ -94,4 +175,6 @@ class WindowsResourceProbe:
             cpu = _available_cpu(self._previous, current, os.cpu_count() or 0)
             if current is not None:
                 self._previous = current
-            return ResourceSnapshot(ram, cpu)
+        # GPU driver calls are independent of CPU accounting lock.
+        vram, gpu = (None, None) if self._gpu_probe is None else self._gpu_probe.sample()
+        return ResourceSnapshot(ram, cpu, vram, gpu)
