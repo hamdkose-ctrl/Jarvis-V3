@@ -89,6 +89,9 @@ def evaluate(payloads, *, scope_profile: str, target_profile: str | None,
         if item.source is DataSource.PROFILE_RECORD and item.profile_id != scope_profile:
             return DataPolicy(False, DataExit.OTHER_PROFILE,
                               "Başka profilin kaydı bu profil için kaynak olamaz.")
+    if target_profile is not None and target_profile != scope_profile:
+        return DataPolicy(False, DataExit.OTHER_PROFILE,
+                          "Başka profile veri çıkışı bu profilin yetkisi dışında.")
     if external_recipient and not explicit_user_instruction:
         return DataPolicy(False, DataExit.OUTSIDE,
                           "Dış alıcıya gönderim yalnız kullanıcının açık talimatıyla olur.",
@@ -99,8 +102,6 @@ def evaluate(payloads, *, scope_profile: str, target_profile: str | None,
                           asks_user=True)
     if external_recipient:
         return DataPolicy(True, DataExit.OUTSIDE, "Kullanıcı talimatı dış alıcıya gidiyor.")
-    if target_profile is not None and target_profile != scope_profile:
-        return DataPolicy(True, DataExit.OTHER_PROFILE, "Başka profile veri çıkışı.")
     return DataPolicy(True, DataExit.SAME_PROFILE, "Profil içinde kalır.")
 
 
