@@ -79,11 +79,15 @@ if ($null -ne $request.level) {
 """
 
 
-def _panel(*, target=None, level=None):
+def _system_powershell():
     directory = ct.create_unicode_buffer(32768)
     if not 0 < ct.windll.kernel32.GetSystemDirectoryW(directory, len(directory)) < len(directory):
         raise OSError("missing system directory")
-    shell = Path(directory.value) / "WindowsPowerShell/v1.0/powershell.exe"
+    return Path(directory.value) / "WindowsPowerShell/v1.0/powershell.exe"
+
+
+def _panel(*, target=None, level=None):
+    shell = _system_powershell()
     try:
         result = subprocess.run(
             [str(shell), "-NoProfile", "-NonInteractive", "-Command", _PANEL],
@@ -244,6 +248,146 @@ def _observe_desktop():
     return DesktopObservation(tuple(windows), foreground, complete)
 
 
+@dataclass(frozen=True)
+class ControlObservation:
+    runtime_id: tuple[int, ...]
+    automation_id: str = field(repr=False)
+    name: str = field(repr=False)
+    control_type: str
+    enabled: bool
+    offscreen: bool
+    password: bool
+    patterns: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ControlTree:
+    window: Window
+    controls: tuple[ControlObservation, ...]
+    complete: bool
+
+
+# UIA is local and read-only here. The native root is selected from a previously
+# observed Window, not an HWND or script supplied by the model. No control value
+# (including password contents) is fetched. Bound traversal and process time.
+_UIA_READ = r"""
+$ErrorActionPreference = 'Stop'
+[Console]::InputEncoding = [Text.Encoding]::UTF8
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$request = [Console]::ReadLine() | ConvertFrom-Json
+$root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr][long]$request.handle)
+if ($null -eq $root -or $root.Current.ProcessId -ne $request.pid) { throw 'wrong root' }
+$walker = [Windows.Automation.TreeWalker]::ControlViewWalker
+$queue = [Collections.Generic.Queue[Windows.Automation.AutomationElement]]::new()
+$queue.Enqueue($root)
+$controls = [Collections.Generic.List[object]]::new()
+$complete = $true
+$visited = 0
+while ($queue.Count -gt 0) {
+    if ($visited -ge 256) { $complete = $false; break }
+    $element = $queue.Dequeue()
+    $visited++
+    $current = $element.Current
+    if ($current.ProcessId -ne $request.pid) { $complete = $false; continue }
+    $password = [bool]$current.IsPassword
+    $patterns = @()
+    foreach ($pattern in @(
+        [Windows.Automation.InvokePattern]::Pattern,
+        [Windows.Automation.ValuePattern]::Pattern,
+        [Windows.Automation.SelectionItemPattern]::Pattern)) {
+        $supported = $null
+        if ($element.TryGetCurrentPattern($pattern, [ref]$supported)) {
+            $patterns += $pattern.ProgrammaticName
+        }
+    }
+    $controls.Add(@{
+        runtime_id = @($element.GetRuntimeId())
+        automation_id = $(if ($password) { '' } else { [string]$current.AutomationId })
+        name = $(if ($password) { '' } else { [string]$current.Name })
+        control_type = [string]$current.ControlType.ProgrammaticName
+        enabled = [bool]$current.IsEnabled
+        offscreen = [bool]$current.IsOffscreen
+        password = $password
+        patterns = @($patterns)
+    })
+    $child = $walker.GetFirstChild($element)
+    while ($null -ne $child) {
+        if ($visited + $queue.Count -ge 256) { $complete = $false; break }
+        $queue.Enqueue($child)
+        $child = $walker.GetNextSibling($child)
+    }
+}
+@{controls=@($controls.ToArray()); complete=$complete} | ConvertTo-Json -Depth 5 -Compress
+"""
+
+
+def _uia_read(window):
+    try:
+        result = subprocess.run(
+            [str(_system_powershell()), "-NoProfile", "-NonInteractive",
+             "-Command", _UIA_READ],
+            input=json.dumps({"handle": window.handle, "pid": window.pid}) + "\n",
+            capture_output=True, encoding="utf-8", errors="strict",
+            timeout=12, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        return json.loads(result.stdout.lstrip("\ufeff"))
+    except (subprocess.SubprocessError, UnicodeError, ValueError):
+        raise OSError("UI Automation observation unavailable") from None
+
+
+def _parse_controls(window, payload):
+    if (type(payload) is not dict or type(payload.get("complete")) is not bool
+            or type(payload.get("controls")) is not list
+            or not 1 <= len(payload["controls"]) <= 256):
+        raise OSError("invalid UI Automation observation")
+    controls = []
+    ids = set()
+    for row in payload["controls"]:
+        if type(row) is not dict:
+            raise OSError("invalid control observation")
+        runtime_id = row.get("runtime_id")
+        patterns = row.get("patterns")
+        if (type(runtime_id) is not list or not runtime_id or len(runtime_id) > 64
+                or any(type(part) is not int or not -(2**31) <= part < 2**31
+                       for part in runtime_id)
+                or type(patterns) is not list
+                or any(type(part) is not str or part not in (
+                    "InvokePatternIdentifiers.Pattern", "ValuePatternIdentifiers.Pattern",
+                    "SelectionItemPatternIdentifiers.Pattern") for part in patterns)
+                or len(set(patterns)) != len(patterns)
+                or any(type(row.get(key)) is not str for key in (
+                    "automation_id", "name", "control_type"))
+                or not row["control_type"]
+                or any(type(row.get(key)) is not bool for key in (
+                    "enabled", "offscreen", "password"))):
+            raise OSError("invalid control observation")
+        identity = tuple(runtime_id)
+        if identity in ids:
+            raise OSError("ambiguous control identity")
+        ids.add(identity)
+        if row["password"] and (row["name"] or row["automation_id"]):
+            raise OSError("private control metadata rejected")
+        controls.append(ControlObservation(identity, row["automation_id"], row["name"],
+                        row["control_type"], row["enabled"], row["offscreen"],
+                        row["password"], tuple(patterns)))
+    return ControlTree(window, tuple(controls), payload["complete"])
+
+
+def _observe_controls(window):
+    if (not isinstance(window, Window) or type(window.handle) is not int
+            or window.handle <= 0 or window.process_started <= 0
+            or window.thread_id <= 0):
+        raise OSError("observed window identity required")
+    before = _inspect_window(window.handle)
+    if before is None or before.identity != window:
+        raise OSError("target window changed")
+    result = _parse_controls(window, _uia_read(window))
+    after = _inspect_window(window.handle)
+    if after is None or after.identity != window:
+        raise OSError("target window changed during UI Automation observation")
+    return result
+
+
 class WindowsDevice:
     def read_level(self, capability):
         if capability == "pc.set_volume":
@@ -276,6 +420,10 @@ class WindowsDevice:
     def observe_desktop(self):
         """Read-only, local observation; not permission to select or act."""
         return _observe_desktop()
+
+    def observe_controls(self, window):
+        """Observe the controls of an already identified local window."""
+        return _observe_controls(window)
 
     def launch(self, path):
         if path.resolve(strict=True) != path:
