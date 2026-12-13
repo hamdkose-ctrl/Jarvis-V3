@@ -435,7 +435,18 @@ class Memory:
             rows = db.execute("""SELECT * FROM turns WHERE conversation_id=? AND sequence<?
                                  ORDER BY sequence DESC LIMIT ?""",
                               (conversation_id, current["sequence"], limit)).fetchall()
-            return tuple(self._turn(row) for row in reversed(rows)), self._preferences(db)
+            history = []
+            for row in reversed(rows):
+                turn = self._turn(row)
+                if turn.request.created_at > request.created_at:
+                    continue
+                # A reply arriving after this request was typed is not part of its past.
+                if turn.reply_at is not None and turn.reply_at > request.created_at:
+                    turn = HistoryTurn(turn.request)
+                history.append(turn)
+            preferences = tuple(item for item in self._preferences(db)
+                                if item.updated_at <= request.created_at)
+            return tuple(history), preferences
 
     def set_preference(self, key: str, value: str, *, updated_at: datetime) -> Preference:
         require_text(key, "preference key")
@@ -444,8 +455,9 @@ class Memory:
         with self._transaction(write=True) as db:
             previous = db.execute("SELECT version FROM preferences WHERE key=?", (key,)).fetchone()
             version = 1 if previous is None else previous[0] + 1
-            if previous is not None:
-                self._invalidate_replies(db, "preference", (key,))
+            # Editing a style preference is not a request to erase conversations.
+            # Its current version overrides older examples; explicit forget still
+            # invalidates replies that may carry the preference.
             entry = Preference(key, value, version, updated_at)
             db.execute("""INSERT INTO preferences VALUES (?, ?, ?, ?)
                           ON CONFLICT(key) DO UPDATE SET value=excluded.value,
@@ -591,17 +603,22 @@ class Memory:
         with self._transaction(write=True) as db:
             if db.execute("SELECT 1 FROM conversations WHERE id=?", (conversation_id,)).fetchone() is None:
                 return False
-            versions = tuple(row[0] for row in db.execute(
-                "SELECT version FROM knowledge WHERE source=?", (conversation_id,)))
             events = tuple(row[0] for row in db.execute(
                 "SELECT request_id FROM turns WHERE conversation_id=?", (conversation_id,)))
+            # Sources can explicitly identify a conversation or one of its turns.
+            versions = tuple(row[0] for row in db.execute(
+                "SELECT version FROM knowledge WHERE source=? OR source IN "
+                "(SELECT request_id FROM turns WHERE conversation_id=?)",
+                (conversation_id, conversation_id)))
             self._invalidate_replies(db, "knowledge", versions)
             self._invalidate_replies(db, "event", events)
             experience_versions = tuple(row[0] for row in db.execute(
                 "SELECT version FROM experiences WHERE conversation_id=?", (conversation_id,)))
             self._invalidate_replies(db, "experience", experience_versions)
             db.execute("DELETE FROM experiences WHERE conversation_id=?", (conversation_id,))
-            db.execute("DELETE FROM knowledge WHERE source=?", (conversation_id,))
+            db.execute("DELETE FROM knowledge WHERE source=? OR source IN "
+                       "(SELECT request_id FROM turns WHERE conversation_id=?)",
+                       (conversation_id, conversation_id))
             db.execute("DELETE FROM questions WHERE conversation_id=?", (conversation_id,))
             db.execute("DELETE FROM turns WHERE conversation_id=?", (conversation_id,))
             return True
