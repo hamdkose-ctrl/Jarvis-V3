@@ -268,6 +268,59 @@ class ControlTree:
     complete: bool
 
 
+@dataclass(frozen=True)
+class ControlTarget:
+    """Selected from a fresh, complete local observation; not authorization."""
+    window: Window
+    root_runtime_id: tuple[int, ...]
+    control: ControlObservation
+
+
+@dataclass(frozen=True)
+class ControlState:
+    target: ControlTarget
+    value: str | None = field(default=None, repr=False)
+    read_only: bool | None = None
+    selected: bool | None = None
+
+
+def _control_identity(item):
+    # RuntimeId alone is not durable. Include observed semantic identity, not
+    # an arbitrary title lookup or a coordinate from a model.
+    return (item.runtime_id, item.automation_id, item.name, item.control_type)
+
+
+def _resolve_control(tree, target):
+    if (not isinstance(target, ControlTarget) or not tree.complete
+            or tree.window != target.window or not tree.controls
+            or tree.controls[0].runtime_id != target.root_runtime_id):
+        raise OSError("stale or incomplete control tree")
+    candidates = [item for item in tree.controls
+                  if item.runtime_id == target.control.runtime_id]
+    if len(candidates) != 1:
+        raise OSError("control absent or ambiguous")
+    item = candidates[0]
+    if (_control_identity(item) != _control_identity(target.control)
+            or item.password or not item.enabled or item.offscreen):
+        raise OSError("control identity or availability changed")
+    return item
+
+
+def select_control(tree, runtime_id):
+    """Typed selection from actual observations, never fuzzy target inference."""
+    if not isinstance(tree, ControlTree) or not tree.complete or not tree.controls:
+        raise OSError("complete control tree required")
+    if (type(runtime_id) is not tuple or not runtime_id
+            or any(type(part) is not int for part in runtime_id)):
+        raise ValueError("invalid runtime identity")
+    items = [item for item in tree.controls if item.runtime_id == runtime_id]
+    if len(items) != 1:
+        raise OSError("control absent or ambiguous")
+    target = ControlTarget(tree.window, tree.controls[0].runtime_id, items[0])
+    _resolve_control(tree, target)
+    return target
+
+
 # UIA is local and read-only here. The native root is selected from a previously
 # observed Window, not an HWND or script supplied by the model. No control value
 # (including password contents) is fetched. Bound traversal and process time.
@@ -285,6 +338,7 @@ $queue.Enqueue($root)
 $controls = [Collections.Generic.List[object]]::new()
 $complete = $true
 $visited = 0
+$selected = @()
 while ($queue.Count -gt 0) {
     if ($visited -ge 256) { $complete = $false; break }
     $element = $queue.Dequeue()
@@ -304,8 +358,13 @@ while ($queue.Count -gt 0) {
             $patterns += $kind
         }
     }
+    $runtimeId = @($element.GetRuntimeId())
+    if ($null -ne $request.target -and
+        ($runtimeId -join ',') -ceq (@($request.target.runtime_id) -join ',')) {
+        $selected += $element
+    }
     $controls.Add(@{
-        runtime_id = @($element.GetRuntimeId())
+        runtime_id = $runtimeId
         automation_id = $(if ($password) { '' } else { [string]$current.AutomationId })
         name = $(if ($password) { '' } else { [string]$current.Name })
         control_type = [string]$current.ControlType.ProgrammaticName
@@ -321,16 +380,57 @@ while ($queue.Count -gt 0) {
         $child = $walker.GetNextSibling($child)
     }
 }
-@{controls=@($controls.ToArray()); complete=$complete} | ConvertTo-Json -Depth 5 -Compress
+$state = $null
+if ($null -ne $request.target) {
+    if (-not $complete -or $selected.Count -ne 1 -or
+        (@($root.GetRuntimeId()) -join ',') -cne (@($request.target.root_runtime_id) -join ',')) {
+        throw 'stale target'
+    }
+    $element = $selected[0]
+    $current = $element.Current
+    if ($current.ProcessId -ne $request.pid -or $current.IsPassword -or
+        -not $current.IsEnabled -or $current.IsOffscreen -or
+        $current.AutomationId -cne $request.target.automation_id -or
+        $current.Name -cne $request.target.name -or
+        $current.ControlType.ProgrammaticName -cne $request.target.control_type) {
+        throw 'target changed'
+    }
+    $state = @{value=$null; read_only=$null; selected=$null}
+    if ($request.target.pattern -ceq 'value') {
+        $pattern = $null
+        if (-not $element.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) {
+            throw 'value pattern unavailable'
+        }
+        $state.read_only = [bool]$pattern.Current.IsReadOnly
+        $state.value = [string]$pattern.Current.Value
+    } elseif ($request.target.pattern -ceq 'select') {
+        $pattern = $null
+        if (-not $element.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) {
+            throw 'selection pattern unavailable'
+        }
+        $state.selected = [bool]$pattern.Current.IsSelected
+    } else {
+        throw 'unsupported state pattern'
+    }
+}
+@{controls=@($controls.ToArray()); complete=$complete; state=$state} | ConvertTo-Json -Depth 5 -Compress
 """
 
 
-def _uia_read(window):
+def _uia_read(window, *, target=None, pattern=None):
+    request = {"handle": window.handle, "pid": window.pid}
+    if target is not None:
+        control = target.control
+        request["target"] = {
+            "root_runtime_id": target.root_runtime_id,
+            "runtime_id": control.runtime_id, "automation_id": control.automation_id,
+            "name": control.name, "control_type": control.control_type,
+            "pattern": pattern}
     try:
         result = subprocess.run(
             [str(_system_powershell()), "-NoProfile", "-NonInteractive",
              "-Command", _UIA_READ],
-            input=json.dumps({"handle": window.handle, "pid": window.pid}) + "\n",
+            input=json.dumps(request) + "\n",
             capture_output=True, encoding="utf-8", errors="strict",
             timeout=12, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
         return json.loads(result.stdout.lstrip("\ufeff"))
@@ -390,6 +490,46 @@ def _observe_controls(window):
     return result
 
 
+def _observe_control_state(target, pattern):
+    if (not isinstance(target, ControlTarget) or pattern not in ("value", "select")
+            or pattern not in target.control.patterns or target.control.password):
+        raise OSError("unsupported control state")
+    window = target.window
+    before = _inspect_window(window.handle)
+    if before is None or before.identity != window:
+        raise OSError("target window changed")
+    payload = _uia_read(window, target=target, pattern=pattern)
+    tree = _parse_controls(window, payload)
+    current = _resolve_control(tree, target)
+    if pattern not in current.patterns:
+        raise OSError("control pattern changed")
+    state = payload.get("state")
+    if type(state) is not dict or set(state) != {"value", "read_only", "selected"}:
+        raise OSError("invalid control state")
+    value, read_only, selected = state["value"], state["read_only"], state["selected"]
+    if pattern == "value":
+        if type(value) is not str or type(read_only) is not bool or selected is not None:
+            raise OSError("invalid value state")
+    elif value is not None or read_only is not None or type(selected) is not bool:
+        raise OSError("invalid selection state")
+    after = _inspect_window(window.handle)
+    if after is None or after.identity != window:
+        raise OSError("target window changed during state read")
+    return ControlState(target, value, read_only, selected)
+
+
+def value_verified(target, expected, observation):
+    """A read-back predicate, not an effect receipt or permission."""
+    return (type(expected) is str and isinstance(observation, ControlState)
+            and observation.target == target and type(observation.value) is str
+            and observation.value == expected)
+
+
+def selection_verified(target, observation):
+    return (isinstance(observation, ControlState) and observation.target == target
+            and observation.selected is True)
+
+
 class WindowsDevice:
     def read_level(self, capability):
         if capability == "pc.set_volume":
@@ -426,6 +566,10 @@ class WindowsDevice:
     def observe_controls(self, window):
         """Observe the controls of an already identified local window."""
         return _observe_controls(window)
+
+    def observe_control_state(self, target, pattern):
+        """Read only the explicitly selected local control's requested state."""
+        return _observe_control_state(target, pattern)
 
     def launch(self, path):
         if path.resolve(strict=True) != path:
