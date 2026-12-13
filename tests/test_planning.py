@@ -1,0 +1,166 @@
+"""Stage 09 proposal contracts: no simulated GoalState or dispatch authority."""
+
+import unittest
+from dataclasses import replace
+from uuid import uuid4
+
+from jarvis.capability import (
+    ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind,
+)
+from jarvis.decision import ActionProposal, Argument, TaskShape
+from jarvis.planning import (
+    PlanProposal, PlanStep, StepInput, describe_plan, reusable_step_candidates,
+    validate_catalog,
+)
+from jarvis.runtime import GoalIdentity
+
+
+def make_step(capability="read", *, dependencies=(), arguments=(), inputs=()):
+    return PlanStep(uuid4().hex, ActionProposal(capability, arguments),
+                    capability, "observed output", dependencies, inputs)
+
+
+def catalog():
+    def cap(name, args, result):
+        return Capability(name, "test", "test", name, Support.SUPPORTED,
+                          args, result, EffectKind.READ_ONLY)
+    return CapabilityHub((
+        cap("read", (), ValueKind.INTEGER),
+        cap("read_text", (), ValueKind.TEXT),
+        cap("calculate", (ArgumentSpec("value", ValueKind.NUMBER),), ValueKind.NUMBER),
+        cap("output", (ArgumentSpec("value", ValueKind.NUMBER),), ValueKind.TEXT),
+    ))
+
+
+class PlanningTests(unittest.TestCase):
+    def setUp(self):
+        self.goal = GoalIdentity(uuid4().hex, "owner", "profile")
+        self.read = make_step()
+        self.other = make_step("read_text")
+        self.calculate = make_step("calculate", dependencies=(self.read.step_id,),
+                                   inputs=(StepInput("value", self.read.step_id),))
+        self.output = make_step("output", dependencies=(self.calculate.step_id,),
+                                inputs=(StepInput("value", self.calculate.step_id),))
+
+    def plan(self, *steps, version=1):
+        return PlanProposal(self.goal, version, TaskShape.LONG, steps=steps)
+
+    def test_direct_uses_no_plan_and_batch_is_flat(self):
+        direct = ActionProposal("read")
+        with self.assertRaises(ValueError):
+            PlanProposal(self.goal, 1, TaskShape.DIRECT, batch=(direct,))
+        with self.assertRaises(ValueError):
+            PlanProposal(self.goal, 1, TaskShape.SCHEDULED, batch=(direct,))
+        batch = PlanProposal(self.goal, 1, TaskShape.BATCH,
+                             batch=(direct, ActionProposal("read_text")))
+        self.assertEqual(batch.batch[0], direct)
+        validate_catalog(batch, catalog())
+        with self.assertRaises(ValueError):
+            batch.dependency_layers()
+        with self.assertRaises(ValueError):
+            PlanProposal(self.goal, 1, TaskShape.BATCH, batch=(direct,), steps=(self.read,))
+
+    def test_dependency_layers_and_typed_output_chain(self):
+        plan = self.plan(self.output, self.calculate, self.other, self.read)
+        self.assertEqual(plan.dependency_layers(), (
+            (self.other.step_id, self.read.step_id),
+            (self.calculate.step_id,), (self.output.step_id,),
+        ))
+        hub = catalog()
+        validate_catalog(plan, hub)
+        bound = self.calculate.bind_action({self.read.step_id: 7})
+        self.assertEqual(bound, ActionProposal("calculate", (Argument("value", 7),)))
+        hub.validate(bound)
+        hub.validate(self.output.bind_action({self.calculate.step_id: 14.0}))
+        with self.assertRaises(ValueError):
+            self.calculate.bind_action({})
+        with self.assertRaises(ValueError):
+            hub.validate(self.calculate.bind_action({self.read.step_id: True}))
+
+    def test_duplicate_unknown_self_and_cycle_rejected(self):
+        with self.assertRaisesRegex(ValueError, "duplicate step"):
+            self.plan(self.read, self.read)
+        with self.assertRaisesRegex(ValueError, "unknown dependency"):
+            self.plan(self.calculate)
+        with self.assertRaisesRegex(ValueError, "self dependency"):
+            replace(self.read, dependencies=(self.read.step_id,))
+        cycle = replace(self.read, dependencies=(self.output.step_id,))
+        with self.assertRaisesRegex(ValueError, "cycle"):
+            self.plan(cycle, self.calculate, self.output)
+        with self.assertRaises(ValueError):
+            replace(self.read, dependencies=(self.other.step_id, self.other.step_id))
+
+    def test_invalid_bindings_arguments_and_limits_rejected(self):
+        with self.assertRaises(ValueError):
+            replace(self.calculate, dependencies=())
+        with self.assertRaises(ValueError):
+            replace(self.calculate, action=ActionProposal("calculate", (Argument("value", 1),)))
+        with self.assertRaises(ValueError):
+            replace(self.read, retry_limit=True)
+        with self.assertRaises(ValueError):
+            replace(self.read, wait_limit_s=0)
+        with self.assertRaises(ValueError):
+            replace(self.read, resources=("desktop", "desktop"))
+        with self.assertRaises(ValueError):
+            replace(self.read, acceptance=" ")
+
+    def test_catalog_rejects_wrong_or_unknown_capability_and_argument(self):
+        wrong_type = replace(self.calculate, dependencies=(self.other.step_id,),
+                             inputs=(StepInput("value", self.other.step_id),))
+        with self.assertRaisesRegex(ValueError, "output type"):
+            validate_catalog(self.plan(self.other, wrong_type), catalog())
+        with self.assertRaisesRegex(ValueError, "unknown capability"):
+            validate_catalog(self.plan(make_step("invented")), catalog())
+        missing = make_step("calculate")
+        with self.assertRaisesRegex(ValueError, "missing required"):
+            validate_catalog(self.plan(missing), catalog())
+        with self.assertRaisesRegex(ValueError, "unknown argument"):
+            validate_catalog(self.plan(make_step("read", arguments=(Argument("x", 1),))), catalog())
+        unsupported = CapabilityHub(tuple(
+            replace(cap, support=Support.UNAVAILABLE) for cap in catalog().capabilities
+        ))
+        with self.assertRaisesRegex(ValueError, "unsupported"):
+            validate_catalog(self.plan(self.read), unsupported)
+
+    def test_revision_fence_compares_owner_profile_goal_and_version(self):
+        proposal = self.plan(self.read, version=2)
+        self.assertTrue(proposal.matches_snapshot(self.goal, 2))
+        self.assertFalse(proposal.matches_snapshot(self.goal, 1))
+        self.assertFalse(proposal.matches_snapshot(self.goal, True))
+        self.assertFalse(proposal.matches_snapshot(replace(self.goal, owner_id="other"), 2))
+        self.assertFalse(proposal.matches_snapshot(replace(self.goal, profile_id="other"), 2))
+        self.assertFalse(proposal.matches_snapshot(replace(self.goal, goal_id=uuid4().hex), 2))
+
+    def test_revision_reuses_only_unchanged_accepted_dependency_closure(self):
+        previous = self.plan(self.read, self.other, self.calculate, self.output)
+        accepted = (self.read.step_id, self.other.step_id, self.calculate.step_id,
+                    self.output.step_id)
+        updated = self.plan(self.read, self.other, self.calculate,
+                            replace(self.output, acceptance="new check"), version=2)
+        self.assertEqual(reusable_step_candidates(previous, updated, accepted),
+                         (self.read.step_id, self.other.step_id, self.calculate.step_id))
+        changed_root = replace(self.read, action=ActionProposal("read_text"))
+        updated = self.plan(changed_root, self.other, self.calculate, self.output, version=2)
+        self.assertEqual(reusable_step_candidates(previous, updated, accepted),
+                         (self.other.step_id,))
+        unchanged = self.plan(self.read, self.other, self.calculate, self.output, version=2)
+        self.assertEqual(reusable_step_candidates(previous, unchanged, (self.calculate.step_id,)), ())
+        with self.assertRaises(ValueError):
+            reusable_step_candidates(previous, unchanged, (uuid4().hex,))
+        with self.assertRaises(ValueError):
+            reusable_step_candidates(previous, previous, accepted)
+
+    def test_equal_python_values_do_not_reuse_different_typed_inputs(self):
+        first = make_step("calculate", arguments=(Argument("value", 1),))
+        changed = replace(first, action=ActionProposal("calculate", (Argument("value", True),)))
+        self.assertEqual(reusable_step_candidates(self.plan(first),
+                         self.plan(changed, version=2), (first.step_id,)), ())
+
+    def test_preview_is_proposal_not_completion_or_secret_arguments(self):
+        step = replace(self.read, description="Saati oku")
+        plan = self.plan(step, self.calculate, self.output)
+        self.assertEqual(describe_plan(plan), "Önerilen plan: Saati oku → calculate → output")
+        action = ActionProposal("read", (Argument("secret", "private"),))
+        batch = PlanProposal(self.goal, 1, TaskShape.BATCH, batch=(action,))
+        self.assertNotIn("private", describe_plan(batch))
+        self.assertNotIn("tamamlandı", describe_plan(plan))
