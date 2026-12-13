@@ -96,7 +96,8 @@ def core_reason(verdict) -> str:
 
 
 def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
-                 allow_alternative=False, task_class=None, conversation_id=None) -> int:
+                 allow_alternative=False, task_class=None, conversation_id=None,
+                 allow_remote_recall=False) -> int:
     memory = Memory(profile)
     goal_core = GoalCore(profile)
     catalog = Catalog(CapabilityHub())
@@ -141,7 +142,9 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                        RequestSource.TEXT, observed.references() +
                                        tuple(card.reference for card in cards))
                 context = build_context(memory, conversation_id, request, origin=origin,
-                                        candidates=observed, goal_cards=cards)
+                                        candidates=observed, goal_cards=cards,
+                                        include_recall=route is not None and (allow_remote_recall or
+                                            (route.access is ModelAccess.LOCAL and not allow_alternative)))
                 request = context.request
                 record(log, request.session_id, "request.received",
                        "not_processed" if route is None else "ok", received, request=request)
@@ -151,7 +154,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 try:
                     turn = asyncio.run(brain_decide(
                         hub, profile, context, catalog, route=route,
-                        allow_alternative=allow_alternative,
+                        allow_alternative=allow_alternative, allow_remote_recall=allow_remote_recall,
                         on_event=lambda event: write_event(log, event)))
                 except ProviderError as error:
                     record(log, session_id, "model.failed", "error", received,
@@ -317,7 +320,11 @@ def main() -> int:
         route.provider_id for route in routes if route.access is ModelAccess.FREE_REMOTE
     }), help="Free hesap anahtarını yerel profilde şifreli sakla.")
     parser.add_argument("--resume-conversation", help="Yerel konuşmayı kimliğiyle yeniden aç.")
+    parser.add_argument("--allow-remote-recall", action="store_true",
+                        help="İlgili geçmiş hafıza ve kaynaklı bilgilerin seçilen uzak modele gönderilmesine izin ver.")
     memory_action = parser.add_mutually_exclusive_group()
+    memory_action.add_argument("--forget-conversation", action="store_true",
+                               help="stdin: konuşma kimliği. Konuşmayı ve doğrudan bağlı bilgileri sil.")
     memory_action.add_argument("--list-conversations", action="store_true", help="Yerel konuşma kimliklerini listele.")
     memory_action.add_argument("--show-conversation", metavar="ID", help="Seçilen yerel konuşmanın son 20 kaydını göster.")
     memory_action.add_argument("--set-preference", metavar="KEY",
@@ -347,7 +354,10 @@ def main() -> int:
     managing_memory = (args.list_conversations or args.show_conversation is not None
                        or args.set_preference is not None or args.list_preferences
                        or args.delete_preference is not None or args.list_knowledge
-                       or args.set_knowledge or args.delete_knowledge or args.forget_knowledge_source)
+                       or args.set_knowledge or args.delete_knowledge or args.forget_knowledge_source
+                       or args.forget_conversation)
+    if args.allow_remote_recall and (route is None or managing_memory or args.configure_free is not None):
+        parser.error("Uzak hafıza izni yalnız model oturumunda geçerli.")
     if managing_memory and (args.resume_conversation is not None or route is not None
                             or args.configure_free is not None or args.allow_free_alternative):
         parser.error("Yerel hafıza yönetimi ayrı işlemdir.")
@@ -367,7 +377,12 @@ def main() -> int:
                 return configure_free(profile, args.configure_free)
             if managing_memory:
                 memory = Memory(profile)
-                if args.list_conversations:
+                if args.forget_conversation:
+                    if not memory.forget_conversation(sys.stdin.readline().strip()):
+                        print("JARVIS: Konuşma bulunamadı.", file=sys.stderr)
+                        return 1
+                    print("JARVIS: Konuşma ve doğrudan bağlı bilgileri silindi.")
+                elif args.list_conversations:
                     for conversation_id in memory.conversations():
                         print(conversation_id)
                 elif args.show_conversation is not None:
@@ -432,7 +447,8 @@ def main() -> int:
             GoalCore(profile).recover_after_process_exit()
             return text_session(profile, started, hub=hub, route=route,
                                 allow_alternative=args.allow_free_alternative, task_class=task_class,
-                                conversation_id=args.resume_conversation)
+                                conversation_id=args.resume_conversation,
+                                allow_remote_recall=args.allow_remote_recall)
     except ProfileInUse:
         print("JARVIS: Bu profil zaten açık.", file=sys.stderr, flush=True)
         return 2
