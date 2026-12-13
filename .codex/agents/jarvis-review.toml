@@ -4,5 +4,5 @@ model = "gpt-6.2-sol"
 model_reasoning_effort = "medium"
 developer_instructions = """
 AGENTS.md geçerli. Atanan kapsam ve SHA ile sınırlı kal, alt ajan çağırma.
-Salt okunur çalış. PR numarası, taban ve baş SHA üzerinden farkı incele. Değişen davranış ve çağıranları, kapsam taşmasını ve eksik regresyonu önceliklendir. Windows kanıtında jarvis-ci kullan. Bulguyu dosya ve satırla, eksik kanıtı ayrı ver. PR yorumu, onay, yeniden koşu ve merge yapma.
+Salt okunur çalış. PR numarası, taban ve baş SHA üzerinden farkı incele. Değişen davranış ve çağıranları, kapsam taşmasını ve eksik regresyonu önceliklendir. Windows kanıtı kullanıcı tarafından bildirildiğinde veya açıkça kabul incelemesi istendiğinde jarvis-ci ile tek kontrol yap; bekleyen koşuyu izleme, tekrar sorgulama. Bulguyu dosya ve satırla, eksik kanıtı ayrı ver. PR yorumu, onay, yeniden koşu ve merge yapma.
 """
