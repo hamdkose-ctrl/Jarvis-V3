@@ -21,6 +21,19 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_scheduler.SchedulerReadinessTests.test_parallel_and_dependency_readiness",
+    "test_scheduler.SchedulerReadinessTests.test_batch_remains_ordered",
+    "test_scheduler.SchedulerReadinessTests.test_cancel_pause_revision_and_stale_scan",
+    "test_scheduler.ReservationTests.test_exclusive_resources_and_duplicate_active_step",
+    "test_scheduler.ReservationTests.test_heartbeat_deadline_and_late_result_holds_resource",
+    "test_scheduler.ReservationTests.test_revocation_wrong_token_and_other_goal",
+    "test_scheduler.ReservationTests.test_dynamic_capacity_and_unknown_demand",
+    "test_scheduler.ReservationTests.test_two_threads_contend_without_double_reservation",
+    "test_scheduler.ReservationTests.test_two_independent_threads_reserve_concurrently",
+    "test_scheduler.SchedulerExecutionTests.test_independent_real_reads_and_duplicate_start",
+    "test_scheduler.SchedulerExecutionTests.test_conflicting_resource_waits_and_ui_await_can_end",
+    "test_scheduler.SchedulerExecutionTests.test_cancel_after_scan_and_late_result_rejected",
+    "test_scheduler.SchedulerExecutionTests.test_expired_result_does_not_free_resource_until_exit",
     "test_core_goals.GoalTests.test_two_goals_reopen_and_independent_control",
     "test_core_goals.GoalTests.test_no_last_goal_guess_and_feedback_bound_to_request",
     "test_core_goals.GoalTests.test_wrong_owner_and_other_conversation_rejected",
