@@ -96,6 +96,15 @@ class ReservationTests(unittest.TestCase):
         self.assertTrue(self.book.release_after_exit(lease))
         self.assertIsNotNone(self.reserve(self.trace(), exclusive=("desktop:session",)))
 
+    def test_start_token_is_single_use(self):
+        lease = self.reserve(self.trace())
+        self.assertTrue(self.book.start_once(lease))
+        self.assertTrue(self.book.started(lease))
+        self.assertFalse(self.book.start_once(lease))
+        self.assertFalse(self.book.start_once(replace(lease, token=uuid4().hex)))
+        self.assertTrue(self.book.release_after_exit(lease))
+        self.assertFalse(self.book.start_once(lease))
+
     def test_heartbeat_deadline_and_late_result_holds_resource(self):
         trace = self.trace()
         lease = self.reserve(trace, exclusive=("desktop:session",))
@@ -264,13 +273,17 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
                             exclusive=("desktop:session",))
         self.assertEqual(self.current(req2, second).lifecycle, GoalLifecycle.SUCCEEDED)
 
-    def cancel(self, state):
+    def control(self, state, relation):
         origin = replace(self.origin, available_references=(state.card.reference,))
-        request = origin.create(uuid4().hex, datetime.now(timezone.utc), text="Bu hedefi iptal et")
-        decision = BrainDecision(request, DecisionKind.TASK, "İptal", GoalRelation.CANCEL,
+        request = origin.create(uuid4().hex, datetime.now(timezone.utc), text="Hedef kontrolü")
+        decision = BrainDecision(request, DecisionKind.TASK, "Kontrol", relation,
                                  task_shape=TaskShape.DIRECT, references=(state.card.reference,))
         result = self.core.resolve(decision, self.conv, origin=origin, cards=(state.card,))
         self.assertIsNotNone(result.state)
+        return result.state
+
+    def cancel(self, state):
+        return self.control(state, GoalRelation.CANCEL)
 
     async def test_cancel_after_scan_and_late_result_rejected(self):
         request, state = self.plan("read_a")
@@ -324,6 +337,50 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
         result = await asyncio.wait_for(task, 10)
         self.assertEqual(result.lifecycle, GoalLifecycle.SUCCEEDED)
         self.assertEqual(self.count, {"read_a": 1, "read_b": 1})
+
+    async def test_competing_goal_wakes_on_physical_resource_exit(self):
+        req1, first = self.plan("read_a")
+        req2, second = self.plan("read_b")
+        seen = asyncio.Event()
+        a = asyncio.create_task(self.run_step(req1, ready_candidates(first)[0], "read_a",
+                                             exclusive=("desktop:session",)))
+        def requirements(auth):
+            seen.set()
+            return ("desktop:session",), ()
+        try:
+            await self.wait_started("read_a")
+            b = asyncio.create_task(self.scheduler.run_ready_reads(
+                second.identity, req2, self.conv, origin=self.origin,
+                catalog=self.catalog, workers=self.workers, requirements=requirements))
+            await asyncio.wait_for(seen.wait(), 5)
+            self.assertFalse(b.done())
+            self.assertEqual(self.count["read_b"], 0)
+        finally:
+            self.gate.set()
+        await a
+        result = await asyncio.wait_for(b, 10)
+        self.assertEqual(result.lifecycle, GoalLifecycle.SUCCEEDED)
+        self.assertEqual(self.count, {"read_a": 1, "read_b": 1})
+
+    async def test_pause_resume_fences_old_read_until_actual_exit(self):
+        request, state = self.plan("read_a")
+        a = asyncio.create_task(self.run_step(request, ready_candidates(state)[0], "read_a"))
+        try:
+            await self.wait_started("read_a")
+            paused = self.control(self.current(request, state), GoalRelation.PAUSE)
+            self.assertEqual(ready_candidates(paused), ())
+            resumed = self.control(paused, GoalRelation.RESUME)
+            candidate = ready_candidates(resumed)[0]
+            self.assertIsNone(await self.run_step(request, candidate, "read_a"))
+            self.assertEqual(self.count["read_a"], 1)
+        finally:
+            self.gate.set()
+        self.assertIsNone(await a)
+        live = self.current(request, state)
+        self.assertFalse(live.steps[0].evidence)
+        result = await self.run_step(request, ready_candidates(live)[0], "read_a")
+        self.assertEqual(result.lifecycle, GoalLifecycle.SUCCEEDED)
+        self.assertEqual(self.count["read_a"], 2)
 
     async def test_control_priority_defers_ready_admission(self):
         request, state = self.plan("read_a")

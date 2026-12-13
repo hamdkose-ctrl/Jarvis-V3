@@ -427,6 +427,7 @@ class CanonicalScheduler:
             # A fresh snapshot is required after each successful CAS. Only the
             # short admission transaction is serialized, never the worker body.
             attempted = set()
+            blocked_on = set()
             while state.lifecycle in RUNNABLE and not control_pending():
                 candidate = next((c for c in ready_candidates(state)
                                   if c.step_id not in attempted), None)
@@ -452,11 +453,17 @@ class CanonicalScheduler:
                     active.add(task)
                     await admitted.wait()
                     state = await read()
-            if not active:
+                elif not control_pending():
+                    # A competing goal may own the exclusive resource. Wait
+                    # for an actual exit event, not a fixed polling interval.
+                    blocked_on.update(self._tasks)
+            waiting = active | blocked_on
+            if not waiting:
                 return await read()
-            finished, active = await asyncio.wait(active, return_when=asyncio.FIRST_COMPLETED)
-            for task in finished:
-                task.result()  # infrastructure failures remain visible
+            finished, _ = await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
+            for task in finished & active:
+                task.result()  # infrastructure failures in this goal remain visible
+            active.difference_update(finished)
             # Continue only on an actual completion event, not polling or blind retry.
 
     async def drain(self):

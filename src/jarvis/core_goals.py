@@ -277,12 +277,15 @@ def _reduce(state: GoalState, relation: GoalRelation, intent: str) -> GoalState:
             raise GoalConflict("paused_goal_requires_resume")
     else:
         raise GoalConflict("invalid_relation")
-    # Stop accepting old attempts across pause/cancel/revision. A physical
-    # worker might still be active; the scheduler retains its reservation.
-    # Until reconciliation is available, an interrupted attempt is not retried.
+    # Only read-only attempts can be claimed in this stage's current path.
+    # Revoke their attempt identity on pause/revision; the reservation remains
+    # occupied until actual physical exit. A fresh read requires a resumed or
+    # revised valid plan, never the old attempt. Effectful claims must extend
+    # this reducer before admission; their uncertain outcome cannot be reset.
     steps = state.steps
     if relation in (GoalRelation.PAUSE, GoalRelation.CANCEL, GoalRelation.ADD, GoalRelation.CHANGE):
-        steps = tuple(replace(step, lifecycle=GoalLifecycle.UNKNOWN, attempt_id=None)
+        target = GoalLifecycle.CANCELLED if relation is GoalRelation.CANCEL else GoalLifecycle.CREATED
+        steps = tuple(replace(step, lifecycle=target, attempt_id=None)
                       if step.lifecycle is GoalLifecycle.RUNNING else step for step in steps)
     return replace(state, lifecycle=next_state, intent=new_intent, steps=steps,
                    version=state.version + 1, plan_version=plan_version)
@@ -569,8 +572,8 @@ class GoalCore:
             raise GoalConflict("invalid_plan_correlation")
         if (state.conversation_id != conversation_id or state.identity != correlation.goal
                 or state.lifecycle not in RUNNABLE
-                or state.current_plan is not None and request.request_id != state.current_plan.request_id
-                or state.current_plan is None or state.plan_version != correlation.plan_version
+                or state.current_plan is None or request.request_id != state.current_plan.request_id
+                or state.plan_version != correlation.plan_version
                 or not any(step.step_id == correlation.step_id for step in state.steps)):
             raise GoalConflict("stale_or_inactive_plan")
         return state
