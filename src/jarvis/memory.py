@@ -30,8 +30,9 @@ class HistoryTurn:
                 raise ValueError("reply metadata without reply")
         else:
             require_text(self.reply, "reply")
-            require_text(self.reply_provider, "reply provider")
-            require_text(self.reply_model, "reply model")
+            if self.reply_provider is not None or self.reply_model is not None:
+                require_text(self.reply_provider, "reply provider")
+                require_text(self.reply_model, "reply model")
             require_utc(self.reply_at)
             if self.reply_at < self.request.created_at:
                 raise ValueError("reply precedes request")
@@ -212,7 +213,7 @@ class Memory:
                  json.dumps([[ref.kind, ref.reference_id] for ref in request.context], ensure_ascii=True)))
 
     def record_reply(self, conversation_id: str, request_id: str, text: str, *,
-                     provider_id: str, model_id: str, created_at: datetime):
+                     provider_id: str | None, model_id: str | None, created_at: datetime):
         require_identifier(request_id, "request id")
         with self._transaction(write=True) as db:
             self._conversation(db, conversation_id)

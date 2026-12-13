@@ -200,6 +200,20 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual(result.stdout.count("Yürütülmedi:"), 1)
         self.assertRegex(result.stdout, r"clock.read; gözlenen=\d\d:\d\d:\d\d")
         self.assertRegex(result.stdout, r"date.read; gözlenen=\d{4}-\d\d-\d\d")
+        memory = Memory(ProfilePaths(self.root))
+        conversation, = memory.conversations()
+        reopened = subprocess.run(
+            self.command + ["--show-conversation", conversation], input="",
+            capture_output=True, text=True, encoding="utf-8", timeout=20, env=self.env,
+        )
+        self.assertEqual(reopened.returncode, 0, reopened.stderr)
+        replies = [json.loads(line) for line in reopened.stdout.splitlines()]
+        self.assertEqual([row["request_id"] for row in replies], expected_ids)
+        self.assertTrue(replies[0]["reply"].startswith("Yürütülmedi:"))
+        for row in replies:
+            self.assertIn("JARVIS: " + row["reply"], result.stdout)
+            self.assertIsNone(row["reply_provider"])
+            self.assertIsNone(row["reply_model"])
         accepted = [e["request_id"] for e in events
                     if e["event"] == "worker.result" and e["status"] == "ok"]
         self.assertEqual(accepted, expected_ids[1:])
