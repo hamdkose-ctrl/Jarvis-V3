@@ -346,6 +346,16 @@ class ControlState:
     read_only: bool | None = None
     selected: bool | None = None
 
+    def __post_init__(self):
+        if not isinstance(self.target, ControlTarget):
+            raise ValueError("control target required")
+        value_state = (type(self.value) is str and type(self.read_only) is bool
+                       and self.selected is None)
+        selection_state = (self.value is None and self.read_only is None
+                           and type(self.selected) is bool)
+        if not (value_state or selection_state):
+            raise ValueError("exactly one typed control state required")
+
 
 def _control_identity(item):
     # RuntimeId alone is not durable. Include observed semantic identity, not

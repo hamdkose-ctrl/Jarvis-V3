@@ -169,9 +169,12 @@ class ControlStateTests(unittest.TestCase):
 
     def test_state_from_another_control_cannot_verify(self):
         root = desktop.select_control(self.tree, (42, 1))
-        state = desktop.ControlState(root, "x", False, True)
-        self.assertFalse(desktop.value_verified(self.target, "x", state))
-        self.assertFalse(desktop.selection_verified(self.target, state))
+        self.assertFalse(desktop.value_verified(
+            self.target, "x", desktop.ControlState(root, "x", False)))
+        self.assertFalse(desktop.selection_verified(
+            self.target, desktop.ControlState(root, selected=True)))
+        with self.assertRaises(ValueError):
+            desktop.ControlState(root, "x", False, True)
 
     def test_missing_duplicate_and_partial_selection_rejected(self):
         for tree, key in ((self.tree, (42, 999)),
