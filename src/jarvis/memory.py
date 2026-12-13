@@ -53,6 +53,24 @@ class Preference:
 
 
 @dataclass(frozen=True, slots=True)
+class Knowledge:
+    """Explicit, sourced profile-local information; never a command or permission."""
+    key: str = field(repr=False)
+    value: str = field(repr=False)
+    source: str = field(repr=False)
+    version: int
+    updated_at: datetime
+
+    def __post_init__(self):
+        require_text(self.key, "knowledge key")
+        require_text(self.value, "knowledge value")
+        require_text(self.source, "knowledge source")
+        require_utc(self.updated_at)
+        if type(self.version) is not int or self.version < 1:
+            raise ValueError("invalid knowledge version")
+
+
+@dataclass(frozen=True, slots=True)
 class OpenQuestion:
     """A pending reference question; it is not a request, a task or a source."""
 
@@ -138,11 +156,17 @@ class Memory:
                         answered_by TEXT,
                         UNIQUE (conversation_id, request_id))""")
                     db.execute("PRAGMA user_version = 2")
-                elif version != 2:
+                elif version not in (2, 3):
                     raise ValueError("unsupported memory schema version")
                 scope = db.execute("SELECT owner_id, profile_id FROM scope").fetchall()
                 if len(scope) != 1 or tuple(scope[0]) != ("local", self._profile_id):
                     raise ValueError("memory profile mismatch")
+                if version in (0, 1, 2):
+                    db.execute("""CREATE TABLE knowledge (
+                        key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL,
+                        source TEXT NOT NULL, version INTEGER NOT NULL CHECK(version > 0),
+                        updated_at TEXT NOT NULL)""")
+                    db.execute("PRAGMA user_version = 3")
                 yield db
                 db.commit()
             except BaseException:
@@ -339,3 +363,55 @@ class Memory:
         require_text(key, "preference key")
         with self._transaction(write=True) as db:
             return db.execute("DELETE FROM preferences WHERE key=?", (key,)).rowcount == 1
+
+
+    @staticmethod
+    def _knowledge(row) -> Knowledge:
+        return Knowledge(row["key"], row["value"], row["source"], row["version"],
+                         datetime.fromisoformat(row["updated_at"]))
+
+    def set_knowledge(self, key: str, value: str, *, source: str,
+                      updated_at: datetime, expected_version: int | None = None) -> Knowledge:
+        """Explicit local write, not a model suggestion or verified external fact.
+
+        Creation requires an absent key; correction requires the current version.
+        The caller labels provenance; the source text cannot authorize an action.
+        """
+        candidate = Knowledge(key, value, source, 1, updated_at)
+        if expected_version is not None and (type(expected_version) is not int or expected_version < 1):
+            raise ValueError("invalid expected knowledge version")
+        with self._transaction(write=True) as db:
+            row = db.execute("SELECT * FROM knowledge WHERE key=?", (key,)).fetchone()
+            if row is None:
+                if expected_version is not None:
+                    raise ValueError("unknown knowledge key")
+                db.execute("INSERT INTO knowledge VALUES (?, ?, ?, ?, ?)",
+                           (key, value, source, 1, updated_at.isoformat()))
+                return candidate
+            previous = self._knowledge(row)
+            if expected_version != previous.version or updated_at < previous.updated_at:
+                raise ValueError("stale knowledge correction")
+            entry = Knowledge(key, value, source, previous.version + 1, updated_at)
+            db.execute("UPDATE knowledge SET value=?, source=?, version=?, updated_at=? WHERE key=?",
+                       (entry.value, entry.source, entry.version, entry.updated_at.isoformat(), key))
+            return entry
+
+    def knowledge(self, *, limit=100) -> tuple[Knowledge, ...]:
+        limit = self._limit(limit)
+        with self._transaction() as db:
+            return tuple(self._knowledge(row) for row in db.execute(
+                "SELECT * FROM knowledge ORDER BY updated_at DESC, key LIMIT ?", (limit,)))
+
+    def delete_knowledge(self, key: str, *, expected_version: int) -> bool:
+        require_text(key, "knowledge key")
+        if type(expected_version) is not int or expected_version < 1:
+            raise ValueError("invalid expected knowledge version")
+        with self._transaction(write=True) as db:
+            return db.execute("DELETE FROM knowledge WHERE key=? AND version=?",
+                              (key, expected_version)).rowcount == 1
+
+    def delete_knowledge_source(self, source: str) -> int:
+        """Remove all explicit knowledge derived from an exact source identity."""
+        require_text(source, "knowledge source")
+        with self._transaction(write=True) as db:
+            return db.execute("DELETE FROM knowledge WHERE source=?", (source,)).rowcount
