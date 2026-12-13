@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 
 from .capability import CapabilityHub, Support, ValueKind
 from .decision import ActionProposal, Argument, ContractValue, TaskShape
-from .request import ContextReference, check_references, require_identifier, require_text
+from .request import ContextReference, Request, check_references, require_identifier, require_text
 from .runtime import GoalIdentity, GoalLifecycle
 
 
@@ -93,12 +93,14 @@ class PlanProposal:
     goal: GoalIdentity = field(repr=False)
     base_version: int
     shape: TaskShape
+    request_id: str
     base_plan_version: int = 1
     steps: tuple[PlanStep, ...] = field(default=(), repr=False)
 
     def __post_init__(self):
         if not isinstance(self.goal, GoalIdentity):
             raise ValueError("invalid plan goal")
+        require_identifier(self.request_id, "plan request id")
         if (type(self.base_version) is not int or self.base_version < 1
                 or type(self.base_plan_version) is not int
                 or not 1 <= self.base_plan_version <= self.base_version):
@@ -118,9 +120,11 @@ class PlanProposal:
             raise ValueError("direct and scheduled tasks do not use this proposal")
 
     def matches_snapshot(self, goal: GoalIdentity, version: int,
-                         plan_version: int, lifecycle: GoalLifecycle) -> bool:
+                         plan_version: int, lifecycle: GoalLifecycle, request: Request) -> bool:
         """Pure precondition; Core must check again within its own CAS transaction."""
-        return (isinstance(goal, GoalIdentity) and type(version) is int
+        return (isinstance(request, Request) and self.request_id == request.request_id
+                and (self.goal.owner_id, self.goal.profile_id) == (request.owner_id, request.profile_id)
+                and isinstance(goal, GoalIdentity) and type(version) is int
                 and type(plan_version) is int and self.goal == goal
                 and self.base_version == version and self.base_plan_version == plan_version
                 and isinstance(lifecycle, GoalLifecycle)
@@ -150,11 +154,16 @@ class PlanProposal:
 
 
 def validate_catalog(proposal: PlanProposal, hub: CapabilityHub, *,
-                     available_references: tuple[ContextReference, ...] = ()) -> None:
+                     available_references: tuple[ContextReference, ...] = (),
+                     expected_expert_id: str | None = None) -> None:
     """Structural catalog check, including upstream output/argument compatibility."""
     if not isinstance(proposal, PlanProposal) or not isinstance(hub, CapabilityHub):
         raise ValueError("invalid plan or catalog")
+    if expected_expert_id is not None:
+        require_text(expected_expert_id, "expected expert id")
     for step in proposal.steps:
+        if expected_expert_id is not None and hub.get(step.action.capability_id).expert_id != expected_expert_id:
+            raise ValueError("capability owner mismatch")
         check_references(tuple(arg.value for arg in step.action.arguments
                                if isinstance(arg.value, ContextReference)), available_references)
     if proposal.shape is TaskShape.BATCH:
@@ -188,10 +197,8 @@ def validate_catalog(proposal: PlanProposal, hub: CapabilityHub, *,
 
 def _same_step(old: PlanStep, new: PlanStep) -> bool:
     # Python considers True == 1 and 1 == 1.0. Preserve the contract's types.
-    a, b = old.action.arguments, new.action.arguments
     return (old.action.capability_id == new.action.capability_id
-            and len(a) == len(b)
-            and all(x == y and type(x.value) is type(y.value) for x, y in zip(a, b))
+            and old.action.matches_arguments(new.action.arguments)
             and old.dependencies == new.dependencies
             and old.inputs == new.inputs
             and old.resources == new.resources
