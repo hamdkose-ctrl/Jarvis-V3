@@ -6,12 +6,12 @@
 
 ## 10 hazırlık kartı — izole dal (13 Aralık 2026)
 
-- #28 taslak; #25 güncel `511b4ad7be5da9e9b1243e5f2f6aef3859c88c39` iki ebeveynli merge `276f4b7d35af37ac35928e570f733d22d44e280a` ile 10'a alındı. Bu başta GitHub mergeable=true; CI run 49055110433 in_progress gözlendi. Main/başka dal değiştirilmedi; 06–09 gerçek kabul önkoşulu.
-- 10.1–10.3: 09'un ortak Authorization.correlation ve GoalStep.observed şeması korundu; ikinci read authorization/receipt yolu kaldırıldı. Tek CAS claim, tek kullanımlık lease start, Worker girişinde canlı çit, Core'da tek sonuç kabulü. Eski plan/iptal/timeout sonucu kabul edilmez. Read-only pause/resume/revision eski attempt'i iptal eder; fiziksel çıkıştan önce aynı iş başlatılmaz. Etkili Worker için gerçek effect fence ve belirsiz etki reducer genişletmesi halen zorunlu.
-- 10.4: gerçek Windows RAM/CPU ölçümü ve dinamik admission; GPU/VRAM gerçek cihaz adaptörü yoksa bilinmiyor, sabit kota yok.
-- 10.5: bağımsız ready read-only işler, başka hedefin kaynağı bırakmasını tamamlanma olayıyla bekleme, kontrol önceliği, UI await iptalinden bağımsız iş. Gerçek ses/UI/ortak giriş, etki ve sağlayıcı adaptörleri, fiziksel cihaz kabulü eksik.
-- Test: 21 scheduler testi ve 09 gerçek fixture Worker zinciri aynı Scheduler sınırına taşındı; eski bağımsız receipt yolunu sürdürmez. Güncel SHA exact CI raporu henüz doğrulanmadı. Özgün araştırma defteri bulunamadı; ROADMAP araştırma 6/10/12/13, BRAIN-07, OTO-SER eşlemesi kullanıldı.
-- Sıradaki: exact CI raporunu incele, 06–09 kabul edilen gerçek ortak giriş/Worker ile entegre et; effect ve GPU/VRAM/ses gerçek davranışını doğrula, merge yetkisi olmadan kapatma.
+- #28 taslak; #25 `a87c36689b7397aa6046d99043d9fb06357c825e` normal iki ebeveynli merge `dd6272f39f081f1ba302e86e9620129be71b670c` ile 10 dalına alındı. 09'un domain doğrulayıcısı, canlı plan ölçümü ve ortak yetki kontrolü korundu. Main/diğer dallar değiştirilmedi; 06–09 kabul önkoşulu.
+- 10.1–10.3: tek Scheduler/GoalCore SQLite CAS claim, tek kullanımlık start ve yerel değişiklik için effect token; kayıtlı GuardedLocalWorker, kaynak exclusive lease, gerçek mutasyon öncesi canlı plan/attempt kontrolü. Kesinti veya kabul edilemeyen yerel etki UNKNOWN, kör tekrar yok. Yerel değişiklik yalnız güvenilir runtime opt-in ile; geçici fixture gerçek dosya yazımı ve iptalden sonra yazmama testleri. Üretim Windows Worker bağlanması ve 11 kalıcı effect/restart uzlaştırması eksik; dış işlemler kapalı.
+- 10.4: Windows gerçek RAM/CPU ve isteğe bağlı NVIDIA NVML tek GPU/VRAM ölçüm adaptörü. Donanım yoksa/çoklu NVIDIA cihazda bilinmiyor; sabit RAM kotası yok. Fiziksel GPU sürücüsü ve model yükü kabulü eksik.
+- 10.5: ready DAG/batch, bağımsız iş, gerçek kaynak çıkışıyla uyanma, kontrol önceliği, UI await bağımsızlığı. Üretim ses/UI/sağlayıcı ortak giriş entegrasyonu ve gerçek kullanıcı kabulü eksik.
+- Kanıt: exact `32869e5fd0a98d884846a265e631c54d4ce4c336` [Windows acceptance #49055702499](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/49055702499) SUCCESS; log JSON doğrulandı, 200 test çalıştı, 199 geçti, 1 beklenen skip, validation.exit_code=0 ve test_exit_code=0. Yeni yerel etki kodu `23cddf2` ve düzeltme `9a81422`, 24 zorunlu scheduler testi; yeni exact CI sonucu yok. Önceki PASS taşınmaz. Özgün araştırma defteri bulunamadı; ROADMAP araştırma 6/10/12/13 ve BRAIN-07/OTO-SER eşlemesi kullanıldı.
+- Sıradaki: yeni exact CI raporu; 06–09 kabul edilen ortak gerçek Windows Worker/voice/UI ile entegrasyon, gerçek cihaz ve kullanıcı kabulü, bağımsız inceleme. Kullanıcı merge yetkisi olmadan kapatma.
 
 ## 08 hazırlık kartı — kullanıcı onaylı izole dal (13 Aralık 2026)
 
