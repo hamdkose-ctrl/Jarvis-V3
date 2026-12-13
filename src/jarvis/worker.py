@@ -10,7 +10,7 @@ from enum import StrEnum
 from typing import Protocol, runtime_checkable
 
 from .core import Authorization, TrustedScope
-from .decision import ActionProposal, Argument
+from .decision import Argument
 from .request import require_text
 
 
@@ -69,13 +69,6 @@ class NotAuthorized:
 type Step = Receipt | Mismatch | NotAuthorized
 
 
-def _same_arguments(proposed: ActionProposal, reported: tuple[Argument, ...]) -> bool:
-    return len(proposed.arguments) == len(reported) and all(
-        type(expected.value) is type(actual.value) and expected == actual
-        for expected, actual in zip(proposed.arguments, reported)
-    )
-
-
 async def execute(verdict: object, workers, scope: TrustedScope) -> Step:
     """One typed call. Core's verdict is required; nothing else is permission."""
     if not isinstance(verdict, Authorization):
@@ -93,7 +86,7 @@ async def execute(verdict: object, workers, scope: TrustedScope) -> Step:
         return Mismatch("Worker farklı bir yetenek bildirdi.", result)
     if result.request_id != verdict.request.request_id:
         return Mismatch("Sonuç bu isteğe ait değil.", result)
-    if not _same_arguments(verdict.proposal, result.arguments):
+    if not verdict.proposal.matches_arguments(result.arguments):
         return Mismatch("Sonuç farklı argümanlarla yapıldı.", result)
     if result.observed is None:
         return Mismatch("Gözlenen değer yok; etki kanıtlanmadı.", result)

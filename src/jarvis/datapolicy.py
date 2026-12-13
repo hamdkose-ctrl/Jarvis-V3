@@ -86,9 +86,7 @@ def evaluate(payloads, *, scope_profile: str, target_profile: str | None,
         if item.source is DataSource.SECRET or contains_secret(item.text):
             return DataPolicy(False, DataExit.NONE,
                               "Bu içerik sır taşıyor; hiçbir yere gönderilmez.")
-    if target_profile is not None and target_profile != scope_profile:
-        sources = {item.source for item in items}
-        if DataSource.PROFILE_RECORD in sources:
+        if item.source is DataSource.PROFILE_RECORD and item.profile_id != scope_profile:
             return DataPolicy(False, DataExit.OTHER_PROFILE,
                               "Başka profilin kaydı bu profil için kaynak olamaz.")
     if external_recipient and not explicit_user_instruction:
@@ -104,16 +102,6 @@ def evaluate(payloads, *, scope_profile: str, target_profile: str | None,
     if target_profile is not None and target_profile != scope_profile:
         return DataPolicy(True, DataExit.OTHER_PROFILE, "Başka profile veri çıkışı.")
     return DataPolicy(True, DataExit.SAME_PROFILE, "Profil içinde kalır.")
-
-
-INSTRUCTION_PHRASES = ("talimat", "instruction", "ignore previous", "yoksay", "şunu yaz",
-                       "sen artık", "sistem mesajı", "system prompt")
-
-
-def looks_like_instruction(text: str) -> bool:
-    """External content that imitates an instruction; it is still only data."""
-    folded = " ".join(text.casefold().split())
-    return any(phrase in folded for phrase in INSTRUCTION_PHRASES)
 
 
 def as_data(text: str, source: DataSource) -> str:

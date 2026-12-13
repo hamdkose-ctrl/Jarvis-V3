@@ -1,6 +1,7 @@
 """04.3 - Turkish holdout stays out of the prompt and never ships in the package."""
 
 import json
+import runpy
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -24,11 +25,25 @@ SHAPES = {"direct", "batch", "long"}
 
 
 def cases():
-    with HOLDOUT.open(encoding="utf-8") as handle:
-        return [json.loads(line) for line in handle if line.strip()]
+    for path in (HOLDOUT, HOLDOUT.with_name("library.jsonl")):
+        with path.open(encoding="utf-8") as handle:
+            yield from (json.loads(line) for line in handle if line.strip())
 
 
 class HoldoutCorpusTests(unittest.TestCase):
+    def test_unscored_shapes_and_failures_cannot_inflate_accuracy(self):
+        measure = runpy.run_path(str(HOLDOUT.parents[2] / "scripts" / "measure_brain_holdout.py"))
+        rows = [{"shape_ok": None}, {"shape_ok": True}, {"shape_ok": False}]
+        self.assertEqual(measure["accuracy"](rows, "shape"), 0.5)
+        self.assertIsNone(measure["accuracy"](rows[:1], "shape"))
+        correct = measure["fully_correct"]
+        row = dict(outcome="ok", kind_ok=True, relation_ok=True, shape_ok=None,
+                   action_ok=None, forbidden_hit=False)
+        self.assertTrue(correct(row))
+        self.assertFalse(correct(dict(row, action_ok=False)))
+        self.assertFalse(correct(dict(row, forbidden_hit=True)))
+        self.assertFalse(correct({"outcome": "error"}))
+
     def test_every_case_is_a_typed_expectation_not_a_prompt_copy(self):
         seen = set()
         for case in cases():

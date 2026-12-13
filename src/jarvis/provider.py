@@ -13,6 +13,7 @@ from enum import StrEnum
 from typing import Callable, Protocol
 
 from .credentials import CredentialError, ProfileSecrets
+from .datapolicy import contains_secret
 from .paths import ProfilePaths
 from .request import Request, require_text
 from .runtime import Correlation, EventStatus, ModelDiagnostic, ModelUsage, RuntimeEvent, RuntimeProblem
@@ -118,6 +119,7 @@ class ModelReply:
 
 
 class ProviderProblem(StrEnum):
+    SENSITIVE_INPUT = "sensitive_input"
     UNAVAILABLE = "provider_unavailable"
     PROFILE_MISMATCH = "profile_mismatch"
     CREDENTIAL_MISSING = "credential_missing"
@@ -169,7 +171,7 @@ class ProviderBinding:
     route: ModelRoute
     adapter: ModelAdapter = field(repr=False)
     task_classes: tuple[ModelClass, ...] = ()
-    preferred: bool = False
+    preferred_for: tuple[ModelClass, ...] = ()
 
     def __post_init__(self):
         if not isinstance(self.route, ModelRoute) or not callable(
@@ -178,8 +180,11 @@ class ProviderBinding:
         if (type(self.task_classes) is not tuple
                 or not all(isinstance(item, ModelClass) for item in self.task_classes)
                 or len(set(self.task_classes)) != len(self.task_classes)
-                or type(self.preferred) is not bool
-                or (self.preferred and (not self.task_classes or self.route.access is not ModelAccess.FREE_REMOTE))
+                or type(self.preferred_for) is not tuple
+                or not all(isinstance(item, ModelClass) and item in self.task_classes
+                           for item in self.preferred_for)
+                or len(set(self.preferred_for)) != len(self.preferred_for)
+                or (self.preferred_for and self.route.access is not ModelAccess.FREE_REMOTE)
                 or any(item in (ModelClass.VISION, ModelClass.EMBEDDING) for item in self.task_classes)):
             raise ValueError("invalid text-model class binding")
 
@@ -205,8 +210,8 @@ class ProviderHub:
         identities = {(b.route.provider_id, b.route.model_id) for b in self.bindings}
         if len(identities) != len(self.bindings):
             raise ValueError("duplicate provider route")
-        preferred_classes = [task_class for binding in self.bindings if binding.preferred
-                             for task_class in binding.task_classes]
+        preferred_classes = [task_class for binding in self.bindings
+                             for task_class in binding.preferred_for]
         if len(set(preferred_classes)) != len(preferred_classes):
             raise ValueError("duplicate preferred model class")
         if type(self.alternatives) is not tuple:
@@ -240,7 +245,7 @@ class ProviderHub:
         for binding in self.bindings:
             if task_class not in binding.task_classes:
                 continue
-            if provider_id is None and binding.preferred:
+            if provider_id is None and task_class in binding.preferred_for:
                 return binding.route
             if provider_id is not None and (binding.route.provider_id, binding.route.model_id) == (provider_id, model_id):
                 return binding.route
@@ -317,6 +322,10 @@ class ProviderHub:
         credential = None
         preflight = perf_counter()
         if route.access is ModelAccess.FREE_REMOTE:
+            if any(contains_secret(message.text) for message in call.messages):
+                error = ProviderError(ProviderProblem.SENSITIVE_INPUT)
+                emit(preflight, error=error)
+                raise error
             try:
                 credential = await asyncio.to_thread(ProfileSecrets(profile).read, route.provider_id)
             except (CredentialError, OSError, ValueError):

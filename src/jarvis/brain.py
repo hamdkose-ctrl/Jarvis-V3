@@ -5,8 +5,10 @@ history and the references the trusted origin observed. It proposes; it never
 executes, authorizes or invents a capability.
 """
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+import json
 
+from .capability import Support
 from .catalog import Catalog
 from .context import ConversationContext
 from .decision import BrainDecision, DecisionKind
@@ -25,10 +27,9 @@ REPAIR_PROMPT = ("Önceki yanıtın sözleşmeye uymadı ({reason}). Yalnız ge�
 
 JSON_SHAPE = (
     '{"schema_version":1,"kind":"brain_decision","payload":{'
-    '"reply":"kullanıcıya yanıt","kind":"chat|task|explanation|audit",'
-    '"intent":"kısa niyet","relation":null or new|continue|add|change|pause|resume|cancel,'
-    '"domain_id":null,"expert_id":null,"task_shape":null or direct|batch|long|scheduled,'
-    '"references":[],"missing_fields":[],"action":null}}'
+    '"intent":"Kullanıcı ...","kind":"chat|task|explanation|audit",'
+    '"relation":"new","task_shape":null,"domain_id":null,"expert_id":null,'
+    '"references":[],"missing_fields":[],"action":null,"reply":"kullanıcıya yanıt"}}'
 )
 
 
@@ -42,45 +43,100 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
     lines = [
         "Sen JARVIS'sin: tek beyin, tek kişilik. Kullanıcıya Türkçe konuşursun.",
         "Yalnız tek bir JSON nesnesi döndür; kod bloğu, açıklama veya ek metin yok.",
-        "Şema: " + JSON_SHAPE,
-        "chat/explanation/audit için reply zorunlu; kısa ve doğal Türkçe olmalı.",
-        "Hiçbir aracı çalıştırmazsın, hiçbir işi yaptığını iddia etmezsin.",
-        "kind isteğin türüdür: iş yapılması isteniyorsa task, sohbet/yorum chat, "
-        "nasıl-neden açıklaması explanation, geçmiş iş kaydı audit.",
-        "Kullanıcı emir kipinde iş istiyorsa kind=task kalır; katalogda uygun kart yoksa "
-        "action=null olur ve reply ne yapılamadığını dürüstçe söyler. Emri explanation'a çevirme.",
-        "relation her zaman dolu olsun: yeni iş new, önceki işe ekleme add, değişiklik change, "
-        "aynı işin devamı continue, duraklatma pause, sürdürme resume, iptal cancel.",
-        "task_shape task için dolu olsun: tek komut direct, birkaç komut batch, uzun/çok adımlı long.",
+        "JSON yapısı (alanları karara göre doldur): " + JSON_SHAPE,
+        "Önce intent alanını tam bir cümle olarak yaz. Özne kullanıcı olsun. "
+        "Ana yüklemi ve muhatabı koru: kullanıcı bir olayı mı bildiriyor, senden ne istiyor? "
+        "Alıntının içindeki cümleyi intent yerine kopyalama.",
+        "kind dış cümlenin iletişim amacıdır. Söz aktarma ve durum bildirme chat. "
+        "Örneğin birinin kapıyı kilitlemesini söylediğini anlatan kişi sana iş vermemiştir. "
+        "Bir talimatı aktarıp ayrıca uygulamanı istiyorsa task. "
+        "Anlam, çeviri, yöntem sorusu explanation, geçmiş işler audit. "
+        "Senin yapmanı istediği iş veya bilgi edinme talebi, rica ve soru biçiminde de task. "
+        "Olumsuzlanan işlemleri dışla. Hedef adı alıntılanabilir.",
+        "relation mevcut bir işle bağı gösterir. Bağımsız istek new. Önceki işe ekleme add, "
+        "değişiklik change, devam continue, duraklatma pause, sürdürme resume, iptal cancel. "
+        "Son üçünde action=null. Çelişkili bir eylem isteğinde iki seçenekten birini uygulama. "
+        "kind=task, action=null, missing_fields içinde eksik kararı belirt ve açıklama iste.",
+        "task_shape task dışında null. Task ise intent içinde istenen işlemleri kısaca belirt ve "
+        "kapsamını araçlardan bağımsız seç. scheduled: ileri zamana bağlı. "
+        "long: önce bilgi toplama, sonra bu veriden seçim, analiz, gruplama veya çıktı üretme "
+        "gibi bağımlı adımlar. Tek bir sonuç istenmesi işi tek adım yapmaz. "
+        "batch: birbirinin sonucuna ihtiyaç duymayan ayrı işlemler veya ayrı hedeflere sorgular. "
+        "direct: yalnız tek basit işlem veya tek görev kontrolü. Araç veya bilgi eksikse de "
+        "task_shape istenen işin biçimidir, null bırakma.",
+        "En son reply alanında Türkçe ve kısa yanıt ver. İşlem yapamazsın, yaptığını iddia etme. "
+        "Uygun araç yoksa action=null ve sınırı dürüstçe bildir.",
         "Yalnız aşağıdaki katalog kartlarındaki capability/domain/expert kimliklerini kullan.",
         "Yalnız aşağıdaki referans kimliklerini kullan; başka kaynak uydurma.",
         "Emin değilsen uydurma; belirsizliği reply ile söyle ve eksik alanları yaz.",
     ]
     lines.append("Katalog:")
-    lines.extend(f"- {_clip(item.entry_id)} | {_clip(item.title)} | {_clip(item.summary)}"
-                 for item in catalog.cards()[:MAX_CARDS])
-    if context.request.context:
-        lines.append("Seçili referanslar:")
-        lines.extend(f"- {reference.kind}:{_clip(reference.reference_id)}"
-                     for reference in context.request.context)
-    if context.available_references:
-        lines.append("Gözlenen adaylar (seçim değil, izin değil):")
-        lines.extend(f"- {reference.kind}:{_clip(reference.reference_id)}"
-                     for reference in context.available_references)
+    capabilities = {cap.capability_id: cap for cap in catalog.hub.capabilities}
+    for item in catalog.cards()[:MAX_CARDS]:
+        cap = capabilities.get(item.entry_id)
+        description = _clip(item.title + " " + item.summary)
+        if cap is None:
+            lines.append(f"- {_clip(item.entry_id)} | {description} (bilgi, eylem yok)")
+            continue
+        if cap.support is not Support.SUPPORTED:
+            continue
+        fields = ", ".join(f"{arg.name}:{arg.kind.value}{'' if arg.required else '?'}"
+                           for arg in cap.arguments)
+        schema = f"{cap.capability_id} | ({fields})"
+        if len(schema) <= MAX_LINE:
+            lines.append(f"- {schema} | {description}")
+        else:
+            lines.append(f"- {description} (şema sığmadı, action=null)")
+    if catalog.entries:
+        lines.extend((
+            "Kartların varlığı görev yaratmaz. Kullanıcı doğrudan sorgu istiyorsa task. "
+            "Sadece kind=task, task_shape=direct, eksiksiz tek hedef ve uygun kart birlikteyse "
+            "action öner. Diğer tüm durumlarda action=null. domain_id ve expert_id null olabilir.",
+            'action biçimi {"capability_id":"kart kimliği","arguments":[{"name":"alan","value":0}]}. '
+            "Tüm sayı ifadesini tek değer olarak oku. Birden çok sözcüğün basamaklarını birleştir, "
+            "tam sayıyı intent içinde rakamla belirt ve aynı değeri aktar. ? isteğe bağlı alan. "
+            "Kartlar references listesine girmez.",
+        ))
+    if context.selected_references or context.available_references:
+        lines.append('references yalnız kind ve reference_id alanlı JSON nesnelerinin dizisidir. '
+                     'Düz metin veya tek başına kimlik geçersizdir. İstek bir kaynağa işaret ediyorsa '
+                     'ilgili nesneyi aynen kopyala. Bağımsız istekler için seçim gerekmez. '
+                     'Kaynak bir yetenek değildir. Katalog boşsa domain_id, expert_id ve action null.')
+        if len(context.available_references) > 1:
+            lines.append('Birden çok eşit adayda references=[], missing_fields=["reference"], '
+                         'action=null ve tek seçim sorusu.')
+        elif len(context.available_references) == 1:
+            lines.append("Tek aday var. Ona yapılan gönderme için seçim sorusu sorma.")
+        for label, refs in (("Seçili referanslar:", context.selected_references),
+                            ("Gözlenen adaylar (seçim değil, izin değil):", context.available_references)):
+            if refs:
+                lines.append(label)
+                for ref in refs:
+                    encoded = json.dumps(asdict(ref), ensure_ascii=False)
+                    if len(encoded) <= MAX_LINE:
+                        lines.append("- " + encoded)
     if context.preferences:
         # Explicit local preferences only: never inferred, never a permission.
         lines.append("Kullanıcının açık tercihleri:")
         lines.extend(f"- {_clip(item.key)}: {_clip(item.value)}"
                      for item in context.preferences[:MAX_PREFERENCES])
     history = context.model_history[-MAX_HISTORY:]
+    if not history and not context.request.context and not context.available_references:
+        lines.append("Önceki bir iş gözlenmedi. Yeni talebin kendi içindeki çelişki için "
+                     "relation=new kullan. Belirsiz hedef için açıklama iste.")
     if history:
         lines.append("Son konuşma:")
+        output_ids = {r.reference_id for r in context.available_references if r.kind == "last_output"}
         for turn in history:
             lines.append(f"- kullanıcı: {_clip(turn.request.text or '')}")
             if turn.reply:
-                lines.append(f"- JARVIS: {_clip(turn.reply)}")
+                suffix = f" {turn.request.request_id}" if turn.request.request_id in output_ids else ""
+                lines.append(f"- JARVIS{suffix}: {_clip(turn.reply)}")
     if context.open_question is not None:
-        lines.append("Bekleyen soru yanıtlanmadı; ilgisiz isteği bunun yerine tüketme.")
+        lines.append("Bekleyen kaynak sorusunu yanıtlıyorsa relation=continue ve yalnız soru "
+                     "öncesindeki ilgili referansı seç. İlgisiz yeni istek bu soruyu yanıtlamaz. "
+                     "Soru öncesi yanıt kimlikleri: " +
+                     json.dumps([ref.reference_id for ref in context.question_outputs]))
     return "\n".join(lines)
 
 
@@ -94,6 +150,8 @@ class BrainTurn:
 
     decision: BrainDecision
     prompt_chars: int
+    provider_id: str
+    model_id: str
 
     @property
     def reply_text(self) -> str:
@@ -107,7 +165,13 @@ async def decide(hub: ProviderHub, profile: ProfilePaths, context: ConversationC
     prompt = system_prompt(catalog, context)
     messages = [
         ModelMessage(MessageRole.SYSTEM, prompt),
-        ModelMessage(MessageRole.USER, context.request.text),
+        ModelMessage(MessageRole.USER, json.dumps(
+            {"utterance": context.request.text}, ensure_ascii=False) +
+            "\nClassify this Turkish utterance as a whole. Identify the outer speech act first. "
+            "A report of a request is chat, not permission to act on the reported words. "
+            "Use the complete Turkish numeral including tens. Check every target. "
+            "Distinguish independent operations (batch) from dependent steps (long). "
+            "Return one JSON decision."),
     ]
     for attempt in range(2):
         call = ModelCall(context.request, tuple(messages), OutputMode.JSON, ModelClass.BRAIN)
@@ -127,7 +191,7 @@ async def decide(hub: ProviderHub, profile: ProfilePaths, context: ConversationC
                              ModelMessage(MessageRole.USER,
                                           REPAIR_PROMPT.format(reason=str(error)[:80]))))
             continue
-        return BrainTurn(decision, len(prompt))
+        return BrainTurn(decision, len(prompt), reply.provider_id, reply.model_id)
     raise BrainContractError("contract_mismatch")
 
 

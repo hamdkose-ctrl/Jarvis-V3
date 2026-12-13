@@ -44,7 +44,7 @@ class BoundaryTests(unittest.TestCase):
     def test_permission_modules_each_own_exactly_one_question(self):
         core = source_of("core.py")
         self.assertIn("def authorize(", core)
-        self.assertIn("def is_unverified_claim(", core)
+        self.assertNotIn("casefold(", core)
         questions = [name for name in CORE_MODULES if "def apply(" in source_of(name)]
         self.assertEqual(questions, ["permission.py"])
         self.assertEqual(sum("def evaluate(" in source_of(name) for name in CORE_MODULES), 1)
