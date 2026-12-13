@@ -1,5 +1,7 @@
 """Run explicitly with the real Jarvis checkout's src on PYTHONPATH."""
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from datetime import datetime, timezone
 from uuid import uuid4
 from jarvis.request import Request, RequestOrigin, RequestSource
@@ -39,6 +41,35 @@ class RequestBoundaryTests(unittest.TestCase):
     def test_empty_final_rejected_by_common_contract(self):
         with self.assertRaises(ValueError):
             request_from_final(FinalSpeech('profile', self.session, '  '), self.origin)
+
+    def test_final_is_claimed_only_once(self):
+        gate = CaptureGate()
+        token = gate.begin('profile', self.session)
+        gate.release(token)
+        final = gate.final(token, 'Sesi 30 yap')
+        wrong = RequestOrigin(self.session, 'local', 'other', RequestSource.VOICE)
+        with self.assertRaises(ValueError):
+            request_from_final(final, wrong)
+        request_from_final(final, self.origin)
+        with self.assertRaises(ValueError):
+            request_from_final(final, self.origin)
+
+    def test_concurrent_final_claim_has_one_winner(self):
+        gate = CaptureGate()
+        token = gate.begin('profile', self.session)
+        gate.release(token)
+        final = gate.final(token, 'Sesi 30 yap')
+        barrier = Barrier(2)
+        def submit():
+            barrier.wait(timeout=5)
+            try:
+                return request_from_final(final, self.origin)
+            except ValueError:
+                return None
+        with ThreadPoolExecutor(2) as pool:
+            results = [pool.submit(submit) for _ in range(2)]
+            values = [f.result(timeout=5) for f in results]
+        self.assertEqual(sum(isinstance(v, Request) for v in values), 1)
 
 
 if __name__ == '__main__': unittest.main(verbosity=2)

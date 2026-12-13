@@ -38,6 +38,7 @@ def capture(recognizer, sd, device, stop, *, max_seconds=30, ready=None, clock=t
     decoder = recognizer.stream()
     frames = 0
     parts = []
+    release_seen = None
     started = clock()
     try:
         with sd.RawInputStream(device=device, samplerate=RATE, blocksize=BLOCK,
@@ -53,7 +54,9 @@ def capture(recognizer, sd, device, stop, *, max_seconds=30, ready=None, clock=t
                 if overflow:
                     raise RuntimeError('input overflow')
                 if stop.is_set():
-                    break  # discard the block crossing explicit release
+                    # Finish the already-started read; never start another block.
+                    # Up to one block can straddle release in this blocking probe.
+                    release_seen = clock()
                 samples = pcm_to_float(data)
                 if len(samples) != BLOCK:
                     raise RuntimeError('incomplete microphone block')
@@ -63,7 +66,8 @@ def capture(recognizer, sd, device, stop, *, max_seconds=30, ready=None, clock=t
                     part = decoder.end_utterance().strip()
                     if part:
                         parts.append(part)
-            release_seen = clock()
+            if release_seen is None:
+                release_seen = clock()
         if not frames:
             gate.invalidate(token)
             return None, {'status':'empty_capture','frames':0,'release_observed_to_final_ms':None}
@@ -173,16 +177,20 @@ def play(sd, pcm_chunks, rate, device, *, cut_after_ms=None, timeout=30,
         stop.set(); buf.stop(token)
         if thread.ident is not None:
             thread.join(timeout=2)
-    if thread.is_alive():
-        outcome = 'producer_not_stopped'
-    elif errors:
-        outcome = 'producer_error'
-    elif metrics['handed_frames']==0:
-        outcome = 'no_audio'
-    elif outcome=='device_completed' and not drained.is_set():
-        outcome = 'device_stopped_unexpectedly'
-    elif cut_after_ms is not None and outcome=='device_completed':
-        outcome = 'cut_not_exercised'
+    if outcome == 'device_completed':
+        if thread.is_alive():
+            outcome = 'producer_not_stopped'
+        elif errors:
+            outcome = 'producer_error'
+        elif not drained.is_set():
+            outcome = 'device_stopped_unexpectedly'
+        elif metrics['handed_frames']==0:
+            outcome = 'no_audio'
+        elif cut_after_ms is not None:
+            outcome = 'cut_not_exercised'
+    elif outcome == 'cut' and (thread.is_alive() or errors):
+        # A driver abort alone is not a successful cut if the producer failed.
+        outcome = 'producer_not_stopped' if thread.is_alive() else 'producer_error'
     metrics.update(status=outcome,producer_stopped=producer_done.is_set(),errors=errors)
     return metrics
 

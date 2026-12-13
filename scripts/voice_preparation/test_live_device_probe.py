@@ -70,7 +70,7 @@ class DeviceTests(unittest.TestCase):
     def test_capture_final(self):
         stop=Event();stream=FakeInput(stop);rec=FakeRecognizer();sd=SimpleNamespace(RawInputStream=lambda **kw:stream)
         final,report=capture(rec,sd,1,stop)
-        self.assertEqual(final.text,'merhaba');self.assertEqual(report['frames'],BLOCK)
+        self.assertEqual(final.text,'merhaba');self.assertEqual(report['frames'],2*BLOCK);self.assertEqual(len(rec.samples),2*BLOCK)
         self.assertTrue(stream.closed);self.assertTrue(rec.finished)
         self.assertNotIn('merhaba',str(report))
     def test_capture_failure(self):
@@ -100,5 +100,34 @@ class DeviceTests(unittest.TestCase):
         sd=FakeSD();self.assertEqual(play(sd,[b'x'],8000,1,timeout=2)['status'],'producer_error')
     def test_cut_not_exercised(self):
         sd=FakeSD();self.assertEqual(play(sd,[b'\x01\x00'],8000,1,cut_after_ms=500,timeout=2)['status'],'cut_not_exercised')
+
+    def test_timeout_before_first_audio_keeps_timeout(self):
+        aborted = Event()
+        class TimeoutSD(FakeSD):
+            def RawOutputStream(self, **kw):
+                stream = super().RawOutputStream(**kw)
+                abort = stream.abort
+                def signal_abort():
+                    abort()
+                    aborted.set()
+                stream.abort = signal_abort
+                return stream
+        def late():
+            if not aborted.wait(2):
+                raise TimeoutError('expected abort did not occur')
+            yield b'\x01\x00'*160
+        sd=TimeoutSD();report=play(sd,late(),8000,1,timeout=.005)
+        self.assertEqual(report['status'],'timeout')
+        self.assertEqual(report['handed_frames'],0)
+        self.assertTrue(sd.stream.aborted)
+        self.assertTrue(report['producer_stopped'])
+
+    def test_release_crossing_first_block_is_not_lost(self):
+        stop=Event();stream=FakeInput(stop);stream.reads=1
+        rec=FakeRecognizer();sd=SimpleNamespace(RawInputStream=lambda **kw:stream)
+        final,report=capture(rec,sd,1,stop)
+        self.assertEqual(final.text,'merhaba')
+        self.assertEqual(report['frames'],BLOCK)
+        self.assertEqual(len(rec.samples),BLOCK)
 
 if __name__=='__main__': unittest.main()

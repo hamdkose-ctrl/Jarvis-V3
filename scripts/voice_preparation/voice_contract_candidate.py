@@ -6,6 +6,8 @@ from collections import deque
 from dataclasses import dataclass, field
 from enum import Enum
 from threading import Lock
+from datetime import datetime, timezone
+from uuid import uuid4
 
 
 class Offer(Enum):
@@ -142,11 +144,15 @@ class Capture:
     session_id: str
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, eq=False, slots=True)
 class FinalSpeech:
     profile_id: str
     session_id: str
     text: str = field(repr=False)
+    _request_id: str = field(default_factory=lambda: uuid4().hex, init=False, repr=False)
+    _created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc), init=False, repr=False)
+    _claim_lock: object = field(default_factory=Lock, init=False, repr=False)
+    _claimed: bool = field(default=False, init=False, repr=False)
 
 
 class CaptureGate:
@@ -199,12 +205,11 @@ class CaptureGate:
 def request_from_final(final: FinalSpeech, origin):
     """Construct only the existing Request; the shared session still owns dispatch.
 
-    Call once on the gate's returned final. This is not a replay store, scope
-    authentication, or permission grant. The trusted origin comes from the session,
-    never from recognized audio. Reference resolution remains in the common path.
+    One successful claim per final object, even with concurrent callers. The
+    stable request identity also lets the common session reject repeat dispatch.
+    This is not persistent replay protection or an authorization grant. The trusted
+    origin comes from the session, never from recognized audio.
     """
-    from datetime import datetime, timezone
-    from uuid import uuid4
     from jarvis.request import RequestOrigin, RequestSource
 
     if not isinstance(final, FinalSpeech) or not isinstance(origin, RequestOrigin):
@@ -212,4 +217,9 @@ def request_from_final(final: FinalSpeech, origin):
     if (origin.source is not RequestSource.VOICE or
             (final.profile_id, final.session_id) != (origin.profile_id, origin.session_id)):
         raise ValueError('voice origin mismatch')
-    return origin.create(uuid4().hex, datetime.now(timezone.utc), text=final.text)
+    with final._claim_lock:
+        if final._claimed:
+            raise ValueError('final speech already claimed')
+        request = origin.create(final._request_id, final._created_at, text=final.text)
+        object.__setattr__(final, '_claimed', True)
+        return request
