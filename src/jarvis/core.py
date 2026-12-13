@@ -12,6 +12,7 @@ from .capability import Capability, EffectKind
 from .datapolicy import DataSource, Payload, evaluate
 from .decision import ActionProposal, BrainDecision, DecisionKind
 from .request import Request, require_text
+from .runtime import Correlation
 
 
 class Refusal(StrEnum):
@@ -57,6 +58,7 @@ class Authorization:
     request: Request = field(repr=False)
     scope: TrustedScope = field(repr=False)
     risk: Risk
+    correlation: Correlation | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +109,19 @@ def authorize(decision: BrainDecision, catalog, scope: TrustedScope, *,
     proposal = decision.action
     if proposal is None:
         return Refused(Refusal.MISSING_ACTION, "Bu görev için dar tipli eylem önerisi yok.")
+    return _authorize_action(request, proposal, catalog, scope,
+                             expert_id=decision.expert_id, domain_id=decision.domain_id,
+                             external_request=external_request, external_action=external_action,
+                             target_profile=target_profile)
+
+
+def _authorize_action(request: Request, proposal: ActionProposal, catalog, scope: TrustedScope, *,
+                      expert_id=None, domain_id=None, external_request=None,
+                      external_action=None, target_profile=None) -> Verdict:
+    """Shared technical check for direct and already Core-bound plan actions."""
+    if (request.profile_id, request.session_id, request.owner_id) != (
+            scope.profile_id, scope.session_id, scope.owner_id):
+        return Refused(Refusal.SCOPE_MISMATCH, "İstek bu kullanıcı, profil ve oturuma ait değil.")
     try:
         capability = catalog.hub.validate(proposal)
     except ValueError as error:
@@ -114,10 +129,10 @@ def authorize(decision: BrainDecision, catalog, scope: TrustedScope, *,
                   "unsupported capability": Refusal.UNSUPPORTED_CAPABILITY}.get(
                       str(error), Refusal.INVALID_ARGUMENTS)
         return Refused(reason, "Argüman veya yetenek doğrulanmadı: " + str(error), proposal)
-    if decision.expert_id is not None and decision.expert_id != capability.expert_id:
+    if expert_id is not None and expert_id != capability.expert_id:
         return Refused(Refusal.OWNER_MISMATCH,
                        "Öneri, seçilen uzmanın alanına ait değil.", proposal)
-    if decision.domain_id is not None and decision.domain_id != capability.domain_id:
+    if domain_id is not None and domain_id != capability.domain_id:
         return Refused(Refusal.OWNER_MISMATCH,
                        "Öneri, seçilen alanın dışında.", proposal)
     risk = _risk_for(capability)
@@ -137,7 +152,7 @@ def authorize(decision: BrainDecision, catalog, scope: TrustedScope, *,
         if policy.asks_user:
             return PendingConfirmation(capability, proposal, policy.reason)
         return Refused(Refusal.DATA_POLICY, policy.reason, proposal)
-    return Authorization(capability, proposal, decision.request, scope, risk)
+    return Authorization(capability, proposal, request, scope, risk)
 
 
 def describe(verdict: Verdict) -> str:

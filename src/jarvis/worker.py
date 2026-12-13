@@ -69,7 +69,7 @@ class NotAuthorized:
 type Step = Receipt | Mismatch | NotAuthorized
 
 
-async def execute(verdict: object, workers, scope: TrustedScope) -> Step:
+async def execute(verdict: object, workers, scope: TrustedScope, *, revalidate_plan=None) -> Step:
     """One typed call. Core's verdict is required; nothing else is permission."""
     if not isinstance(verdict, Authorization):
         return NotAuthorized("Core yetki vermedi; hiçbir Worker çağrılmadı.")
@@ -79,6 +79,9 @@ async def execute(verdict: object, workers, scope: TrustedScope) -> Step:
     worker = workers.get(capability_id) if hasattr(workers, "get") else None
     if worker is None:
         return NotAuthorized("Bu yetenek için kayıtlı Worker yok.")
+    if verdict.correlation is not None and (
+            not callable(revalidate_plan) or revalidate_plan(verdict) is not True):
+        return NotAuthorized("Plan artık geçerli değil; hiçbir Worker çağrılmadı.")
     result = await worker.run(verdict)
     if not isinstance(result, WorkerResult):
         return Mismatch("Worker sonucu tipli değil.")

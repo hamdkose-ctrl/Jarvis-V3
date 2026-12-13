@@ -98,6 +98,7 @@ class _Reservation:
     expires: float
     deadline: float
     revoked: bool = False
+    started: bool = False
 
 
 class ReservationBook:
@@ -174,6 +175,20 @@ class ReservationBook:
         with self._lock:
             return self._live(self._lookup(lease), self._clock())
 
+    def start_once(self, lease: Lease) -> bool:
+        """Consume the live attempt at the actual Worker boundary."""
+        with self._lock:
+            entry = self._lookup(lease)
+            if not self._live(entry, self._clock()) or entry.started:
+                return False
+            entry.started = True
+            return True
+
+    def started(self, lease: Lease) -> bool:
+        with self._lock:
+            entry = self._lookup(lease)
+            return entry is not None and entry.started
+
     def heartbeat(self, lease: Lease, *, ttl_s: float) -> bool:
         ttl = _seconds(ttl_s)
         with self._lock:
@@ -232,13 +247,31 @@ class CanonicalScheduler:
         self._plans: dict[GoalIdentity, asyncio.Task] = {}
         self._plan_requests = {}
 
-    async def run_read_step(self, candidate, authorization, conversation_id, *,
+    async def run_read_step(self, candidate, request, conversation_id, *,
                             origin, catalog, workers, exclusive=(), demands=(),
                             capacity=None, deadline_s=60):
+        try:
+            authorization = await self._authorize(candidate, request, conversation_id,
+                                                  origin=origin, catalog=catalog)
+        except GoalConflict:
+            return None
         task, _ = await self._start_read_step(candidate, authorization, conversation_id,
             origin=origin, catalog=catalog, workers=workers, exclusive=exclusive,
             demands=demands, capacity=capacity, deadline_s=deadline_s)
         return None if task is None else await asyncio.shield(task)
+
+    async def _authorize(self, candidate, request, conversation_id, *, origin, catalog):
+        from .core import Authorization
+        if not isinstance(candidate, ReadyCandidate):
+            raise GoalConflict("invalid_ready_candidate")
+        trace = Correlation.from_request(request, goal=candidate.goal,
+                    plan_version=candidate.plan_version, step_id=candidate.step_id,
+                    attempt_id=uuid4().hex)
+        verdict = await asyncio.to_thread(self.core.authorize_plan_step, trace, request,
+                                          conversation_id, origin=origin, catalog=catalog)
+        if not isinstance(verdict, Authorization):
+            raise GoalConflict("step_not_authorized")
+        return verdict
 
     async def _start_read_step(self, candidate, authorization, conversation_id, *,
                                origin, catalog, workers, exclusive=(), demands=(),
@@ -255,9 +288,9 @@ class CanonicalScheduler:
                 or not isinstance(authorization, Authorization)
                 or authorization.capability.effect_kind is not EffectKind.READ_ONLY):
             raise GoalConflict("read_step_authorization_required")
-        trace = Correlation.from_request(authorization.request, goal=candidate.goal,
-                    plan_version=candidate.plan_version, step_id=candidate.step_id,
-                    attempt_id=uuid4().hex)
+        trace = authorization.correlation
+        if trace is None:
+            raise GoalConflict("plan_authorization_required")
         # Measure outside the event loop and reservation lock. An absent or
         # unmeasured resource cannot grant admission for a declared demand.
         if capacity is None:
@@ -301,8 +334,6 @@ class CanonicalScheduler:
                 await asyncio.to_thread(core.claim_read_step, candidate, lease, book,
                     authorization, conversation_id, origin=origin, catalog=catalog)
                 claimed = True
-                await asyncio.to_thread(core.assert_read_claim, lease, book, request,
-                    conversation_id, origin=origin)
             except GoalConflict:
                 if claimed:
                     try:
@@ -314,7 +345,9 @@ class CanonicalScheduler:
             # Worker.run is async. Actual adapters must move blocking operations
             # off the event loop, and return only after their physical work exits.
             admitted.set()
-            worker = asyncio.create_task(execute(authorization, workers, authorization.scope))
+            worker = asyncio.create_task(execute(authorization, workers, authorization.scope,
+                revalidate_plan=lambda auth: core.revalidate_plan_authorization(
+                    auth, conversation_id, origin=origin, catalog=catalog, lease=lease, book=book)))
             done, _ = await asyncio.wait((worker,), timeout=deadline_s)
             timed_out = not done
             try:
@@ -401,9 +434,8 @@ class CanonicalScheduler:
                     break
                 attempted.add(candidate.step_id)
                 try:
-                    authorization = await asyncio.to_thread(
-                        self.core.authorize_read_candidate, candidate, request,
-                        conversation_id, origin=origin, catalog=catalog)
+                    authorization = await self._authorize(candidate, request, conversation_id,
+                                                          origin=origin, catalog=catalog)
                 except (GoalConflict, ValueError):
                     continue
                 if workers.get(authorization.capability.capability_id) is None:

@@ -11,7 +11,7 @@ from math import isfinite
 import sqlite3
 from uuid import uuid4
 
-from .decision import BrainDecision, DecisionKind, GoalRelation, TaskShape, ContractValue, require_value
+from .decision import BrainDecision, DecisionKind, GoalRelation, TaskShape
 from .paths import ProfilePaths
 from .planning import PlanProposal, describe_plan, reusable_step_candidates, validate_catalog
 from .request import (ContextReference, Request, RequestOrigin, require_identifier,
@@ -42,21 +42,24 @@ class GoalStep:
     lifecycle: GoalLifecycle
     evidence: tuple[ContextReference, ...] = field(default=(), repr=False)
     attempt_id: str | None = None
-    value: ContractValue = field(default=None, repr=False)
+    observed: str | int | float | bool | None = field(default=None, repr=False)
 
     def __post_init__(self):
         require_identifier(self.step_id, "step id")
         if not isinstance(self.lifecycle, GoalLifecycle):
             raise ValueError("invalid step lifecycle")
         require_references(self.evidence)
-        require_value(self.value)
+        if type(self.observed) not in (str, int, float, bool, type(None)):
+            raise ValueError("invalid step observation")
+        if type(self.observed) is float and not isfinite(self.observed):
+            raise ValueError("invalid step observation")
         if self.attempt_id is not None:
             require_identifier(self.attempt_id, "step attempt id")
         if self.lifecycle is GoalLifecycle.RUNNING and self.attempt_id is None:
             raise ValueError("running step requires attempt")
         if self.lifecycle is not GoalLifecycle.RUNNING and self.attempt_id is not None:
             raise ValueError("attempt requires running step")
-        if self.lifecycle is not GoalLifecycle.SUCCEEDED and self.value is not None:
+        if self.lifecycle is not GoalLifecycle.SUCCEEDED and self.observed is not None:
             raise ValueError("unaccepted step value")
         if self.lifecycle in (GoalLifecycle.SUCCEEDED, GoalLifecycle.PARTIAL) and not self.evidence:
             raise ValueError("completed step requires evidence")
@@ -106,6 +109,8 @@ class GoalState:
                     or tuple(s.step_id for s in self.steps) !=
                        tuple(s.step_id for s in self.plan.steps)):
                 raise ValueError("invalid persisted plan binding")
+            if any(s.lifecycle is GoalLifecycle.SUCCEEDED and s.observed is None for s in self.steps):
+                raise ValueError("completed plan step requires accepted observation")
         if self.result_reference is not None and not isinstance(self.result_reference, ContextReference):
             raise ValueError("invalid result reference")
         if type(self.result_value) not in (str, int, float, bool, type(None)):
@@ -231,14 +236,13 @@ def _decode(raw):
         if type(data["steps"]) is not list:
             raise ValueError("invalid stored steps")
         if any(type(s) is not dict or not {"step_id", "lifecycle", "evidence"} <= set(s)
-               or not set(s) <= {"step_id", "lifecycle", "evidence", "attempt_id", "value"}
+               or not set(s) <= {"step_id", "lifecycle", "evidence", "attempt_id", "observed"}
                for s in data["steps"]):
             raise ValueError("invalid stored step fields")
         data["steps"] = tuple(GoalStep(step_id=s["step_id"],
                                 lifecycle=GoalLifecycle(s["lifecycle"]),
                                 evidence=references(s["evidence"]), attempt_id=s.get("attempt_id"),
-                                value=ContextReference(**s["value"]) if type(s.get("value")) is dict
-                                      else s.get("value")) for s in data["steps"])
+                                observed=s.get("observed")) for s in data["steps"])
         data["evidence"] = references(data["evidence"])
         if data["result_reference"] is not None:
             data["result_reference"] = ContextReference(**data["result_reference"])
@@ -556,72 +560,87 @@ class GoalCore:
             self._write_state(db, old, new)
             return new
 
-    def assert_plan_current(self, correlation: Correlation, conversation_id: str,
-                            request: Request, *, origin: RequestOrigin):
-        """Live goal/plan fence only; stage 10 owns attempt/lease/start validation."""
+    def _check_plan_correlation(self, state, correlation, conversation_id, request):
         if (not isinstance(correlation, Correlation) or correlation.goal is None
                 or correlation.step_id is None or correlation.attempt_id is None
                 or (correlation.request_id, correlation.session_id,
                     correlation.owner_id, correlation.profile_id) !=
                    (request.request_id, request.session_id, request.owner_id, request.profile_id)):
             raise GoalConflict("invalid_plan_correlation")
-        state = self.read(correlation.goal.goal_id, conversation_id, request, origin=origin)
-        if (state.identity != correlation.goal or state.lifecycle not in RUNNABLE
+        if (state.conversation_id != conversation_id or state.identity != correlation.goal
+                or state.lifecycle not in RUNNABLE
+                or state.current_plan is not None and request.request_id != state.current_plan.request_id
                 or state.current_plan is None or state.plan_version != correlation.plan_version
-                or request.request_id != (state.last_request_id or state.original_request_id)
                 or not any(step.step_id == correlation.step_id for step in state.steps)):
             raise GoalConflict("stale_or_inactive_plan")
         return state
 
-    def _planned_action(self, state, step_id):
-        if state.current_plan is None:
-            raise GoalConflict("stale_or_inactive_plan")
-        step = next((s for s in state.current_plan.steps if s.step_id == step_id), None)
-        if step is None:
-            raise GoalConflict("unknown_step")
-        outputs = {s.step_id: s.value for s in state.steps
-                   if s.lifecycle is GoalLifecycle.SUCCEEDED}
-        # Old evidence-only records cannot bind a value which was never stored.
-        if any(outputs.get(binding.source_step_id) is None for binding in step.inputs):
-            raise GoalConflict("dependency_output_unavailable")
-        return step.bind_action(outputs)
+    def assert_plan_current(self, correlation: Correlation, conversation_id: str,
+                            request: Request, *, origin: RequestOrigin):
+        """Live goal/plan fence only; stage 10 owns attempt/lease/start validation."""
+        if not isinstance(correlation, Correlation) or correlation.goal is None:
+            raise GoalConflict("invalid_plan_correlation")
+        state = self.read(correlation.goal.goal_id, conversation_id, request, origin=origin)
+        return self._check_plan_correlation(state, correlation, conversation_id, request)
 
-    def authorize_read_candidate(self, candidate, request, conversation_id, *,
-                                 origin, catalog):
-        """Derive a read-only typed action from the installed plan, not new NLU.
-
-        This reuses the existing permission boundary. Actual domain references
-        must already be observed in the trusted origin; a plan's words are not
-        evidence of a resource or authority to read it.
-        """
-        from .capability import EffectKind
-        from .core import Authorization, TrustedScope
-        from .permission import apply
+    def _bound_plan_action(self, state, correlation, origin, *, claimed=False):
+        """Resolve one selected step, not choose, schedule or start one."""
+        from .decision import TaskShape
         from .request import check_references
-        from .scheduler import ReadyCandidate, candidate_current
-        if not isinstance(candidate, ReadyCandidate):
-            raise GoalConflict("invalid_ready_candidate")
-        state = self.read(candidate.goal.goal_id, conversation_id, request, origin=origin)
-        if (not candidate_current(candidate, state)
-                or state.current_plan.request_id != request.request_id):
-            raise GoalConflict("stale_step_candidate")
-        action = self._planned_action(state, candidate.step_id)
-        capability = catalog.hub.validate(action)
-        if capability.effect_kind is not EffectKind.READ_ONLY:
-            raise GoalConflict("effect_fence_required")
+        plan = state.current_plan
+        index = next(i for i, step in enumerate(plan.steps) if step.step_id == correlation.step_id)
+        step = plan.steps[index]
+        progress = {item.step_id: item for item in state.steps}
+        selected = progress[step.step_id]
+        if claimed:
+            if selected.lifecycle is not GoalLifecycle.RUNNING or selected.attempt_id != correlation.attempt_id:
+                raise GoalConflict("stale_or_inactive_attempt")
+        elif selected.lifecycle is not GoalLifecycle.CREATED:
+            raise GoalConflict("plan_step_not_pending")
+        dependencies = (tuple(item.step_id for item in plan.steps[:index])
+                        if plan.shape is TaskShape.BATCH else step.dependencies)
+        if any(progress[key].lifecycle is not GoalLifecycle.SUCCEEDED
+               or progress[key].observed is None for key in dependencies):
+            raise GoalConflict("plan_dependencies_incomplete")
+        action = step.bind_action({key: progress[key].observed for key in dependencies})
+        # Control references are never domain resource arguments.
         check_references(tuple(arg.value for arg in action.arguments
                                if isinstance(arg.value, ContextReference)),
-                         origin.available_references)
-        # A typed projection of the already accepted plan, not a second model
-        # classification; Core's ordinary permission check remains the owner.
-        decision = BrainDecision(request, DecisionKind.TASK, state.intent, GoalRelation.NEW,
-                                 domain_id=capability.domain_id, expert_id=capability.expert_id,
-                                 task_shape=TaskShape.DIRECT, action=action)
-        verdict = apply(decision, catalog, TrustedScope(request.profile_id,
-                        request.session_id, request.owner_id))
-        if not isinstance(verdict, Authorization):
-            raise GoalConflict("step_not_authorized")
-        return verdict
+                         tuple(ref for ref in origin.available_references if ref.kind != GOAL_REFERENCE))
+        return action
+
+    def authorize_plan_step(self, correlation: Correlation, request: Request, conversation_id: str,
+                            *, origin: RequestOrigin, catalog):
+        """Bind the selected step to the one existing authorization boundary.
+
+        Stage 09 exercises actual read-only observations. Effectful execution,
+        attempt leases and restart reconciliation remain 10/11 responsibilities.
+        """
+        from .capability import EffectKind
+        from .core import Authorization, TrustedScope, _authorize_action
+        state = self.assert_plan_current(correlation, conversation_id, request, origin=origin)
+        action = self._bound_plan_action(state, correlation, origin)
+        if catalog.hub.get(action.capability_id).effect_kind is not EffectKind.READ_ONLY:
+            raise GoalConflict("plan_effect_not_yet_supported")
+        scope = TrustedScope(request.profile_id, request.session_id, request.owner_id)
+        verdict = _authorize_action(request, action, catalog, scope)
+        return replace(verdict, correlation=correlation) if isinstance(verdict, Authorization) else verdict
+
+    def _validate_plan_authorization(self, state, auth, conversation_id, origin, catalog, *, claimed=False):
+        from .capability import EffectKind
+        from .core import Authorization, Risk, TrustedScope
+        if not isinstance(auth, Authorization) or auth.correlation is None:
+            raise GoalConflict("plan_authorization_required")
+        request = auth.request
+        self._scope(request, origin)
+        self._check_plan_correlation(state, auth.correlation, conversation_id, request)
+        action = self._bound_plan_action(state, auth.correlation, origin, claimed=claimed)
+        capability = catalog.hub.validate(action)
+        if (auth.scope != TrustedScope(request.profile_id, request.session_id, request.owner_id)
+                or auth.risk is not Risk.READ or capability.effect_kind is not EffectKind.READ_ONLY
+                or auth.capability != capability or auth.proposal.capability_id != action.capability_id
+                or not action.matches_arguments(auth.proposal.arguments)):
+            raise GoalConflict("plan_authorization_mismatch")
 
     def claim_read_step(self, candidate, lease, book, authorization, conversation_id, *,
                         origin: RequestOrigin, catalog):
@@ -631,9 +650,7 @@ class GoalCore:
         path. Effectful workers are not dispatched by this preparation until the
         real domain adapters implement the effect-boundary fence.
         """
-        from .capability import EffectKind
         from .core import Authorization
-        from .request import check_references
         from .scheduler import candidate_current, Lease, ReadyCandidate, ReservationBook
         if (not isinstance(candidate, ReadyCandidate) or not isinstance(lease, Lease)
                 or not isinstance(book, ReservationBook)
@@ -643,29 +660,15 @@ class GoalCore:
         self._scope(request, origin)
         require_identifier(conversation_id, "conversation id")
         trace = lease.correlation
-        if trace != Correlation.from_request(
+        if authorization.correlation != trace or trace != Correlation.from_request(
                 request, goal=candidate.goal, plan_version=candidate.plan_version,
                 step_id=candidate.step_id, attempt_id=trace.attempt_id):
             raise GoalConflict("step_correlation_mismatch")
-        if (authorization.scope.owner_id, authorization.scope.profile_id,
-                authorization.scope.session_id) != (request.owner_id, request.profile_id,
-                                                     request.session_id):
-            raise GoalConflict("step_scope_mismatch")
         with self._transaction(write=True) as db:
             old = self._read(db, candidate.goal.goal_id)
-            if (old.conversation_id != conversation_id or not candidate_current(candidate, old)
-                    or old.current_plan.request_id != request.request_id or not book.valid(lease)):
+            if not candidate_current(candidate, old) or not book.valid(lease):
                 raise GoalConflict("stale_step_claim")
-            action = self._planned_action(old, candidate.step_id)
-            check_references(tuple(arg.value for arg in action.arguments
-                                   if isinstance(arg.value, ContextReference)),
-                             origin.available_references)
-            capability = catalog.hub.validate(action)
-            if (capability.effect_kind is not EffectKind.READ_ONLY
-                    or authorization.capability != capability
-                    or authorization.proposal.capability_id != action.capability_id
-                    or not action.matches_arguments(authorization.proposal.arguments)):
-                raise GoalConflict("step_authorization_mismatch")
+            self._validate_plan_authorization(old, authorization, conversation_id, origin, catalog)
             steps = tuple(replace(s, lifecycle=GoalLifecycle.RUNNING, attempt_id=trace.attempt_id)
                           if s.step_id == trace.step_id else s for s in old.steps)
             new = replace(old, lifecycle=GoalLifecycle.RUNNING, steps=steps,
@@ -676,39 +679,36 @@ class GoalCore:
     def _claimed_step(self, db, lease, request, conversation_id):
         trace = lease.correlation
         state = self._read(db, trace.goal.goal_id)
-        if (state.identity != trace.goal or state.conversation_id != conversation_id
-                or state.lifecycle not in RUNNABLE or state.current_plan is None
-                or state.plan_version != trace.plan_version
-                or state.current_plan.request_id != request.request_id
-                or trace != Correlation.from_request(request, goal=state.identity,
-                    plan_version=state.plan_version, step_id=trace.step_id,
-                    attempt_id=trace.attempt_id)):
-            raise GoalConflict("stale_or_inactive_attempt")
-        step = next((s for s in state.steps if s.step_id == trace.step_id), None)
-        if (step is None or step.lifecycle is not GoalLifecycle.RUNNING
-                or step.attempt_id != trace.attempt_id):
+        self._check_plan_correlation(state, trace, conversation_id, request)
+        step = next(s for s in state.steps if s.step_id == trace.step_id)
+        if step.lifecycle is not GoalLifecycle.RUNNING or step.attempt_id != trace.attempt_id:
             raise GoalConflict("stale_or_inactive_attempt")
         return state, step
 
-    def assert_read_claim(self, lease, book, request, conversation_id, *, origin):
-        self._scope(request, origin)
-        with self._transaction() as db:
-            state, _ = self._claimed_step(db, lease, request, conversation_id)
-            if not book.valid(lease):
-                raise GoalConflict("expired_attempt")
-            return state
+    def revalidate_plan_authorization(self, auth, conversation_id, *, origin, catalog,
+                                      lease, book):
+        """The existing Worker boundary consumes the claimed, live attempt once."""
+        from .core import Authorization
+        from .scheduler import Lease, ReservationBook
+        if (not isinstance(auth, Authorization) or not isinstance(lease, Lease)
+                or not isinstance(book, ReservationBook) or auth.correlation != lease.correlation):
+            return False
+        try:
+            self._scope(auth.request, origin)
+            with self._transaction() as db:
+                state, _ = self._claimed_step(db, lease, auth.request, conversation_id)
+                self._validate_plan_authorization(state, auth, conversation_id, origin, catalog,
+                                                  claimed=True)
+                return book.start_once(lease)
+        except ValueError:
+            return False
 
     def finish_read_step(self, lease, book, authorization, outcome, conversation_id, *,
                          origin, catalog):
-        """Accept only the existing Worker boundary's matching Receipt.
-
-        Called once the actual Worker returned. Non-receipts are failures,
-        never fabricated evidence. No retry or external effect is implemented here.
-        """
-        from .capability import EffectKind
+        """Accept a result once, only for the current Core claim and live lease."""
         from .core import Authorization
         from .worker import Receipt
-        if not isinstance(authorization, Authorization):
+        if not isinstance(authorization, Authorization) or authorization.correlation != lease.correlation:
             raise GoalConflict("invalid_step_authorization")
         request = authorization.request
         self._scope(request, origin)
@@ -716,20 +716,17 @@ class GoalCore:
             old, step = self._claimed_step(db, lease, request, conversation_id)
             if not book.valid(lease):
                 raise GoalConflict("expired_attempt")
-            action = self._planned_action(old, step.step_id)
-            capability = catalog.hub.validate(action)
-            if (capability.effect_kind is not EffectKind.READ_ONLY
-                    or authorization.capability != capability
-                    or authorization.proposal.capability_id != action.capability_id
-                    or not action.matches_arguments(authorization.proposal.arguments)):
-                raise GoalConflict("step_authorization_mismatch")
-            accepted = (isinstance(outcome, Receipt) and outcome.authorization == authorization
-                        and outcome.observed is not None
-                        and capability.result_kind.accepts(outcome.observed))
-            evidence = (ContextReference("core_receipt", lease.correlation.attempt_id),) if accepted else ()
+            self._validate_plan_authorization(old, authorization, conversation_id, origin, catalog,
+                                              claimed=True)
+            accepted = (book.started(lease) and isinstance(outcome, Receipt)
+                        and outcome.authorization == authorization
+                        and type(outcome.observed) in (str, int, float, bool)
+                        and authorization.capability.result_kind.accepts(outcome.observed))
+            evidence = (ContextReference("core_receipt", ":".join((old.identity.goal_id,
+                         str(old.plan_version), step.step_id, lease.correlation.attempt_id))),) if accepted else ()
             finished = replace(step, lifecycle=GoalLifecycle.SUCCEEDED if accepted else GoalLifecycle.FAILED,
                                attempt_id=None, evidence=evidence,
-                               value=outcome.observed if accepted else None)
+                               observed=outcome.observed if accepted else None)
             steps = tuple(finished if s.step_id == step.step_id else s for s in old.steps)
             return self._commit_read_steps(db, old, steps)
 
@@ -764,7 +761,7 @@ class GoalCore:
             raise GoalConflict("unknown_reservation")
         with self._transaction(write=True) as db:
             old, step = self._claimed_step(db, lease, request, conversation_id)
-            action = self._planned_action(old, step.step_id)
+            action = self._bound_plan_action(old, lease.correlation, origin, claimed=True)
             if catalog.hub.validate(action).effect_kind is not EffectKind.READ_ONLY:
                 raise GoalConflict("effect_reconciliation_required")
             steps = tuple(replace(s, lifecycle=GoalLifecycle.FAILED, attempt_id=None)
@@ -781,6 +778,8 @@ class GoalCore:
         if not isinstance(receipt, Receipt):
             raise ValueError("accepted Core receipt required")
         auth = receipt.authorization
+        if auth.correlation is not None:
+            raise ValueError("planned receipt requires plan acceptance")
         request = auth.request
         self._scope(request, origin)
         require_identifier(conversation_id, "conversation id")

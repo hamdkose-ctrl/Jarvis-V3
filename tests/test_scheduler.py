@@ -13,9 +13,7 @@ from uuid import uuid4
 from jarvis.core_goals import GoalCore, GoalState, GoalStep
 from jarvis.capability import Capability, CapabilityHub, EffectKind, Support, ValueKind
 from jarvis.catalog import Catalog, CatalogEntry
-from jarvis.core import TrustedScope
 from jarvis.paths import ProfilePaths
-from jarvis.permission import apply
 from jarvis.worker import WorkerResult
 from jarvis.decision import ActionProposal, BrainDecision, DecisionKind, GoalRelation, TaskShape
 from jarvis.planning import PlanProposal, PlanStep, StepInput
@@ -49,7 +47,7 @@ class SchedulerReadinessTests(unittest.TestCase):
         self.assertEqual([c.step_id for c in ready_candidates(state)],
                          [self.first.step_id, self.independent.step_id])
         completed = replace(state.steps[0], lifecycle=GoalLifecycle.SUCCEEDED,
-                            evidence=(ContextReference("receipt", uuid4().hex),))
+                            evidence=(ContextReference("receipt", uuid4().hex),), observed=7)
         updated = replace(state, version=3, steps=(completed,) + state.steps[1:])
         self.assertEqual([c.step_id for c in ready_candidates(updated)],
                          [self.independent.step_id, self.dependent.step_id])
@@ -217,13 +215,8 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
     def current(self, request, state):
         return self.core.read(state.identity.goal_id, self.conv, request, origin=self.origin)
 
-    def auth(self, request, key):
-        return apply(BrainDecision(request, DecisionKind.TASK, key, GoalRelation.NEW,
-                                   task_shape=TaskShape.DIRECT, action=ActionProposal(key)),
-                     self.catalog, TrustedScope("p", request.session_id))
-
     def run_step(self, request, candidate, key, **kw):
-        return self.scheduler.run_read_step(candidate, self.auth(request, key), self.conv,
+        return self.scheduler.run_read_step(candidate, request, self.conv,
                    origin=self.origin, catalog=self.catalog, workers=self.workers, **kw)
 
     async def wait_started(self, key):
@@ -247,7 +240,7 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.gather(a, b)
         current = self.current(request, state)
         self.assertEqual(current.lifecycle, GoalLifecycle.SUCCEEDED)
-        self.assertEqual([s.value for s in current.steps], ["read_a", "read_b"])
+        self.assertEqual([s.observed for s in current.steps], ["read_a", "read_b"])
         self.assertEqual(self.count, {"read_a": 1, "read_b": 1})
 
     async def test_conflicting_resource_waits_and_ui_await_can_end(self):
