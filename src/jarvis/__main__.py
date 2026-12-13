@@ -282,6 +282,9 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     control = Instruction(request, proposal)
                     response, receipt = report_core_verdict(log, control, catalog, scope, received,
                                                    worker=worker, on_working=on_working)
+                    memory.record_reply(conversation_id, request.request_id, response,
+                                        provider_id=None, model_id=None,
+                                        created_at=datetime.now(timezone.utc))
                     publish(response, receipt)
                     continue
                 # Only answers that already existed when this turn was typed are observable.

@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 13 Aralık 2026 · 00–06 TAMAMLANDI. 07.1 AKTİF.
+**Güncelleme:** 13 Aralık 2026 · 00–06 TAMAMLANDI. 07.3 üretim konuşma ekranı ve 07 gerçek kabulü AKTİF.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
@@ -38,11 +38,11 @@ Bu kart birleşmiş [#33](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/33) i�
 | Alan | Gerçek durum |
 |---|---|
 | Aktif aşama | 07 — Ses ve persona |
-| Aktif alt görev | 07.1 — Windows mikrofon ve STT adaylarının doğrulanması. |
+| Aktif alt görev | 07.3 ortak konuşma ekranı; 07.5 fiziksel ölçüm ve sesli PC paritesi açık. |
 | Tamamlanan | 7/31 aşama (00–06). #33 temel denetim ve #16 Windows kabulü birleşti. |
 | Kapsam sınırı | Windows araçları ve gerçek cihaz gözlemi 06, aktif hedef 08, gelişmiş hafıza 12, gerçek mesaj gönderimi 16 kapsamındadır. |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | #29 Windows hazırlık testleri ve 07.1 adaylarının aynı ölçüm koşullarında doğrulanması. |
+| Sıradaki | 07 arayüzünü bitir, ses/komut sınırlarını doğrula ve tek #29 teslimine hazırla. |
 
 ## Aktif kart — 07.3 ortak konuşma ekranı
 
@@ -66,13 +66,17 @@ Taban #29 `46cd47b`. Ortak oturumdan gerçek sesli saat makbuzu ve Windows kabul
 
 ### Önceki dilim — 07.4 ortak sesli istek girişi
 
-Tek yerel sesli istek dilimi. Mevcut mikrofon yakalama ve kesin transkript sahipliği adaydan üretime taşınır. Açık terminal kontrolüyle başlat/bitir. `voice_input.py` kesin `RequestSource.VOICE` isteğini üretir. `__main__.py` tek mevcut Memory → Brain → Core → Worker yolunu kullanır. İlk kabul salt okunur saat/tarih. 06'nın serbest yazıdan değişiklik izni ses için genişletilmez. Sessizlik veya sürücü hatasında istek yok. Önce gerçek oturumda karşıt regresyon, ardından yerel Windows ve canlı modelle fiziksel mikrofon. Üretim TTS, sürekli dinleme, persona arayüzü ve 07'nin bütünü bu ilk dilimden sonra ayrı kabul edilir. 06 geçmiş düzeltmesi #35 açık olduğundan ortak başlangıç dosyası sonraki entegrasyonda onun kaydını koruyacak.
+Tek yerel sesli istek dilimi. Mevcut mikrofon yakalama ve kesin transkript sahipliği adaydan üretime taşınır. Açık terminal kontrolüyle başlat/bitir. `voice_input.py` kesin `RequestSource.VOICE` isteğini üretir. `__main__.py` tek mevcut Memory → Brain → Core → Worker yolunu kullanır. İlk kabul salt okunur saat/tarih. 06'nın serbest yazıdan değişiklik izni ses için genişletilmez. Sessizlik veya sürücü hatasında istek yok. Önce gerçek oturumda karşıt regresyon, ardından yerel Windows ve canlı modelle fiziksel mikrofon. Üretim TTS, sürekli dinleme, persona arayüzü ve 07'nin bütünü bu ilk dilimden sonra ayrı kabul edilir. 06'nın #35 geçmiş düzeltmesi güncel ana daldan alındı; ortak oturum kayıt zinciri korunur.
 
 07.2 fiziksel ses deneyi · 07.1 üretim kabulü açık. #29 `4e2f480` üzerinde önce tek cümle mikrofon ve zamanlı hoparlör kesmesi ölçüldü. Yeni deneyde `scripts/voice_preparation/live_device_probe.py` kendi akışını bir yerel kesme sinyaliyle durdurur. Aynı PlaybackBuffer ile sessizde veri teslim edilmediği ve geri açıldığında yeni yanıtın çalındığı gözlenir. Gerçek mikrofon VAD denemesinde önce yalnız hoparlör sesiyle yanlış tetik kontrolü, sonra açık kullanıcı konuşması. Akustik yankı ve fiziksel sessizliğe gecikme ölçülmediyse açık kalır. Deney üretim yetkisi veya Windows ayarlarını değiştirmez. Sıra: dar sürücü testleri, fiziksel deney, güncel Windows doğrulaması. Dosyalar: deney ses sürücüsü, testleri ve ortak zorunlu test listesi. İlk işlem mevcut zamanlı kesmenin mikrofon sinyali alamamasını doğrulamak.
 
 06 bağımlılığı [#16](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/16) ile kapandı. Test başı `51eabb7` ve birleşme `0a1f08b` aynı Git ağacı. [Windows raporu](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/49099380200) ve PR'da gerçek Windows ses, panel ve doğrulanmış tarayıcı geri okuması mevcut.
 
 07.1 ilk işlem: #29 hazırlığını 06 ile bütünleştir ve `scripts/validate_windows.py` içinde iki dalın zorunlu testlerini koru. Asıl kapsam mikrofon, kullanıcı kontrollü konuşma başlatma, Türkçe STT/endpoint ve yanlış tetik ölçümü. Deney yolu `scripts/voice_preparation/voice_probe.py` ve `live_device_probe.py`. SEDA, Mihu ve ufakzeka kartları kaynakta incelenir. Modeller aynı sentetik veya açıkça sağlanan Türkçe sesle karşılaştırılır. Lisans, yükleme, bitişten kesin metne süre, doğruluk ve cihaz hata senaryosu ayrı kaydedilir. Üretim bağlantısı seçilen adayla mevcut Request sahibinde yapılır. Yeni semantik katman, 08 veya fiziksel cihaz kabulü iddiası yok. Yerel Windows 3.14.11 ve uv 0.13.13 ortak doğrulaması ilk kontrol. Gerçek mikrofon için kullanıcının test girdisi ve sonraki gerçek ses zinciri ayrıca gerekir.
+
+## Tarihî kayıt — 06.4 bağımsız denetim sonrası
+
+[#35](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/35), ana commit `8c8e60f`: modellerden bağımsız saat/tarih ve reddedilen refleks yanıtları aynı Memory ve istek kimliğiyle kalıcı. #29 birleşik akışında bu tek hafıza yazımı ve 06 regresyonu korunur.
 
 ## Tarihî kayıt — 06.3 / 06 kabulü
 
