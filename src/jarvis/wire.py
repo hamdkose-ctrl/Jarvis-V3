@@ -104,7 +104,10 @@ def _payload(raw: str, kind: str) -> dict:
             or envelope["schema_version"] != SCHEMA_VERSION
             or type(envelope["kind"]) is not str or envelope["kind"] != kind):
         raise ValueError("wrong contract version or kind")
-    return envelope["payload"]
+    payload = envelope["payload"]
+    if type(payload) is not dict:
+        raise ValueError("contract payload object required")
+    return payload
 
 
 def _record(cls, raw_record, **converters):
@@ -263,16 +266,20 @@ def _problem(value):
 
 
 def decode_worker_result(raw: str, *, expected: Correlation, capability: Capability,
+                         proposal: ActionProposal,
                          available_references: tuple[ContextReference, ...] = ()) -> WorkerResult:
-    if not isinstance(expected, Correlation) or not isinstance(capability, Capability):
+    if (not isinstance(expected, Correlation) or not isinstance(capability, Capability)
+            or not isinstance(proposal, ActionProposal)
+            or proposal.capability_id != capability.capability_id):
         raise ValueError("trusted execution identity required")
     result = _record(
         WorkerResult, _payload(raw, "worker_result"), correlation=_correlation,
         status=lambda value: _enum(ResultStatus, value),
         effect=lambda value: _enum(EffectState, value),
         value=_value, evidence=_references, problem=_optional(_problem),
+        arguments=lambda value: _array(value, _argument),
     )
-    if result.correlation != expected or result.capability_id != capability.capability_id:
+    if not result.matches_execution(expected, proposal):
         raise ValueError("worker execution identity mismatch")
     check_references(result.evidence, available_references)
     if isinstance(result.value, ContextReference):

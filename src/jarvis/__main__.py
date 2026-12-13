@@ -15,15 +15,13 @@ from time import perf_counter
 from uuid import uuid4
 
 from .paths import ProfilePaths, development_profile
-from .memory import HistoryTurn, Memory
-from .brain import MAX_HISTORY, BrainContractError, decide as brain_decide
-from .candidates import Candidate, CandidateKind, CandidateSnapshot
-from .context import build_context
-from .core import (Authorization, LocalTextIngress, Refusal, Refused, TrustedLocalControl, TrustedScope,
-                   describe as core_describe)
-from .decision import DecisionKind, GoalRelation
+from .memory import Memory
+from .brain import BrainContractError, decide as brain_decide, task_preview
+from .context import MAX_HISTORY, build_context
+from .core import Authorization, Instruction, Refusal, Refused, TrustedScope, describe as core_describe
+from .decision import BrainDecision, DecisionKind, GoalRelation
 from .windows_device import WindowsDevice
-from .windows_worker import WindowsWorker
+from .windows_worker import WindowsWorker, read_instruction
 from .worker import Receipt, describe as step_describe, execute
 from .permission import apply as permission_apply
 from .credentials import CredentialError, ProfileSecrets
@@ -36,8 +34,6 @@ from .runtime import Correlation, EventStatus, RuntimeEvent, RuntimeProblem
 
 
 _WINDOWS_WAIT_NOTICE_SECONDS = 0.5
-# This is the actual Free model measured for 06.3, not an inferred permission or fallback.
-_WINDOWS_DIRECT_ENGINE = ("gemini", "gemini-3.5-flash-lite")
 
 
 class ProfileInUse(Exception):
@@ -81,17 +77,6 @@ def write_event(log, entry):
     log.flush()
 
 
-def observed_candidates(history: tuple[HistoryTurn, ...], request, conversation_id: str,
-                        *, limit=MAX_HISTORY) -> CandidateSnapshot:
-    """Only facts this adapter actually knows: the safe local conversation history."""
-    turns = tuple(turn for turn in history[-limit:] if turn.reply is not None)
-    return CandidateSnapshot(
-        request.owner_id, request.profile_id, request.created_at,
-        tuple(Candidate(CandidateKind.LAST_OUTPUT, turn.request.request_id,
-                        conversation_id + ":" + turn.request.created_at.isoformat(),
-                        "local_conversation_history") for turn in turns))
-
-
 def core_reason(verdict) -> str:
     """Stable event code only: no argument values, no user text."""
     if isinstance(verdict, Refused):
@@ -101,21 +86,21 @@ def core_reason(verdict) -> str:
     return "core.pending_confirmation"
 
 
-async def run_windows_step(verdict, workers, scope):
+async def run_windows_step(verdict, worker, scope):
     # This timer only presents progress. It neither retries nor changes the effect.
     timer = asyncio.get_running_loop().call_later(
         _WINDOWS_WAIT_NOTICE_SECONDS,
         lambda: print("JARVIS: Windows yanıtını bekliyorum.", flush=True))
     started = perf_counter()
     try:
-        step = await execute(verdict, workers, scope)
+        step = await execute(verdict, worker.registry, scope, verifiers=worker.verifiers)
         return step, started, perf_counter()
     finally:
         timer.cancel()
 
 
-def report_core_verdict(log, decision, catalog, scope, received, *, workers, local_text=None):
-    verdict = permission_apply(decision, catalog, scope, local_text=local_text)
+def report_core_verdict(log, decision, catalog, scope, received, *, worker, instruction=None):
+    verdict = permission_apply(decision, catalog, scope, instruction=instruction)
     record(log, decision.request.session_id, "core.verdict", "ok", received,
            request=decision.request, error_code=core_reason(verdict))
     if not isinstance(verdict, Authorization):
@@ -123,7 +108,7 @@ def report_core_verdict(log, decision, catalog, scope, received, *, workers, loc
     else:
         waiting_started = perf_counter()
         try:
-            step, started, finished = asyncio.run(run_windows_step(verdict, workers, scope))
+            step, started, finished = asyncio.run(run_windows_step(verdict, worker, scope))
         except KeyboardInterrupt:
             record(log, decision.request.session_id, "worker.cancelled", "cancelled",
                    waiting_started, request=decision.request)
@@ -136,6 +121,10 @@ def report_core_verdict(log, decision, catalog, scope, received, *, workers, loc
         response = step_describe(step)
     if isinstance(verdict, Refused) and verdict.reason is Refusal.MISSING_DATA:
         response = response.rstrip(".") + ". Netleştirir misin?"
+    elif not isinstance(verdict, Authorization) and isinstance(decision, BrainDecision):
+        preview = task_preview(decision)
+        if preview:
+            response += " " + preview
     return response
 
 
@@ -151,7 +140,6 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
     scope = TrustedScope(origin.profile_id, origin.session_id, origin.owner_id)
     worker = WindowsWorker(WindowsDevice())
     catalog = worker.catalog
-    local_terminal = sys.stdin.isatty()
     with (profile.log_dir / "events.jsonl").open("a", encoding="utf-8") as log:
         record(log, session_id, "application.started", "ok", started)
         print("JARVIS: Yazılı giriş açık. " + (
@@ -188,20 +176,15 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     record(log, session_id, "request.received", "ok", received, request=request)
                     record(log, session_id, "reflex.matched", "ok", reflex_started,
                            finished=reflex_finished, request=request)
-                    control = TrustedLocalControl(request, proposal)
+                    control = Instruction(request, proposal)
                     response = report_core_verdict(log, control, catalog, scope, received,
-                                                   workers=worker.registry)
+                                                   worker=worker)
                     print("JARVIS: " + response, flush=True)
                     continue
                 # Only answers that already existed when this turn was typed are observable.
-                observed = observed_candidates(memory.context_data(
-                    conversation_id, request)[0], request, conversation_id)
-                origin = RequestOrigin(session_id, "local", profile.root.name,
-                                       RequestSource.TEXT, observed.references())
                 context = build_context(memory, conversation_id, request, origin=origin,
-                                        candidates=observed)
+                                        history_limit=MAX_HISTORY, observe_outputs=True)
                 request = context.request
-                local_text = LocalTextIngress(request) if local_terminal else None
                 record(log, request.session_id, "request.received",
                        "not_processed" if route is None else "ok", received, request=request)
                 if route is None:
@@ -246,16 +229,21 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                       and context.requires_user_question()):
                         if pending is None:
                             memory.ask(conversation_id, request.request_id,
-                                       reference_kind=observed.candidates[0].kind.value,
+                                       reference_kind=context.available_references[0].kind,
                                        asked_at=datetime.now(timezone.utc))
                             record(log, session_id, "reference.question", "waiting", received,
                                    request=request)
                         response = "Hangi önceki yanıtı kastediyorsun?"
                     elif decision.kind is DecisionKind.TASK:
-                        checked_engine = ((turn.provider_id, turn.model_id) == _WINDOWS_DIRECT_ENGINE)
-                        response = report_core_verdict(log, decision, catalog, scope, received,
-                                                       workers=worker.registry,
-                                                       local_text=local_text if checked_engine else None)
+                        scoped = TrustedScope(
+                            profile.root.name, session_id, request_id=request.request_id,
+                            available_references=tuple(dict.fromkeys(
+                                context.selected_references + context.available_references)),
+                        )
+                        response = report_core_verdict(
+                            log, decision, catalog, scoped, received, worker=worker,
+                            instruction=read_instruction(request, decision.action),
+                        )
                     else:
                         response = "Model yanıtı, işlem yürütülmedi: " + turn.reply_text
                     memory.record_reply(conversation_id, request.request_id, response,

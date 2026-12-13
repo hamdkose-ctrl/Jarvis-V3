@@ -41,6 +41,20 @@ class CatalogTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.catalog.candidate("pc.missing")
 
+    def test_health_view_uses_existing_tool_and_model_declarations(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from jarvis.paths import ProfilePaths
+        from jarvis.provider_catalog import provider_hub
+        providers = provider_hub()
+        with TemporaryDirectory() as directory:
+            profile = ProfilePaths(Path(directory) / "profile")
+            view = self.catalog.health(providers, profile)
+            self.assertEqual(view.tools, self.catalog.hub.cards())
+            self.assertEqual(tuple(item.route for item in view.models), providers.routes())
+            self.assertTrue(all(item.last_event is None for item in view.models))
+            self.assertFalse(profile.root.exists())
+
     def test_every_hub_capability_is_described_once(self):
         with self.assertRaises(ValueError):
             Catalog(CapabilityHub((volume_capability(),)), ())

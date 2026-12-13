@@ -295,9 +295,10 @@ class Memory:
                                  ORDER BY sequence DESC LIMIT ?""", (conversation_id, limit)).fetchall()
             return tuple(self._turn(row) for row in reversed(rows))
 
-    def context_data(self, conversation_id: str, request: Request, *, limit=20):
-        """Read a single historical snapshot strictly before the persisted current turn."""
+    def context_data(self, conversation_id: str, request: Request, *, limit=20, question_limit):
+        """Read history, preferences and pending reference sources in one transaction."""
         limit = self._limit(limit)
+        question_limit = self._limit(question_limit)
         if not isinstance(request, Request) or request.owner_id != "local" or request.profile_id != self._profile_id:
             raise ValueError("memory request scope mismatch")
         with self._transaction() as db:
@@ -309,7 +310,28 @@ class Memory:
             rows = db.execute("""SELECT * FROM turns WHERE conversation_id=? AND sequence<?
                                  ORDER BY sequence DESC LIMIT ?""",
                               (conversation_id, current["sequence"], limit)).fetchall()
-            return tuple(self._turn(row) for row in reversed(rows)), self._preferences(db)
+            pending = db.execute(
+                """SELECT q.*, t.sequence AS turn_sequence, t.created_at AS question_created_at
+                   FROM questions q JOIN turns t
+                   ON q.conversation_id=t.conversation_id AND q.request_id=t.request_id
+                   WHERE q.conversation_id=? AND q.answered_by IS NULL AND t.sequence<?
+                   ORDER BY q.sequence DESC LIMIT 1""",
+                (conversation_id, current["sequence"])).fetchone()
+            question = None if pending is None else self._question(pending)
+            sources = ()
+            if question is not None and question.reference_kind == "last_output":
+                # Reconstruct the same bounded window that existed when the question
+                # request arrived. A reply added afterwards is not an original candidate.
+                preceding = db.execute(
+                    """SELECT * FROM turns WHERE conversation_id=? AND sequence<?
+                       ORDER BY sequence DESC LIMIT ?""",
+                    (conversation_id, pending["turn_sequence"], question_limit)).fetchall()
+                cutoff = datetime.fromisoformat(pending["question_created_at"])
+                sources = tuple(turn for row in reversed(preceding)
+                                if (turn := self._turn(row)).reply_at is not None
+                                and turn.reply_at <= cutoff)
+            return (tuple(self._turn(row) for row in reversed(rows)),
+                    self._preferences(db), question, sources)
 
     def set_preference(self, key: str, value: str, *, updated_at: datetime) -> Preference:
         require_text(key, "preference key")

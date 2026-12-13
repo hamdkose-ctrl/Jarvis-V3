@@ -8,11 +8,47 @@ from time import monotonic
 
 from .capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
 from .catalog import Catalog, CatalogEntry
-from .core import Authorization
+from .core import Authorization, Instruction
+from .decision import ActionProposal, Argument
+from .request import ContextReference
+from .runtime import Correlation, EffectState, ResultStatus, RuntimeProblem, WorkerResult
 from .windows_device import APPLICATIONS, Level, Window, WindowsDevice, installation_paths
-from .worker import WorkerResult
 
 WINDOW_WAIT = 5.0
+_READ_ONLY = frozenset(("clock.read", "date.read"))
+
+
+def read_instruction(request, proposal):
+    """Bind trusted local clock/date arguments; never grants a write."""
+    if proposal is not None and proposal.capability_id in _READ_ONLY:
+        return Instruction(request, ActionProposal(proposal.capability_id, (Argument("zone", "local"),)))
+    return None
+
+
+def _observation(correlation, capability_id):
+    return ContextReference("windows_observation", correlation.attempt_id + "." + capability_id)
+
+
+def _verify(authorization, result):
+    proposal = authorization.proposal
+    key = proposal.capability_id
+    expected = proposal.arguments[0].value
+    if result.evidence != (_observation(result.correlation, key),):
+        return False
+    if key == "clock.read":
+        try:
+            return expected == "local" and datetime.strptime(result.value, "%H:%M:%S").strftime("%H:%M:%S") == result.value
+        except (TypeError, ValueError):
+            return False
+    if key == "date.read":
+        try:
+            return expected == "local" and datetime.strptime(result.value, "%Y-%m-%d").date().isoformat() == result.value
+        except (TypeError, ValueError):
+            return False
+    if key in ("pc.set_volume", "pc.set_brightness"):
+        return type(result.value) is int and 0 <= expected <= 100 and result.value == expected
+    return key in ("pc.open_app", "pc.close_app") and result.value is (key == "pc.open_app")
+
 _ZONE = ArgumentSpec("zone", ValueKind.TEXT)
 _LEVEL = ArgumentSpec("level", ValueKind.INTEGER, requires_request_percent=True)
 _APP = ArgumentSpec("app", ValueKind.TEXT, literal_ids=tuple(APPLICATIONS))
@@ -60,59 +96,72 @@ class WindowsWorker:
     def __init__(self, device: WindowsDevice):
         self.device = device
         self.registry = {c.capability_id: self for c in self.catalog.hub.capabilities}
+        self.verifiers = dict.fromkeys(self.registry, _verify)
 
-    async def run(self, authorization: Authorization) -> WorkerResult:
+    async def run(self, authorization: Authorization, *, correlation: Correlation) -> WorkerResult:
         cancelled = Event()
         try:
-            return await asyncio.to_thread(self._perform, authorization, cancelled)
+            return await asyncio.to_thread(self._perform, authorization, cancelled, correlation)
         except asyncio.CancelledError:
             cancelled.set()
             raise
 
-    def _perform(self, authorization, cancelled):
+    def _perform(self, authorization, cancelled, correlation):
         action = authorization.proposal
         key = action.capability_id
         value = action.arguments[0].value
 
-        def result(observed=None, detail=""):
-            return WorkerResult(key, authorization.request.request_id, action.arguments,
-                                observed, detail)
+        def success(observed):
+            return WorkerResult(
+                correlation, key, ResultStatus.SUCCEEDED,
+                EffectState.NONE if key in _READ_ONLY else EffectState.CONFIRMED,
+                value=observed, evidence=(_observation(correlation, key),),
+                arguments=action.arguments,
+            )
+
+        def failure(code, *, uncertain=False):
+            return WorkerResult(
+                correlation, key,
+                ResultStatus.UNKNOWN if uncertain else ResultStatus.FAILED,
+                EffectState.UNKNOWN if uncertain else EffectState.NONE,
+                problem=RuntimeProblem(code), arguments=action.arguments,
+            )
 
         attempted = False
         try:
             if key in ("clock.read", "date.read"):
                 if value != "local":
-                    return result(detail="Yalnız yerel saat ve tarih destekleniyor.")
+                    return failure("windows_zone_unsupported")
                 now = datetime.now()
-                return result(now.strftime("%H:%M:%S") if key == "clock.read" else now.date().isoformat())
+                return success(now.strftime("%H:%M:%S") if key == "clock.read" else now.date().isoformat())
             if key in ("pc.set_volume", "pc.set_brightness"):
                 if type(value) is not int or not 0 <= value <= 100:
-                    return result(detail="Seviye 0–100 arası tam sayı olmalı.")
+                    return failure("windows_level_invalid")
                 before = self.device.read_level(key)
                 if not _valid_level(before):
-                    return result(detail="Desteklenen tek cihaz doğrulanamadı.")
+                    return failure("windows_target_unverified")
                 if cancelled.is_set():
-                    return result(detail="İşlem iptal edildi.")
+                    return failure("windows_cancelled")
                 if before.value != value:
                     attempted = True
                     self.device.write_level(key, before.target, value)
                 after = self.device.read_level(key)
                 if not _valid_level(after) or after.target != before.target:
-                    return result(detail="Etki belirsiz. Aynı cihaz tekrar okunamadı.")
+                    return failure("windows_same_target_not_observed", uncertain=attempted)
                 if after.value != value:
-                    return result(detail=f"İstenen seviye doğrulanmadı. Okunan değer {after.value}.")
-                return result(after.value)
+                    return failure("windows_level_not_observed", uncertain=attempted)
+                return success(after.value)
             if key not in ("pc.open_app", "pc.close_app") or value not in APPLICATIONS:
-                return result(detail="Uygulama desteklenmiyor.")
+                return failure("windows_app_unsupported")
             path = self.device.application(value)
             if not isinstance(path, Path) or path not in installation_paths(value):
-                return result(detail="Tek bir uygulama kurulumu doğrulanamadı.")
+                return failure("windows_installation_unverified")
             windows = self.device.windows(path)
             opening = key == "pc.open_app"
             if not _valid_windows(windows, path) or (not opening and len(windows) != 1):
-                return result(detail="Hedef pencere doğrulanamadı veya birden fazla pencere var.")
+                return failure("windows_window_unverified")
             if cancelled.is_set():
-                return result(detail="İşlem iptal edildi.")
+                return failure("windows_cancelled")
             if opening and not windows:
                 attempted = True
                 self.device.launch(path)
@@ -125,11 +174,11 @@ class WindowsWorker:
                 if not _valid_windows(observed, path):
                     break
                 if bool(observed) is opening:
-                    return result(bool(observed))
+                    return success(bool(observed))
                 if monotonic() >= deadline or cancelled.wait(0.1):
                     break
-            return result(detail="Etki belirsiz. Hedef pencere durumu doğrulanamadı.")
+            return failure("windows_window_state_unknown", uncertain=attempted)
         except (OSError, ValueError):
             if not attempted:
-                return result(detail="Windows hedefi okunamadı. İşlem uygulanmadı.")
-            return result(detail="Windows erişimi veya doğrulama başarısız. Etki belirsiz.")
+                return failure("windows_read_failed")
+            return failure("windows_effect_unknown", uncertain=True)

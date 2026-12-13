@@ -144,16 +144,18 @@ class ApplicationTests(unittest.TestCase):
 
     def test_slow_windows_operation_announces_once_and_never_claims_failed_effect(self):
         from jarvis.windows_worker import WindowsWorker
-        from jarvis.worker import WorkerResult
+        from jarvis.runtime import EffectState, ResultStatus, RuntimeProblem, WorkerResult
 
-        async def worker_run(worker, authorization):
+        original_run = WindowsWorker.run
+
+        async def worker_run(worker, authorization, *, correlation):
             action = authorization.proposal
             if action.capability_id == "date.read":
-                return WorkerResult(action.capability_id, authorization.request.request_id,
-                                    action.arguments, "2026-12-13")
+                return await original_run(worker, authorization, correlation=correlation)
             await asyncio.sleep(0.04)
-            return WorkerResult(action.capability_id, authorization.request.request_id,
-                                action.arguments, detail="Windows sonucu doğrulanmadı.")
+            return WorkerResult(correlation, action.capability_id, ResultStatus.FAILED,
+                                EffectState.NONE, arguments=action.arguments,
+                                problem=RuntimeProblem("windows_read_failed"))
 
         supplied = StringIO("Tarih ne\nSaat kaç?\n")
         stdout = StringIO()
@@ -166,7 +168,7 @@ class ApplicationTests(unittest.TestCase):
         notice = "Windows yanıtını bekliyorum."
         self.assertEqual(output.count(notice), 1)
         self.assertLess(output.index("date.read; gözlenen="), output.index(notice))
-        self.assertLess(output.index(notice), output.index("Windows sonucu doğrulanmadı."))
+        self.assertLess(output.index(notice), output.index("Tamamlanma kanıtlanmadı"))
         self.assertNotIn("Yapıldı: clock.read", output)
         self.assertEqual([e["status"] for e in self.records() if e["event"] == "worker.result"],
                          ["ok", "error"])
@@ -175,7 +177,7 @@ class ApplicationTests(unittest.TestCase):
         from jarvis.__main__ import write_event
         from jarvis.reflex import propose_reflex
         from jarvis.windows_worker import WindowsWorker
-        from jarvis.worker import WorkerResult
+        original_run = WindowsWorker.run
 
         now = 1.0
 
@@ -190,11 +192,10 @@ class ApplicationTests(unittest.TestCase):
             if event.event == "request.received":
                 now += 3.0
 
-        async def worker_run(worker, authorization):
+        async def worker_run(worker, authorization, *, correlation):
             nonlocal now
             now += 0.030
-            return WorkerResult("clock.read", authorization.request.request_id,
-                                authorization.proposal.arguments, "03:10:00")
+            return await original_run(worker, authorization, correlation=correlation)
 
         with patch("sys.stdin", StringIO("Saat kaç?\n")), redirect_stdout(StringIO()), \
                 patch("jarvis.__main__.perf_counter", new=lambda: now), \
@@ -211,7 +212,7 @@ class ApplicationTests(unittest.TestCase):
     def test_interrupt_reports_unverified_windows_outcome_not_muting(self):
         from jarvis.windows_worker import WindowsWorker
 
-        async def interrupt(worker, authorization):
+        async def interrupt(worker, authorization, *, correlation):
             raise KeyboardInterrupt
 
         stdout = StringIO()

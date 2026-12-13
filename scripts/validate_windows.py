@@ -21,6 +21,16 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_brain_measurement.BrainMeasurementTests.test_corpus_gate_distinguishes_complete_failed_and_unmeasured",
+    "test_brain_measurement.BrainMeasurementTests.test_acceptance_requires_exact_clean_source_and_complete_measurement",
+    "test_catalog.CatalogTests.test_health_view_uses_existing_tool_and_model_declarations",
+    "test_provider.ProviderTests.test_health_reports_observations_and_active_cooldown_without_probing",
+    "test_text_session.TextSessionTests.test_pending_question_keeps_original_sources_after_many_unrelated_turns",
+    "test_core.CoreTests.test_target_device_account_and_operation_must_match_trusted_binding",
+    "test_core.CoreTests.test_direct_core_and_expert_reject_unobserved_and_stale_references",
+    "test_core.CoreTests.test_argument_provenance_is_not_inferred_from_model_or_action_binding",
+    "test_worker.WorkerTests.test_actual_core_refusals_never_reach_worker",
+    "test_worker.WorkerTests.test_dispatch_rejects_unbound_authorization_before_worker",
     "test_brain.BrainPromptTests.test_prompt_exposes_typed_action_schema_to_model",
     "test_application.ApplicationTests.test_natural_read_uses_worker_receipt_instead_of_model_claim",
     "test_application.ApplicationTests.test_natural_reads_keep_working_when_a_reference_is_pending",
@@ -40,9 +50,7 @@ REQUIRED_TESTS = frozenset({
     "test_windows_worker.WindowsWorkerTests.test_changed_window_is_rejected_before_native_close",
     "test_windows_worker.WindowsWorkerTests.test_wrong_installation_cannot_become_the_requested_app",
     "test_windows_worker.WindowsWorkerTests.test_device_read_error_before_change_is_not_an_unknown_write",
-    "test_worker.WorkerTests.test_capability_and_action_cannot_diverge_before_execution",
     "test_application.ApplicationTests.test_exact_volume_reports_only_verified_readback",
-    "test_worker.WorkerTests.test_request_must_belong_to_the_authorized_scope",
     "test_windows_worker.WindowsWorkerTests.test_scope_and_invalid_targets_never_reach_device",
     "test_windows_worker.WindowsWorkerTests.test_levels_require_exact_typed_readback_on_same_device",
     "test_windows_worker.WindowsWorkerTests.test_no_device_or_ambiguous_target_and_uncertain_write",

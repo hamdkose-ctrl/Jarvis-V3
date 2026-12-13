@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from unittest.mock import Mock
 from uuid import uuid4
 
-from jarvis.core import Authorization, LocalTextIngress, Refused, TrustedLocalControl, TrustedScope
+from jarvis.core import Authorization, Refused, Instruction, TrustedScope
 from jarvis.decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, LocalEffect, TaskShape
 from jarvis.permission import apply
 from jarvis.reflex import propose_reflex
@@ -46,11 +46,11 @@ class DeviceAuthorityTests(unittest.IsolatedAsyncioTestCase):
         decision, scope = self.build("Sesi %26 yap", "pc.set_volume", "level", 26)
         typed = propose_reflex(decision.request)
         self.assertEqual(typed, decision.action)
-        trusted = TrustedLocalControl(decision.request, typed)
+        trusted = Instruction(decision.request, typed)
         self.assertIsInstance(apply(trusted, WindowsWorker.catalog, scope), Authorization)
         other, _ = self.build("Sesi %26 yap", "pc.set_volume", "level", 26)
-        other_proof = TrustedLocalControl(other.request, typed)
-        wrong_value = TrustedLocalControl(decision.request,
+        other_proof = Instruction(other.request, typed)
+        wrong_value = Instruction(decision.request,
                           ActionProposal("pc.set_volume", (Argument("level", 25),)))
         for proof in (other_proof, wrong_value):
             with self.subTest(proof=proof):
@@ -62,12 +62,12 @@ class DeviceAuthorityTests(unittest.IsolatedAsyncioTestCase):
         other, _ = self.build("Parlaklığı 43 yap.", "pc.set_brightness", "level", 43)
         self.assertIsInstance(apply(decision, WindowsWorker.catalog, scope), Refused)
         self.assertIsInstance(apply(decision, WindowsWorker.catalog, scope,
-                                    local_text=LocalTextIngress(other.request)), Refused)
+                                    instruction=Instruction(other.request)), Refused)
         self.assertIsInstance(apply(decision, WindowsWorker.catalog, scope,
-                                    local_text=LocalTextIngress(decision.request)), Authorization)
+                                    instruction=Instruction(decision.request)), Authorization)
         bad_scope = replace(scope, owner_id="another")
         self.assertIsInstance(apply(decision, WindowsWorker.catalog, bad_scope,
-                                    local_text=LocalTextIngress(decision.request)), Refused)
+                                    instruction=Instruction(decision.request)), Refused)
 
     def test_direct_open_needs_exactly_one_named_supported_app_and_never_closes(self):
         for sentence, capability, value, expected in (
@@ -82,7 +82,7 @@ class DeviceAuthorityTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(text=sentence, capability=capability, value=value):
                 effect = LocalEffect(value, "open", None) if value in ("chrome", "edge") else None
                 d, scope = self.build(sentence, capability, "app", value, effect)
-                decision = apply(d, WindowsWorker.catalog, scope, local_text=LocalTextIngress(d.request))
+                decision = apply(d, WindowsWorker.catalog, scope, instruction=Instruction(d.request))
                 self.assertIsInstance(decision, expected)
 
     async def test_audited_false_local_proposals_cannot_reach_windows(self):
@@ -95,9 +95,9 @@ class DeviceAuthorityTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(text=text):
                 decision, scope = self.build(text, key, field, value)
                 verdict = apply(decision, worker.catalog, scope,
-                                local_text=LocalTextIngress(decision.request))
+                                instruction=Instruction(decision.request))
                 self.assertIsInstance(verdict, Refused)
-                self.assertIsInstance(await execute(verdict, worker.registry, scope), NotAuthorized)
+                self.assertIsInstance(await execute(verdict, worker.registry, scope, verifiers=worker.verifiers), NotAuthorized)
         self.assertFalse(device.mock_calls)
 
     def test_absolute_level_binds_explicit_device_even_when_the_other_is_mentioned(self):
@@ -111,12 +111,12 @@ class DeviceAuthorityTests(unittest.IsolatedAsyncioTestCase):
                 wrong_subject = "screen" if bad == "pc.set_brightness" else "audio"
                 wrong, scope = self.build(text, bad, "level", 45, LocalEffect(wrong_subject, "set", 45))
                 self.assertIsInstance(apply(wrong, WindowsWorker.catalog, scope,
-                                            local_text=LocalTextIngress(wrong.request)), Refused)
+                                            instruction=Instruction(wrong.request)), Refused)
                 if good:
                     right_subject = "screen" if good == "pc.set_brightness" else "audio"
                     right, scope = self.build(text, good, "level", 45, LocalEffect(right_subject, "set", 45))
                     self.assertIsInstance(apply(right, WindowsWorker.catalog, scope,
-                                                local_text=LocalTextIngress(right.request)), Authorization)
+                                                instruction=Instruction(right.request)), Authorization)
 
     def test_typed_effect_read_and_proposal_must_agree(self):
         for text, key, field, value, read in (
@@ -127,7 +127,7 @@ class DeviceAuthorityTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(text=text, read=read):
                 d, scope = self.build(text, key, field, value, read)
                 self.assertIsInstance(apply(d, WindowsWorker.catalog, scope,
-                                            local_text=LocalTextIngress(d.request)), Refused)
+                                            instruction=Instruction(d.request)), Refused)
 
     async def test_coherent_false_model_decision_cannot_authorize_a_noncommand(self):
         device = Mock(spec=WindowsDevice)
@@ -141,16 +141,16 @@ class DeviceAuthorityTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(text=text):
                 wrong, scope = self.build(text, key, field, value, read)
                 verdict = apply(wrong, worker.catalog, scope,
-                                local_text=LocalTextIngress(wrong.request))
+                                instruction=Instruction(wrong.request))
                 self.assertIsInstance(verdict, Refused)
-                self.assertIsInstance(await execute(verdict, worker.registry, scope), NotAuthorized)
+                self.assertIsInstance(await execute(verdict, worker.registry, scope, verifiers=worker.verifiers), NotAuthorized)
         self.assertFalse(device.mock_calls)
 
     def typed_control(self, selected, capability, name, value):
         origin = RequestOrigin(uuid4().hex, "local", "test", RequestSource.UI)
         request = origin.create(uuid4().hex, datetime.now(timezone.utc), ui=UIInput(selected))
         action = ActionProposal(capability, (Argument(name, value),))
-        return TrustedLocalControl(request, action), TrustedScope(origin.profile_id, origin.session_id)
+        return Instruction(request, action), TrustedScope(origin.profile_id, origin.session_id)
 
     async def test_explicit_typed_level_uses_the_same_worker_without_text_or_model(self):
         for key in ("pc.set_volume", "pc.set_brightness"):
@@ -163,7 +163,7 @@ class DeviceAuthorityTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(control.request.text)
                 verdict = apply(control, worker.catalog, scope)
                 self.assertIsInstance(verdict, Authorization)
-                receipt = await execute(verdict, worker.registry, scope)
+                receipt = await execute(verdict, worker.registry, scope, verifiers=worker.verifiers)
                 self.assertIsInstance(receipt, Receipt)
                 self.assertEqual(receipt.observed, 42)
                 device.write_level.assert_called_once_with(key, "chosen-target", 42)

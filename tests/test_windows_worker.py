@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from jarvis.core import TrustedLocalControl, TrustedScope
+from jarvis.core import Instruction, TrustedScope
 from jarvis.decision import ActionProposal, Argument
 from jarvis.permission import apply
 from jarvis.request import RequestOrigin, RequestSource
@@ -29,10 +29,10 @@ class WindowsWorkerTests(unittest.IsolatedAsyncioTestCase):
     async def run_action(self, capability, name, value, scope=None):
         request = self.origin.create(uuid4().hex, datetime.now(timezone.utc),
                                      text=f"Seviye %{value} yap" if name == "level" else "istek")
-        control = TrustedLocalControl(request, ActionProposal(capability, (Argument(name, value),)))
+        control = Instruction(request, ActionProposal(capability, (Argument(name, value),)))
         scope = scope or self.scope
         verdict = apply(control, self.worker.catalog, scope)
-        return await execute(verdict, self.worker.registry, scope)
+        return await execute(verdict, self.worker.registry, scope, verifiers=self.worker.verifiers)
 
     async def test_scope_and_invalid_targets_never_reach_device(self):
         for cap, name, value in (("pc.set_volume", "level", True),

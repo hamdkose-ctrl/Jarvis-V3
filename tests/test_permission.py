@@ -10,11 +10,18 @@ from jarvis.capability import (ArgumentSpec, Capability, CapabilityHub, EffectKi
                                ValueKind)
 from jarvis.catalog import Catalog, CatalogEntry
 from jarvis.core import Authorization, PendingConfirmation, Refusal, Refused, TrustedScope
+from jarvis.datapolicy import DataSource, Payload
 from jarvis.decision import (ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation,
                              TaskShape)
 from jarvis.paths import ProfilePaths
 from jarvis.permission import Instruction, apply
 from jarvis.request import RequestOrigin, RequestSource
+
+
+def user_instruction(request, action):
+    return Instruction(request, action, argument_payloads=tuple(
+        (arg.name, Payload(DataSource.USER, arg.value))
+        for arg in action.arguments if type(arg.value) is str))
 
 
 def mail_capability():
@@ -62,7 +69,7 @@ class PermissionTests(unittest.TestCase):
                                  intent="mail gönder",
                                  action=ActionProposal("mail.send", (Argument("target", "ali"),)),
                                  expert="mail", domain="mail")
-        instruction = Instruction(decision.request, ActionProposal("mail.send", (Argument("target", "ali"),)))
+        instruction = user_instruction(decision.request, ActionProposal("mail.send", (Argument("target", "ali"),)))
         verdict = apply(decision, build_catalog(mail_capability()), self.scope,
                         instruction=instruction)
         self.assertIsInstance(verdict, Authorization)
@@ -75,7 +82,7 @@ class PermissionTests(unittest.TestCase):
                                      action=ActionProposal("mail.send", (Argument("target", target),)),
                                      expert="mail", domain="mail")
             verdict = apply(decision, build_catalog(mail_capability()), self.scope,
-                            instruction=Instruction(decision.request, expected))
+                            instruction=user_instruction(decision.request, expected))
             self.assertIsInstance(verdict, result)
 
     def test_ambiguous_send_asks_only_the_missing_field(self):
@@ -108,14 +115,15 @@ class PermissionTests(unittest.TestCase):
                                  action=ActionProposal("mail.send", (Argument("target", "ali"),)),
                                  expert="mail", domain="mail")
         verdict = apply(decision, build_catalog(mail_capability()), self.scope,
-                        instruction=Instruction(decision.request, ActionProposal("mail.send", (Argument("target", "ali"),))))
+                        instruction=user_instruction(decision.request, ActionProposal("mail.send", (Argument("target", "ali"),))))
         self.assertIsInstance(verdict, Refused)
         self.assertIs(verdict.reason, Refusal.DATA_POLICY)
 
     def test_read_scope_is_not_reopened_as_a_question(self):
         decision = self.decision(action=ActionProposal("files.open",
                                                        (Argument("target", "a.txt"),)))
-        verdict = apply(decision, build_catalog(read_capability()), self.scope)
+        verdict = apply(decision, build_catalog(read_capability()), self.scope,
+                        instruction=Instruction(decision.request, ActionProposal("files.open", (Argument("target", "a.txt"),))))
         self.assertIsInstance(verdict, Authorization)
         self.assertEqual(verdict.request, decision.request)
 
