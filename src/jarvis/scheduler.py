@@ -229,11 +229,20 @@ class CanonicalScheduler:
             raise ValueError("invalid reservation book")
         self._tasks: set[asyncio.Task] = set()
         self._resource_probe = resource_probe
+        self._plans: dict[GoalIdentity, asyncio.Task] = {}
 
     async def run_read_step(self, candidate, authorization, conversation_id, *,
                             origin, catalog, workers, exclusive=(), demands=(),
                             capacity=None, deadline_s=60):
-        """Return accepted state, or None for a stale/blocked candidate.
+        task, _ = await self._start_read_step(candidate, authorization, conversation_id,
+            origin=origin, catalog=catalog, workers=workers, exclusive=exclusive,
+            demands=demands, capacity=capacity, deadline_s=deadline_s)
+        return None if task is None else await asyncio.shield(task)
+
+    async def _start_read_step(self, candidate, authorization, conversation_id, *,
+                               origin, catalog, workers, exclusive=(), demands=(),
+                               capacity=None, deadline_s=60):
+        """Return an owned task and a signal set after admission, or None for a stale/blocked candidate.
 
         UI cancellation cancels only its await. The owned work drains while
         the reservation remains held. The Core goal control path is responsible
@@ -263,19 +272,20 @@ class CanonicalScheduler:
             trace, exclusive=exclusive, demands=demands, capacity=capacity,
             ttl_s=deadline_s, deadline_s=deadline_s)
         if lease is None:
-            return None
+            return None, None
+        admitted = asyncio.Event()
         task = asyncio.create_task(self._run_owned(candidate, lease, authorization,
-                    conversation_id, origin, catalog, workers, deadline_s))
+                    conversation_id, origin, catalog, workers, deadline_s, admitted))
         self._tasks.add(task)
         def done(finished):
             self._tasks.discard(finished)
             if not finished.cancelled():
                 finished.exception()  # consume exception even if UI disconnected
         task.add_done_callback(done)
-        return await asyncio.shield(task)
+        return task, admitted
 
     async def _run_owned(self, candidate, lease, authorization, conversation_id,
-                         origin, catalog, workers, deadline_s):
+                         origin, catalog, workers, deadline_s, admitted):
         from .worker import execute
         book, core = self.reservations, self.core
         request = authorization.request
@@ -300,6 +310,7 @@ class CanonicalScheduler:
                 return None
             # Worker.run is async. Actual adapters must move blocking operations
             # off the event loop, and return only after their physical work exits.
+            admitted.set()
             worker = asyncio.create_task(execute(authorization, workers, authorization.scope))
             done, _ = await asyncio.wait((worker,), timeout=deadline_s)
             timed_out = not done
@@ -322,14 +333,90 @@ class CanonicalScheduler:
                 except GoalConflict:
                     return None
         finally:
+            admitted.set()
             # No public task cancellation path calls this while a Worker runs.
             # Event-loop process shutdown is not safe physical-exit proof; the
             # application must drain before shutting down (11 handles restart).
             if not asyncio.current_task().cancelling():
                 book.release_after_exit(lease)
 
+    async def run_ready_reads(self, goal: GoalIdentity, request, conversation_id, *,
+                              origin, catalog, workers, requirements,
+                              control_pending=lambda: False):
+        """Drive one accepted read-only plan through dependency-ready waves.
+
+        requirements is a trusted adapter callback taking Authorization and
+        returning (exclusive resource identities, capacity demands). No resource
+        string from model output becomes a physical lease by itself. A blocked
+        plan returns its honest state; an external event can submit it again.
+        The caller does not own or cancel the running plan on UI disconnect.
+        """
+        if not isinstance(goal, GoalIdentity):
+            raise ValueError("goal identity required")
+        if (goal.owner_id, goal.profile_id) != (request.owner_id, request.profile_id):
+            raise GoalConflict("goal_scope_mismatch")
+        existing = self._plans.get(goal)
+        if existing is not None:
+            return await asyncio.shield(existing)
+        task = asyncio.create_task(self._drive_reads(goal, request, conversation_id,
+                    origin, catalog, workers, requirements, control_pending))
+        self._plans[goal] = task
+        def done(finished):
+            if self._plans.get(goal) is finished:
+                del self._plans[goal]
+            if not finished.cancelled():
+                finished.exception()
+        task.add_done_callback(done)
+        return await asyncio.shield(task)
+
+    async def _drive_reads(self, goal, request, conversation_id, origin, catalog,
+                           workers, requirements, control_pending):
+        active = set()
+        async def read():
+            return await asyncio.to_thread(self.core.read, goal.goal_id,
+                                           conversation_id, request, origin=origin)
+        while True:
+            state = await read()
+            if state.identity != goal:
+                raise GoalConflict("goal_scope_mismatch")
+            # A fresh snapshot is required after each successful CAS. Only the
+            # short admission transaction is serialized, never the worker body.
+            attempted = set()
+            while state.lifecycle in RUNNABLE and not control_pending():
+                candidate = next((c for c in ready_candidates(state)
+                                  if c.step_id not in attempted), None)
+                if candidate is None:
+                    break
+                attempted.add(candidate.step_id)
+                try:
+                    authorization = await asyncio.to_thread(
+                        self.core.authorize_read_candidate, candidate, request,
+                        conversation_id, origin=origin, catalog=catalog)
+                except (GoalConflict, ValueError):
+                    continue
+                if workers.get(authorization.capability.capability_id) is None:
+                    continue
+                exclusive, demands = requirements(authorization)
+                plan_step = next(s for s in state.current_plan.steps
+                                 if s.step_id == candidate.step_id)
+                task, admitted = await self._start_read_step(
+                    candidate, authorization, conversation_id, origin=origin,
+                    catalog=catalog, workers=workers, exclusive=exclusive,
+                    demands=demands, deadline_s=plan_step.wait_limit_s)
+                if task is not None:
+                    active.add(task)
+                    await admitted.wait()
+                    state = await read()
+            if not active:
+                return await read()
+            finished, active = await asyncio.wait(active, return_when=asyncio.FIRST_COMPLETED)
+            for task in finished:
+                task.result()  # infrastructure failures remain visible
+            # Continue only on an actual completion event, not polling or blind retry.
+
     async def drain(self):
         """Application shutdown barrier, not a UI close handler."""
-        while self._tasks:
-            await asyncio.gather(*(asyncio.shield(t) for t in tuple(self._tasks)),
+        while self._tasks or self._plans:
+            pending = set(self._tasks) | set(self._plans.values())
+            await asyncio.gather(*(asyncio.shield(t) for t in pending),
                                  return_exceptions=True)
