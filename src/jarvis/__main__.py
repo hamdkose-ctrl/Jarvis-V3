@@ -222,6 +222,9 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     control = Instruction(request, proposal)
                     response, _ = report_core_verdict(log, control, catalog, scope, received,
                                                    worker=worker)
+                    memory.record_reply(conversation_id, request.request_id, response,
+                                        provider_id=None, model_id=None,
+                                        created_at=datetime.now(timezone.utc))
                     print("JARVIS: " + response, flush=True)
                     continue
                 # Only answers that already existed when this turn was typed are observable.

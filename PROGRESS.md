@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 13 Aralık 2026 · 00–05 TAMAMLANDI. 06 son kabulde; 07 başlamadı.
+**Güncelleme:** 13 Aralık 2026 · 00–06 TAMAMLANDI. 07 hazırlığı #29'da.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
@@ -37,14 +37,20 @@ Bu kart birleşmiş [#33](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/33) i�
 
 | Alan | Gerçek durum |
 |---|---|
-| Aktif aşama | 06 — Refleks ve ilk Windows araçları |
-| Aktif alt görev | 06 son kabulü: test sonrası temizlik ve tek [#16](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/16) exact CI. |
-| Tamamlanan | 6/31 aşama (00–05). 02–05 kabulü [#18](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/18) ile main'e alındı. |
+| Aktif aşama | 07 hazırlığı [#29](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/29) dalında. |
+| Aktif alt görev | Bu PR'da 06.4 refleks geçmişi regresyonu ve 06 kapanış kaydı. |
+| Tamamlanan | 7/31 aşama (00–06). #33 temel denetim ve #16 Windows kabulü birleşti. |
 | Kapsam sınırı | Windows araçları ve gerçek cihaz gözlemi 06, aktif hedef 08, gelişmiş hafıza 12, gerçek mesaj gönderimi 16 kapsamındadır. |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | Temizlik başının yerel Windows + exact GitHub kabulünü, değişiklik sonrası aynı akışı ve #16 birleşme durumunu doğrula. |
+| Sıradaki | Refleks geçmişi düzeltmesinin tam SHA Windows raporunu doğrula. Birleşme sonrası #29 güncel temeli alır. |
 
-## Aktif kart — 06.3 / 06 son kabulü
+## Aktif kart — 06.4 refleks geçmişi ve kapanış kaydı
+
+D06-001 ve D06-002 · Taban `0a1f08b`. İlk kontrol gerçek CLI'da saat ve tarih yanıtlarını profil yeniden açıldığında oku. Refleks `text_session` içinde Core sonucunu yazıyor ama Memory'ye geçmeden devam ediyor. Aynı `Memory.record_reply` üzerinden ekrandaki sonucu asıl istek kimliğiyle kaydet. Modelsiz yanıtta sağlayıcı ve model alanlarını boş bırak, gerçek model çiftini koru. Yeni depolama, cihaz değişikliği veya semantik yol yok. Mevcut uygulama testi önce RED, sonra yerel Windows ve aynı SHA'da Windows CI. ROADMAP ve bu özet #16 birleşme kanıtıyla uzlaştırılacak.
+
+13 Aralık · RED'de yeniden açılan konuşmada refleks yanıtı boş. GREEN'de ekranda verilen iki saat/tarih yanıtı ve reddedilen refleks yanıtı aynı kimlikle kalıcı, model çağrısı yok. `HistoryTurn` için model çifti birlikte var veya birlikte boş. 06 kapanışı #16 başı `51eabb7`, main `0a1f08b` aynı ağaç. [Windows raporu](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/49099380200). Bu düzeltmenin yeni tam SHA kanıtı PR'da.
+
+## Tarihî kart — 06.3 / 06 kabulü
 
 **Güncel uygulama ve kanıt:** 13:05 TRT kararıyla serbest komut korunur; kalan semantik hatalar tek Brain'e aittir. İkinci model veya kelime router yok. 06'nın dar ses/parlaklık/açma kapsamı güvenilir yerel istek, tek Core, açık veri, aygıtı tekrar okuyan tek Windows Worker ve kanonik makbuz kullanır. Kapatma tipli. Başka işlem, toplu iş, dış gönderim ve referansa dayanan yazma kapsam dışı.
 
