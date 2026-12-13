@@ -22,6 +22,8 @@ Bu kart yalnız `fix/00-05-architecture-closeout` dalının aktif düzeltme işi
 
 - Üçüncü checkpoint: M-011 ProviderHub gözlem ve kota görünümü `45a3fac`, Catalog salt okunur birleştirme `04b8aa6`, profil/rota/kota ve ortak görünüm testleri `c64ece5`, `1f51688`. M-012 gerçek izin, Memory ve Worker davranışları `196cdbed`; yapısal import ve tek giriş kontrolleri yardımcı olarak duruyor. Yeni sağlık görünümü API seviyesinde; üretim UI/cihaz bağlantısı ilgili aşamada, gerçek sağlayıcı ölçümü yapılmadı. Yeni HEAD CI bekliyor. 06 ortak sahipliği henüz teyit edilmedi; M-001/003/004/005/006/007/009/013 açık.
 
+- Dördüncü dilim M-006/009: Memory tek işlem içinde geçmiş, tercih, açık soru ve sorudan önceki sınırlı kaynakları okur; Context tek aday/gösterim sahibi olur, Brain aynı kırpılmış görünümü kullanır. Önceki gerçek kaynakların kimliği, ait olduğu konuşma ve cevap zamanı korunur; eski kaynak kendiliğinden seçim/izin değildir. Mevcut soru için yeni motor veya yeni veri tabanı yok. Kullanıcı kalan 8 bulguyu açıkça bu dala verdi; #16 koordinasyon yorumu 7668046612, #16 ve 07–13 dalları değiştirilmez, ortak değişiklikler temel PR sonrası sırayla entegre edilir. Karşıt gerçek SQLite ve model kontrollü text-session testleri ile Windows CI gerekir.
+
 ## 1. İlk okunacak özet
 
 **Güncel kabul:** GitHub Actions `Windows acceptance` güncel PR başının tam SHA'sında başarılı olmalı ve doğrulama raporu `validation.exit_code=0` göstermeli. Aşağıdaki eski iş PC sonuçları tarihî kanıttır; yeni PR için zorunluluk veya güncel PASS değildir. Ürüne özel gerçek cihaz/model senaryoları ayrıca kanıtlanır.
