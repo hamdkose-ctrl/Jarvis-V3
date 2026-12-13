@@ -51,6 +51,8 @@
 
 **Kalan blok:** İki model alanına birden birbiriyle uyumlu yanlış değer verildiğinde, gerçek olmayan yöntem/olumsuzluk/aktarımın bazı örneklerinde Core yine eylem verebiliyor. Bu kontrollü karşı denetimde hiçbir aygıt çalıştırılmadı; gerçek modelin bunu kendiliğinden yaptığı iddia edilmez. Yanlış aygıt, iki alan birlikte yanlış olsa da bağımsız kaynak kontrolünden geçmedi. Bu yarım kabul #16’ya gönderilmeyecek, yeni Actions veya birleştirme yok. Hamdi 05:28: ancak yol haritasındaki davranış bütünü doğrulanırsa merge.
 
+**06.3 kapanış kilidi (yerel, 13 Aralık 05:57 TRT):** Tam biçimli yanlış model kararının yöntem/olumsuzluk/aktarma üzerinden eylem vermemesi zorunlu regresyon oldu. Sahte aygıtlı test üç alt durumda RED, işlem çalışmadı; uygulama kodu önceki 8062d50 ile aynı. Canlı mevcut tek ücretsiz model, yöntem sorusu/olumsuz açma/aktarma/alıntı 4/4 eylemsiz bıraktı. İlk 5 olumlu test de 5/5. Diğer 5 sentetik örnek sağlayıcı limiti nedeniyle ölçülmedi; ikinci kota uyarısından sonra deneme durdu. Canlı başarı zorunlu RED'i kaldırmaz. #16 ef2678c taslak/HOLD, kapsam veya yol haritası değişmedi.
+
 ## 2. Devir — 00–05 kapandı
 
 13 Aralık 2026 · [#18](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/18) kabul başı `14111347f4a40baa2d190c8656d817db794c324d`, birleşme `af70c79e73c9558a9746b36da66980518d2d1a89`. [Windows acceptance](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/49051435909) ve birleşme sonrası yerel Windows doğrulamasında 143 başarılı, 1 beklenen atlama, `validation.exit_code=0`. Aşağıdaki ölçümler #18'e aittir.

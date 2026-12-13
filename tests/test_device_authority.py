@@ -129,6 +129,23 @@ class DeviceAuthorityTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsInstance(apply(d, WindowsWorker.catalog, scope,
                                             local_text=LocalTextIngress(d.request)), Refused)
 
+    async def test_coherent_false_model_decision_cannot_authorize_a_noncommand(self):
+        device = Mock(spec=WindowsDevice)
+        worker = WindowsWorker(device)
+        for text, key, field, value, read in (
+                ("Ses düzeyini 45 yapmanın yolu nedir?", "pc.set_volume", "level", 45,
+                 LocalEffect("audio", "set", 45)),
+                ("Chrome'u açma.", "pc.open_app", "app", "chrome", LocalEffect("chrome", "open", None)),
+                ("Birisi ekranı 45 yap dedi.", "pc.set_brightness", "level", 45,
+                 LocalEffect("screen", "set", 45))):
+            with self.subTest(text=text):
+                wrong, scope = self.build(text, key, field, value, read)
+                verdict = apply(wrong, worker.catalog, scope,
+                                local_text=LocalTextIngress(wrong.request))
+                self.assertIsInstance(verdict, Refused)
+                self.assertIsInstance(await execute(verdict, worker.registry, scope), NotAuthorized)
+        self.assertFalse(device.mock_calls)
+
     def typed_control(self, selected, capability, name, value):
         origin = RequestOrigin(uuid4().hex, "local", "test", RequestSource.UI)
         request = origin.create(uuid4().hex, datetime.now(timezone.utc), ui=UIInput(selected))
