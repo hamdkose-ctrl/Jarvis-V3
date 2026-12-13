@@ -3,7 +3,8 @@ from tempfile import TemporaryDirectory
 from pathlib import Path
 from threading import Event, Thread
 from types import SimpleNamespace
-from live_device_probe import capture, play, pcm_to_float, BLOCK, model_fingerprint, summarize_live
+from jarvis.voice_input import BLOCK, capture, pcm_to_float
+from live_device_probe import play, model_fingerprint, summarize_live
 from voice_contract_candidate import PlaybackBuffer
 
 

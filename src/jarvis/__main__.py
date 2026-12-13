@@ -11,6 +11,7 @@ import sys
 import warnings
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 from time import perf_counter
 from uuid import uuid4
 
@@ -31,6 +32,7 @@ from .provider_catalog import provider_hub
 from .provider_http import valid_bearer, valid_cloudflare_account
 from .reflex import propose_reflex
 from .request import RequestOrigin, RequestSource, UIInput
+from .voice_input import VoiceInputError, microphone_requests
 from .runtime import Correlation, EventStatus, RuntimeEvent, RuntimeProblem
 
 
@@ -171,21 +173,28 @@ def run_local_control(profile, started, proposal):
 
 
 def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
-                 allow_alternative=False, task_class=None, conversation_id=None) -> int:
+                 allow_alternative=False, task_class=None, conversation_id=None,
+                 voice_model_dir=None, microphone=None) -> int:
     memory = Memory(profile)
     if conversation_id is not None:
         memory.require_conversation(conversation_id)
     profile.log_dir.mkdir(parents=True, exist_ok=True)
     session_id = uuid4().hex
     # The local OS user's actual profile and text adapter define ingress scope.
-    origin = RequestOrigin(session_id, "local", profile.root.name, RequestSource.TEXT)
+    source = RequestSource.VOICE if voice_model_dir is not None else RequestSource.TEXT
+    origin = RequestOrigin(session_id, "local", profile.root.name, source)
     scope = TrustedScope(origin.profile_id, origin.session_id, origin.owner_id)
     worker = WindowsWorker(WindowsDevice())
     catalog = worker.catalog
-    interactive = sys.stdin.isatty()
+    interactive = source is RequestSource.TEXT and sys.stdin.isatty()
+    if source is RequestSource.VOICE:
+        requests = microphone_requests(origin, voice_model_dir, microphone)
+    else:
+        requests = (origin.create(uuid4().hex, datetime.now(timezone.utc), text=line.removesuffix("\n"))
+                    for line in sys.stdin if line.strip())
     with (profile.log_dir / "events.jsonl").open("a", encoding="utf-8") as log:
         record(log, session_id, "application.started", "ok", started)
-        print("JARVIS: Yazılı giriş açık. " + (
+        print(("JARVIS: Sesli giriş açık. " if source is RequestSource.VOICE else "JARVIS: Yazılı giriş açık. ") + (
             "Model seçilmedi. Kesin saat, tarih ve ses komutları etkin." if route is None
             else f"Model denemesi: {route.provider_id}/{route.model_id}. "
                  "Yalnız doğrulanabilen yerel işlemler yürütülür."), flush=True)
@@ -197,16 +206,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
             print(f"JARVIS: Ücretsiz alternatifler sırayla izinli: {names}. "
                   "İstek içeriği bu sağlayıcıya gönderilebilir; özel veri kullanma.", flush=True)
         try:
-            for line in sys.stdin:
+            for request in requests:
                 received = perf_counter()
-                if not line.strip():
-                    continue
-                # The existing local OS-user profile is the only input scope.
-                # This label is not remote identity or permission verification.
-                request = origin.create(
-                    request_id=uuid4().hex, created_at=datetime.now(timezone.utc),
-                    text=line.removesuffix("\n"),
-                )
                 if conversation_id is None:
                     conversation_id = memory.create_conversation(request.created_at)
                     print(f"JARVIS: Konuşma: {conversation_id}", flush=True)
@@ -300,6 +301,10 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
             record(log, session_id, "application.stopped", "cancelled", started)
             print("\nJARVIS: Kapatıldı.", flush=True)
             return 130
+        except VoiceInputError as error:
+            record(log, session_id, "application.failed", "error", started, error_code="voice.input_failed")
+            print(f"JARVIS: {error}", file=sys.stderr, flush=True)
+            return 1
         except (OSError, ValueError, sqlite3.Error):
             # No raw exception text, paths, or user input in diagnostics.
             record(log, session_id, "application.failed", "error", started,
@@ -364,6 +369,8 @@ def main() -> int:
         route.provider_id for route in routes if route.access is ModelAccess.FREE_REMOTE
     }), help="Free hesap anahtarını yerel profilde şifreli sakla.")
     parser.add_argument("--resume-conversation", help="Yerel konuşmayı kimliğiyle yeniden aç.")
+    parser.add_argument("--voice-model-dir", type=Path, help="Yerel SEDA modeliyle mikrofon girişi.")
+    parser.add_argument("--microphone", type=int, help="Açıkça seçilen yerel mikrofon numarası.")
     memory_action = parser.add_mutually_exclusive_group()
     memory_action.add_argument("--list-conversations", action="store_true", help="Yerel konuşma kimliklerini listele.")
     memory_action.add_argument("--show-conversation", metavar="ID", help="Seçilen yerel konuşmanın son 20 kaydını göster.")
@@ -399,6 +406,12 @@ def main() -> int:
     managing_memory = (args.list_conversations or args.show_conversation is not None
                        or args.set_preference is not None or args.list_preferences
                        or args.delete_preference is not None)
+    if args.microphone is not None and (args.voice_model_dir is None or args.microphone < 0):
+        parser.error("Mikrofon seçimi geçerli bir ses modeli dizini gerektirir.")
+    if args.voice_model_dir is not None and (
+            managing_memory or control is not None or args.configure_free is not None
+            or route is None or not args.voice_model_dir.is_dir() or not sys.stdin.isatty()):
+        parser.error("Sesli giriş için yerel model dizini, Brain rotası ve etkileşimli terminal gerekli.")
     if managing_memory and (args.resume_conversation is not None or route is not None
                             or args.configure_free is not None or args.allow_free_alternative):
         parser.error("Yerel hafıza yönetimi ayrı işlemdir.")
@@ -456,7 +469,8 @@ def main() -> int:
                 return 0
             return text_session(profile, started, hub=hub, route=route,
                                 allow_alternative=args.allow_free_alternative, task_class=task_class,
-                                conversation_id=args.resume_conversation)
+                                conversation_id=args.resume_conversation,
+                                voice_model_dir=args.voice_model_dir, microphone=args.microphone)
     except ProfileInUse:
         print("JARVIS: Bu profil zaten açık.", file=sys.stderr, flush=True)
         return 2

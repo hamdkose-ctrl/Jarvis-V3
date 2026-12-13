@@ -7,7 +7,7 @@ from threading import Barrier
 from datetime import datetime, timezone
 from uuid import uuid4
 from jarvis.request import Request, RequestOrigin, RequestSource
-from voice_contract_candidate import CaptureGate, FinalSpeech, request_from_final
+from jarvis.voice_input import CaptureGate, FinalSpeech, request_from_final
 
 
 class RequestBoundaryTests(unittest.TestCase):

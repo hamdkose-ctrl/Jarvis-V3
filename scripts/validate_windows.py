@@ -91,6 +91,7 @@ REQUIRED_TESTS = frozenset({
     "test_worker.WorkerTests.test_dispatch_rejects_unbound_authorization_before_worker",
     "test_brain.BrainPromptTests.test_prompt_exposes_typed_action_schema_to_model",
     "test_application.ApplicationTests.test_natural_read_uses_worker_receipt_instead_of_model_claim",
+    "test_application.ApplicationTests.test_voice_final_uses_same_brain_core_and_clock_receipt_without_write_authority",
     "test_application.ApplicationTests.test_natural_reads_keep_working_when_a_reference_is_pending",
     "test_application.ApplicationTests.test_written_model_report_cannot_execute_or_store_a_success_claim",
     "test_device_authority.DeviceAuthorityTests.test_model_only_local_proposals_never_call_the_device",

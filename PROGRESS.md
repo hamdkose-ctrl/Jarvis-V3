@@ -44,7 +44,9 @@ Bu kart birleşmiş [#33](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/33) i�
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
 | Sıradaki | #29 Windows hazırlık testleri ve 07.1 adaylarının aynı ölçüm koşullarında doğrulanması. |
 
-## Aktif kart — 07.1 mikrofon ve STT
+## Aktif kart — 07.4 ortak sesli istek girişi
+
+Tek yerel sesli istek dilimi. Mevcut mikrofon yakalama ve kesin transkript sahipliği adaydan üretime taşınır. Açık terminal kontrolüyle başlat/bitir. `voice_input.py` kesin `RequestSource.VOICE` isteğini üretir. `__main__.py` tek mevcut Memory → Brain → Core → Worker yolunu kullanır. İlk kabul salt okunur saat/tarih. 06'nın serbest yazıdan değişiklik izni ses için genişletilmez. Sessizlik veya sürücü hatasında istek yok. Önce gerçek oturumda karşıt regresyon, ardından yerel Windows ve canlı modelle fiziksel mikrofon. Üretim TTS, sürekli dinleme, persona arayüzü ve 07'nin bütünü bu ilk dilimden sonra ayrı kabul edilir. 06 geçmiş düzeltmesi #35 açık olduğundan ortak başlangıç dosyası sonraki entegrasyonda onun kaydını koruyacak.
 
 07.2 fiziksel ses deneyi · 07.1 üretim kabulü açık. #29 `4e2f480` üzerinde önce tek cümle mikrofon ve zamanlı hoparlör kesmesi ölçüldü. Yeni deneyde `scripts/voice_preparation/live_device_probe.py` kendi akışını bir yerel kesme sinyaliyle durdurur. Aynı PlaybackBuffer ile sessizde veri teslim edilmediği ve geri açıldığında yeni yanıtın çalındığı gözlenir. Gerçek mikrofon VAD denemesinde önce yalnız hoparlör sesiyle yanlış tetik kontrolü, sonra açık kullanıcı konuşması. Akustik yankı ve fiziksel sessizliğe gecikme ölçülmediyse açık kalır. Deney üretim yetkisi veya Windows ayarlarını değiştirmez. Sıra: dar sürücü testleri, fiziksel deney, güncel Windows doğrulaması. Dosyalar: deney ses sürücüsü, testleri ve ortak zorunlu test listesi. İlk işlem mevcut zamanlı kesmenin mikrofon sinyali alamamasını doğrulamak.
 

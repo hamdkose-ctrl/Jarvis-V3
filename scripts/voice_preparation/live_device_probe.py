@@ -9,81 +9,13 @@ import math
 import platform
 import sys
 import time
-from array import array
 from importlib.metadata import version
 from pathlib import Path
 from threading import Event, Thread
-from voice_contract_candidate import CaptureGate, PlaybackBuffer, Offer
+from jarvis.voice_input import RATE, capture
+from voice_contract_candidate import PlaybackBuffer, Offer
 from voice_probe import words, edits, percentile, model_fingerprint
 from uuid import uuid4
-
-RATE = 16000
-BLOCK = 320  # 20ms requested; actual device latency is reported separately
-
-
-def pcm_to_float(data):
-    values = array('h')
-    values.frombytes(bytes(data))
-    if sys.byteorder != 'little':
-        values.byteswap()
-    return [v / 32768 for v in values]
-
-
-def capture(recognizer, sd, device, stop, *, max_seconds=30, ready=None, clock=time.perf_counter):
-    """User-opened, user-released capture; no partials, no overflow final.
-    Blocking device read runs on a worker, not a GUI or asyncio thread.
-    """
-    gate = CaptureGate()
-    token = gate.begin('local-experiment', uuid4().hex)
-    decoder = recognizer.stream()
-    frames = 0
-    parts = []
-    release_seen = None
-    started = clock()
-    try:
-        with sd.RawInputStream(device=device, samplerate=RATE, blocksize=BLOCK,
-                               channels=1, dtype='int16', latency='low') as stream:
-            latency_ms = stream.latency * 1000
-            started = clock()
-            if ready is not None:
-                ready.set()
-            while not stop.is_set():
-                if clock() - started >= max_seconds:
-                    raise TimeoutError('capture deadline')
-                data, overflow = stream.read(BLOCK)
-                if overflow:
-                    raise RuntimeError('input overflow')
-                if stop.is_set():
-                    # Finish the already-started read; never start another block.
-                    # Up to one block can straddle release in this blocking probe.
-                    release_seen = clock()
-                samples = pcm_to_float(data)
-                if len(samples) != BLOCK:
-                    raise RuntimeError('incomplete microphone block')
-                frames += len(samples)
-                decoder.accept(samples, sample_rate=RATE)
-                if decoder.is_endpoint:
-                    part = decoder.end_utterance().strip()
-                    if part:
-                        parts.append(part)
-            if release_seen is None:
-                release_seen = clock()
-        if not frames:
-            gate.invalidate(token)
-            return None, {'status':'empty_capture','frames':0,'release_observed_to_final_ms':None}
-        gate.release(token)
-        tail = decoder.finish().strip()
-        if tail:
-            parts.append(tail)
-        final = gate.final(token, ' '.join(parts))
-        return final, {'status':'final' if final else 'no_speech', 'frames':frames,
-                       'device_latency_ms':latency_ms,
-                       'release_observed_to_final_ms':(clock()-release_seen)*1000,
-                       'natural_segments':len(parts)-bool(tail)}
-    except BaseException:
-        gate.invalidate(token)
-        raise
-
 
 def chunks_pcm(tts, text):
     import numpy as np

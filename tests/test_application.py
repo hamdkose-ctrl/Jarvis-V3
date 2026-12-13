@@ -359,6 +359,49 @@ class ApplicationTests(unittest.TestCase):
         turn, = memory.history(memory.conversations()[0])
         self.assertRegex(turn.reply, r"clock.read; gözlenen=\d\d:\d\d:\d\d")
 
+    def test_voice_final_uses_same_brain_core_and_clock_receipt_without_write_authority(self):
+        from jarvis.decision import ActionProposal, Argument, GoalRelation, TaskShape
+        from jarvis.request import RequestSource
+        from jarvis.voice_input import CaptureGate, request_from_final
+        from jarvis.windows_device import WindowsDevice
+
+        received = []
+
+        def microphone(origin, model_dir, device):
+            for text in ("Şu an saat kaç?", "Ekranı yüzde 48 yap."):
+                gate = CaptureGate()
+                handle = gate.begin(origin.profile_id, origin.session_id)
+                gate.release(handle)
+                yield request_from_final(gate.final(handle, text), origin)
+
+        async def answer(hub, profile, context, catalog, *, route, allow_alternative, on_event):
+            received.append(context.request.source)
+            action = (ActionProposal("clock.read", (Argument("zone", "local"),))
+                      if len(received) == 1 else
+                      ActionProposal("pc.set_brightness", (Argument("level", 48),)))
+            decision = BrainDecision(context.request, DecisionKind.TASK, "test",
+                                     relation=GoalRelation.NEW, task_shape=TaskShape.DIRECT,
+                                     action=action, reply="Model sonucu.")
+            return BrainTurn(decision, 5, route.provider_id, route.model_id)
+
+        stdout = StringIO()
+        route = SimpleNamespace(provider_id="gemini", model_id="gemini-3.5-flash-lite")
+        with redirect_stdout(stdout), patch("jarvis.__main__.microphone_requests", new=microphone), \
+                patch("jarvis.__main__.brain_decide", new=answer), \
+                patch.object(WindowsDevice, "write_level") as write:
+            self.assertEqual(text_session(ProfilePaths(self.root), 0, hub=None, route=route,
+                                          voice_model_dir=self.root), 0)
+        write.assert_not_called()
+        self.assertEqual(received, [RequestSource.VOICE, RequestSource.VOICE])
+        self.assertRegex(stdout.getvalue(), r"clock.read; gözlenen=\d\d:\d\d:\d\d")
+        self.assertIn("Yürütülmedi:", stdout.getvalue())
+        self.assertEqual([e["source"] for e in self.records() if e["event"] == "worker.result"],
+                         ["voice"])
+        memory = Memory(ProfilePaths(self.root))
+        turns = memory.history(memory.conversations()[0])
+        self.assertEqual([turn.request.source for turn in turns], received)
+        self.assertRegex(turns[0].reply, r"clock.read; gözlenen=\d\d:\d\d:\d\d")
+
     def test_written_model_report_cannot_execute_or_store_a_success_claim(self):
         from jarvis.decision import ActionProposal, Argument, GoalRelation, TaskShape
         from jarvis.windows_device import WindowsDevice
