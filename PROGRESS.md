@@ -98,6 +98,8 @@
 
 - 06.4 yerel sonuç: RED’de bekleme bildirimi yok, 2 ms refleks 3002 ms sayılıyordu ve kesinti sonrası etki belirsizliği yazılmıyordu. GREEN’de Windows işi 0,5 saniyeyi aşarsa tek bekleme mesajı, hızlı işte sessizlik; yalnız gerçek makbuza başarı, Ctrl+C’de sonuç doğrulanmadı. Refleks kararı Windows yürütmesinden ve model ölçümünden ayrı. Odak CLI 22 PASS + 1 beklenen atlama; tüm yerel Windows 165 PASS + 1 beklenen atlama. Sonraki: temiz SHA ile kilitli doğrulama ve gerçek salt okunur saat/tarih süresi. 06.4’ün doğal yazma ile son birleşik kabulü, 05/06.3 ve #18 açık; Actions 06 sonunda.
 
+- 06.4 exact yerel kanıtı: üretim başı `8bc99d66a4d86d92c60395040de54c9d45a64c91`, kilitli çevrimdışı Windows 8/8, çıkış 0, 165 PASS + 1 beklenen atlama. İzole gerçek Windows terminalinde 32 saat/tarih isteği: refleks medyan 0,005 / p95 0,013 / en çok 0,014 ms; Windows çağrısı medyan 0,268 / p95 0,495 ms; yazılı istekten makbuza medyan 5,574 / p95 6,952 ms. Model çağrısı 0; bu ölçüm model gecikmesini veya cihaz yazımını temsil etmez. “Sus” iş iptali/Worker olmadı; sonraki saat okuması başarıyla işlendi. Yavaş sonuç ve terminal kesintisi kontrollü testle kanıtlandı, fiziksel kesilen yazma denenmedi. Bu satır belge kaydıdır; önceki SHA üretim kanıtıdır. #18 doğal kabulü ve 06.3 açık; 06.4’ün nihai birleşik kabulü ve GitHub Actions 06 kapanışında.
+
 ## 2a. Geçmiş uygulama kartı — 06.1
 
 - Amaç: yazılı girişte kesin ve bağlamsız komutu model olmadan tipli öneriye çevir; aynı Core yetki sınırından geçir. Genel doğal dil için tek yorumlayıcı Brain olarak kalır.
