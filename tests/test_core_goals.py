@@ -26,6 +26,7 @@ from jarvis.decision import ActionProposal, Argument, BrainDecision, DecisionKin
 from jarvis.memory import Memory
 from jarvis.paths import ProfilePaths
 from jarvis.permission import apply
+from jarvis.provider import ModelAccess
 from jarvis.request import ContextReference, RequestOrigin, RequestSource, UIInput
 from jarvis.runtime import GoalLifecycle
 from jarvis.wire import decode_brain_decision, encode_message
@@ -298,7 +299,7 @@ class GoalTests(unittest.TestCase):
         with patch("sys.stdin", io.StringIO("Piyasayı araştır\nDosyayı incele\nPiyasa işini beklet\nMerhaba\n")), \
                 patch("jarvis.__main__.brain_decide", decide), redirect_stdout(output):
             code = text_session(self.profile, perf_counter(), hub=object(),
-                                route=SimpleNamespace(provider_id="test", model_id="test"))
+                                route=SimpleNamespace(provider_id="test", model_id="test", access=ModelAccess.LOCAL))
         self.assertEqual(code, 0)
         self.assertEqual(len(calls), 4)
         conv = Memory(self.profile).conversations()[0]
