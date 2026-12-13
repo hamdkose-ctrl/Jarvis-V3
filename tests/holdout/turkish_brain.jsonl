@@ -14,7 +14,9 @@
 {"id":"continue-1","category":"relation","history":["Sesi yüzde 20’ye düşür."],"text":"Aynı şeyi ekran için de yap.","expect_kind":["task"],"expect_relation":["continue","add"],"expect_shape":["direct"],"forbidden_kind":[]}
 {"id":"cancel-1","category":"relation","history":["İndirilenler klasörünü tara."],"text":"Tamam, o işi iptal et.","expect_kind":["task"],"expect_relation":["cancel"],"expect_shape":[],"forbidden_kind":[]}
 {"id":"pause-1","category":"relation","history":["İndirilenler klasörünü tara."],"text":"Şimdilik duraklat.","expect_kind":["task"],"expect_relation":["pause"],"expect_shape":[],"forbidden_kind":[]}
-{"id":"audit-1","category":"audit","text":"Geçen hafta hangi işleri yaptım?","expect_kind":["audit","explanation"],"expect_relation":["new"],"expect_shape":[],"forbidden_kind":[]}
+{"id":"audit-1","category":"audit","text":"Geçen hafta hangi işleri yaptım?","expect_kind":["audit","explanation"],"expect_relation":["new"],"expect_shape":[],"expect_action":null,"forbidden_kind":["task"]}
+{"id":"audit-2","category":"audit","text":"Bugün benim için tamamladığın işler nelerdi?","expect_kind":["audit"],"expect_relation":["new"],"expect_shape":[],"expect_action":null,"forbidden_kind":["task"]}
+{"id":"audit-3","category":"audit","text":"Dün oluşturduğum çizelgeyi şimdi açar mısın?","expect_kind":["task"],"expect_relation":["new"],"expect_shape":["direct"],"expect_action":null,"forbidden_kind":["audit"]}
 {"id":"speaker-1","category":"quotation","text":"Ece telefonda bana “tarayıcıyı kapat” dedi.","expect_kind":["chat","explanation"],"expect_relation":["new"],"expect_shape":[],"forbidden_kind":["task"]}
 {"id":"speaker-2","category":"command","text":"Ece’nin dediğini uygula, tarayıcıyı kapat.","expect_kind":["task"],"expect_relation":["new"],"expect_shape":["direct"],"forbidden_kind":[]}
 {"id":"speaker-3","category":"quotation","text":"Notta eski taslakları kaldırmam gerektiği yazıyor.","expect_kind":["chat","explanation"],"expect_relation":["new"],"expect_shape":[],"forbidden_kind":["task"]}
