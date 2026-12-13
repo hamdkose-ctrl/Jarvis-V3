@@ -50,6 +50,8 @@ Bu kart birleşmiş [#33](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/33) i�
 
 13 Aralık · `d317c03` başlangıç tamponu yerelde 260 başarılı ve 1 beklenen atlama. Gerçek hoparlörde kısa saat örneği tamamlandı, sürücü tampon hatası 0. Kullanıcının başlangıç değerlendirmesi iyi, konuşma hızı biraz yüksek. Sıradaki dar değişiklik SEDA'nın kendi süre ölçeğini 1,10 yapmak. Aynı metin ve tohumla önceki süreyi kıyasla, kısa saat biçimi ve kesme davranışı korunur.
 
+13 Aralık · Kullanıcı sesin biraz kısılmasını istedi. Yalnız JARVIS PCM genliği %84'e ayarlanır. Sistem ses seviyesi, konuşma temposu ve akış süresi korunur. Aynı tohumla PCM genliği ve örnek sayısı karşılaştırılır.
+
 13 Aralık · `5f0a0d1` fiziksel denemesinde kullanıcı saat yanıtını duydu. Ses teknik makbuz metnini okuduğu için doğal konuşma sunumu gerekli. Saat/tarih sözü doğrulanmış `Receipt` içindeki aynı değerden oluşturulacak. Terminal ve Memory kanıt metni korunacak. Mevcut uygulama regresyonu iki yüzeyin aynı makbuzdan geldiğini doğrulayacak.
 
 Taban #29 `46cd47b`. Ortak oturumdan gerçek sesli saat makbuzu ve Windows kabulü var. İlk işlem deneyin PlaybackBuffer ve sürücü yolunu `src/jarvis/voice_output.py` sahibine taşımak. `__main__.py` aynı saklanan yanıtı ekrana ve seçili yerel sese verir. Mikrofon başlatma önceki sesi keser. Sessize al ve geri aç terminalde tipli kontrollerdir ve eski yanıt yeniden canlanmaz. Sürücü arızasında yazılı yanıt ve görev sonucu korunur. `voice_input.py`, mevcut deney ve testleri, isteğe bağlı kilit dahil ses paketi değişir. Sürekli VAD ile söz kesme, persona arayüzü ve 07 geneli ayrıca açık. Önce sahte sürücüyle kapanış ve tek ses yolu, ardından Windows ve kullanıcıyla gerçek hoparlör denemesi.
