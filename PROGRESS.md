@@ -11,7 +11,7 @@
 | Alan | Gerçek durum |
 |---|---|
 | Aktif aşama | 06 — Refleks ve ilk Windows araçları |
-| Aktif alt görev | 06.2 yerel ve gerçek Windows kabulü tamam; 06.3 ön kontrol |
+| Aktif alt görev | 06.3 doğal yazma kabulü #18 ile açık; 06.4’ün bağımsız yazılı bekleme ve ölçüm dilimi aktif |
 | Tamamlanan | 2/31 aşama TAMAMLANDI (00, 01). 02–05 KABULDE: kod var, gerçek üretim zinciri eksik. |
 | Açık gerçek eksikler | 04.3 son ana dal ölçümü %76,5 < %95 hedefi. Yerel Windows kataloğu dolu, fiziksel değişiklik ve 05 üretim kabulü açık. |
 | 05.5 kabul | [PR #11](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/11) merged; exact kabul head `ee99560f438c315abc957346f74470c20856971a`, CI SUCCESS, iş PC PASSED (`validation.exit_code=0`, 132 test), merge/main `330cbb1`. |
@@ -25,7 +25,7 @@
 | 01 kabul | [PR #3](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/3) merged; exact kabul head `3a418dccf8cfdfb91a5ef202e150ccb4e55caed9`, merge/main `528c51738e8988a37ebc2254d7c9c80b699cea45`, diff boş. |
 | 02 kabul | [PR #4](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4) merged; exact head `54a7906dffa91f8c3f407873d17c2fe8831cc7f8`, main `2b7369de99d5bc18679b962a329f1290a91421f6`, ağaç aynı; [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48649230846), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600789897), 66 PASS + 1 beklenen skip, exit 0. |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | 06.3 doğal yazılı komutları güvenli biçimde aynı Windows Worker'a bağlama; #18 ortak giriş ve yetki değişikliklerini uzlaştır. 06.4 ve 07 başlamadı. |
+| Sıradaki | #18’in ortak kabulü beklenirken 06.4 yazılı bekleme/sonuç ve ölçüm; doğal yazma ile 05/06 kapanışı açık, 07 başlamadı. |
 
 ## 2. Aktif uygulama kartı — 06.2
 
@@ -89,6 +89,14 @@
 - İlk aynı 8 girdi: Gemini 8/8; Cloudflare 7/8, 1 aktarma yanlış eylem önerisi; Groq ölçülebilen 3/5, 1 yanlış seviye (34 yerine 4), 1 yanlış aktarma önerisi, 2 kota hatası ve 1 çalıştırılmayan. Core bütün hatalı eylemleri ve tek başına modelden gelen diğer yerel yazma önerilerini reddetti.
 - Gemini ikinci, yeni 12 örnek: 7 ölçülebildi; 6 doğru, 1 tırnaksız aktarım yanlış ekran önerisi (Core reddetti). 1 kota hatası, 4 çalıştırılmayan. Böylece üç rotanın üçünde de en az bir kullanıcı talimatı olmayan ifade eylem önerdi. İlk küçük başarı model seçimi ya da 06.3 kabulü değildir.
 - Karar: varsayılan model, yol haritası, #16/#18 ve cihaz yetkisi değişmedi. Sonraki iş: 04.3 ile aynı sahipte, mevcut ölçüm aracına gerçek Windows kataloğu ve eylem/argüman ile yanlış yazma göstergesini ekleyecek küçük bir doğrulama dilimi; daha geniş, önceden görülmemiş Türkçe üzerinde ayrımı ölç. Tek kullanıcının açık isteği için ikinci genel onay dayatma veya model çıktısına yetki verme mimari karar sayılır; burada uygulanmadı. 05/06.3 açık, 06.4 ve Actions bekler.
+
+### Aktif 06.4 kartı — kısa işlem beklemesi, dürüst sonuç ve süre ayrımı
+
+- 13 Aralık TRT, Hamdi’nin ara işi: #18 kotasını beklerken yalnız şimdiden çalışan Windows yolunda 06.4. Taban `b29c214165d2270ff9732192f588e4904fb5eb52`: 162 Windows PASS + 1 beklenen atlama. #18/06.3 önkoşulu ve 05 gerçek kabulü kapanmadı.
+- Mevcut sorun: CLI, kısa Windows işi uzayınca sessiz; refleks ölçüsü başvuru/SQLite/günlük süresini de sayıyor; Ctrl+C işlem beklemesini durdurduğunda terminalde doğrulanmamış cihaz sonucu ayrışmıyor. Sahip CLI (`src/jarvis/__main__.py`); Worker ve Core sözleşmesi değişmez.
+- RED: `tests/test_application.py` gerçek yazılı döngüsünde geciken doğrulanmamış Windows sonucu, ayrı iç karar/worker süresi ve kesinti; GREEN: hızlı iş sessiz, yavaş işte tek bekleme bildirimi, gerçek Worker sonucu veya doğrulanmadı; ayrı süre. Geri alınabilir yerel adım, model çağrısı ve donanım yazımı yok. Ses kesme, işi iptal etmeye dönmez; gerçek ses 07, kalıcı görev iptali 08. Odak test → tam Windows → temiz exact HEAD ve gerçek salt okunur saat/tarih süresi; push, merge, Actions veya aşama kapanışı yok.
+
+- 06.4 yerel sonuç: RED’de bekleme bildirimi yok, 2 ms refleks 3002 ms sayılıyordu ve kesinti sonrası etki belirsizliği yazılmıyordu. GREEN’de Windows işi 0,5 saniyeyi aşarsa tek bekleme mesajı, hızlı işte sessizlik; yalnız gerçek makbuza başarı, Ctrl+C’de sonuç doğrulanmadı. Refleks kararı Windows yürütmesinden ve model ölçümünden ayrı. Odak CLI 22 PASS + 1 beklenen atlama; tüm yerel Windows 165 PASS + 1 beklenen atlama. Sonraki: temiz SHA ile kilitli doğrulama ve gerçek salt okunur saat/tarih süresi. 06.4’ün doğal yazma ile son birleşik kabulü, 05/06.3 ve #18 açık; Actions 06 sonunda.
 
 ## 2a. Geçmiş uygulama kartı — 06.1
 

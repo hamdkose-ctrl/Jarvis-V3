@@ -1,5 +1,6 @@
 """Exercise the real module entry and Windows profile ownership."""
 
+import asyncio
 import json
 from contextlib import redirect_stdout
 from io import StringIO
@@ -85,6 +86,87 @@ class ApplicationTests(unittest.TestCase):
         accepted = [e["request_id"] for e in events
                     if e["event"] == "worker.result" and e["status"] == "ok"]
         self.assertEqual(accepted, expected_ids[1:])
+
+    def test_slow_windows_operation_announces_once_and_never_claims_failed_effect(self):
+        from jarvis.windows_worker import WindowsWorker
+        from jarvis.worker import WorkerResult
+
+        async def worker_run(worker, authorization):
+            action = authorization.proposal
+            if action.capability_id == "date.read":
+                return WorkerResult(action.capability_id, authorization.request.request_id,
+                                    action.arguments, "2026-12-13")
+            await asyncio.sleep(0.04)
+            return WorkerResult(action.capability_id, authorization.request.request_id,
+                                action.arguments, detail="Windows sonucu doğrulanmadı.")
+
+        supplied = StringIO("Tarih ne\nSaat kaç?\n")
+        stdout = StringIO()
+        with patch("sys.stdin", supplied), redirect_stdout(stdout), \
+                patch.object(WindowsWorker, "run", new=worker_run), \
+                patch("jarvis.__main__._WINDOWS_WAIT_NOTICE_SECONDS", 0.005, create=True):
+            self.assertEqual(text_session(ProfilePaths(self.root), 0, hub=None), 0)
+
+        output = stdout.getvalue()
+        notice = "Windows yanıtını bekliyorum."
+        self.assertEqual(output.count(notice), 1)
+        self.assertLess(output.index("date.read; gözlenen="), output.index(notice))
+        self.assertLess(output.index(notice), output.index("Windows sonucu doğrulanmadı."))
+        self.assertNotIn("Yapıldı: clock.read", output)
+        self.assertEqual([e["status"] for e in self.records() if e["event"] == "worker.result"],
+                         ["ok", "error"])
+
+    def test_reflex_duration_excludes_log_delay_and_windows_time(self):
+        from jarvis.__main__ import write_event
+        from jarvis.reflex import propose_reflex
+        from jarvis.windows_worker import WindowsWorker
+        from jarvis.worker import WorkerResult
+
+        now = 1.0
+
+        def fake_match(request):
+            nonlocal now
+            now += 0.002
+            return propose_reflex(request)
+
+        def timed_log(log, event):
+            nonlocal now
+            write_event(log, event)
+            if event.event == "request.received":
+                now += 3.0
+
+        async def worker_run(worker, authorization):
+            nonlocal now
+            now += 0.030
+            return WorkerResult("clock.read", authorization.request.request_id,
+                                authorization.proposal.arguments, "03:10:00")
+
+        with patch("sys.stdin", StringIO("Saat kaç?\n")), redirect_stdout(StringIO()), \
+                patch("jarvis.__main__.perf_counter", new=lambda: now), \
+                patch("jarvis.__main__.propose_reflex", new=fake_match), \
+                patch("jarvis.__main__.write_event", new=timed_log), \
+                patch.object(WindowsWorker, "run", new=worker_run):
+            self.assertEqual(text_session(ProfilePaths(self.root), 0, hub=None), 0)
+
+        events = {event["event"]: event for event in self.records()}
+        self.assertEqual(events["reflex.matched"]["duration_ms"], 2.0)
+        self.assertEqual(events["worker.result"]["duration_ms"], 30.0)
+        self.assertFalse(any(event.startswith("model.") for event in events))
+
+    def test_interrupt_reports_unverified_windows_outcome_not_muting(self):
+        from jarvis.windows_worker import WindowsWorker
+
+        async def interrupt(worker, authorization):
+            raise KeyboardInterrupt
+
+        stdout = StringIO()
+        with patch("sys.stdin", StringIO("Saat kaç?\n")), redirect_stdout(stdout), \
+                patch.object(WindowsWorker, "run", new=interrupt):
+            self.assertEqual(text_session(ProfilePaths(self.root), 0, hub=None), 130)
+        self.assertIn("Bekleme durdu. Windows işleminin sonucu doğrulanmadı.", stdout.getvalue())
+        self.assertNotIn("Yapıldı:", stdout.getvalue())
+        self.assertEqual([e["status"] for e in self.records() if e["event"] == "worker.cancelled"],
+                         ["cancelled"])
 
     def test_exact_volume_reports_only_verified_readback(self):
         from jarvis.windows_device import Level, WindowsDevice

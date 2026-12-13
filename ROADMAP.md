@@ -221,7 +221,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ### 06 — Refleks ve ilk Windows araçları
 
-**Durum:** AKTİF — 06.1 kesin refleks.
+**Durum:** AKTİF — 06.3 doğal yazma kabulü açık; 06.4 bağımsız yerel doğrulamada.
 
 **Bağımlılık:** 05'in doğrulanmış Core/Worker sözleşmesi; 05'in gerçek Windows yürütme kabulü 06.2–06.3'te ayrıca ölçülür.
 

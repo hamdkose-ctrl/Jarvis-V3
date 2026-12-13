@@ -34,6 +34,9 @@ from .request import RequestOrigin, RequestSource
 from .runtime import Correlation, EventStatus, RuntimeEvent, RuntimeProblem
 
 
+_WINDOWS_WAIT_NOTICE_SECONDS = 0.5
+
+
 class ProfileInUse(Exception):
     """Another process owns this profile."""
 
@@ -56,12 +59,13 @@ def profile_owner(profile: ProfilePaths):
         yield
 
 
-def record(log, session_id, event, status, started, *, request=None, error_code=None):
+def record(log, session_id, event, status, started, *, request=None, error_code=None, finished=None):
+    end = perf_counter() if finished is None else finished
     trace = Correlation(session_id) if request is None else Correlation.from_request(request)
     entry = RuntimeEvent(
         correlation=trace, component="application", event=event,
         timestamp=datetime.now(timezone.utc),
-        duration_ms=round((perf_counter() - started) * 1000, 3),
+        duration_ms=round((end - started) * 1000, 3),
         status=EventStatus(status),
         source=None if request is None else request.source,
         problem=None if error_code is None else RuntimeProblem(error_code),
@@ -94,6 +98,19 @@ def core_reason(verdict) -> str:
     return "core.pending_confirmation"
 
 
+async def run_windows_step(verdict, workers, scope):
+    # This timer only presents progress. It neither retries nor changes the effect.
+    timer = asyncio.get_running_loop().call_later(
+        _WINDOWS_WAIT_NOTICE_SECONDS,
+        lambda: print("JARVIS: Windows yanıtını bekliyorum.", flush=True))
+    started = perf_counter()
+    try:
+        step = await execute(verdict, workers, scope)
+        return step, started, perf_counter()
+    finally:
+        timer.cancel()
+
+
 def report_core_verdict(log, decision, catalog, scope, received, *, workers, trusted_control=None):
     verdict = permission_apply(decision, catalog, scope, trusted_control=trusted_control)
     record(log, decision.request.session_id, "core.verdict", "ok", received,
@@ -101,11 +118,18 @@ def report_core_verdict(log, decision, catalog, scope, received, *, workers, tru
     if not isinstance(verdict, Authorization):
         response = core_describe(verdict)
     else:
-        started = perf_counter()
-        step = asyncio.run(execute(verdict, workers, scope))
+        waiting_started = perf_counter()
+        try:
+            step, started, finished = asyncio.run(run_windows_step(verdict, workers, scope))
+        except KeyboardInterrupt:
+            record(log, decision.request.session_id, "worker.cancelled", "cancelled",
+                   waiting_started, request=decision.request)
+            print("JARVIS: Bekleme durdu. Windows işleminin sonucu doğrulanmadı.", flush=True)
+            raise
         accepted = isinstance(step, Receipt)
         record(log, decision.request.session_id, "worker.result", "ok" if accepted else "error",
-               started, request=decision.request, error_code=None if accepted else "worker.unverified")
+               started, finished=finished, request=decision.request,
+               error_code=None if accepted else "worker.unverified")
         response = step_describe(step)
     print("JARVIS: " + response, flush=True)
     return response
@@ -152,10 +176,13 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     print(f"JARVIS: Konuşma: {conversation_id}", flush=True)
                 memory.record_request(conversation_id, request, origin=origin)
                 # A context-free protocol command cannot consume a pending question.
+                reflex_started = perf_counter()
                 proposal = propose_reflex(request)
                 if proposal is not None:
+                    reflex_finished = perf_counter()
                     record(log, session_id, "request.received", "ok", received, request=request)
-                    record(log, session_id, "reflex.matched", "ok", received, request=request)
+                    record(log, session_id, "reflex.matched", "ok", reflex_started,
+                           finished=reflex_finished, request=request)
                     decision = BrainDecision(
                         request, DecisionKind.TASK, "exact_reflex", relation=GoalRelation.NEW,
                         task_shape=TaskShape.DIRECT, action=proposal)
