@@ -21,6 +21,9 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_core_goals.GoalTests.test_explicit_goal_selection_cannot_be_overridden_by_model",
+    "test_core_goals.GoalTests.test_goal_reference_cannot_be_used_as_domain_resource",
+    "test_core_goals.GoalTests.test_current_text_ingress_uses_one_decision_per_turn_and_keeps_two_goals",
     "test_core_goals.GoalTests.test_two_goals_reopen_and_independent_control",
     "test_core_goals.GoalTests.test_no_last_goal_guess_and_feedback_bound_to_request",
     "test_core_goals.GoalTests.test_wrong_owner_and_other_conversation_rejected",
