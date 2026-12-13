@@ -177,8 +177,10 @@ def system_prompt(catalog: Catalog, context: ConversationContext, *, include_rec
 def prompt_memory_sources(context: ConversationContext, *, include_recall: bool):
     """Exact bounded Memory provenance, not a Brain decision or an action reference."""
     sources = [("preference", item.key) for item in context.preferences[:MAX_PREFERENCES]]
-    sources.extend(("event", turn.request.request_id)
-                   for turn in context.model_history[-MAX_HISTORY:])
+    for turn in context.model_history[-MAX_HISTORY:]:
+        sources.append(("event", turn.request.request_id))
+        if turn.reply is not None:
+            sources.append(("reply", turn.request.request_id))
     if include_recall:
         sources.extend(("knowledge", str(item.version)) for item in context.recalled_knowledge[:RECALL_SELECTED_LIMIT])
         sources.extend(("event", turn.request.request_id) for turn in context.recalled_events[:RECALL_SELECTED_LIMIT])
