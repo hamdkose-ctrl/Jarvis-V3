@@ -7,13 +7,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from jarvis.brain import (BrainContractError, MAX_HISTORY, decide, system_prompt,
+from jarvis.brain import (BrainContractError, decide, system_prompt,
                           task_preview)
 from jarvis.candidates import Candidate, CandidateKind, CandidateSnapshot
 from jarvis.capability import (ArgumentSpec, Capability, CapabilityHub, EffectKind, Support,
                                ValueKind)
 from jarvis.catalog import Catalog, CatalogEntry
-from jarvis.context import build_context
+from jarvis.context import MAX_HISTORY, build_context
 from jarvis.decision import DecisionKind
 from jarvis.memory import Memory
 from jarvis.paths import ProfilePaths
@@ -93,6 +93,12 @@ class BrainPromptTests(BrainCase):
         self.assertIn("Yalnız tek bir JSON nesnesi", prompt)
         history_lines = [line for line in prompt.splitlines() if line.startswith("- kullanıcı:")]
         self.assertLessEqual(len(history_lines), MAX_HISTORY)
+
+    def test_prompt_exposes_typed_action_schema_to_model(self):
+        prompt = system_prompt(self.catalog, self.ask("Please open a.txt"))
+        self.assertIn("files.open | (target:text)", prompt)
+        self.assertIn('"capability_id"', prompt)
+        self.assertIn('"arguments"', prompt)
 
     def test_explicit_preferences_reach_the_brain_prompt(self):
         self.memory.set_preference("hitap", "bana patron diye hitap et",

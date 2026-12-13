@@ -2,7 +2,7 @@
 
 **Revizyon 5 · 10 Aralık 2026 — depo başlangıç kaydı**  
 **Depo:** `hamdkose-ctrl/Jarvis-V3`  
-**Durum:** 00–05 tamamlandı. 06 aktif. Güncel devir ve kanıtlar PROGRESS.md içindedir.
+**Durum:** 00–06 tamamlandı. 07 aktif. Güncel devir ve kanıtlar PROGRESS.md içindedir.
 
 Bu dosya Brain (BRAIN-00–11), OTONOM (OTO-1–9), SERBEST (SER-1–4), genel ürün yol haritası ve araştırma defterindeki 15 araştırma ile Harness² deneyini **tek uygulama sırasına** bağlar. `ARCHITECTURE.md` mimari sözleşmedir, `AGENTS.md` geliştirme usulüdür, `PROGRESS.md` canlı iş ve devir kaydının tek kaynağıdır. Bunlar ikinci iş kuyruğu değildir. V2 kodu, eski PR durumları, legacy/uyumluluk/göç adımları ve eski başarı etiketleri alınmaz.
 
@@ -48,7 +48,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ## 3. Tek sıra ve ilerleme
 
-**Tamamlanan aşamalar 6/31 (00–05).** Gerçek Windows araçlarının bağlantısı ve cihaz sonuçları 06'da doğrulanır.
+**Tamamlanan aşamalar 7/31 (00–06).**
 
 | Aşama | Konu | Durum | Önceki bağımlılık | Somut kazanım |
 |---|---|---|---|---|
@@ -58,8 +58,8 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 | 03 | Bağlam ve referanslar | TAMAMLANDI | 01–02; temel kalıcı geçmiş/tercihler, 08 ve 12'de genişleyecek. | Bağlamlı konuşma ve gerçek referans. |
 | 04 | Tek Brain | TAMAMLANDI | 01–03 | Doğal Türkçe anlayan ilk Brain. |
 | 05 | Core ve hafif yetki | TAMAMLANDI | 01–04 | Kullanıcıyı yormayan gerçek yürütme sınırı. |
-| 06 | Refleks ve ilk Windows araçları | AKTİF | 05 | İlk kullanılabilir yazılı PC asistanı. |
-| 07 | Ses ve persona | BAŞLANMADI | 06; ses olayları 01'de tanımlanan aynı girişten gider. | İlk gerçek voice-first JARVIS. |
+| 06 | Refleks ve ilk Windows araçları | TAMAMLANDI | 05 | İlk kullanılabilir yazılı PC asistanı. |
+| 07 | Ses ve persona | AKTİF | 06; ses olayları 01'de tanımlanan aynı girişten gider. | İlk gerçek voice-first JARVIS. |
 | 08 | Hedef ve yaşam döngüsü | BAŞLANMADI | 05–07 | Tek kalıcı görev gerçeği. |
 | 09 | Planlama | BAŞLANMADI | 08 | Tek planlama sözleşmesi. |
 | 10 | Canonical Scheduler | BAŞLANMADI | 08–09 | Çok görevli tek motor. |
@@ -224,8 +224,10 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ### 06 — Refleks ve ilk Windows araçları
 
-**Durum:** BAŞLANMADI  
-**Bağımlılık:** 05  
+**Durum:** TAMAMLANDI — #16 ile Windows cihaz kabulü doğrulandı ve main’e birleşti.
+
+**Bağımlılık:** 05'in doğrulanmış Core/Worker sözleşmesi; 05'in gerçek Windows yürütme kabulü 06.2–06.3'te ayrıca ölçülür.
+
 **Kazanım:** İlk kullanılabilir yazılı PC asistanı.
 
 **İş sırası**
@@ -237,11 +239,11 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 **Gerçek kabul:** Windows'ta ses/parlaklık/açma gerçek değerleri; yanlış birleşik komut refleksi tetiklemez. Refleks 0 LLM ve hedef <5 ms yalnız iç karar süresi için; uçtan uca Windows gecikmesi ayrı.
 
-**Kanıt / SHA:** Henüz yok.
+**Kanıt / SHA:** [#16](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/16) kabul başı `51eabb7`, birleşme `0a1f08b`. Windows ve cihaz ölçümleri PR kaydında.
 
 ### 07 — Ses ve persona
 
-**Durum:** BAŞLANMADI  
+**Durum:** AKTİF — 07.1 cihaz ve STT doğrulaması, hazırlık #29.
 **Bağımlılık:** 06; ses olayları 01'de tanımlanan aynı girişten gider.  
 **Kazanım:** İlk gerçek voice-first JARVIS.
 

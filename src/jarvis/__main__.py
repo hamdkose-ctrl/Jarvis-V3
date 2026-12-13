@@ -15,21 +15,28 @@ from time import perf_counter
 from uuid import uuid4
 
 from .paths import ProfilePaths, development_profile
-from .memory import HistoryTurn, Memory
-from .brain import MAX_HISTORY, BrainContractError, decide as brain_decide, task_preview
-from .candidates import Candidate, CandidateKind, CandidateSnapshot
-from .catalog import Catalog
-from .capability import CapabilityHub
-from .context import build_context
-from .decision import DecisionKind, GoalRelation
-from .core import Refused, TrustedScope, describe as core_describe
+from .memory import Memory
+from .brain import BrainContractError, decide as brain_decide, task_preview
+from .context import MAX_HISTORY, build_context
+from .capability import ValueKind
+from .core import Authorization, Instruction, Refusal, Refused, TrustedScope, describe as core_describe
+from .decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation
+from .windows_device import WindowsDevice
+from .windows_worker import WindowsWorker, read_instruction
+from .worker import Receipt, describe as step_describe, execute
 from .permission import apply as permission_apply
 from .credentials import CredentialError, ProfileSecrets
 from .provider import ModelAccess, ModelClass, ProviderError
 from .provider_catalog import provider_hub
 from .provider_http import valid_bearer, valid_cloudflare_account
-from .request import RequestOrigin, RequestSource
+from .reflex import propose_reflex
+from .request import RequestOrigin, RequestSource, UIInput
 from .runtime import Correlation, EventStatus, RuntimeEvent, RuntimeProblem
+
+
+_WINDOWS_WAIT_NOTICE_SECONDS = 0.5
+# This is the measured stage-06 route; an untested fallback cannot enable effects.
+_WINDOWS_DIRECT_ENGINE = ("gemini", "gemini-3.5-flash-lite")
 
 
 class ProfileInUse(Exception):
@@ -54,12 +61,13 @@ def profile_owner(profile: ProfilePaths):
         yield
 
 
-def record(log, session_id, event, status, started, *, request=None, error_code=None):
+def record(log, session_id, event, status, started, *, request=None, error_code=None, finished=None):
+    end = perf_counter() if finished is None else finished
     trace = Correlation(session_id) if request is None else Correlation.from_request(request)
     entry = RuntimeEvent(
         correlation=trace, component="application", event=event,
         timestamp=datetime.now(timezone.utc),
-        duration_ms=round((perf_counter() - started) * 1000, 3),
+        duration_ms=round((end - started) * 1000, 3),
         status=EventStatus(status),
         source=None if request is None else request.source,
         problem=None if error_code is None else RuntimeProblem(error_code),
@@ -72,17 +80,6 @@ def write_event(log, entry):
     log.flush()
 
 
-def observed_candidates(history: tuple[HistoryTurn, ...], request, conversation_id: str,
-                        *, limit=MAX_HISTORY) -> CandidateSnapshot:
-    """Only facts this adapter actually knows: the safe local conversation history."""
-    turns = tuple(turn for turn in history[-limit:] if turn.reply is not None)
-    return CandidateSnapshot(
-        request.owner_id, request.profile_id, request.created_at,
-        tuple(Candidate(CandidateKind.LAST_OUTPUT, turn.request.request_id,
-                        conversation_id + ":" + turn.request.created_at.isoformat(),
-                        "local_conversation_history") for turn in turns))
-
-
 def core_reason(verdict) -> str:
     """Stable event code only: no argument values, no user text."""
     if isinstance(verdict, Refused):
@@ -92,21 +89,106 @@ def core_reason(verdict) -> str:
     return "core.pending_confirmation"
 
 
+async def run_windows_step(verdict, worker, scope):
+    # This timer only presents progress. It neither retries nor changes the effect.
+    timer = asyncio.get_running_loop().call_later(
+        _WINDOWS_WAIT_NOTICE_SECONDS,
+        lambda: print("JARVIS: Windows yanıtını bekliyorum.", flush=True))
+    started = perf_counter()
+    try:
+        step = await execute(verdict, worker.registry, scope, verifiers=worker.verifiers)
+        return step, started, perf_counter()
+    finally:
+        timer.cancel()
+
+
+def report_core_verdict(log, decision, catalog, scope, received, *, worker, instruction=None):
+    verdict = permission_apply(decision, catalog, scope, instruction=instruction)
+    record(log, decision.request.session_id, "core.verdict", "ok", received,
+           request=decision.request, error_code=core_reason(verdict))
+    accepted = False
+    if not isinstance(verdict, Authorization):
+        response = core_describe(verdict)
+    else:
+        waiting_started = perf_counter()
+        try:
+            step, started, finished = asyncio.run(run_windows_step(verdict, worker, scope))
+        except KeyboardInterrupt:
+            record(log, decision.request.session_id, "worker.cancelled", "cancelled",
+                   waiting_started, request=decision.request)
+            print("JARVIS: Bekleme durdu. Windows işleminin sonucu doğrulanmadı.", flush=True)
+            raise
+        accepted = isinstance(step, Receipt)
+        record(log, decision.request.session_id, "worker.result", "ok" if accepted else "error",
+               started, finished=finished, request=decision.request,
+               error_code=None if accepted else "worker.unverified")
+        response = step_describe(step)
+    if isinstance(verdict, Refused) and verdict.reason is Refusal.MISSING_DATA:
+        response = response.rstrip(".") + ". Netleştirir misin?"
+    elif not isinstance(verdict, Authorization) and isinstance(decision, BrainDecision):
+        preview = task_preview(decision)
+        if preview:
+            response += " " + preview
+    return response, accepted
+
+
+def control_proposal(capability_id, value):
+    """Translate explicit CLI fields using the registered Windows schema, never stdin text."""
+    capability = WindowsWorker.catalog.hub.get(capability_id)
+    if len(capability.arguments) != 1:
+        raise ValueError("control requires one argument")
+    spec = capability.arguments[0]
+    if spec.kind is ValueKind.INTEGER:
+        if not (value.isascii() and value.isdecimal() and len(value) <= 3):
+            raise ValueError("invalid integer")
+        value = int(value)
+    elif spec.kind is not ValueKind.TEXT:
+        raise ValueError("unsupported control argument")
+    return ActionProposal(capability_id, (Argument(spec.name, value),))
+
+
+def run_local_control(profile, started, proposal):
+    origin = RequestOrigin(uuid4().hex, "local", profile.root.name, RequestSource.UI)
+    request = origin.create(uuid4().hex, datetime.now(timezone.utc),
+                            ui=UIInput(proposal.capability_id))
+    scope = TrustedScope(origin.profile_id, origin.session_id, origin.owner_id, request.request_id)
+    worker = WindowsWorker(WindowsDevice())
+    profile.log_dir.mkdir(parents=True, exist_ok=True)
+    with (profile.log_dir / "events.jsonl").open("a", encoding="utf-8") as log:
+        record(log, origin.session_id, "application.started", "ok", started)
+        record(log, origin.session_id, "request.received", "ok", started, request=request)
+        try:
+            response, accepted = report_core_verdict(
+                log, Instruction(request, proposal), worker.catalog, scope, started, worker=worker,
+            )
+        except KeyboardInterrupt:
+            record(log, origin.session_id, "application.stopped", "cancelled", started)
+            raise
+        print("JARVIS: " + response, flush=True)
+        record(log, origin.session_id, "application.stopped", "ok" if accepted else "error", started,
+               error_code=None if accepted else "control.unverified")
+    return 0 if accepted else 1
+
+
 def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                  allow_alternative=False, task_class=None, conversation_id=None) -> int:
     memory = Memory(profile)
-    catalog = Catalog(CapabilityHub())
     if conversation_id is not None:
         memory.require_conversation(conversation_id)
     profile.log_dir.mkdir(parents=True, exist_ok=True)
     session_id = uuid4().hex
     # The local OS user's actual profile and text adapter define ingress scope.
     origin = RequestOrigin(session_id, "local", profile.root.name, RequestSource.TEXT)
+    scope = TrustedScope(origin.profile_id, origin.session_id, origin.owner_id)
+    worker = WindowsWorker(WindowsDevice())
+    catalog = worker.catalog
+    interactive = sys.stdin.isatty()
     with (profile.log_dir / "events.jsonl").open("a", encoding="utf-8") as log:
         record(log, session_id, "application.started", "ok", started)
         print("JARVIS: Yazılı giriş açık. " + (
-            "Model seçilmedi; anlama ve görev yürütme henüz bağlı değil." if route is None
-            else f"Model denemesi: {route.provider_id}/{route.model_id}; görev yürütme bağlı değil."), flush=True)
+            "Model seçilmedi. Kesin saat, tarih ve ses komutları etkin." if route is None
+            else f"Model denemesi: {route.provider_id}/{route.model_id}. "
+                 "Yalnız doğrulanabilen yerel işlemler yürütülür."), flush=True)
         if conversation_id is not None:
             print(f"JARVIS: Konuşma: {conversation_id}", flush=True)
         if allow_alternative:
@@ -129,14 +211,24 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     conversation_id = memory.create_conversation(request.created_at)
                     print(f"JARVIS: Konuşma: {conversation_id}", flush=True)
                 memory.record_request(conversation_id, request, origin=origin)
+                # A context-free protocol command cannot consume a pending question.
+                reflex_started = perf_counter()
+                proposal = propose_reflex(request)
+                if proposal is not None:
+                    reflex_finished = perf_counter()
+                    record(log, session_id, "request.received", "ok", received, request=request)
+                    record(log, session_id, "reflex.matched", "ok", reflex_started,
+                           finished=reflex_finished, request=request)
+                    control = Instruction(request, proposal)
+                    response, _ = report_core_verdict(log, control, catalog, scope, received,
+                                                   worker=worker)
+                    print("JARVIS: " + response, flush=True)
+                    continue
                 # Only answers that already existed when this turn was typed are observable.
-                observed = observed_candidates(memory.context_data(
-                    conversation_id, request)[0], request, conversation_id)
-                origin = RequestOrigin(session_id, "local", profile.root.name,
-                                       RequestSource.TEXT, observed.references())
                 context = build_context(memory, conversation_id, request, origin=origin,
-                                        candidates=observed)
+                                        history_limit=MAX_HISTORY, observe_outputs=True)
                 request = context.request
+                local_console = Instruction(request, local_console=True) if interactive else None
                 record(log, request.session_id, "request.received",
                        "not_processed" if route is None else "ok", received, request=request)
                 if route is None:
@@ -181,24 +273,24 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                       and context.requires_user_question()):
                         if pending is None:
                             memory.ask(conversation_id, request.request_id,
-                                       reference_kind=observed.candidates[0].kind.value,
+                                       reference_kind=context.available_references[0].kind,
                                        asked_at=datetime.now(timezone.utc))
                             record(log, session_id, "reference.question", "waiting", received,
                                    request=request)
                         response = "Hangi önceki yanıtı kastediyorsun?"
                     elif decision.kind is DecisionKind.TASK:
-                        verdict = permission_apply(decision, catalog,
-                                                   TrustedScope(profile.root.name, session_id))
-                        record(log, session_id, "core.verdict", "ok", received,
-                               request=request, error_code=core_reason(verdict))
-                        # This entry point has no execution receipt. A proposal is not a result.
-                        if decision.missing_fields:
-                            fields = ", ".join(decision.missing_fields)
-                            response = f"Yürütülmedi. Şu bilgiyi netleştirir misin? {fields}"
-                        else:
-                            response = core_describe(verdict) + " " + task_preview(decision)
+                        scoped = TrustedScope(
+                            profile.root.name, session_id, request_id=request.request_id,
+                            available_references=tuple(dict.fromkeys(
+                                context.selected_references + context.available_references)),
+                        )
+                        instruction = read_instruction(request, decision.action)
+                        if instruction is None and (turn.provider_id, turn.model_id) == _WINDOWS_DIRECT_ENGINE:
+                            instruction = local_console
+                        response, _ = report_core_verdict(
+                            log, decision, catalog, scoped, received, worker=worker, instruction=instruction,
+                        )
                     else:
-                        # Preserve the same provenance in the transcript and subsequent context.
                         response = "Model yanıtı, işlem yürütülmedi: " + turn.reply_text
                     memory.record_reply(conversation_id, request.request_id, response,
                                         provider_id=turn.provider_id, model_id=turn.model_id,
@@ -260,7 +352,7 @@ def main() -> int:
         return 1
     hub = provider_hub()
     routes = hub.routes()
-    parser = argparse.ArgumentParser(description="JARVIS — model denemesi")
+    parser = argparse.ArgumentParser(description="JARVIS — model denemesi", allow_abbrev=False)
     parser.add_argument("--provider", choices=sorted({route.provider_id for route in routes}))
     parser.add_argument("--model", choices=sorted({route.model_id for route in routes}))
     parser.add_argument("--task-class", choices=[item.value for item in ModelClass],
@@ -279,7 +371,19 @@ def main() -> int:
                                help="Açık kişisel tercih anahtarını kaydet/düzelt; değeri stdin'den oku.")
     memory_action.add_argument("--list-preferences", action="store_true", help="Yerel kişisel tercihleri göster.")
     memory_action.add_argument("--delete-preference", metavar="KEY", help="Belirtilen yerel tercihi sil.")
+    memory_action.add_argument("--control", nargs=2, metavar=("YETENEK", "DEGER"),
+                               help="Açık Windows kontrolü; model veya doğal komut kullanmaz.")
     args = parser.parse_args()
+    control = None
+    if args.control is not None:
+        if any(value is not None for value in (args.provider, args.model, args.task_class,
+                                               args.resume_conversation, args.configure_free)
+               ) or args.allow_free_alternative:
+            parser.error("Tipli Windows kontrolü ayrı işlemdir.")
+        try:
+            control = control_proposal(*args.control)
+        except ValueError:
+            parser.error("Windows kontrolü veya değeri geçersiz.")
     route = None
     if args.provider is not None or args.model is not None:
         route = next((item for item in routes if item.provider_id == args.provider
@@ -310,6 +414,8 @@ def main() -> int:
         return 1
     try:
         with profile_owner(profile):
+            if control is not None:
+                return run_local_control(profile, started, control)
             if args.configure_free is not None:
                 return configure_free(profile, args.configure_free)
             if managing_memory:
