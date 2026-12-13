@@ -7,6 +7,8 @@
 
 ## 08 hazırlık kartı — kullanıcı onaylı izole dal (13 Aralık 2026)
 
+- 13 Aralık denetim düzeltme kartı: #27 yorum 7664187618; exact önceki HEAD 07b2e430 (156 PASS + 1 skip). Kaynak kimliklerini state'e kalıcı bağla, Core'a tipli açık hedef sorusu ve atomik yanıt tüketimi, sayfalı kart okuması ve referans sonuç desteği ekle; text ingress'te kaynak sorusu/bozuk store ayrımını ve #26 geçmiş sorgusu düzeltmesini koru. 09 stacked #25 aynı Core sahibine plan ve adım sonucu ekliyor; ikinci plan/attempt deposu yok, 08 değişiklikleri daha sonra 09 ile uzlaştırılacak. Dosyalar core_goals/context/brain/wire/__main__, test_core_goals ve zorunlu doğrulayıcı. Önce Core/disk + giriş regresyonu, sonra exact Windows acceptance. 06/07 nihai Worker/voice ve 09/10 gerçek sonuç/etki entegrasyonu dış bağımlılık; bu PR main'e alınmaz.
+
 - Taban: af70c79e73c9558a9746b36da66980518d2d1a89. 06/07 ayrı çalışmalar; main'e giriş ve gerçek kabul önkoşulları korunur. Bu dalın hazırlanması kullanıcı tarafından açıkça istendi; aktif main kartı ve diğer dallar değiştirilmez.
 - 08.1: mevcut runtime GoalIdentity, GoalLifecycle, Progress ve RequestOrigin üzerinden tek Core goal reducer/SQLite CAS. Profil izolasyonu, rollback journal, bozuk veri fail-closed. Dosyalar: src/jarvis/core_goals.py, tests/test_core_goals.py. İlk adım kalıcı durum ve gerçek disk testleri.
 - 08.2–08.4: gerçek salt okunur hedef kartlarını Context/Brain'e bağla; seçilen kimliği ve sürümü doğrula, typed feedback; otomatik son hedef yok; aynı girişte yeniden karar/çift işlem yok. 06/07 son giriş zinciri henüz sabitlenmedi, üretim entegrasyonu onun üstünde yeniden denetlenir.
