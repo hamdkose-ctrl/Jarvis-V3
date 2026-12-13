@@ -66,12 +66,15 @@ class GoalState:
     evidence: tuple[ContextReference, ...] = field(default=(), repr=False)
     result_value: str | int | float | bool | None = field(default=None, repr=False)
     plan: PlanProposal | None = field(default=None, repr=False)
+    last_request_id: str | None = field(default=None, repr=False)
 
     def __post_init__(self):
         if not isinstance(self.identity, GoalIdentity):
             raise ValueError("invalid goal identity")
         require_identifier(self.conversation_id, "conversation id")
         require_identifier(self.original_request_id, "original request id")
+        if self.last_request_id is not None:
+            require_identifier(self.last_request_id, "last request id")
         require_text(self.intent, "goal intent")
         if not isinstance(self.task_shape, TaskShape) or not isinstance(self.lifecycle, GoalLifecycle):
             raise ValueError("invalid goal type or lifecycle")
@@ -201,7 +204,8 @@ def _decode(raw):
         data = json.loads(raw, object_pairs_hook=unique, parse_constant=invalid_constant)
         from dataclasses import fields
         expected = {f.name for f in fields(GoalState)}
-        if type(data) is not dict or set(data) not in (expected, expected - {"plan"}):
+        if (type(data) is not dict or not expected - {"plan", "last_request_id"} <= set(data)
+                or not set(data) <= expected):
             raise ValueError("invalid state schema")
         # Stage 08 records had no plan. An additive field preserves those goals.
         data["plan"] = (None if data.get("plan") is None
@@ -439,7 +443,7 @@ class GoalCore:
                 old = self._read(db, card.identity.goal_id)
                 if old.card != card:
                     raise GoalConflict("stale_goal")
-                new = _reduce(old, relation, intent)
+                new = replace(_reduce(old, relation, intent), last_request_id=request.request_id)
                 self._cas(db, old, new, request.request_id)
         except GoalConflict as error:
             return self._feedback(request, str(error))
@@ -499,7 +503,9 @@ class GoalCore:
             # A proposal cannot create a new authorized goal or reuse an unrelated request.
             linked = db.execute("SELECT goal_id FROM mutations WHERE request_id=?",
                                 (request.request_id,)).fetchone()
-            if linked != (old.identity.goal_id,):
+            if (linked != (old.identity.goal_id,)
+                    or request.request_id != (old.last_request_id or old.original_request_id)
+                    or (old.plan is not None and old.plan.request_id == request.request_id)):
                 raise GoalConflict("plan_request_not_linked")
             accepted = {step.step_id: step for step in old.steps
                         if step.lifecycle is GoalLifecycle.SUCCEEDED and step.evidence}
