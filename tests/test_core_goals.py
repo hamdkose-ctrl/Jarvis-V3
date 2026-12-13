@@ -475,3 +475,64 @@ class GoalTests(unittest.TestCase):
         self.assertIn("Selam", output.getvalue())
         with closing(sqlite3.connect(path)) as db:
             self.assertEqual(db.execute("SELECT state FROM goals").fetchall(), [("not JSON",)])
+
+
+    def test_pending_target_question_rejects_new_and_changed_candidates(self):
+        first, second = self.create("Bir"), self.create("İki")
+        cards = (first.card, second.card)
+        origin = replace(self.origin, available_references=tuple(c.reference for c in cards))
+        request = self.request("Onu durdur", origin=origin)
+        self.core.resolve(self.decision(request, GoalRelation.CANCEL, missing=("goal",)),
+                          self.conv, origin=origin, cards=cards)
+        question = self.core.questions(self.conv, self.request(), origin=self.origin)[0]
+        self.assertEqual(question.candidate_references, tuple(c.reference for c in cards))
+        new = self.create("Üç")
+        revised = self.propose(first.card, GoalRelation.CHANGE).state
+        cards = (revised.card, second.card, new.card)
+        origin = replace(self.origin, available_references=tuple(c.reference for c in cards) +
+                         (question.reference,))
+        for card in (new.card, revised.card):
+            answer = self.decision(self.request(origin=origin), GoalRelation.CANCEL,
+                                   refs=(question.reference, card.reference))
+            result = self.core.resolve(answer, self.conv, origin=origin, cards=cards)
+            self.assertEqual(result.feedback.reason, "question_candidate_changed")
+        self.assertEqual(self.core.questions(self.conv, self.request(), origin=self.origin), (question,))
+        answer = self.decision(self.request(origin=origin), GoalRelation.CANCEL,
+                               refs=(question.reference, second.card.reference))
+        self.assertEqual(self.core.resolve(answer, self.conv, origin=origin, cards=cards).state.lifecycle,
+                         GoalLifecycle.CANCELLED)
+
+    def test_source_question_commit_recovery_reuses_original_goal(self):
+        source = ContextReference("last_output", uuid4().hex)
+        origin = replace(self.origin, available_references=(source,))
+        question_id = uuid4().hex
+        request = self.request(origin=origin)
+        first = self.core.resolve(self.decision(request, GoalRelation.CONTINUE, refs=(source,)),
+                                  self.conv, origin=origin, cards=(), source_question_id=question_id)
+        self.assertEqual(first.source_answered_by, request.request_id)
+        # Crash before Memory closes the question. Retry from a new process/request.
+        core = GoalCore(self.profile)
+        retry = self.request(origin=origin)
+        second = core.resolve(self.decision(retry, GoalRelation.CONTINUE, refs=(source,)),
+                              self.conv, origin=origin, cards=(), source_question_id=question_id)
+        self.assertEqual(second.state, first.state)
+        self.assertEqual(second.source_answered_by, request.request_id)
+        self.assertEqual(len(core.cards(self.conv, retry, origin=origin)), 1)
+
+    def test_overflow_text_retrieves_literal_title_without_selecting_for_brain(self):
+        for index in range(MAX_CARDS + 2):
+            self.create("Görev-" + str(index).zfill(3) + "-başlık")
+        first, _ = self.core.card_page(self.conv, self.request(), origin=self.origin)
+        rest, _ = self.core.card_page(self.conv, self.request(), origin=self.origin, offset=MAX_CARDS)
+        target = rest[0]
+        request = self.request(target.intent + " için çalışmayı durdur")
+        cards, more = self.core.relevant_cards(self.conv, request, origin=self.origin)
+        self.assertTrue(more)
+        self.assertIn(target, cards)
+        self.assertNotIn(target, first)
+        origin = replace(self.origin, available_references=tuple(c.reference for c in cards))
+        result = self.core.resolve(self.decision(request, GoalRelation.CANCEL, missing=("goal",)),
+                                   self.conv, origin=origin, cards=cards)
+        self.assertEqual(result.feedback.reason, "goal_selection_required")
+        self.assertEqual(self.core.read(target.identity.goal_id, self.conv, request,
+                                       origin=origin).lifecycle, GoalLifecycle.CREATED)

@@ -139,7 +139,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 cards, more, questions, goal_store_failed = (), False, (), False
                 if route is not None:
                     try:
-                        cards, more = goal_core.card_page(conversation_id, request, origin=origin)
+                        cards, more = goal_core.relevant_cards(conversation_id, request, origin=origin)
                         questions = goal_core.questions(conversation_id, request, origin=origin)
                     except GoalStorageError:
                         cards, more, questions, goal_store_failed = (), False, (), True
@@ -192,7 +192,9 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             raise GoalStorageError("goal store unavailable")
                         goal_resolution = goal_core.resolve(decision, conversation_id, origin=origin,
                                                            cards=context.goal_cards,
-                                                           source_selection_valid=source_valid)
+                                                           source_selection_valid=source_valid,
+                                                           source_question_id=(context.open_question.request_id
+                                                                               if source_answer else None))
                     except GoalStorageError:
                         goal_resolution = GoalResolution(feedback=BrainFeedback(
                             request.request_id, "goal_store_unavailable", ("goal",)))
@@ -200,7 +202,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         if (goal_resolution.state is not None and source_answer and source_valid
                                 and not decision.missing_fields):
                             memory.answer_question(conversation_id, context.open_question.request_id,
-                                                   answered_by=request.request_id)
+                                                   answered_by=(goal_resolution.source_answered_by or request.request_id))
                         response = describe_resolution(goal_resolution)
                         record(log, session_id, "goal.resolved", "waiting" if goal_resolution.feedback else "ok",
                                received, request=request, goal=goal_resolution.state,

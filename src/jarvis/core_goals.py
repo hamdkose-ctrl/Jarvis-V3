@@ -22,7 +22,7 @@ CONTROL_REFERENCES = frozenset({GOAL_REFERENCE, GOAL_QUESTION_REFERENCE})
 TERMINAL = frozenset({GoalLifecycle.SUCCEEDED, GoalLifecycle.PARTIAL,
                       GoalLifecycle.FAILED, GoalLifecycle.CANCELLED, GoalLifecycle.UNKNOWN})
 RUNNABLE = frozenset({GoalLifecycle.CREATED, GoalLifecycle.RUNNING})
-_SCHEMA = 2  # unmerged preparation schema
+_SCHEMA = 3  # unmerged preparation schema
 _APPLICATION = 0x4A563347
 MAX_CARDS = 24
 
@@ -157,6 +157,7 @@ class GoalQuestion:
     relation: GoalRelation
     intent: str = field(repr=False)
     source_references: tuple[ContextReference, ...] = field(default=(), repr=False)
+    candidate_references: tuple[ContextReference, ...] = field(default=(), repr=False)
 
     def __post_init__(self):
         require_identifier(self.conversation_id, "conversation id")
@@ -167,6 +168,10 @@ class GoalQuestion:
         require_references(self.source_references)
         if any(ref.kind in CONTROL_REFERENCES for ref in self.source_references):
             raise ValueError("invalid question sources")
+        require_references(self.candidate_references)
+        if (any(ref.kind != GOAL_REFERENCE for ref in self.candidate_references)
+                or len(set(self.candidate_references)) != len(self.candidate_references)):
+            raise ValueError("invalid question candidates")
 
     @property
     def reference(self):
@@ -178,10 +183,15 @@ class GoalResolution:
     """Exactly one of state or feedback; neither means normal non-goal flow."""
     state: GoalState | None = None
     feedback: BrainFeedback | None = None
+    source_answered_by: str | None = None
 
     def __post_init__(self):
         if self.state is not None and self.feedback is not None:
             raise ValueError("conflicting goal resolution")
+        if self.source_answered_by is not None:
+            require_identifier(self.source_answered_by, "source answer request")
+            if self.state is None:
+                raise ValueError("source answer requires committed state")
 
     @property
     def handled(self):
@@ -323,8 +333,13 @@ class GoalCore:
                         db.execute("""CREATE TABLE goal_questions(
                             request_id TEXT PRIMARY KEY, conversation TEXT NOT NULL,
                             relation TEXT NOT NULL, intent TEXT NOT NULL, sources TEXT NOT NULL,
+                            candidates TEXT NOT NULL,
                             answered_by TEXT REFERENCES mutations(request_id))""")
                         db.execute("CREATE INDEX question_conversation ON goal_questions(conversation, answered_by)")
+                        db.execute("""CREATE TABLE source_answers(
+                            conversation TEXT NOT NULL, question_id TEXT NOT NULL,
+                            answered_by TEXT NOT NULL REFERENCES mutations(request_id),
+                            PRIMARY KEY(conversation, question_id))""")
                         db.execute(f"PRAGMA application_id = {_APPLICATION}")
                         db.execute(f"PRAGMA user_version = {_SCHEMA}")
                     elif version != _SCHEMA or app != _APPLICATION:
@@ -375,21 +390,27 @@ class GoalCore:
             raise GoalConflict("stale_goal")
         db.execute("INSERT INTO mutations VALUES (?, ?)", (request_id, old.identity.goal_id))
 
-    def card_page(self, conversation_id, request: Request, *, origin: RequestOrigin, offset=0):
+    def card_page(self, conversation_id, request: Request, *, origin: RequestOrigin, offset=0,
+                  literal=None):
         """Bounded typed paging. Open goals first; order is never a target selection."""
         self._scope(request, origin)
         require_identifier(conversation_id, "conversation id")
         if type(offset) is not int or offset < 0:
             raise ValueError("invalid goal page offset")
+        if literal is not None:
+            require_text(literal, "literal goal title")
         if not self._path.exists():
             return (), False
         with self._transaction() as db:
             terminal = tuple(sorted(item.value for item in TERMINAL))
             marks = ",".join("?" for _ in terminal)
+            # Literal data lookup only; never interpret commands or choose a target.
+            predicate = "" if literal is None else " AND instr(json_extract(state, '$.intent'), ?) > 0"
+            args = (conversation_id,) if literal is None else (conversation_id, literal)
             rows = db.execute(
-                "SELECT id, conversation, version, state FROM goals WHERE conversation=? "
-                f"ORDER BY json_extract(state, '$.lifecycle') IN ({marks}), id LIMIT ? OFFSET ?",
-                (conversation_id, *terminal, MAX_CARDS + 1, offset)).fetchall()
+                "SELECT id, conversation, version, state FROM goals WHERE conversation=? " + predicate +
+                f" ORDER BY json_extract(state, '$.lifecycle') IN ({marks}), id LIMIT ? OFFSET ?",
+                (*args, *terminal, MAX_CARDS + 1, offset)).fetchall()
             cards = tuple(self._row(row).card for row in rows[:MAX_CARDS])
             more = len(rows) > MAX_CARDS
             # A trusted typed selection can name a card outside the current page.
@@ -407,17 +428,34 @@ class GoalCore:
                             cards = (card,) + cards[:MAX_CARDS - 1]
             return cards, more
 
+    def relevant_cards(self, conversation_id, request: Request, *, origin: RequestOrigin):
+        """Literal goal-title candidates supplement the first page, never decide meaning."""
+        cards, more = self.card_page(conversation_id, request, origin=origin)
+        if not more or request.text is None:
+            return cards, more
+        with self._transaction() as db:
+            # Prefer actual titles explicitly present in the user text. No command words,
+            # normalization rules, semantic ranking or implicit selection.
+            rows = db.execute(
+                "SELECT id, conversation, version, state FROM goals WHERE conversation=? "
+                "AND instr(?, json_extract(state, '$.intent')) > 0 "
+                "ORDER BY id LIMIT ?", (conversation_id, request.text, MAX_CARDS + 1)).fetchall()
+            matched = tuple(self._row(row).card for row in rows[:MAX_CARDS])
+        combined = tuple(dict.fromkeys(matched + cards))
+        return combined[:MAX_CARDS], more or len(rows) > MAX_CARDS
+
     def cards(self, conversation_id, request: Request, *, origin: RequestOrigin, offset=0):
         return self.card_page(conversation_id, request, origin=origin, offset=offset)[0]
 
     def _question_row(self, row):
         try:
-            question_id, conversation, relation, intent, sources = row
-            decoded = json.loads(sources)
-            if type(decoded) is not list:
-                raise ValueError("invalid question sources")
+            question_id, conversation, relation, intent, sources, candidates = row
+            decoded, targets = json.loads(sources), json.loads(candidates)
+            if type(decoded) is not list or type(targets) is not list:
+                raise ValueError("invalid question references")
             return GoalQuestion(conversation, question_id, GoalRelation(relation), intent,
-                                tuple(ContextReference(**item) for item in decoded))
+                                tuple(ContextReference(**item) for item in decoded),
+                                tuple(ContextReference(**item) for item in targets))
         except (TypeError, ValueError, KeyError, RecursionError):
             raise GoalStorageError("invalid persisted goal question") from None
 
@@ -427,22 +465,24 @@ class GoalCore:
         if not self._path.exists():
             return ()
         with self._transaction() as db:
-            rows = db.execute("SELECT request_id, conversation, relation, intent, sources "
+            rows = db.execute("SELECT request_id, conversation, relation, intent, sources, candidates "
                               "FROM goal_questions WHERE conversation=? AND answered_by IS NULL "
                               "ORDER BY rowid DESC LIMIT ?", (conversation_id, MAX_CARDS))
             return tuple(self._question_row(row) for row in rows)
 
-    def _ask_target(self, request, conversation_id, relation, intent, sources):
+    def _ask_target(self, request, conversation_id, relation, intent, sources, cards):
         from dataclasses import asdict
-        question = GoalQuestion(conversation_id, request.request_id, relation, intent, sources)
+        question = GoalQuestion(conversation_id, request.request_id, relation, intent, sources,
+                                tuple(card.reference for card in cards))
         with self._transaction(write=True) as db:
             self._no_duplicate(db, request.request_id, allow_question=True)
-            row = db.execute("SELECT request_id, conversation, relation, intent, sources, answered_by "
+            row = db.execute("SELECT request_id, conversation, relation, intent, sources, candidates, answered_by "
                              "FROM goal_questions WHERE request_id=?", (question.request_id,)).fetchone()
             if row is None:
-                db.execute("INSERT INTO goal_questions VALUES (?, ?, ?, ?, ?, NULL)",
+                db.execute("INSERT INTO goal_questions VALUES (?, ?, ?, ?, ?, ?, NULL)",
                            (question.request_id, conversation_id, relation.value, intent,
-                            json.dumps([asdict(ref) for ref in sources], ensure_ascii=True)))
+                            json.dumps([asdict(ref) for ref in sources], ensure_ascii=True),
+                            json.dumps([asdict(ref) for ref in question.candidate_references], ensure_ascii=True)))
             elif row[-1] is not None or self._question_row(row[:-1]) != question:
                 raise GoalConflict("duplicate_request")
         return self._feedback(request, "goal_selection_required")
@@ -463,7 +503,8 @@ class GoalCore:
         return GoalResolution(feedback=BrainFeedback(request.request_id, reason, fields))
 
     def resolve(self, decision: BrainDecision, conversation_id, *, origin: RequestOrigin,
-                cards: tuple[GoalCard, ...], source_selection_valid=True) -> GoalResolution:
+                cards: tuple[GoalCard, ...], source_selection_valid=True,
+                source_question_id=None) -> GoalResolution:
         """Consume an already-decoded decision exactly once; never reclassify it."""
         if not isinstance(decision, BrainDecision):
             raise ValueError("trusted decision envelope required")
@@ -477,6 +518,10 @@ class GoalCore:
             raise ValueError("untrusted goal cards")
         if type(source_selection_valid) is not bool:
             raise ValueError("invalid source selection verdict")
+        if source_question_id is not None:
+            require_identifier(source_question_id, "source question id")
+            if source_question_id == request.request_id:
+                raise ValueError("question cannot answer itself")
         if decision.kind is not DecisionKind.TASK:
             return GoalResolution()
         relation = decision.relation
@@ -507,10 +552,30 @@ class GoalCore:
                               source_references=sources)
             try:
                 with self._transaction(write=True) as db:
+                    if source_question_id is not None:
+                        if relation is not GoalRelation.CONTINUE or not sources or not source_selection_valid:
+                            raise GoalConflict("invalid_source_answer")
+                        previous = db.execute(
+                            "SELECT answered_by FROM source_answers WHERE conversation=? AND question_id=?",
+                            (conversation_id, source_question_id)).fetchone()
+                        if previous is not None:
+                            answer_id = previous[0]
+                            row = db.execute("SELECT goal_id FROM mutations WHERE request_id=?",
+                                             (answer_id,)).fetchone()
+                            if row is None:
+                                raise GoalStorageError("source answer missing mutation")
+                            old = self._read(db, row[0])
+                            if old.conversation_id != conversation_id:
+                                raise GoalStorageError("source answer scope mismatch")
+                            return GoalResolution(state=old, source_answered_by=answer_id)
                     self._insert(db, state, request.request_id)
+                    if source_question_id is not None:
+                        db.execute("INSERT INTO source_answers VALUES (?, ?, ?)",
+                                   (conversation_id, source_question_id, request.request_id))
             except GoalConflict as error:
                 return self._feedback(request, str(error))
-            return GoalResolution(state=state)
+            return GoalResolution(state=state, source_answered_by=(
+                request.request_id if source_question_id is not None else None))
         if relation is GoalRelation.CONTINUE and not refs and not question_refs and (
                 decision.references or "reference" in decision.missing_fields):
             # A prior source question is not automatically a goal question.
@@ -522,7 +587,7 @@ class GoalCore:
         if len(refs) != 1 and not question_refs and (
                 not decision.missing_fields or decision.missing_fields == ("goal",)):
             try:
-                return self._ask_target(request, conversation_id, relation, decision.intent, sources)
+                return self._ask_target(request, conversation_id, relation, decision.intent, sources, cards)
             except GoalConflict as error:
                 return self._feedback(request, str(error))
         if decision.missing_fields:
@@ -542,7 +607,7 @@ class GoalCore:
                 if old.card != card:
                     raise GoalConflict("stale_goal")
                 if question_id is not None:
-                    row = db.execute("SELECT request_id, conversation, relation, intent, sources "
+                    row = db.execute("SELECT request_id, conversation, relation, intent, sources, candidates "
                                      "FROM goal_questions WHERE request_id=? AND conversation=? "
                                      "AND answered_by IS NULL",
                                      (question_id, card.conversation_id)).fetchone()
@@ -551,6 +616,8 @@ class GoalCore:
                     question = self._question_row(row)
                     if question.relation is not relation:
                         raise GoalConflict("question_relation_mismatch")
+                    if card.reference not in question.candidate_references:
+                        raise GoalConflict("question_candidate_changed")
                     intent = question.intent
                     sources = tuple(dict.fromkeys(question.source_references + sources))
                 new = _reduce(old, relation, intent, sources)
@@ -638,6 +705,8 @@ def describe_resolution(resolution: GoalResolution) -> str:
             "unknown_goal": "Hedef kaydı bulunamadı.",
             "stale_question": "Bu hedef sorusu artık açık değil; işlem yapılmadı.",
             "question_relation_mismatch": "Yanıt bekleyen hedef işlemiyle uyuşmadı; işlem yapılmadı.",
+            "question_candidate_changed": "Bu hedef önceki sorunun güncel adayı değil; yeni talimat ver.",
+            "invalid_source_answer": "Kaynak yanıtı doğrulanmadı; işlem yapılmadı.",
             "goal_store_unavailable": "Hedef kayıtlarına erişilemiyor; hiçbir görev değiştirilmedi.",
         }
         if feedback.reason == "missing_data":

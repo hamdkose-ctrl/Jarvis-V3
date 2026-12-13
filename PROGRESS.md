@@ -18,6 +18,8 @@
 
 - Denetim düzeltmesi: kaynak referansları, bağımsız kalıcı hedef sorusu, atomik cevap/tekrar çiti, sayfalı kart/typed seçim, referanslı Receipt ve bozuk store ile sohbet ayrımı uygulandı. #26'nın geçmiş sorgusu düzeltmesi Brain isteminde korundu. 7 ek zorunlu test ile 20 adet 08 senaryosu. Şema 2: 08 henüz yayınlanmadı, eski hazırlık şeması bilinmeyen sürüm olarak reddedilir; veri otomatik silinmez. 09 stacked #25 plan/sonuç kodu ile çakışma uzlaştırılmalı; gerçek 06/07 ingress ve 09/10 yürütme/attempt/etki çiti kabulü açık. Exact yeni CI raporu PR yorumunda; eski PASS yeni HEAD'e taşınmaz.
 
+- İkinci denetim düzeltmesi: soru anındaki hedef aday referansları/sürümleri sabitlenir; sonradan açılan veya değişen aday eski soruyla mutasyona uğramaz. Kaynak sorusu → uzun hedef oluşturma aynı Core transaction içinde kaynak soru kimliğiyle tekilleştirilir; kesinti sonrası aynı hedef ve ilk cevap kimliği döner, Memory o kimlikle soruyu kapatır. Taşan hedefler için metinde açıkça geçen gerçek hedef başlığı literal aday olarak eklenir; anlam/karar Brain'de, semantik eşanlamlı retrieval 12/nihai UI kabulünde ayrıca sınanır. Şema 3 (yayınlanmamış dal; fail-closed). 3 yeni zorunlu test; gerçek 06/07, 09/10 entegrasyonu ve exact CI ayrı.
+
 ## 1. İlk okunacak özet
 
 **Güncel kabul:** GitHub Actions `Windows acceptance` güncel PR başının tam SHA'sında başarılı olmalı ve doğrulama raporu `validation.exit_code=0` göstermeli. Aşağıdaki eski iş PC sonuçları tarihî kanıttır; yeni PR için zorunluluk veya güncel PASS değildir. Ürüne özel gerçek cihaz/model senaryoları ayrıca kanıtlanır.
