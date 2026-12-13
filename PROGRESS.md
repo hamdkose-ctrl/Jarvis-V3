@@ -15,6 +15,8 @@
 
 - 13 Aralık mimari denetim: exact `20208c446f3a7107b2798af93c5736362487579f` Windows CI #49057230387 PASS, 209 test (208 geçti, 1 beklenen skip), validation.exit_code=0. Aynı hedefin eski plan sürücüsü fiziksel çıkışı beklerken yeni planı gereksiz bloke ediyordu. Sürücü kimliği artık (GoalIdentity, plan_version); tek Scheduler ve ortak ReservationBook korunuyor. Eski sürücü yeni sürümde aday seçmez, aynı fiziksel kaynak/step lease'i paylaşılmaz. 31 zorunlu Scheduler testi. Yeni exact CI ve gerçek üretim Worker/voice/UI entegrasyonu halen zorunlu; geçici ikinci motor veya anahtar kelime yaması yok.
 
+- Ek çapraz denetim: exact `0e5d0bcee0545b77e0f428471d9c888cfeeb63fa` Windows #49057469902 PASS, 210 test (209 geçti, 1 beklenen skip), validation.exit_code=0. Üç kök sorun: tamamen doğrulanmış okumalardan oluşan revizyon terminal duruma ulaşmıyordu; geçmiş yerel etki katalog türü değişirse read kanıtı sanılabilirdi; tarama sırasında CONTINUE CAS kaybı hazır işi sahipsiz bırakabiliyordu. Tek Core lifecycle türetimi, kalıcı local_effect işareti ve yalnız gözlenen version değişiminde yeniden tarama ile düzeltildi. 3 zorunlu regresyon eklendi; yeni exact CI gerekli. Üretim ingress/gerçek Windows Worker/voice/UI ve donanım kabulü halen eksik.
+
 ## 08 hazırlık kartı — kullanıcı onaylı izole dal (13 Aralık 2026)
 
 - Taban: af70c79e73c9558a9746b36da66980518d2d1a89. 06/07 ayrı çalışmalar; main'e giriş ve gerçek kabul önkoşulları korunur. Bu dalın hazırlanması kullanıcı tarafından açıkça istendi; aktif main kartı ve diğer dallar değiştirilmez.

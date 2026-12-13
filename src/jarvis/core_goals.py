@@ -539,7 +539,7 @@ class GoalCore:
             raise ValueError("registered workers required")
         accepted = {step.step_id: step for step in old.steps
                     if step.lifecycle is GoalLifecycle.SUCCEEDED and step.evidence
-                    and step.observed is not None}
+                    and step.observed is not None and not step.local_effect}
         candidates = reusable_step_candidates(old.plan, proposal, tuple(accepted))
         steps = {step.step_id: step for step in proposal.steps}
         verified = {}
@@ -604,7 +604,7 @@ class GoalCore:
                 for step in old.steps:
                     if step.lifecycle is GoalLifecycle.CREATED or step.step_id in keep:
                         continue
-                    if (step.lifecycle is not GoalLifecycle.SUCCEEDED
+                    if (step.local_effect or step.lifecycle is not GoalLifecycle.SUCCEEDED
                             or catalog.hub.get(previous[step.step_id].action.capability_id).effect_kind
                                is not EffectKind.READ_ONLY):
                         raise GoalConflict("plan_revision_requires_reconciliation")
@@ -615,6 +615,8 @@ class GoalCore:
                           for step in proposal.steps)
             new = replace(old, version=old.version + 1, plan_version=old.plan_version + 1,
                           plan=proposal, steps=steps)
+            if all(step.lifecycle is GoalLifecycle.SUCCEEDED for step in steps):
+                new = self._aggregate_steps(new)
             self._write_state(db, old, new)
             return new
 
@@ -832,9 +834,15 @@ class GoalCore:
             return self._commit_steps(db, old, steps)
 
     def _commit_steps(self, db, old, steps):
+        new = self._aggregate_steps(replace(old, steps=steps, version=old.version + 1,
+                                            lifecycle=GoalLifecycle.RUNNING))
+        self._write_state(db, old, new)
+        return new
+
+    def _aggregate_steps(self, new):
+        """Core derives lifecycle and accepted evidence for execution and plan reuse."""
         from .scheduler import ready_candidates
-        new = replace(old, steps=steps, version=old.version + 1,
-                      lifecycle=GoalLifecycle.RUNNING)
+        steps = new.steps
         if all(s.lifecycle is GoalLifecycle.SUCCEEDED for s in steps):
             lifecycle = GoalLifecycle.SUCCEEDED
         elif any(s.lifecycle is GoalLifecycle.UNKNOWN for s in steps):
@@ -853,10 +861,9 @@ class GoalCore:
         if lifecycle in (GoalLifecycle.SUCCEEDED, GoalLifecycle.PARTIAL):
             new = replace(new, lifecycle=lifecycle,
                           evidence=tuple(ref for s in steps for ref in s.evidence),
-                          result_reference=ContextReference("goal_receipt", old.identity.goal_id))
+                          result_reference=ContextReference("goal_receipt", new.identity.goal_id))
         else:
             new = replace(new, lifecycle=lifecycle)
-        self._write_state(db, old, new)
         return new
 
     def abandon_step(self, lease, book, request, conversation_id, *, origin, catalog):

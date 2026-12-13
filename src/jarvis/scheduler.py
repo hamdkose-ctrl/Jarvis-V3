@@ -536,6 +536,7 @@ class CanonicalScheduler:
                 raise GoalConflict("goal_scope_mismatch")
             # A fresh snapshot is required after each successful CAS. Only the
             # short admission transaction is serialized, never the worker body.
+            scanned_version = state.version
             attempted = set()
             blocked_on = set()
             while (state.plan_version == plan_version and state.lifecycle in RUNNABLE
@@ -571,7 +572,11 @@ class CanonicalScheduler:
                     blocked_on.update(self._tasks)
             waiting = active | blocked_on
             if not waiting:
-                return await read()
+                latest = await read()
+                if (latest.version != scanned_version and latest.plan_version == plan_version
+                        and latest.lifecycle in RUNNABLE and not control_pending()):
+                    continue  # rescan only on an observed Core state change
+                return latest
             finished, _ = await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
             for task in finished & active:
                 task.result()  # infrastructure failures in this goal remain visible

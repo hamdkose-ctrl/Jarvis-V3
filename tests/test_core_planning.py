@@ -316,6 +316,74 @@ class CorePlanningTests(unittest.TestCase):
         self.assertEqual(fresh.progress.completed, 0)
         self.assertTrue(all(step.observed is None and not step.evidence for step in fresh.steps))
 
+    def test_revision_with_only_verified_reads_completes_without_new_execution(self):
+        request, state = self.new()
+        first = self.candidate(request, state).steps[0]
+        other = replace(first, step_id=uuid4().hex, description="Bekleyen adım")
+        installed = self.install(self.candidate(request, state, (first, other)), request)
+        path = self.profile.root.parent / "verified.txt"
+        path.write_text("observed", encoding="utf-8")
+        calls = []
+        class Reader:
+            async def run(self, auth):
+                calls.append("run")
+                return WorkerResult(auth.capability.capability_id, auth.request.request_id,
+                                    auth.proposal.arguments, path.read_text(encoding="utf-8"))
+            def verify_observation(self, auth, observed, evidence):
+                calls.append("verify")
+                return bool(evidence) and observed == path.read_text(encoding="utf-8")
+        workers = {"clock.read": Reader()}
+        observed = asyncio.run(CanonicalScheduler(self.core).run_step(
+            ready_candidates(installed)[0], request, self.conv, origin=self.origin,
+            catalog=self.catalog(), workers=workers))
+        next_request, revised, origin = self.change(observed)
+        final = self.install(self.candidate(next_request, revised, (first,)), next_request,
+                             origin, workers=workers)
+        self.assertEqual(calls, ["run", "verify"])
+        self.assertEqual(final.lifecycle, GoalLifecycle.SUCCEEDED)
+        self.assertEqual(final.progress.completed, 1)
+        self.assertEqual(final.steps[0], observed.steps[0])
+        self.assertEqual(final.evidence, observed.steps[0].evidence)
+        self.assertIsNotNone(final.result_reference)
+        self.assertEqual(self.core.read(final.identity.goal_id, self.conv, next_request,
+                                        origin=origin), final)
+
+    def test_persisted_local_effect_cannot_be_reclassified_as_reusable_read(self):
+        original = self.hub.capabilities[0]
+        self.hub = CapabilityHub((replace(original, effect_kind=EffectKind.LOCAL_CHANGE),))
+        request, state = self.new()
+        first = self.candidate(request, state).steps[0]
+        other = replace(first, step_id=uuid4().hex, description="Bekleyen adım")
+        installed = self.install(self.candidate(request, state, (first, other)), request)
+        path = self.profile.root.parent / "mutated.txt"
+        calls = []
+        class Writer:
+            async def run_guarded(self, auth, admit):
+                if not admit():
+                    raise RuntimeError("not admitted")
+                path.write_text("saved", encoding="utf-8")
+                return WorkerResult(auth.capability.capability_id, auth.request.request_id,
+                                    auth.proposal.arguments, path.read_text(encoding="utf-8"))
+            async def run(self, auth):
+                raise AssertionError("effect must not be rerun as read")
+            def verify_observation(self, auth, observed, evidence):
+                calls.append("verify")
+                return True
+        workers = {"clock.read": Writer()}
+        observed = asyncio.run(CanonicalScheduler(self.core).run_step(
+            ready_candidates(installed)[0], request, self.conv, origin=self.origin,
+            catalog=self.catalog(), workers=workers, allow_local_change=True, exclusive=("file:mutation",)))
+        self.assertTrue(observed.steps[0].local_effect)
+        self.assertEqual(path.read_text(encoding="utf-8"), "saved")
+        next_request, revised, origin = self.change(observed)
+        self.hub = CapabilityHub((original,))
+        with self.assertRaisesRegex(GoalConflict, "plan_revision_requires_reconciliation"):
+            self.install(self.candidate(next_request, revised, (first,)), next_request,
+                         origin, workers=workers)
+        self.assertEqual(calls, [])
+        self.assertTrue(self.core.read(revised.identity.goal_id, self.conv, next_request,
+                                       origin=origin).steps[0].local_effect)
+
     def test_revision_verifier_cannot_commit_over_concurrent_cancel(self):
         request, state = self.new()
         proposal = self.candidate(request, state)

@@ -537,6 +537,26 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.lifecycle, GoalLifecycle.SUCCEEDED)
         self.assertEqual(result.steps[0].observed, "read_b")
 
+    async def test_driver_rescans_after_concurrent_continue_changes_version(self):
+        request, state = self.plan("read_a")
+        original = self.scheduler._authorize
+        changed = False
+        async def authorize(*args, **kwargs):
+            nonlocal changed
+            result = await original(*args, **kwargs)
+            if not changed:
+                changed = True
+                self.control(self.current(request, state), GoalRelation.CONTINUE)
+            return result
+        self.scheduler._authorize = authorize
+        self.gate.set()
+        final = await asyncio.wait_for(self.scheduler.run_ready(
+            state.identity, request, self.conv, origin=self.origin, catalog=self.catalog,
+            workers=self.workers, requirements=lambda auth: ((), ())), 5)
+        self.assertTrue(changed)
+        self.assertEqual(final.lifecycle, GoalLifecycle.SUCCEEDED)
+        self.assertEqual(self.count["read_a"], 1)
+
     async def test_ready_driver_runs_independent_steps_without_manual_rescan(self):
         request, state = self.plan("read_a", "read_b")
         task = asyncio.create_task(self.scheduler.run_ready_reads(
