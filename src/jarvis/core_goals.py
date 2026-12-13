@@ -633,6 +633,7 @@ class GoalCore:
         """
         from .capability import EffectKind
         from .core import Authorization
+        from .request import check_references
         from .scheduler import candidate_current, Lease, ReadyCandidate, ReservationBook
         if (not isinstance(candidate, ReadyCandidate) or not isinstance(lease, Lease)
                 or not isinstance(book, ReservationBook)
@@ -656,6 +657,9 @@ class GoalCore:
                     or old.current_plan.request_id != request.request_id or not book.valid(lease)):
                 raise GoalConflict("stale_step_claim")
             action = self._planned_action(old, candidate.step_id)
+            check_references(tuple(arg.value for arg in action.arguments
+                                   if isinstance(arg.value, ContextReference)),
+                             origin.available_references)
             capability = catalog.hub.validate(action)
             if (capability.effect_kind is not EffectKind.READ_ONLY
                     or authorization.capability != capability
