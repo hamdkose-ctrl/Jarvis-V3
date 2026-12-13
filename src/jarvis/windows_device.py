@@ -235,7 +235,8 @@ def _observe_desktop():
         if candidate is not None:
             try:
                 latest = _inspect_window(after)
-                if latest is not None and latest.identity == candidate.identity:
+                if (latest is not None and latest.identity == candidate.identity
+                        and _foreground_handle() == after):
                     foreground = candidate.identity
                 else:
                     complete = False
@@ -292,13 +293,15 @@ while ($queue.Count -gt 0) {
     if ($current.ProcessId -ne $request.pid) { $complete = $false; continue }
     $password = [bool]$current.IsPassword
     $patterns = @()
-    foreach ($pattern in @(
-        [Windows.Automation.InvokePattern]::Pattern,
-        [Windows.Automation.ValuePattern]::Pattern,
-        [Windows.Automation.SelectionItemPattern]::Pattern)) {
+    $knownPatterns = @{
+        invoke = [Windows.Automation.InvokePattern]::Pattern
+        value = [Windows.Automation.ValuePattern]::Pattern
+        select = [Windows.Automation.SelectionItemPattern]::Pattern
+    }
+    foreach ($kind in $knownPatterns.Keys) {
         $supported = $null
-        if ($element.TryGetCurrentPattern($pattern, [ref]$supported)) {
-            $patterns += $pattern.ProgrammaticName
+        if ($element.TryGetCurrentPattern($knownPatterns[$kind], [ref]$supported)) {
+            $patterns += $kind
         }
     }
     $controls.Add(@{
@@ -352,8 +355,7 @@ def _parse_controls(window, payload):
                        for part in runtime_id)
                 or type(patterns) is not list
                 or any(type(part) is not str or part not in (
-                    "InvokePatternIdentifiers.Pattern", "ValuePatternIdentifiers.Pattern",
-                    "SelectionItemPatternIdentifiers.Pattern") for part in patterns)
+                    "invoke", "value", "select") for part in patterns)
                 or len(set(patterns)) != len(patterns)
                 or any(type(row.get(key)) is not str for key in (
                     "automation_id", "name", "control_type"))
