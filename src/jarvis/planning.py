@@ -10,8 +10,8 @@ from dataclasses import dataclass, field
 
 from .capability import CapabilityHub, Support, ValueKind
 from .decision import ActionProposal, Argument, ContractValue, TaskShape
-from .request import require_identifier, require_text
-from .runtime import GoalIdentity
+from .request import ContextReference, check_references, require_identifier, require_text
+from .runtime import GoalIdentity, GoalLifecycle
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,43 +86,45 @@ class PlanStep:
 class PlanProposal:
     """A candidate tied to the Core snapshot it was prepared against.
 
-    base_version is the observed version, not an allocated new version or a
-    claim of approval. The Core reducer alone may install a new plan.
+    base_version and base_plan_version are the observed GoalState CAS and plan
+    versions, not allocated versions. The Core reducer alone installs plans.
     """
 
     goal: GoalIdentity = field(repr=False)
     base_version: int
     shape: TaskShape
-    batch: tuple[ActionProposal, ...] = field(default=(), repr=False)
+    base_plan_version: int = 1
     steps: tuple[PlanStep, ...] = field(default=(), repr=False)
 
     def __post_init__(self):
         if not isinstance(self.goal, GoalIdentity):
             raise ValueError("invalid plan goal")
-        if type(self.base_version) is not int or self.base_version < 1:
+        if (type(self.base_version) is not int or self.base_version < 1
+                or type(self.base_plan_version) is not int
+                or not 1 <= self.base_plan_version <= self.base_version):
             raise ValueError("invalid base version")
-        if type(self.batch) is not tuple or not all(
-            isinstance(action, ActionProposal) for action in self.batch
-        ):
-            raise ValueError("invalid batch")
         if type(self.steps) is not tuple or not all(
             isinstance(step, PlanStep) for step in self.steps
         ):
             raise ValueError("invalid plan steps")
+        if not self.steps or len({step.step_id for step in self.steps}) != len(self.steps):
+            raise ValueError("empty plan or duplicate step id")
         if self.shape is TaskShape.BATCH:
-            if not self.batch or self.steps:
+            if any(step.dependencies or step.inputs for step in self.steps):
                 raise ValueError("batch requires only flat actions")
         elif self.shape is TaskShape.LONG:
-            if self.batch or not self.steps:
-                raise ValueError("long plan requires only steps")
             self.dependency_layers()
         else:
             raise ValueError("direct and scheduled tasks do not use this proposal")
 
-    def matches_snapshot(self, goal: GoalIdentity, version: int) -> bool:
-        """Identity check only. Not an authorization, lifecycle or CAS check."""
+    def matches_snapshot(self, goal: GoalIdentity, version: int,
+                         plan_version: int, lifecycle: GoalLifecycle) -> bool:
+        """Pure precondition; Core must check again within its own CAS transaction."""
         return (isinstance(goal, GoalIdentity) and type(version) is int
-                and self.goal == goal and self.base_version == version)
+                and type(plan_version) is int and self.goal == goal
+                and self.base_version == version and self.base_plan_version == plan_version
+                and isinstance(lifecycle, GoalLifecycle)
+                and lifecycle in (GoalLifecycle.CREATED, GoalLifecycle.RUNNING))
 
     def dependency_layers(self) -> tuple[tuple[str, ...], ...]:
         """Structural topological layers, not a runtime readiness decision."""
@@ -147,13 +149,17 @@ class PlanProposal:
         return tuple(layers)
 
 
-def validate_catalog(proposal: PlanProposal, hub: CapabilityHub) -> None:
+def validate_catalog(proposal: PlanProposal, hub: CapabilityHub, *,
+                     available_references: tuple[ContextReference, ...] = ()) -> None:
     """Structural catalog check, including upstream output/argument compatibility."""
     if not isinstance(proposal, PlanProposal) or not isinstance(hub, CapabilityHub):
         raise ValueError("invalid plan or catalog")
+    for step in proposal.steps:
+        check_references(tuple(arg.value for arg in step.action.arguments
+                               if isinstance(arg.value, ContextReference)), available_references)
     if proposal.shape is TaskShape.BATCH:
-        for action in proposal.batch:
-            hub.validate(action)
+        for step in proposal.steps:
+            hub.validate(step.action)
         return
     by_id = {step.step_id: hub.get(step.action.capability_id) for step in proposal.steps}
     for step in proposal.steps:
@@ -200,9 +206,9 @@ def reusable_step_candidates(previous: PlanProposal, proposed: PlanProposal,
     This does not authorize reuse, migrate evidence, mark a step complete or
     make a changed/unknown external effect safe to retry.
     """
-    if (previous.shape is not TaskShape.LONG or proposed.shape is not TaskShape.LONG
-            or previous.goal != proposed.goal
-            or proposed.base_version <= previous.base_version):
+    if (previous.shape is not proposed.shape or previous.goal != proposed.goal
+            or proposed.base_version <= previous.base_version
+            or proposed.base_plan_version < previous.base_plan_version):
         raise ValueError("incompatible revision")
     if type(accepted_step_ids) is not tuple:
         raise ValueError("invalid accepted step ids")
@@ -213,6 +219,16 @@ def reusable_step_candidates(previous: PlanProposal, proposed: PlanProposal,
     accepted = set(accepted_step_ids)
     if len(accepted) != len(accepted_step_ids) or not accepted <= old.keys():
         raise ValueError("unknown or duplicate accepted step")
+    if proposed.shape is TaskShape.BATCH:
+        # Preserve only the accepted identical prefix. Reordering a batch may
+        # change the meaning of even a byte-identical later action.
+        prefix = []
+        for old_step, new_step in zip(previous.steps, proposed.steps):
+            if (old_step.step_id != new_step.step_id or old_step.step_id not in accepted
+                    or not _same_step(old_step, new_step)):
+                break
+            prefix.append(old_step.step_id)
+        return tuple(prefix)
     reusable = {}
     for layer in proposed.dependency_layers():
         for key in layer:
@@ -227,7 +243,7 @@ def describe_plan(proposal: PlanProposal) -> str:
     """Preview only: never present a proposed plan as completed work."""
     if proposal.shape is TaskShape.BATCH:
         return "Önerilen işlem grubu: " + ", ".join(
-            action.capability_id for action in proposal.batch
+            step.description for step in proposal.steps
         )
     by_id = {step.step_id: step for step in proposal.steps}
     return "Önerilen plan: " + " → ".join(
