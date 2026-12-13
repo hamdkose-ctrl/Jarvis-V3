@@ -1,0 +1,108 @@
+import unittest
+from dataclasses import replace
+from conversation_view_candidate import (
+    Activity, Control, ConversationView, Message, Snapshot, Speaker, ViewBinding, status_text,
+)
+
+
+def snapshot(**kwargs):
+    base = Snapshot('p','s',0,(Message(Speaker.USER,'Chrome aç'),
+        Message(Speaker.JARVIS,'Yürütülmedi: cihaz erişilemiyor.')))
+    return replace(base, **kwargs)
+
+
+class PresentationTests(unittest.TestCase):
+    def test_one_identity_and_exact_failure(self):
+        snap = snapshot()
+        self.assertEqual(snap.messages[1].speaker.value, 'JARVIS')
+        self.assertEqual(snap.messages[1].text, 'Yürütülmedi: cihaz erişilemiyor.')
+        self.assertNotIn('Chrome aç', repr(snap))
+        with self.assertRaises(ValueError):
+            Message('Windows uzmanı', 'Yapıldı')
+
+    def test_simultaneous_state_not_hidden(self):
+        snap = snapshot(voice_available=True, activities=frozenset({Activity.WORKING, Activity.LISTENING}))
+        self.assertEqual(status_text(snap), 'Dinliyor · Çalışıyor')
+
+    def test_voice_error_preserves_work_status(self):
+        snap = snapshot(activities=frozenset({Activity.WORKING}))
+        self.assertEqual(status_text(snap), 'Çalışıyor · Ses kullanılamıyor')
+
+    def test_mute_does_not_imply_work_cancelled(self):
+        snap = snapshot(voice_available=True, muted=True, activities=frozenset({Activity.WORKING}))
+        self.assertEqual(status_text(snap), 'Çalışıyor · Ses kapalı')
+
+    def test_stale_or_wrong_profile_rejected(self):
+        view = ViewBinding('p','s')
+        latest = snapshot(revision=2)
+        self.assertTrue(view.accept(latest))
+        for old in (snapshot(), snapshot(revision=2), snapshot(profile_id='other', revision=3),
+                    snapshot(session_id='other', revision=4)):
+            self.assertFalse(view.accept(old))
+        self.assertIs(view.snapshot, latest)
+
+    def test_snapshot_type_validation(self):
+        for args in ({'revision':True}, {'activities':{'working'}}, {'muted':1}, {'messages':[]}):
+            with self.assertRaises(ValueError): snapshot(**args)
+
+
+class TkViewTests(unittest.TestCase):
+    def setUp(self):
+        try:
+            import tkinter as tk
+        except ImportError as exc:
+            self.skipTest(str(exc))
+        try:
+            self.root = tk.Tk()
+        except tk.TclError as exc:
+            self.skipTest(str(exc))
+        self.addCleanup(self.root.destroy)
+        self.root.withdraw()
+        self.sent, self.controls = [], []
+        self.accept = True
+        def submit(text):
+            self.sent.append(text)
+            return self.accept
+        self.view = ConversationView(self.root, profile_id='p', session_id='s',
+                                     submit=submit, control=self.controls.append)
+        self.view.frame.pack()
+        self.root.update_idletasks()
+
+    def test_real_widgets_render_literal_truth_and_owner_history(self):
+        self.view.render(snapshot())
+        self.assertIn('JARVIS\nYürütülmedi: cihaz erişilemiyor.', self.view.history.get('1.0','end'))
+        self.assertEqual(str(self.view.history.cget('state')), 'disabled')
+        self.assertFalse(self.view.render(snapshot(profile_id='other', revision=1)))
+        self.assertEqual(self.sent, [])
+        self.assertEqual(self.controls, [])
+
+    def test_submission_no_fake_reply_and_rejected_draft_retained(self):
+        self.view.render(snapshot())
+        self.view.entry.insert(0,'  Sesi değiştirme  ')
+        self.accept = False
+        self.view.send.invoke()
+        self.assertEqual(self.view.entry.get(), '  Sesi değiştirme  ')
+        self.accept = True
+        self.view.send.invoke()
+        self.assertEqual(self.sent, ['  Sesi değiştirme  ']*2)
+        self.assertEqual(self.view.entry.get(), '')
+        self.assertNotIn('Sesi değiştirme', self.view.history.get('1.0','end'))
+
+    def test_controls_are_typed_and_do_not_mutate_state(self):
+        self.view.render(snapshot(voice_available=True, activities=frozenset({Activity.WORKING})))
+        self.view.capture.invoke(); self.view.stop.invoke(); self.view.mute.invoke()
+        self.assertEqual(self.controls,[Control.BEGIN_CAPTURE, Control.STOP_SPEECH, Control.MUTE])
+        self.assertFalse(self.view.binding.snapshot.muted)
+        self.assertIn('Çalışıyor', self.view.status.cget('text'))
+        self.view.render(snapshot(revision=1,voice_available=True, muted=True,capture_open=True))
+        self.view.capture.invoke(); self.view.mute.invoke()
+        self.assertEqual(self.controls[-2:], [Control.END_CAPTURE,Control.UNMUTE])
+
+    def test_voice_unavailable_does_not_disable_text(self):
+        self.view.render(snapshot())
+        self.view.capture.invoke(); self.view.stop.invoke(); self.view.mute.invoke()
+        self.assertEqual(self.controls,[])
+        self.view.entry.insert(0,'Merhaba'); self.view.send.invoke()
+        self.assertEqual(self.sent,['Merhaba'])
+
+if __name__ == '__main__': unittest.main()

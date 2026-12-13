@@ -1,0 +1,44 @@
+"""Run explicitly with the real Jarvis checkout's src on PYTHONPATH."""
+import unittest
+from datetime import datetime, timezone
+from uuid import uuid4
+from jarvis.request import Request, RequestOrigin, RequestSource
+from voice_contract_candidate import CaptureGate, FinalSpeech, request_from_final
+
+
+class RequestBoundaryTests(unittest.TestCase):
+    def setUp(self):
+        self.session = uuid4().hex
+        self.origin = RequestOrigin(self.session, 'local', 'profile', RequestSource.VOICE)
+
+    def test_actual_common_request_and_unmodified_meaning(self):
+        gate = CaptureGate()
+        capture = gate.begin('profile', self.session)
+        self.assertIsNone(gate.final(capture, 'Sesi 45 yap ama parlaklığı değiştirme'))
+        gate.release(capture)
+        final = gate.final(capture, 'Sesi 45 yap ama parlaklığı değiştirme')
+        voice = request_from_final(final, self.origin)
+        text = RequestOrigin(self.session,'local','profile',RequestSource.TEXT).create(
+            uuid4().hex, datetime.now(timezone.utc), text=final.text)
+        self.assertIs(type(voice), Request)
+        self.assertIs(type(text), Request)
+        self.assertIs(voice.source, RequestSource.VOICE)
+        self.assertEqual((voice.text, voice.owner_id, voice.profile_id, voice.session_id, voice.context),
+                         (text.text, text.owner_id, text.profile_id, text.session_id, text.context))
+        self.assertNotEqual(voice.request_id, text.request_id)
+        self.assertIsNone(gate.final(capture, final.text))
+
+    def test_origin_mismatch_and_non_final_fail_closed(self):
+        for final in (None, 'Sesi aç', FinalSpeech('other', self.session, 'Sesi aç'),
+                      FinalSpeech('profile', uuid4().hex, 'Sesi aç')):
+            with self.assertRaises(ValueError): request_from_final(final, self.origin)
+        text_origin = RequestOrigin(self.session,'local','profile',RequestSource.TEXT)
+        with self.assertRaises(ValueError):
+            request_from_final(FinalSpeech('profile', self.session, 'Sesi aç'), text_origin)
+
+    def test_empty_final_rejected_by_common_contract(self):
+        with self.assertRaises(ValueError):
+            request_from_final(FinalSpeech('profile', self.session, '  '), self.origin)
+
+
+if __name__ == '__main__': unittest.main(verbosity=2)
