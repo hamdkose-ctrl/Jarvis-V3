@@ -2,7 +2,7 @@
 
 import ctypes as ct
 from ctypes import wintypes as wt
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 from pathlib import Path
 import subprocess
@@ -21,6 +21,24 @@ class Window:
     path: Path
     pid: int
     handle: int
+    process_started: int = 0
+    thread_id: int = 0
+
+
+@dataclass(frozen=True)
+class WindowObservation:
+    identity: Window
+    class_name: str
+    title: str = field(repr=False)
+    dpi: int | None = None
+    minimized: bool = False
+
+
+@dataclass(frozen=True)
+class DesktopObservation:
+    windows: tuple[WindowObservation, ...]
+    foreground: Window | None
+    complete: bool
 
 
 APPLICATIONS = {
@@ -92,33 +110,138 @@ def installation_paths(app):
     return {base / APPLICATIONS[app] for base in _program_files()}
 
 
-def _window(handle):
-    """Use the image of the owning process, never titles or a process basename."""
+def _signature(dll, name, result, *arguments):
+    function = getattr(dll, name)
+    function.restype = result
+    function.argtypes = arguments
+    return function
+
+
+def _inspect_window(handle, *, browser_only=False, details=True):
+    """Read one live top-level window; do not infer identity from its title."""
     user = ct.windll.user32
     kernel = ct.windll.kernel32
     hwnd = wt.HWND(handle)
-    if not user.IsWindowVisible(hwnd):
+    visible = _signature(user, "IsWindowVisible", wt.BOOL, wt.HWND)
+    classname = _signature(user, "GetClassNameW", ct.c_int, wt.HWND, wt.LPWSTR, ct.c_int)
+    process_id = _signature(user, "GetWindowThreadProcessId", wt.DWORD,
+                            wt.HWND, ct.POINTER(wt.DWORD))
+    if not visible(hwnd):
         return None
     name = ct.create_unicode_buffer(256)
-    if not user.GetClassNameW(hwnd, name, len(name)):
+    if not classname(hwnd, name, len(name)):
         raise OSError("unreadable window")
-    if name.value != "Chrome_WidgetWin_1":
+    if browser_only and name.value != "Chrome_WidgetWin_1":
         return None
     pid = wt.DWORD()
-    if not user.GetWindowThreadProcessId(hwnd, ct.byref(pid)):
+    thread = process_id(hwnd, ct.byref(pid))
+    if not thread or not pid.value:
         raise OSError("missing process")
-    kernel.OpenProcess.restype = wt.HANDLE
-    process = wt.HANDLE(kernel.OpenProcess(0x1000, False, pid))  # QUERY_LIMITED_INFORMATION
+    open_process = _signature(kernel, "OpenProcess", wt.HANDLE,
+                              wt.DWORD, wt.BOOL, wt.DWORD)
+    close = _signature(kernel, "CloseHandle", wt.BOOL, wt.HANDLE)
+    query_image = _signature(kernel, "QueryFullProcessImageNameW", wt.BOOL,
+                             wt.HANDLE, wt.DWORD, wt.LPWSTR, ct.POINTER(wt.DWORD))
+    times = _signature(kernel, "GetProcessTimes", wt.BOOL, wt.HANDLE,
+                       *([ct.POINTER(wt.FILETIME)] * 4))
+    process = open_process(0x1000, False, pid.value)
     if not process:
         raise OSError("process unavailable")
     try:
         image = ct.create_unicode_buffer(32768)
         size = wt.DWORD(len(image))
-        if not kernel.QueryFullProcessImageNameW(process, 0, image, ct.byref(size)):
-            raise OSError("unverified process")
-        return Window(Path(image.value), pid.value, handle)
+        created, exited, kernel_time, user_time = (wt.FILETIME() for _ in range(4))
+        if not query_image(process, 0, image, ct.byref(size)):
+            raise OSError("unverified process image")
+        if not times(process, ct.byref(created), ct.byref(exited),
+                     ct.byref(kernel_time), ct.byref(user_time)):
+            raise OSError("unverified process lifetime")
+        started = (created.dwHighDateTime << 32) | created.dwLowDateTime
+        if not started or not image.value:
+            raise OSError("incomplete process identity")
+        title, dpi, minimized = "", None, False
+        if details:
+            text = ct.create_unicode_buffer(1024)
+            read_title = _signature(user, "GetWindowTextW", ct.c_int,
+                                    wt.HWND, wt.LPWSTR, ct.c_int)
+            read_title(hwnd, text, len(text))
+            title = text.value
+            read_dpi = _signature(user, "GetDpiForWindow", wt.UINT, wt.HWND)
+            dpi = read_dpi(hwnd) or None
+            minimized = bool(_signature(user, "IsIconic", wt.BOOL, wt.HWND)(hwnd))
+        # Process and window can disappear during the native reads. Do not
+        # return a partly mixed observation. Reusing a HWND in the same process
+        # is still possible; a UIA element must also be re-resolved before effect.
+        latest_pid = wt.DWORD()
+        latest_name = ct.create_unicode_buffer(256)
+        if (process_id(hwnd, ct.byref(latest_pid)) != thread
+                or latest_pid.value != pid.value or not visible(hwnd)
+                or not classname(hwnd, latest_name, len(latest_name))
+                or latest_name.value != name.value):
+            raise OSError("window changed during observation")
+        return WindowObservation(Window(Path(image.value), pid.value, handle,
+                                        started, thread), name.value, title, dpi, minimized)
     finally:
-        kernel.CloseHandle(process)
+        close(process)
+
+
+def _window(handle):
+    """The stage 06 browser path uses the same native identity source."""
+    observed = _inspect_window(handle, browser_only=True, details=False)
+    return observed.identity if observed is not None else None
+
+
+def _enumerate_handles():
+    handles = []
+    callback_type = ct.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+
+    @callback_type
+    def visit(handle, _):
+        handles.append(handle)
+        return True
+
+    enumerate_windows = _signature(ct.windll.user32, "EnumWindows", wt.BOOL,
+                                   callback_type, wt.LPARAM)
+    if not enumerate_windows(visit, 0):
+        raise OSError("incomplete window list")
+    return tuple(handles)
+
+
+def _foreground_handle():
+    return _signature(ct.windll.user32, "GetForegroundWindow", wt.HWND)()
+
+
+def _observe_desktop():
+    before = _foreground_handle()
+    windows = []
+    complete = True
+    for handle in _enumerate_handles():
+        try:
+            observed = _inspect_window(handle)
+        except OSError:
+            # Access-denied or vanished windows cannot be treated as absent.
+            complete = False
+            continue
+        if observed is not None:
+            windows.append(observed)
+    after = _foreground_handle()
+    foreground = None
+    if before and before == after:
+        candidate = next((item for item in windows if item.identity.handle == after), None)
+        if candidate is not None:
+            try:
+                latest = _inspect_window(after)
+                if latest is not None and latest.identity == candidate.identity:
+                    foreground = candidate.identity
+                else:
+                    complete = False
+            except OSError:
+                complete = False
+        else:
+            complete = False
+    elif before != after:
+        complete = False
+    return DesktopObservation(tuple(windows), foreground, complete)
 
 
 class WindowsDevice:
@@ -144,21 +267,15 @@ class WindowsDevice:
 
     def windows(self, path):
         matches = []
-
-        @ct.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
-        def visit(handle, _):
-            try:
-                window = _window(handle)
-                if window and window.path == path:
-                    matches.append(window)
-                return True
-            except Exception:
-                # A ctypes callback must signal failure explicitly to EnumWindows.
-                return False
-
-        if not ct.windll.user32.EnumWindows(visit, 0):
-            raise OSError("incomplete window list")
+        for handle in _enumerate_handles():
+            window = _window(handle)
+            if window and window.path == path:
+                matches.append(window)
         return tuple(matches)
+
+    def observe_desktop(self):
+        """Read-only, local observation; not permission to select or act."""
+        return _observe_desktop()
 
     def launch(self, path):
         if path.resolve(strict=True) != path:
