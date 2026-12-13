@@ -12,7 +12,7 @@ from threading import Barrier
 import unittest
 from uuid import uuid4
 
-from jarvis.core_goals import AttemptStatus, GoalCore, GoalConflict, GoalState, GoalStep
+from jarvis.core_goals import AttemptStatus, GoalCore, GoalConflict, GoalResolution, GoalState, GoalStep, describe_resolution
 from jarvis.capability import Capability, CapabilityHub, EffectKind, Support, ValueKind
 from jarvis.catalog import Catalog, CatalogEntry
 from jarvis.core import TrustedScope
@@ -338,6 +338,8 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(records), 1)
         self.assertEqual(records[0].status, AttemptStatus.ACCEPTED)
         self.assertEqual(records[0].evidence, result.steps[0].evidence[0])
+        self.assertEqual(records[0].observed, "read_a")
+        self.assertIsNone(records[0].problem)
         self.assertEqual(self.count["read_a"], 1)
 
     async def test_execution_record_interrupted_not_late_success(self):
@@ -354,6 +356,7 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(records), 1)
         self.assertEqual(records[0].status, AttemptStatus.INTERRUPTED)
         self.assertIsNone(records[0].evidence)
+        self.assertEqual(records[0].problem, "attempt_interrupted")
         self.assertEqual(self.current(request, state).lifecycle, GoalLifecycle.CANCELLED)
 
     async def test_process_exit_before_receipt_never_retries_and_after_receipt_stays_done(self):
@@ -422,6 +425,14 @@ asyncio.run(work())
             self.assertEqual(records[0].status, AttemptStatus.INTERRUPTED
                              if phase == "before_receipt" else AttemptStatus.ACCEPTED)
             self.assertEqual(bool(records[0].evidence), phase == "after_receipt")
+            self.assertEqual(records[0].observed, "read_a" if phase == "after_receipt" else None)
+            summary = describe_resolution(GoalResolution(state=recovered))
+            if phase == "before_receipt":
+                self.assertIn("1 belirsiz", summary)
+                self.assertIn("uzlaştırma olmadan tekrarlanmaz", summary)
+                self.assertNotIn("kanıtla tamamlandı", summary)
+            else:
+                self.assertIn("1 kanıtlı", summary)
             self.assertEqual(reopened.recover_after_process_exit(), 0)
             self.assertEqual(reopened.read(state.identity.goal_id, self.conv, request,
                                            origin=self.origin), recovered)

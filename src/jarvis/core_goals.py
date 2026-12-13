@@ -5,7 +5,7 @@ reduces state. No scheduling, external effects, language routing or Memory write
 """
 
 from contextlib import closing, contextmanager
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 import json
 from math import isfinite
 from enum import StrEnum
@@ -24,7 +24,7 @@ GOAL_REFERENCE = "goal"
 TERMINAL = frozenset({GoalLifecycle.SUCCEEDED, GoalLifecycle.PARTIAL,
                       GoalLifecycle.FAILED, GoalLifecycle.CANCELLED, GoalLifecycle.UNKNOWN})
 RUNNABLE = frozenset({GoalLifecycle.CREATED, GoalLifecycle.RUNNING})
-_SCHEMA = 2
+_SCHEMA = 3
 _APPLICATION = 0x4A563347
 MAX_CARDS = 24
 
@@ -56,6 +56,8 @@ class ExecutionRecord:
     capability_id: str
     status: AttemptStatus
     evidence: ContextReference | None = None
+    observed: ContractValue = field(default=None, repr=False)
+    problem: str | None = None
 
     def __post_init__(self):
         for value, name in ((self.attempt_id, "attempt"), (self.step_id, "step"),
@@ -69,6 +71,32 @@ class ExecutionRecord:
         if (self.evidence != expected if self.status is AttemptStatus.ACCEPTED
                 else self.evidence is not None):
             raise ValueError("invalid attempt evidence")
+        require_value(self.observed)
+        if self.status is not AttemptStatus.ACCEPTED and self.observed is not None:
+            raise ValueError("unaccepted observation")
+        if self.problem is not None:
+            from .runtime import require_code
+            require_code(self.problem)
+            if self.status not in (AttemptStatus.REJECTED, AttemptStatus.INTERRUPTED):
+                raise ValueError("unexpected attempt problem")
+
+
+def _observation_json(value):
+    require_value(value)
+    return json.dumps(asdict(value) if isinstance(value, ContextReference) else value,
+                      ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+
+
+def _observation_from_json(raw):
+    if raw is None:  # historical record without stored observation
+        return None
+    value = json.loads(raw)
+    if type(value) is dict:
+        value = ContextReference(**value)
+    require_value(value)
+    if value is None:
+        raise ValueError("missing accepted observation")
+    return value
 
 
 def _create_attempt_table(db):
@@ -79,7 +107,9 @@ def _create_attempt_table(db):
         step_id TEXT NOT NULL,
         request_id TEXT NOT NULL,
         capability TEXT NOT NULL,
-        status TEXT NOT NULL CHECK(status IN ('started','accepted','rejected','interrupted')))""")
+        status TEXT NOT NULL CHECK(status IN ('started','accepted','rejected','interrupted')),
+        observed TEXT,
+        problem TEXT)""")
     db.execute("CREATE INDEX execution_goal ON executions(goal_id)")
 
 
@@ -387,6 +417,13 @@ class GoalCore:
                             raise GoalStorageError("goal database scope mismatch")
                         _create_attempt_table(db)
                         db.execute(f"PRAGMA user_version = {_SCHEMA}")
+                    elif version == 2 and app == _APPLICATION:
+                        if db.execute("SELECT owner, profile FROM scope").fetchall() != [
+                                (self._owner_id, self._profile_id)]:
+                            raise GoalStorageError("goal database scope mismatch")
+                        db.execute("ALTER TABLE executions ADD COLUMN observed TEXT")
+                        db.execute("ALTER TABLE executions ADD COLUMN problem TEXT")
+                        db.execute(f"PRAGMA user_version = {_SCHEMA}")
                     elif version != _SCHEMA or app != _APPLICATION:
                         raise GoalStorageError("unsupported goal database")
                     if db.execute("SELECT owner, profile FROM scope").fetchall() != [
@@ -443,22 +480,34 @@ class GoalCore:
         surviving = {s.attempt_id for s in new.steps if s.attempt_id is not None}
         for step in old.steps:
             if step.attempt_id is not None and step.attempt_id not in surviving:
-                db.execute("UPDATE executions SET status=? WHERE attempt=? AND goal_id=? AND status=?",
-                           (AttemptStatus.INTERRUPTED, step.attempt_id, old.identity.goal_id,
-                            AttemptStatus.STARTED))
+                db.execute("UPDATE executions SET status=?, problem=? "
+                           "WHERE attempt=? AND goal_id=? AND status=?",
+                           (AttemptStatus.INTERRUPTED, "attempt_interrupted", step.attempt_id,
+                            old.identity.goal_id, AttemptStatus.STARTED))
 
     def _start_record(self, db, trace, capability_id):
-        db.execute("INSERT INTO executions VALUES (?, ?, ?, ?, ?, ?, ?)",
+        db.execute("INSERT INTO executions(attempt, goal_id, plan_version, step_id, "
+                   "request_id, capability, status) VALUES (?, ?, ?, ?, ?, ?, ?)",
                    (trace.attempt_id, trace.goal.goal_id, trace.plan_version, trace.step_id,
                     trace.request_id, capability_id, AttemptStatus.STARTED))
 
-    def _finish_record(self, db, trace, capability_id, status):
-        if status not in (AttemptStatus.ACCEPTED, AttemptStatus.REJECTED):
+    def _finish_record(self, db, trace, capability_id, status, *, observed=None, problem=None):
+        if status is AttemptStatus.ACCEPTED:
+            if observed is None or problem is not None:
+                raise GoalConflict("missing_accepted_observation")
+        elif status is AttemptStatus.REJECTED:
+            if observed is not None or problem is None:
+                raise GoalConflict("invalid_rejected_observation")
+            from .runtime import require_code
+            require_code(problem)
+        else:
             raise GoalConflict("invalid_attempt_completion")
         result = db.execute(
-            "UPDATE executions SET status=? WHERE attempt=? AND goal_id=? AND plan_version=? "
+            "UPDATE executions SET status=?, observed=?, problem=? "
+            "WHERE attempt=? AND goal_id=? AND plan_version=? "
             "AND step_id=? AND request_id=? AND capability=? AND status=?",
-            (status, trace.attempt_id, trace.goal.goal_id, trace.plan_version, trace.step_id,
+            (status, None if observed is None else _observation_json(observed), problem,
+             trace.attempt_id, trace.goal.goal_id, trace.plan_version, trace.step_id,
              trace.request_id, capability_id, AttemptStatus.STARTED))
         if result.rowcount != 1:
             raise GoalConflict("missing_or_closed_execution")
@@ -473,14 +522,15 @@ class GoalCore:
             if state.conversation_id != conversation_id:
                 raise GoalConflict("goal_conversation_mismatch")
             rows = db.execute(
-                "SELECT attempt, plan_version, step_id, request_id, capability, status "
+                "SELECT attempt, plan_version, step_id, request_id, capability, status, observed, problem "
                 "FROM executions WHERE goal_id=? ORDER BY rowid", (goal_id,))
             try:
                 return tuple(ExecutionRecord(attempt, state.identity, plan, step, req, cap,
                                AttemptStatus(status),
                                ContextReference("core_receipt", attempt)
-                               if status == AttemptStatus.ACCEPTED else None)
-                             for attempt, plan, step, req, cap, status in rows)
+                               if status == AttemptStatus.ACCEPTED else None,
+                               _observation_from_json(observed), problem)
+                             for attempt, plan, step, req, cap, status, observed, problem in rows)
             except (TypeError, ValueError):
                 raise GoalStorageError("invalid execution record") from None
 
@@ -817,7 +867,9 @@ class GoalCore:
                         and outcome.observed is not None
                         and capability.result_kind.accepts(outcome.observed))
             self._finish_record(db, lease.correlation, capability.capability_id,
-                                AttemptStatus.ACCEPTED if accepted else AttemptStatus.REJECTED)
+                                AttemptStatus.ACCEPTED if accepted else AttemptStatus.REJECTED,
+                                observed=outcome.observed if accepted else None,
+                                problem=None if accepted else "worker_result_not_accepted")
             evidence = (ContextReference("core_receipt", lease.correlation.attempt_id),) if accepted else ()
             finished = replace(step, lifecycle=GoalLifecycle.SUCCEEDED if accepted else GoalLifecycle.FAILED,
                                attempt_id=None, evidence=evidence,
@@ -860,7 +912,8 @@ class GoalCore:
             capability = catalog.hub.validate(action)
             if capability.effect_kind is not EffectKind.READ_ONLY:
                 raise GoalConflict("effect_reconciliation_required")
-            self._finish_record(db, lease.correlation, capability.capability_id, AttemptStatus.REJECTED)
+            self._finish_record(db, lease.correlation, capability.capability_id, AttemptStatus.REJECTED,
+                                problem="attempt_abandoned")
             steps = tuple(replace(s, lifecycle=GoalLifecycle.FAILED, attempt_id=None)
                           if s.step_id == step.step_id else s for s in old.steps)
             return self._commit_read_steps(db, old, steps)
@@ -931,6 +984,21 @@ def describe_resolution(resolution: GoalResolution) -> str:
         GoalLifecycle.UNKNOWN: "sonuç bilinmiyor",
     }
     summary = f"Hedef {state.identity.goal_id}: {labels[state.lifecycle]} (sürüm {state.version})."
+    if state.steps:
+        counts = tuple((label, sum(step.lifecycle is lifecycle for step in state.steps))
+                       for lifecycle, label in (
+                           (GoalLifecycle.SUCCEEDED, "kanıtlı"),
+                           (GoalLifecycle.PARTIAL, "kısmi"),
+                           (GoalLifecycle.FAILED, "başarısız"),
+                           (GoalLifecycle.UNKNOWN, "belirsiz"),
+                           (GoalLifecycle.RUNNING, "çalışan"),
+                           (GoalLifecycle.CREATED, "başlamamış"),
+                           (GoalLifecycle.WAITING, "bekleyen"),
+                           (GoalLifecycle.PAUSED, "duraklatılan"),
+                           (GoalLifecycle.CANCELLED, "iptal edilen")))
+        summary += " Adımlar: " + ", ".join(f"{count} {label}" for label, count in counts if count) + "."
+        if any(step.lifecycle is GoalLifecycle.UNKNOWN for step in state.steps):
+            summary += " Belirsiz adım başarı sayılmadı; uzlaştırma olmadan tekrarlanmaz."
     if state.current_plan is not None and state.lifecycle not in TERMINAL:
         summary += " " + describe_plan(state.current_plan)
     return summary
