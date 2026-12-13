@@ -1,7 +1,7 @@
 """08: real SQLite state, scope, version fencing and common Brain context."""
 
 import asyncio
-from contextlib import redirect_stdout
+from contextlib import closing, redirect_stdout
 import io
 from time import perf_counter
 from types import SimpleNamespace
@@ -160,16 +160,16 @@ class GoalTests(unittest.TestCase):
     def test_corrupt_and_foreign_store_fail_closed(self):
         goal = self.create()
         path = self.profile.data_dir / "goals.sqlite3"
-        with sqlite3.connect(path) as db:
+        with closing(sqlite3.connect(path)) as db, db:
             db.execute("UPDATE goals SET state=? WHERE id=?", ('{"broken":true}', goal.identity.goal_id))
         with self.assertRaises(GoalStorageError):
             self.core.cards(self.conv, self.request(), origin=self.origin)
-        with sqlite3.connect(path) as db:
+        with closing(sqlite3.connect(path)) as db, db:
             self.assertEqual(db.execute("SELECT state FROM goals").fetchone()[0], '{"broken":true}')
             db.execute("PRAGMA user_version=99")
         with self.assertRaises(GoalStorageError):
             self.core.cards(self.conv, self.request(), origin=self.origin)
-        with sqlite3.connect(path) as db:
+        with closing(sqlite3.connect(path)) as db, db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 99)
 
     def test_typed_ui_controls_use_same_reducer(self):
