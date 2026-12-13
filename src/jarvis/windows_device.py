@@ -196,7 +196,10 @@ def _inspect_window(handle, *, browser_only=False, details=True):
                              wt.HANDLE, wt.DWORD, wt.LPWSTR, ct.POINTER(wt.DWORD))
     times = _signature(kernel, "GetProcessTimes", wt.BOOL, wt.HANDLE,
                        *([ct.POINTER(wt.FILETIME)] * 4))
-    process = open_process(0x1000, False, pid.value)
+    wait = _signature(kernel, "WaitForSingleObject", wt.DWORD, wt.HANDLE, wt.DWORD)
+    # PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE. GetProcessTimes'
+    # exit timestamp is undefined while running, so use the process signal.
+    process = open_process(0x101000, False, pid.value)
     if not process:
         raise OSError("process unavailable")
     try:
@@ -209,8 +212,7 @@ def _inspect_window(handle, *, browser_only=False, details=True):
                      ct.byref(kernel_time), ct.byref(user_time)):
             raise OSError("unverified process lifetime")
         started = (created.dwHighDateTime << 32) | created.dwLowDateTime
-        if (not started or not image.value
-                or exited.dwHighDateTime or exited.dwLowDateTime):
+        if not started or not image.value or wait(process, 0) != 0x102:
             raise OSError("incomplete process identity")
         title, dpi, minimized, maximized, bounds = "", None, False, False, None
         if details:
@@ -232,7 +234,7 @@ def _inspect_window(handle, *, browser_only=False, details=True):
         latest_name = ct.create_unicode_buffer(256)
         if (not times(process, ct.byref(created), ct.byref(exited),
                       ct.byref(kernel_time), ct.byref(user_time))
-                or exited.dwHighDateTime or exited.dwLowDateTime
+                or wait(process, 0) != 0x102
                 or ((created.dwHighDateTime << 32) | created.dwLowDateTime) != started
                 or process_id(hwnd, ct.byref(latest_pid)) != thread
                 or latest_pid.value != pid.value or not visible(hwnd)
@@ -426,87 +428,87 @@ try {
     }
     $root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr][long]$request.handle)
     if ($null -eq $root -or $root.Current.ProcessId -ne $request.pid) { throw 'wrong root' }
-$walker = [Windows.Automation.TreeWalker]::ControlViewWalker
-$queue = [Collections.Generic.Queue[Windows.Automation.AutomationElement]]::new()
-$queue.Enqueue($root)
-$controls = [Collections.Generic.List[object]]::new()
-$complete = $true
-$visited = 0
-$selected = @()
-while ($queue.Count -gt 0) {
-    if ($visited -ge 256) { $complete = $false; break }
-    $element = $queue.Dequeue()
-    $visited++
-    $current = $element.Current
-    if ($current.ProcessId -ne $request.pid) { $complete = $false; continue }
-    $password = [bool]$current.IsPassword
-    $patterns = @()
-    $knownPatterns = @{
-        invoke = [Windows.Automation.InvokePattern]::Pattern
-        value = [Windows.Automation.ValuePattern]::Pattern
-        select = [Windows.Automation.SelectionItemPattern]::Pattern
-    }
-    foreach ($kind in $knownPatterns.Keys) {
-        $supported = $null
-        if ($element.TryGetCurrentPattern($knownPatterns[$kind], [ref]$supported)) {
-            $patterns += $kind
+    $walker = [Windows.Automation.TreeWalker]::ControlViewWalker
+    $queue = [Collections.Generic.Queue[Windows.Automation.AutomationElement]]::new()
+    $queue.Enqueue($root)
+    $controls = [Collections.Generic.List[object]]::new()
+    $complete = $true
+    $visited = 0
+    $selected = @()
+    while ($queue.Count -gt 0) {
+        if ($visited -ge 256) { $complete = $false; break }
+        $element = $queue.Dequeue()
+        $visited++
+        $current = $element.Current
+        if ($current.ProcessId -ne $request.pid) { $complete = $false; continue }
+        $password = [bool]$current.IsPassword
+        $patterns = @()
+        $knownPatterns = @{
+            invoke = [Windows.Automation.InvokePattern]::Pattern
+            value = [Windows.Automation.ValuePattern]::Pattern
+            select = [Windows.Automation.SelectionItemPattern]::Pattern
+        }
+        foreach ($kind in $knownPatterns.Keys) {
+            $supported = $null
+            if ($element.TryGetCurrentPattern($knownPatterns[$kind], [ref]$supported)) {
+                $patterns += $kind
+            }
+        }
+        $runtimeId = @($element.GetRuntimeId())
+        if ($null -ne $request.target -and
+            ($runtimeId -join ',') -ceq (@($request.target.runtime_id) -join ',')) {
+            $selected += $element
+        }
+        $controls.Add(@{
+            runtime_id = $runtimeId
+            automation_id = $(if ($password) { '' } else { [string]$current.AutomationId })
+            name = $(if ($password) { '' } else { [string]$current.Name })
+            control_type = [string]$current.ControlType.ProgrammaticName
+            enabled = [bool]$current.IsEnabled
+            offscreen = [bool]$current.IsOffscreen
+            password = $password
+            patterns = @($patterns)
+        })
+        $child = $walker.GetFirstChild($element)
+        while ($null -ne $child) {
+            if ($visited + $queue.Count -ge 256) { $complete = $false; break }
+            $queue.Enqueue($child)
+            $child = $walker.GetNextSibling($child)
         }
     }
-    $runtimeId = @($element.GetRuntimeId())
-    if ($null -ne $request.target -and
-        ($runtimeId -join ',') -ceq (@($request.target.runtime_id) -join ',')) {
-        $selected += $element
-    }
-    $controls.Add(@{
-        runtime_id = $runtimeId
-        automation_id = $(if ($password) { '' } else { [string]$current.AutomationId })
-        name = $(if ($password) { '' } else { [string]$current.Name })
-        control_type = [string]$current.ControlType.ProgrammaticName
-        enabled = [bool]$current.IsEnabled
-        offscreen = [bool]$current.IsOffscreen
-        password = $password
-        patterns = @($patterns)
-    })
-    $child = $walker.GetFirstChild($element)
-    while ($null -ne $child) {
-        if ($visited + $queue.Count -ge 256) { $complete = $false; break }
-        $queue.Enqueue($child)
-        $child = $walker.GetNextSibling($child)
-    }
-}
-$state = $null
-if ($null -ne $request.target) {
-    if (-not $complete -or $selected.Count -ne 1 -or
-        (@($root.GetRuntimeId()) -join ',') -cne (@($request.target.root_runtime_id) -join ',')) {
-        throw 'stale target'
-    }
-    $element = $selected[0]
-    $current = $element.Current
-    if ($current.ProcessId -ne $request.pid -or $current.IsPassword -or
-        -not $current.IsEnabled -or $current.IsOffscreen -or
-        $current.AutomationId -cne $request.target.automation_id -or
-        $current.Name -cne $request.target.name -or
-        $current.ControlType.ProgrammaticName -cne $request.target.control_type) {
-        throw 'target changed'
-    }
-    $state = @{value=$null; read_only=$null; selected=$null}
-    if ($request.target.pattern -ceq 'value') {
-        $pattern = $null
-        if (-not $element.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) {
-            throw 'value pattern unavailable'
+    $state = $null
+    if ($null -ne $request.target) {
+        if (-not $complete -or $selected.Count -ne 1 -or
+            (@($root.GetRuntimeId()) -join ',') -cne (@($request.target.root_runtime_id) -join ',')) {
+            throw 'stale target'
         }
-        $state.read_only = [bool]$pattern.Current.IsReadOnly
-        $state.value = [string]$pattern.Current.Value
-    } elseif ($request.target.pattern -ceq 'select') {
-        $pattern = $null
-        if (-not $element.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) {
-            throw 'selection pattern unavailable'
+        $element = $selected[0]
+        $current = $element.Current
+        if ($current.ProcessId -ne $request.pid -or $current.IsPassword -or
+            -not $current.IsEnabled -or $current.IsOffscreen -or
+            $current.AutomationId -cne $request.target.automation_id -or
+            $current.Name -cne $request.target.name -or
+            $current.ControlType.ProgrammaticName -cne $request.target.control_type) {
+            throw 'target changed'
         }
-        $state.selected = [bool]$pattern.Current.IsSelected
-    } else {
-        throw 'unsupported state pattern'
+        $state = @{value=$null; read_only=$null; selected=$null}
+        if ($request.target.pattern -ceq 'value') {
+            $pattern = $null
+            if (-not $element.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) {
+                throw 'value pattern unavailable'
+            }
+            $state.read_only = [bool]$pattern.Current.IsReadOnly
+            $state.value = [string]$pattern.Current.Value
+        } elseif ($request.target.pattern -ceq 'select') {
+            $pattern = $null
+            if (-not $element.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) {
+                throw 'selection pattern unavailable'
+            }
+            $state.selected = [bool]$pattern.Current.IsSelected
+        } else {
+            throw 'unsupported state pattern'
+        }
     }
-}
     if ($process.HasExited -or $root.Current.ProcessId -ne $request.pid) {
         throw 'process changed'
     }
