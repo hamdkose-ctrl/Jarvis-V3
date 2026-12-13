@@ -34,6 +34,8 @@ REQUIRED_TESTS = frozenset({
     "test_scheduler.SchedulerExecutionTests.test_conflicting_resource_waits_and_ui_await_can_end",
     "test_scheduler.SchedulerExecutionTests.test_cancel_after_scan_and_late_result_rejected",
     "test_scheduler.SchedulerExecutionTests.test_expired_result_does_not_free_resource_until_exit",
+    "test_scheduler.SchedulerExecutionTests.test_execution_record_survives_reopen_and_matches_receipt",
+    "test_scheduler.SchedulerExecutionTests.test_execution_record_interrupted_not_late_success",
     "test_planning.PlanningTests.test_direct_uses_no_plan_and_batch_is_flat",
     "test_planning.PlanningTests.test_dependency_layers_and_typed_output_chain",
     "test_planning.PlanningTests.test_duplicate_unknown_self_and_cycle_rejected",

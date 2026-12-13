@@ -8,6 +8,7 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass, field, replace
 import json
 from math import isfinite
+from enum import StrEnum
 import sqlite3
 from uuid import uuid4
 
@@ -23,7 +24,7 @@ GOAL_REFERENCE = "goal"
 TERMINAL = frozenset({GoalLifecycle.SUCCEEDED, GoalLifecycle.PARTIAL,
                       GoalLifecycle.FAILED, GoalLifecycle.CANCELLED, GoalLifecycle.UNKNOWN})
 RUNNABLE = frozenset({GoalLifecycle.CREATED, GoalLifecycle.RUNNING})
-_SCHEMA = 1
+_SCHEMA = 2
 _APPLICATION = 0x4A563347
 MAX_CARDS = 24
 
@@ -34,6 +35,52 @@ class GoalConflict(ValueError):
 
 class GoalStorageError(ValueError):
     """The store cannot be trusted; do not reset or reconstruct it silently."""
+
+
+class AttemptStatus(StrEnum):
+    STARTED = "started"
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+    INTERRUPTED = "interrupted"
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionRecord:
+    """Historical read attempt, never a second goal lifecycle or permission."""
+
+    attempt_id: str
+    goal: GoalIdentity
+    plan_version: int
+    step_id: str
+    request_id: str
+    capability_id: str
+    status: AttemptStatus
+    evidence: ContextReference | None = None
+
+    def __post_init__(self):
+        for value, name in ((self.attempt_id, "attempt"), (self.step_id, "step"),
+                            (self.request_id, "request")):
+            require_identifier(value, name)
+        if (not isinstance(self.goal, GoalIdentity) or type(self.plan_version) is not int
+                or self.plan_version < 1 or not isinstance(self.status, AttemptStatus)):
+            raise ValueError("invalid execution record")
+        require_text(self.capability_id, "capability id")
+        expected = ContextReference("core_receipt", self.attempt_id)
+        if (self.evidence != expected if self.status is AttemptStatus.ACCEPTED
+                else self.evidence is not None):
+            raise ValueError("invalid attempt evidence")
+
+
+def _create_attempt_table(db):
+    db.execute("""CREATE TABLE executions(
+        attempt TEXT PRIMARY KEY,
+        goal_id TEXT NOT NULL REFERENCES goals(id),
+        plan_version INTEGER NOT NULL CHECK(plan_version > 0),
+        step_id TEXT NOT NULL,
+        request_id TEXT NOT NULL,
+        capability TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('started','accepted','rejected','interrupted')))""")
+    db.execute("CREATE INDEX execution_goal ON executions(goal_id)")
 
 
 @dataclass(frozen=True, slots=True)
@@ -314,7 +361,7 @@ class GoalCore:
                 db.execute("PRAGMA foreign_keys = ON")
                 db.execute("PRAGMA secure_delete = ON")
                 # A new database needs a write transaction; existing reads do not.
-                fresh = db.execute("PRAGMA user_version").fetchone()[0] == 0
+                fresh = db.execute("PRAGMA user_version").fetchone()[0] != _SCHEMA
                 db.execute("BEGIN IMMEDIATE" if write or fresh else "BEGIN")
                 try:
                     version = db.execute("PRAGMA user_version").fetchone()[0]
@@ -330,7 +377,15 @@ class GoalCore:
                         db.execute("CREATE INDEX goal_conversation ON goals(conversation)")
                         db.execute("""CREATE TABLE mutations(
                             request_id TEXT PRIMARY KEY, goal_id TEXT NOT NULL REFERENCES goals(id))""")
+                        _create_attempt_table(db)
                         db.execute(f"PRAGMA application_id = {_APPLICATION}")
+                        db.execute(f"PRAGMA user_version = {_SCHEMA}")
+                    elif version == 1 and app == _APPLICATION:
+                        # Add history without inventing receipts for legacy attempts.
+                        if db.execute("SELECT owner, profile FROM scope").fetchall() != [
+                                (self._owner_id, self._profile_id)]:
+                            raise GoalStorageError("goal database scope mismatch")
+                        _create_attempt_table(db)
                         db.execute(f"PRAGMA user_version = {_SCHEMA}")
                     elif version != _SCHEMA or app != _APPLICATION:
                         raise GoalStorageError("unsupported goal database")
@@ -383,6 +438,51 @@ class GoalCore:
                             (new.version, _encode(new), old.identity.goal_id, old.version))
         if result.rowcount != 1:
             raise GoalConflict("stale_goal")
+        # Cancellation/revision invalidates a claim. Keep its historical record;
+        # never reclassify an already accepted or rejected observation.
+        surviving = {s.attempt_id for s in new.steps if s.attempt_id is not None}
+        for step in old.steps:
+            if step.attempt_id is not None and step.attempt_id not in surviving:
+                db.execute("UPDATE executions SET status=? WHERE attempt=? AND goal_id=? AND status=?",
+                           (AttemptStatus.INTERRUPTED, step.attempt_id, old.identity.goal_id,
+                            AttemptStatus.STARTED))
+
+    def _start_record(self, db, trace, capability_id):
+        db.execute("INSERT INTO executions VALUES (?, ?, ?, ?, ?, ?, ?)",
+                   (trace.attempt_id, trace.goal.goal_id, trace.plan_version, trace.step_id,
+                    trace.request_id, capability_id, AttemptStatus.STARTED))
+
+    def _finish_record(self, db, trace, capability_id, status):
+        if status not in (AttemptStatus.ACCEPTED, AttemptStatus.REJECTED):
+            raise GoalConflict("invalid_attempt_completion")
+        result = db.execute(
+            "UPDATE executions SET status=? WHERE attempt=? AND goal_id=? AND plan_version=? "
+            "AND step_id=? AND request_id=? AND capability=? AND status=?",
+            (status, trace.attempt_id, trace.goal.goal_id, trace.plan_version, trace.step_id,
+             trace.request_id, capability_id, AttemptStatus.STARTED))
+        if result.rowcount != 1:
+            raise GoalConflict("missing_or_closed_execution")
+
+    def execution_records(self, goal_id, conversation_id, request: Request, *, origin):
+        """Read-only, scoped historical evidence; never schedules or authorizes."""
+        self._scope(request, origin)
+        require_identifier(goal_id, "goal id")
+        require_identifier(conversation_id, "conversation id")
+        with self._transaction() as db:
+            state = self._read(db, goal_id)
+            if state.conversation_id != conversation_id:
+                raise GoalConflict("goal_conversation_mismatch")
+            rows = db.execute(
+                "SELECT attempt, plan_version, step_id, request_id, capability, status "
+                "FROM executions WHERE goal_id=? ORDER BY rowid", (goal_id,))
+            try:
+                return tuple(ExecutionRecord(attempt, state.identity, plan, step, req, cap,
+                               AttemptStatus(status),
+                               ContextReference("core_receipt", attempt)
+                               if status == AttemptStatus.ACCEPTED else None)
+                             for attempt, plan, step, req, cap, status in rows)
+            except (TypeError, ValueError):
+                raise GoalStorageError("invalid execution record") from None
 
     def cards(self, conversation_id, request: Request, *, origin: RequestOrigin):
         self._scope(request, origin)
@@ -629,6 +729,7 @@ class GoalCore:
                           if s.step_id == trace.step_id else s for s in old.steps)
             new = replace(old, lifecycle=GoalLifecycle.RUNNING, steps=steps,
                           version=old.version + 1)
+            self._start_record(db, trace, capability.capability_id)
             self._write_state(db, old, new)
             return new
 
@@ -685,6 +786,8 @@ class GoalCore:
             accepted = (isinstance(outcome, Receipt) and outcome.authorization == authorization
                         and outcome.observed is not None
                         and capability.result_kind.accepts(outcome.observed))
+            self._finish_record(db, lease.correlation, capability.capability_id,
+                                AttemptStatus.ACCEPTED if accepted else AttemptStatus.REJECTED)
             evidence = (ContextReference("core_receipt", lease.correlation.attempt_id),) if accepted else ()
             finished = replace(step, lifecycle=GoalLifecycle.SUCCEEDED if accepted else GoalLifecycle.FAILED,
                                attempt_id=None, evidence=evidence,
@@ -724,8 +827,10 @@ class GoalCore:
         with self._transaction(write=True) as db:
             old, step = self._claimed_step(db, lease, request, conversation_id)
             action = self._planned_action(old, step.step_id)
-            if catalog.hub.validate(action).effect_kind is not EffectKind.READ_ONLY:
+            capability = catalog.hub.validate(action)
+            if capability.effect_kind is not EffectKind.READ_ONLY:
                 raise GoalConflict("effect_reconciliation_required")
+            self._finish_record(db, lease.correlation, capability.capability_id, AttemptStatus.REJECTED)
             steps = tuple(replace(s, lifecycle=GoalLifecycle.FAILED, attempt_id=None)
                           if s.step_id == step.step_id else s for s in old.steps)
             return self._commit_read_steps(db, old, steps)

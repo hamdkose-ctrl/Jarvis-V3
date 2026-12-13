@@ -10,7 +10,7 @@ from threading import Barrier
 import unittest
 from uuid import uuid4
 
-from jarvis.core_goals import GoalCore, GoalState, GoalStep
+from jarvis.core_goals import AttemptStatus, GoalCore, GoalConflict, GoalState, GoalStep
 from jarvis.capability import Capability, CapabilityHub, EffectKind, Support, ValueKind
 from jarvis.catalog import Catalog, CatalogEntry
 from jarvis.core import TrustedScope
@@ -313,3 +313,43 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
         await a
         self.assertEqual(self.current(request, state).lifecycle, GoalLifecycle.FAILED)
         self.assertFalse(self.current(request, state).steps[0].evidence)
+
+    async def test_execution_record_survives_reopen_and_matches_receipt(self):
+        request, state = self.plan("read_a")
+        task = asyncio.create_task(self.run_step(request, ready_candidates(state)[0], "read_a"))
+        try:
+            await self.wait_started("read_a")
+            reopened = GoalCore(ProfilePaths(self.root / "p"))
+            records = reopened.execution_records(state.identity.goal_id, self.conv,
+                                                  request, origin=self.origin)
+            self.assertEqual(len(records), 1)
+            self.assertEqual(records[0].status, AttemptStatus.STARTED)
+            self.assertIsNone(records[0].evidence)
+            with self.assertRaises(GoalConflict):
+                reopened.execution_records(state.identity.goal_id, uuid4().hex,
+                                           request, origin=self.origin)
+        finally:
+            self.gate.set()
+        result = await task
+        records = reopened.execution_records(state.identity.goal_id, self.conv,
+                                               request, origin=self.origin)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0].status, AttemptStatus.ACCEPTED)
+        self.assertEqual(records[0].evidence, result.steps[0].evidence[0])
+        self.assertEqual(self.count["read_a"], 1)
+
+    async def test_execution_record_interrupted_not_late_success(self):
+        request, state = self.plan("read_a")
+        task = asyncio.create_task(self.run_step(request, ready_candidates(state)[0], "read_a"))
+        try:
+            await self.wait_started("read_a")
+            self.cancel(self.current(request, state))
+        finally:
+            self.gate.set()
+        self.assertIsNone(await task)
+        records = self.core.execution_records(state.identity.goal_id, self.conv,
+                                                request, origin=self.origin)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0].status, AttemptStatus.INTERRUPTED)
+        self.assertIsNone(records[0].evidence)
+        self.assertEqual(self.current(request, state).lifecycle, GoalLifecycle.CANCELLED)
