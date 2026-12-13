@@ -371,7 +371,7 @@ class CanonicalScheduler:
         from .worker import execute
         book, core = self.reservations, self.core
         request = authorization.request
-        claimed = False
+        worker = None
         # No cancellation of an active native worker: timeout only fences the
         # result; physical completion releases resources. Shutdown is owned by
         # the application, not individual UI awaiters.
@@ -379,14 +379,7 @@ class CanonicalScheduler:
             try:
                 await asyncio.to_thread(core.claim_step, candidate, lease, book,
                     authorization, conversation_id, origin=origin, catalog=catalog)
-                claimed = True
             except GoalConflict:
-                if claimed:
-                    try:
-                        await asyncio.to_thread(core.abandon_step, lease, book,
-                            request, conversation_id, origin=origin, catalog=catalog)
-                    except GoalConflict:
-                        pass
                 return None
             # Worker.run is async. Actual adapters must move blocking operations
             # off the event loop, and return only after their physical work exits.
@@ -442,6 +435,16 @@ class CanonicalScheduler:
             # Event-loop process shutdown is not safe physical-exit proof; the
             # application must drain before shutting down (11 handles restart).
             if not asyncio.current_task().cancelling():
+                # An infrastructure error during timeout persistence must not
+                # make a still-running native worker's resource available.
+                if worker is not None and not worker.done():
+                    try:
+                        await asyncio.shield(worker)
+                    except asyncio.CancelledError:
+                        if not worker.cancelled() or asyncio.current_task().cancelling():
+                            raise
+                    except Exception:
+                        pass
                 book.release_after_exit(lease)
 
     async def run_ready_reads(self, goal: GoalIdentity, request, conversation_id, *,

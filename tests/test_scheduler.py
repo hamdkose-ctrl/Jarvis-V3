@@ -328,6 +328,29 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.current(request, state).steps[0].evidence)
 
 
+    async def test_timeout_storage_error_retains_resource_until_exit(self):
+        from unittest.mock import patch
+        request, state = self.plan("read_a")
+        req2, second = self.plan("read_b")
+        broken = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        def fail(*args, **kwargs):
+            loop.call_soon_threadsafe(broken.set)
+            raise RuntimeError("storage unavailable")
+        with patch.object(self.core, "abandon_step", side_effect=fail):
+            task = asyncio.create_task(self.run_step(request, ready_candidates(state)[0], "read_a",
+                                                      exclusive=("desktop:session",), deadline_s=1))
+            try:
+                await self.wait_started("read_a")
+                await asyncio.wait_for(broken.wait(), 5)
+                self.assertFalse(task.done())
+                self.assertIsNone(await self.run_step(req2, ready_candidates(second)[0], "read_b",
+                                                      exclusive=("desktop:session",)))
+            finally:
+                self.gate.set()
+            with self.assertRaisesRegex(RuntimeError, "storage unavailable"):
+                await task
+
     async def test_worker_self_cancel_does_not_leave_running_state(self):
         request, state = self.plan("read_a")
         class Reader:

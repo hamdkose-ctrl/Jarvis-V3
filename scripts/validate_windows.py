@@ -36,6 +36,7 @@ REQUIRED_TESTS = frozenset({
     "test_scheduler.SchedulerExecutionTests.test_cancel_after_scan_and_late_result_rejected",
     "test_scheduler.SchedulerExecutionTests.test_expired_result_does_not_free_resource_until_exit",
     "test_scheduler.SchedulerExecutionTests.test_worker_self_cancel_does_not_leave_running_state",
+    "test_scheduler.SchedulerExecutionTests.test_timeout_storage_error_retains_resource_until_exit",
     "test_scheduler.SchedulerExecutionTests.test_manual_dispatch_respects_accepted_plan_deadline",
     "test_scheduler.SchedulerExecutionTests.test_guarded_local_worker_checks_effect_once_and_observes_real_file",
     "test_scheduler.SchedulerExecutionTests.test_cancel_before_local_effect_prevents_real_write",
