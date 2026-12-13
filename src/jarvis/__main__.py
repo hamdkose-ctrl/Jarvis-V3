@@ -21,7 +21,7 @@ from .candidates import Candidate, CandidateKind, CandidateSnapshot
 from .context import build_context
 from .core import (Authorization, Refusal, Refused, TrustedLocalControl, TrustedScope,
                    describe as core_describe)
-from .decision import BrainDecision, DecisionKind, GoalRelation, TaskShape
+from .decision import DecisionKind, GoalRelation
 from .windows_device import WindowsDevice
 from .windows_worker import WindowsWorker
 from .worker import Receipt, describe as step_describe, execute
@@ -112,8 +112,8 @@ async def run_windows_step(verdict, workers, scope):
         timer.cancel()
 
 
-def report_core_verdict(log, decision, catalog, scope, received, *, workers, trusted_control=None):
-    verdict = permission_apply(decision, catalog, scope, trusted_control=trusted_control)
+def report_core_verdict(log, decision, catalog, scope, received, *, workers):
+    verdict = permission_apply(decision, catalog, scope)
     record(log, decision.request.session_id, "core.verdict", "ok", received,
            request=decision.request, error_code=core_reason(verdict))
     if not isinstance(verdict, Authorization):
@@ -185,12 +185,9 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     record(log, session_id, "request.received", "ok", received, request=request)
                     record(log, session_id, "reflex.matched", "ok", reflex_started,
                            finished=reflex_finished, request=request)
-                    decision = BrainDecision(
-                        request, DecisionKind.TASK, "exact_reflex", relation=GoalRelation.NEW,
-                        task_shape=TaskShape.DIRECT, action=proposal)
-                    response = report_core_verdict(log, decision, catalog, scope, received,
-                                                   workers=worker.registry,
-                                                   trusted_control=TrustedLocalControl(request, proposal))
+                    control = TrustedLocalControl(request, proposal)
+                    response = report_core_verdict(log, control, catalog, scope, received,
+                                                   workers=worker.registry)
                     print("JARVIS: " + response, flush=True)
                     continue
                 # Only answers that already existed when this turn was typed are observable.

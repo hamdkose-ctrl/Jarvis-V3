@@ -31,6 +31,10 @@
 
 **06.3 canlı RED:** Yerelde temiz birleşik 7b08f1e, kilitli Windows doğrulaması 8/8, 178 geçti + 1 beklenen atlama, iki çıkış kodu 0. Gemini Free ile Windows kataloğunda 12/12 ölçüm, 11/12 tam doğru, yanlış teklif 0. Yol haritasındaki “ekranı 45 yap ama sesi değiştirme” isteği batch seçildi ve geçerli ekran teklifi çıkmadı. Etki ve Worker çağrısı 0. Aynı tek Brain istemi, yapılması istenen işlem sayısını dokunulmaması istenen hedef/kısıttan ayıracak; yeni kelime kuralları yok. Karşıt gerçek batch, yöntem ve aktarım değişmemeli.
 
+**06.3 canlı GREEN:** Ürün başı 3f02e7a, Gemini Free ve gerçek Windows kataloğu ile 15/15 doğru, yanlış teklif 0. Önceki 12 vaka ve 3 yeni karşıt; parlaklık 45 tek teklif, diğer ayarı koru tek teklif, gerçek iki ayrı etki batch ve yürütülmedi. Yöntem, aktarma, olumsuzlama ve geçersiz değerler etki üretmedi. Worker çağrısı ve yazım 0. Aynı başta kilitli Windows 178 geçti + 1 beklenen atlama, exit 0. Bu ölçüm yalnız öneri ile Core kararını kanıtlar, fiziksel doğal komut kabulü değildir.
+
+**Tipli kontrol RED/GREEN:** Gerçek tipli UI isteği önce yazı arayan BrainDecision/authorize yolunda reddedildi. Şimdi izin/Core aynı katalog ve Worker yolunu kullanarak doğrudan güvenilir tipli kontrolü kabul eder; sahte Brain kararı ve tekrarlanan kanıt parametresi kalktı. Yanlış UI işlemi, yabancı oturum, taşan/Boolean değer ve modelden gelen yazma reddedilir. 181 yerel Windows testinden 180 geçti, bir beklenen Windows dışı atlama. Tipli devre kabulü ile serbest dille eylem yetkisi ayrı koşullardır.
+
 ## 2. Devir — 00–05 kapandı
 
 13 Aralık 2026 · [#18](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/18) kabul başı `14111347f4a40baa2d190c8656d817db794c324d`, birleşme `af70c79e73c9558a9746b36da66980518d2d1a89`. [Windows acceptance](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/49051435909) ve birleşme sonrası yerel Windows doğrulamasında 143 başarılı, 1 beklenen atlama, `validation.exit_code=0`. Aşağıdaki ölçümler #18'e aittir.

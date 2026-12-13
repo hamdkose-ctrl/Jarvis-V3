@@ -1,6 +1,7 @@
 """A legal model proposal is not a trusted command, even at a valid level."""
 
 import unittest
+from dataclasses import replace
 from datetime import datetime, timezone
 from unittest.mock import Mock
 from uuid import uuid4
@@ -9,10 +10,10 @@ from jarvis.core import Authorization, Refused, TrustedLocalControl, TrustedScop
 from jarvis.decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape
 from jarvis.permission import apply
 from jarvis.reflex import propose_reflex
-from jarvis.request import RequestOrigin, RequestSource
-from jarvis.windows_device import WindowsDevice
+from jarvis.request import RequestOrigin, RequestSource, UIInput
+from jarvis.windows_device import Level, WindowsDevice
 from jarvis.windows_worker import WindowsWorker
-from jarvis.worker import NotAuthorized, execute
+from jarvis.worker import NotAuthorized, Receipt, execute
 
 
 class DeviceAuthorityTests(unittest.IsolatedAsyncioTestCase):
@@ -40,21 +41,52 @@ class DeviceAuthorityTests(unittest.IsolatedAsyncioTestCase):
                                       NotAuthorized)
         self.assertFalse(device.mock_calls)
 
-    def test_trusted_reflex_control_must_bind_original_request_and_exact_value(self):
+    def test_trusted_reflex_control_must_stay_inside_scope_and_literal_value(self):
         decision, scope = self.build("Sesi %26 yap", "pc.set_volume", "level", 26)
         typed = propose_reflex(decision.request)
         self.assertEqual(typed, decision.action)
         trusted = TrustedLocalControl(decision.request, typed)
-        self.assertIsInstance(apply(decision, WindowsWorker.catalog, scope, trusted_control=trusted),
-                              Authorization)
-
+        self.assertIsInstance(apply(trusted, WindowsWorker.catalog, scope), Authorization)
         other, _ = self.build("Sesi %26 yap", "pc.set_volume", "level", 26)
         other_proof = TrustedLocalControl(other.request, typed)
-        wrong_target = TrustedLocalControl(decision.request,
-                           ActionProposal("pc.set_brightness", (Argument("level", 26),)))
         wrong_value = TrustedLocalControl(decision.request,
                           ActionProposal("pc.set_volume", (Argument("level", 25),)))
-        for proof in (other_proof, wrong_target, wrong_value):
+        for proof in (other_proof, wrong_value):
             with self.subTest(proof=proof):
-                self.assertIsInstance(apply(decision, WindowsWorker.catalog, scope,
-                                            trusted_control=proof), Refused)
+                self.assertIsInstance(apply(proof, WindowsWorker.catalog, scope), Refused)
+
+    def typed_control(self, selected, capability, name, value):
+        origin = RequestOrigin(uuid4().hex, "local", "test", RequestSource.UI)
+        request = origin.create(uuid4().hex, datetime.now(timezone.utc), ui=UIInput(selected))
+        action = ActionProposal(capability, (Argument(name, value),))
+        return TrustedLocalControl(request, action), TrustedScope(origin.profile_id, origin.session_id)
+
+    async def test_explicit_typed_level_uses_the_same_worker_without_text_or_model(self):
+        for key in ("pc.set_volume", "pc.set_brightness"):
+            with self.subTest(key=key):
+                device = Mock(spec=WindowsDevice)
+                device.read_level.side_effect = (Level("chosen-target", 27),
+                                                 Level("chosen-target", 42))
+                worker = WindowsWorker(device)
+                control, scope = self.typed_control(key, key, "level", 42)
+                self.assertIsNone(control.request.text)
+                verdict = apply(control, worker.catalog, scope)
+                self.assertIsInstance(verdict, Authorization)
+                receipt = await execute(verdict, worker.registry, scope)
+                self.assertIsInstance(receipt, Receipt)
+                self.assertEqual(receipt.observed, 42)
+                device.write_level.assert_called_once_with(key, "chosen-target", 42)
+
+    def test_typed_control_rejects_mismatched_binding_and_invalid_value(self):
+        for selected, requested, arg, value in (
+                ("pc.set_brightness", "pc.set_volume", "level", 42),
+                ("pc.close_app", "pc.open_app", "app", "chrome"),
+                ("pc.set_brightness", "pc.set_brightness", "level", 101),
+                ("pc.set_brightness", "pc.set_brightness", "level", -1),
+                ("pc.set_brightness", "pc.set_brightness", "level", True)):
+            with self.subTest(selected=selected, requested=requested, value=value):
+                control, scope = self.typed_control(selected, requested, arg, value)
+                self.assertIsInstance(apply(control, WindowsWorker.catalog, scope), Refused)
+        control, scope = self.typed_control("pc.set_volume", "pc.set_volume", "level", 42)
+        stale = replace(control, request=replace(control.request, session_id=uuid4().hex))
+        self.assertIsInstance(apply(stale, WindowsWorker.catalog, scope), Refused)

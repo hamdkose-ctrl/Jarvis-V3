@@ -105,24 +105,25 @@ def _risk_for(capability: Capability) -> Risk:
     return Risk.EXTERNAL
 
 
-def authorize(decision: BrainDecision, catalog, scope: TrustedScope, *,
+def authorize(decision: BrainDecision | TrustedLocalControl, catalog, scope: TrustedScope, *,
               external_request: Request | None = None,
               external_action: ActionProposal | None = None,
-              target_profile: str | None = None,
-              trusted_control: TrustedLocalControl | None = None) -> Verdict:
+              target_profile: str | None = None) -> Verdict:
     """The single Core entry: structural scope + catalog + argument validation."""
-    if not isinstance(decision, BrainDecision):
-        raise ValueError("a decision is required")
+    if not isinstance(decision, (BrainDecision, TrustedLocalControl)):
+        raise ValueError("a decision or trusted control is required")
+    typed = isinstance(decision, TrustedLocalControl)
     if not isinstance(scope, TrustedScope):
         raise ValueError("a trusted scope is required")
     request = decision.request
     if not scope.matches(request):
         return Refused(Refusal.SCOPE_MISMATCH, "İstek bu kullanıcı, profil ve oturuma ait değil.")
-    if decision.kind is not DecisionKind.TASK:
-        return Refused(Refusal.NOT_A_TASK, "Sohbet/açıklama kararı eylem değildir.")
-    if decision.missing_fields:
-        return Refused(Refusal.MISSING_DATA,
-                       "Eksik alanlar: " + ", ".join(decision.missing_fields))
+    if isinstance(decision, BrainDecision):
+        if decision.kind is not DecisionKind.TASK:
+            return Refused(Refusal.NOT_A_TASK, "Sohbet/açıklama kararı eylem değildir.")
+        if decision.missing_fields:
+            return Refused(Refusal.MISSING_DATA,
+                           "Eksik alanlar: " + ", ".join(decision.missing_fields))
     proposal = decision.action
     if proposal is None:
         return Refused(Refusal.MISSING_ACTION, "Bu görev için dar tipli eylem önerisi yok.")
@@ -133,36 +134,41 @@ def authorize(decision: BrainDecision, catalog, scope: TrustedScope, *,
                   "unsupported capability": Refusal.UNSUPPORTED_CAPABILITY}.get(
                       str(error), Refusal.INVALID_ARGUMENTS)
         return Refused(reason, "Argüman veya yetenek doğrulanmadı: " + str(error), proposal)
-    if decision.expert_id is not None and decision.expert_id != capability.expert_id:
-        return Refused(Refusal.OWNER_MISMATCH,
-                       "Öneri, seçilen uzmanın alanına ait değil.", proposal)
-    if decision.domain_id is not None and decision.domain_id != capability.domain_id:
-        return Refused(Refusal.OWNER_MISMATCH,
-                       "Öneri, seçilen alanın dışında.", proposal)
+    if isinstance(decision, BrainDecision):
+        if decision.expert_id is not None and decision.expert_id != capability.expert_id:
+            return Refused(Refusal.OWNER_MISMATCH,
+                           "Öneri, seçilen uzmanın alanına ait değil.", proposal)
+        if decision.domain_id is not None and decision.domain_id != capability.domain_id:
+            return Refused(Refusal.OWNER_MISMATCH,
+                           "Öneri, seçilen alanın dışında.", proposal)
+    if typed and (request.source not in (RequestSource.TEXT, RequestSource.UI)
+                  or (request.ui is not None and request.ui.action_id != proposal.capability_id)):
+        return Refused(Refusal.SCOPE_MISMATCH, "Kontrol bu kaynak ve işlemle eşleşmiyor.", proposal)
     values = {argument.name: argument.value for argument in proposal.arguments}
     for spec in capability.arguments:
-        if spec.requires_request_percent and spec.name in values:
-            level = (requested_percent(decision.request.text)
-                     if decision.request.source is RequestSource.TEXT and decision.request.text else None)
-            if level is None or level != values[spec.name]:
-                return Refused(Refusal.INVALID_ARGUMENTS,
-                               "Önerilen seviye istekteki tek açık tam yüzdeyle eşleşmedi.", proposal)
-    if capability.requires_trusted_control and (
-            not isinstance(trusted_control, TrustedLocalControl)
-            or trusted_control.request != decision.request
-            or trusted_control.action.capability_id != proposal.capability_id
-            or not trusted_control.action.matches_arguments(proposal.arguments)):
-        return Refused(Refusal.UNVERIFIED_LOCAL_CONTROL,
-                       "Cihaz işlemi için kullanıcıdan doğrudan doğrulanmış komut gerekir.", proposal)
+        if not spec.requires_request_percent or spec.name not in values:
+            continue
+        value = values[spec.name]
+        if request.ui is not None and typed:
+            level = value if 0 <= value <= 100 else None
+        else:
+            level = (requested_percent(request.text)
+                     if request.source is RequestSource.TEXT and request.text else None)
+        if level is None or level != value:
+            return Refused(Refusal.INVALID_ARGUMENTS,
+                           "İstenen düzey doğrulanmış 0–100 tam yüzdesi değil.", proposal)
     risk = _risk_for(capability)
     external = risk is Risk.EXTERNAL
+    if (typed and external) or (capability.requires_trusted_control and not typed):
+        return Refused(Refusal.UNVERIFIED_LOCAL_CONTROL,
+                       "Cihaz işlemi için kullanıcıdan doğrudan doğrulanmış komut gerekir.", proposal)
     explicit = external_request is not None or external_action is not None
     if explicit and not (
             external and external_request == request and isinstance(external_action, ActionProposal)
             and external_action.capability_id == proposal.capability_id
             and external_action.matches_arguments(proposal.arguments)):
         return Refused(Refusal.SCOPE_MISMATCH, "Talimat bu istek ve hedefle eşleşmiyor.", proposal)
-    payloads = [Payload(DataSource.USER, request.text)]
+    payloads = [] if request.text is None else [Payload(DataSource.USER, request.text)]
     payloads.extend(Payload(DataSource.USER, arg.value)
                     for arg in proposal.arguments if type(arg.value) is str)
     policy = evaluate(payloads, scope_profile=scope.profile_id, target_profile=target_profile,

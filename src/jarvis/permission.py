@@ -25,10 +25,9 @@ class Instruction:
             raise ValueError("invalid instruction gaps")
 
 
-def apply(decision: BrainDecision, catalog, scope: TrustedScope, *,
+def apply(decision: BrainDecision | TrustedLocalControl, catalog, scope: TrustedScope, *,
           instruction: Instruction | None = None,
-          target_profile: str | None = None,
-          trusted_control: TrustedLocalControl | None = None) -> Verdict:
+          target_profile: str | None = None) -> Verdict:
     if instruction is not None and (
             not isinstance(instruction, Instruction) or instruction.request != decision.request):
         return Refused(Refusal.SCOPE_MISMATCH, "Talimat bu isteğe ait değil.")
@@ -36,7 +35,7 @@ def apply(decision: BrainDecision, catalog, scope: TrustedScope, *,
     send = instruction.send if instruction is not None and not missing else None
     verdict = authorize(decision, catalog, scope, target_profile=target_profile,
                         external_request=instruction.request if send is not None else None,
-                        external_action=send, trusted_control=trusted_control)
+                        external_action=send)
     if isinstance(verdict, PendingConfirmation) and missing:
         return Refused(Refusal.MISSING_DATA,
                        "Yalnızca şu eksik bilgi sorulur: " + ", ".join(missing), decision.action)

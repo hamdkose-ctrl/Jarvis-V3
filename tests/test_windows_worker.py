@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from jarvis.core import TrustedLocalControl, TrustedScope
-from jarvis.decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape
+from jarvis.decision import ActionProposal, Argument
 from jarvis.permission import apply
 from jarvis.request import RequestOrigin, RequestSource
 from jarvis.worker import Mismatch, NotAuthorized, Receipt, describe, execute
@@ -29,12 +29,9 @@ class WindowsWorkerTests(unittest.IsolatedAsyncioTestCase):
     async def run_action(self, capability, name, value, scope=None):
         request = self.origin.create(uuid4().hex, datetime.now(timezone.utc),
                                      text=f"Seviye %{value} yap" if name == "level" else "istek")
-        decision = BrainDecision(request, DecisionKind.TASK, "test", GoalRelation.NEW,
-                                 task_shape=TaskShape.DIRECT,
-                                 action=ActionProposal(capability, (Argument(name, value),)))
+        control = TrustedLocalControl(request, ActionProposal(capability, (Argument(name, value),)))
         scope = scope or self.scope
-        verdict = apply(decision, self.worker.catalog, scope,
-                        trusted_control=TrustedLocalControl(request, decision.action))
+        verdict = apply(control, self.worker.catalog, scope)
         return await execute(verdict, self.worker.registry, scope)
 
     async def test_scope_and_invalid_targets_never_reach_device(self):

@@ -1,4 +1,4 @@
-"""06.3: a level proposed by the model must match the user's literal value."""
+"""06.3: text amounts must match the quoted-independent literal value."""
 
 import unittest
 from datetime import datetime, timezone
@@ -6,7 +6,7 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 from jarvis.core import Authorization, Refused, TrustedLocalControl, TrustedScope
-from jarvis.decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape
+from jarvis.decision import ActionProposal, Argument
 from jarvis.permission import apply
 from jarvis.request import RequestOrigin, RequestSource
 from jarvis.windows_device import WindowsDevice
@@ -20,10 +20,7 @@ class LevelEvidenceTests(unittest.IsolatedAsyncioTestCase):
         request = origin.create(uuid4().hex, datetime.now(timezone.utc), text=text)
         scope = TrustedScope(origin.profile_id, origin.session_id)
         action = ActionProposal(capability, (Argument("level", proposed),))
-        decision = BrainDecision(request, DecisionKind.TASK, "test", GoalRelation.NEW,
-                                 task_shape=TaskShape.DIRECT, action=action)
-        verdict = apply(decision, WindowsWorker.catalog, scope,
-                        trusted_control=TrustedLocalControl(request, action))
+        verdict = apply(TrustedLocalControl(request, action), WindowsWorker.catalog, scope)
         return verdict, scope
 
     async def test_signed_decimal_ambiguous_or_quoted_levels_never_reach_worker(self):
