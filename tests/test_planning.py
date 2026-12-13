@@ -1,5 +1,6 @@
 """Stage 09 proposal contracts: no simulated GoalState or dispatch authority."""
 
+import json
 import unittest
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -14,6 +15,7 @@ from jarvis.planning import (
     validate_catalog,
 )
 from jarvis.runtime import GoalIdentity, GoalLifecycle
+from jarvis.wire import encode_message, decode_plan_proposal
 from jarvis.request import ContextReference, Request, RequestSource
 
 
@@ -206,3 +208,33 @@ class PlanningTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_catalog(proposal, hub,
                              available_references=(ContextReference("file", "other"),))
+
+    def test_plan_wire_binds_trusted_request_and_snapshot(self):
+        plan = replace(self.plan(self.read, self.calculate, version=3), base_plan_version=2)
+        raw = encode_message(plan)
+        def decode(value, **changes):
+            kwargs = dict(request=self.request, goal=self.goal, version=3,
+                          plan_version=2, lifecycle=GoalLifecycle.RUNNING,
+                          shape=TaskShape.LONG, hub=catalog(), expected_expert_id="test")
+            kwargs.update(changes)
+            return decode_plan_proposal(value, **kwargs)
+        self.assertEqual(decode(raw), plan)
+        envelope = json.loads(raw)
+        minimal = {**envelope, "payload": {"steps": envelope["payload"]["steps"]}}
+        self.assertEqual(decode(json.dumps(minimal)), plan)
+        for key, value in (("request_id", uuid4().hex), ("base_version", 2),
+                           ("base_plan_version", True), ("shape", "batch"),
+                           ("goal", {"goal_id": self.goal.goal_id, "owner_id": "other",
+                                     "profile_id": "profile"}),
+                           ("permission", True)):
+            invalid = {**envelope, "payload": {**envelope["payload"], key: value}}
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                decode(json.dumps(invalid))
+        with self.assertRaises(ValueError):
+            decode(raw, lifecycle=GoalLifecycle.CANCELLED)
+        with self.assertRaises(ValueError):
+            decode(raw, version=4)
+        with self.assertRaises(ValueError):
+            decode(raw, expected_expert_id="other")
+        with self.assertRaises(ValueError):
+            decode(raw.replace('"schema_version":1', '"schema_version":1,"schema_version":1'))
