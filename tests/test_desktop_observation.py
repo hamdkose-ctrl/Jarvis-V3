@@ -120,5 +120,102 @@ class ControlObservationTests(unittest.TestCase):
         self.assertFalse(result.complete)
 
 
+class ControlStateTests(unittest.TestCase):
+    def setUp(self):
+        self.item = observation()
+        self.window = self.item.identity
+        self.root = {"runtime_id": [42, 1], "automation_id": "",
+                     "name": "root", "control_type": "ControlType.Window",
+                     "enabled": True, "offscreen": False, "password": False,
+                     "patterns": []}
+        self.row = {"runtime_id": [42, 101], "automation_id": "entry",
+                    "name": "private name", "control_type": "ControlType.Edit",
+                    "enabled": True, "offscreen": False, "password": False,
+                    "patterns": ["value", "select"]}
+        self.tree = desktop._parse_controls(self.window, self.payload())
+        self.target = desktop.select_control(self.tree, (42, 101))
+
+    def payload(self, *, row=None, root=None, complete=True, state=None):
+        return {"complete": complete,
+                "controls": [self.root if root is None else root,
+                             self.row if row is None else row],
+                "state": state}
+
+    def observe(self, payload, pattern="value", windows=None):
+        with patch.object(desktop, "_inspect_window",
+                          side_effect=windows or (self.item, self.item)), \
+                patch.object(desktop, "_uia_read", return_value=payload) as read:
+            result = desktop.WindowsDevice().observe_control_state(self.target, pattern)
+            read.assert_called_once_with(self.window, target=self.target, pattern=pattern)
+        return result
+
+    def test_empty_and_unicode_value_are_exact_not_truthiness(self):
+        for text in ("", "İstanbul"):
+            state = self.observe(self.payload(state={
+                "value": text, "read_only": False, "selected": None}))
+            self.assertTrue(desktop.value_verified(self.target, text, state))
+            self.assertFalse(desktop.value_verified(self.target, text + " ", state))
+            self.assertFalse(desktop.selection_verified(self.target, state))
+            self.assertNotIn("private name", repr(state))
+
+    def test_selection_requires_true_not_integer_or_false(self):
+        for selected in (True, False):
+            state = self.observe(self.payload(state={
+                "value": None, "read_only": None, "selected": selected}), "select")
+            self.assertEqual(desktop.selection_verified(self.target, state), selected)
+        with self.assertRaises(OSError):
+            self.observe(self.payload(state={
+                "value": None, "read_only": None, "selected": 1}), "select")
+
+    def test_state_from_another_control_cannot_verify(self):
+        root = desktop.select_control(self.tree, (42, 1))
+        state = desktop.ControlState(root, "x", False, True)
+        self.assertFalse(desktop.value_verified(self.target, "x", state))
+        self.assertFalse(desktop.selection_verified(self.target, state))
+
+    def test_missing_duplicate_and_partial_selection_rejected(self):
+        for tree, key in ((self.tree, (42, 999)),
+                          (desktop.ControlTree(self.window, self.tree.controls, False), (42, 101)),
+                          (desktop.ControlTree(self.window, self.tree.controls +
+                                               (self.tree.controls[-1],), True), (42, 101))):
+            with self.subTest(key=key), self.assertRaises(OSError):
+                desktop.select_control(tree, key)
+
+    def test_reused_id_wrong_root_or_changed_control_is_not_verified(self):
+        state = {"value": "x", "read_only": False, "selected": None}
+        for payload in (self.payload(root={**self.root, "runtime_id": [42, 2]}, state=state),
+                        self.payload(row={**self.row, "automation_id": "different"}, state=state),
+                        self.payload(row={**self.row, "name": "different"}, state=state),
+                        self.payload(row={**self.row, "enabled": False}, state=state),
+                        self.payload(row={**self.row, "offscreen": True}, state=state),
+                        self.payload(row={**self.row, "patterns": []}, state=state),
+                        self.payload(complete=False, state=state)):
+            with self.subTest(payload=payload), self.assertRaises(OSError):
+                self.observe(payload)
+
+    def test_password_cannot_be_selected_even_if_pattern_exists(self):
+        tree = desktop._parse_controls(self.window, self.payload(
+            row={**self.row, "password": True, "name": "", "automation_id": ""}))
+        with self.assertRaises(OSError):
+            desktop.select_control(tree, (42, 101))
+
+    def test_changed_window_after_state_read_is_not_verified(self):
+        with self.assertRaises(OSError):
+            self.observe(self.payload(state={
+                "value": "x", "read_only": False, "selected": None}),
+                windows=(self.item, observation(started=9)))
+
+    def test_read_only_is_observed_but_not_permission(self):
+        state = self.observe(self.payload(state={
+            "value": "private content", "read_only": True, "selected": None}))
+        self.assertTrue(state.read_only)
+        self.assertNotIn("private content", repr(state))
+
+    def test_unsupported_pattern_never_calls_native_adapter(self):
+        with patch.object(desktop, "_uia_read") as read, self.assertRaises(OSError):
+            desktop.WindowsDevice().observe_control_state(self.target, "invoke")
+        read.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
