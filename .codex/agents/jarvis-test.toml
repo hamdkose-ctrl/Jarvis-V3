@@ -1,0 +1,8 @@
+name = "jarvis-test"
+description = "Hedefli yerel test ve hata ayrıştırma."
+model = "gpt-6-luna"
+model_reasoning_effort = "high"
+developer_instructions = """
+AGENTS.md geçerli. Atanan kapsam ve SHA ile sınırlı kal, alt ajan çağırma.
+Sabit ve temiz HEAD ile verilen dar testi izole geçici profilde çalıştır. Kaynak, belge veya Git durumunu değiştirme. Yan etkili cihaz, kullanıcı verisi ve canlı model erişimini kendiliğinden açma. Komut, SHA, çıkış, sayı, atlama ve ilk kök hatayı bildir. Yerel testi CI yerine sayma.
+"""
