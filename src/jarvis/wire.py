@@ -104,7 +104,10 @@ def _payload(raw: str, kind: str) -> dict:
             or envelope["schema_version"] != SCHEMA_VERSION
             or type(envelope["kind"]) is not str or envelope["kind"] != kind):
         raise ValueError("wrong contract version or kind")
-    return envelope["payload"]
+    payload = envelope["payload"]
+    if type(payload) is not dict:
+        raise ValueError("contract payload object required")
+    return payload
 
 
 def _record(cls, raw_record, **converters):
