@@ -155,16 +155,22 @@ class PlanProposal:
 
 def validate_catalog(proposal: PlanProposal, hub: CapabilityHub, *,
                      available_references: tuple[ContextReference, ...] = (),
-                     expected_expert_id: str | None = None) -> None:
+                     expected_expert_id: str | None = None,
+                     expected_domain_id: str | None = None) -> None:
     """Structural catalog check, including upstream output/argument compatibility."""
     if not isinstance(proposal, PlanProposal) or not isinstance(hub, CapabilityHub):
         raise ValueError("invalid plan or catalog")
     if expected_expert_id is not None:
         require_text(expected_expert_id, "expected expert id")
+    if expected_domain_id is not None:
+        require_text(expected_domain_id, "expected domain id")
     available_references = tuple(ref for ref in available_references if ref.kind != "goal")
     for step in proposal.steps:
-        if expected_expert_id is not None and hub.get(step.action.capability_id).expert_id != expected_expert_id:
+        capability = hub.get(step.action.capability_id)
+        if expected_expert_id is not None and capability.expert_id != expected_expert_id:
             raise ValueError("capability owner mismatch")
+        if expected_domain_id is not None and capability.domain_id != expected_domain_id:
+            raise ValueError("capability domain mismatch")
         check_references(tuple(arg.value for arg in step.action.arguments
                                if isinstance(arg.value, ContextReference)), available_references)
     if proposal.shape is TaskShape.BATCH:

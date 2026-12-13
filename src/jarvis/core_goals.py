@@ -503,45 +503,93 @@ class GoalCore:
             raise GoalConflict("goal_not_runnable")
         return state
 
-    def install_plan(self, proposal: PlanProposal, request: Request, conversation_id: str,
-                     *, origin: RequestOrigin, hub, expected_expert_id=None,
-                     revalidated_step_ids: tuple[str, ...] = ()):
-        """Commit a proposal to the same GoalState, after the existing goal mutation.
+    def _check_install_snapshot(self, db, old, proposal, request, conversation_id):
+        if (old.conversation_id != conversation_id or proposal.shape is not old.task_shape
+                or not proposal.matches_snapshot(old.identity, old.version, old.plan_version,
+                                                 old.lifecycle, request)):
+            raise GoalConflict("stale_or_wrong_plan")
+        linked = db.execute("SELECT goal_id FROM mutations WHERE request_id=?",
+                            (request.request_id,)).fetchone()
+        if (linked != (old.identity.goal_id,)
+                or request.request_id != (old.last_request_id or old.original_request_id)
+                or (old.plan is not None and old.plan.request_id == request.request_id)):
+            raise GoalConflict("plan_request_not_linked")
 
-        The trusted Core caller supplies only evidence ids independently revalidated
-        against the goal's present scope and domain acceptance rules. Planner output
-        itself never supplies those ids. This method neither executes nor accepts results.
+    def _revalidate_observations(self, old, proposal, request, origin, catalog, workers):
+        """Only registered domain verifiers may preserve an observation.
+
+        Verify dependency closure in order, using the same current Core
+        authorization and catalog. No model verdict, caller-supplied success
+        ids, worker execution or database transaction can stand in for evidence.
         """
+        from .capability import EffectKind
+        from .core import Authorization, TrustedScope, _authorize_action
+        from .request import check_references
+        from .worker import ObservationVerifier
+        if old.plan is None or workers is None:
+            return ()
+        if not callable(getattr(workers, "get", None)):
+            raise ValueError("registered workers required")
+        accepted = {step.step_id: step for step in old.steps
+                    if step.lifecycle is GoalLifecycle.SUCCEEDED and step.evidence
+                    and step.observed is not None}
+        candidates = reusable_step_candidates(old.plan, proposal, tuple(accepted))
+        steps = {step.step_id: step for step in proposal.steps}
+        verified = {}
+        scope = TrustedScope(request.profile_id, request.session_id, request.owner_id)
+        for key in candidates:
+            step = steps[key]
+            if (any(dep not in verified for dep in step.dependencies)
+                    or (proposal.shape is TaskShape.BATCH and
+                        len(verified) != candidates.index(key))):
+                continue
+            worker = workers.get(step.action.capability_id)
+            if not isinstance(worker, ObservationVerifier):
+                continue
+            try:
+                action = step.bind_action(verified)
+                check_references(tuple(arg.value for arg in action.arguments
+                                       if isinstance(arg.value, ContextReference)),
+                                 tuple(ref for ref in origin.available_references
+                                       if ref.kind != GOAL_REFERENCE))
+                verdict = _authorize_action(request, action, catalog, scope)
+                prior = accepted[key]
+                if (not isinstance(verdict, Authorization)
+                        or verdict.capability.effect_kind is not EffectKind.READ_ONLY
+                        or not verdict.capability.result_kind.accepts(prior.observed)):
+                    continue
+                valid = worker.verify_observation(verdict, prior.observed, prior.evidence)
+            except Exception:
+                # A missing, stale or unavailable domain observation is not evidence.
+                continue
+            if valid is True:
+                verified[key] = prior.observed
+        return tuple(verified)
+
+    def install_plan(self, proposal: PlanProposal, request: Request, conversation_id: str,
+                     *, origin: RequestOrigin, catalog, expected_expert_id=None,
+                     expected_domain_id=None, workers=None):
+        """Install through the same GoalState CAS; never execute plan steps here."""
         self._scope(request, origin)
         require_identifier(conversation_id, "conversation id")
-        if not isinstance(proposal, PlanProposal) or type(revalidated_step_ids) is not tuple:
+        if not isinstance(proposal, PlanProposal):
             raise ValueError("invalid plan installation")
-        for key in revalidated_step_ids:
-            require_identifier(key, "revalidated step")
-        if len(set(revalidated_step_ids)) != len(revalidated_step_ids):
-            raise ValueError("duplicate revalidated step")
-        validate_catalog(proposal, hub, available_references=origin.available_references,
-                         expected_expert_id=expected_expert_id)
+        validate_catalog(proposal, catalog.hub, available_references=origin.available_references,
+                         expected_expert_id=expected_expert_id, expected_domain_id=expected_domain_id)
+        # Verify the trusted current snapshot before calling domain code. Do not
+        # hold a write lock over file/device verification.
+        with self._transaction() as db:
+            snapshot = self._read(db, proposal.goal.goal_id)
+            self._check_install_snapshot(db, snapshot, proposal, request, conversation_id)
+        keep = self._revalidate_observations(snapshot, proposal, request, origin, catalog, workers)
         with self._transaction(write=True) as db:
             old = self._read(db, proposal.goal.goal_id)
-            if (old.conversation_id != conversation_id or proposal.shape is not old.task_shape
-                    or not proposal.matches_snapshot(old.identity, old.version, old.plan_version,
-                                                     old.lifecycle, request)):
-                raise GoalConflict("stale_or_wrong_plan")
-            # A proposal cannot create a new authorized goal or reuse an unrelated request.
-            linked = db.execute("SELECT goal_id FROM mutations WHERE request_id=?",
-                                (request.request_id,)).fetchone()
-            if (linked != (old.identity.goal_id,)
-                    or request.request_id != (old.last_request_id or old.original_request_id)
-                    or (old.plan is not None and old.plan.request_id == request.request_id)):
-                raise GoalConflict("plan_request_not_linked")
+            self._check_install_snapshot(db, old, proposal, request, conversation_id)
+            if old != snapshot:
+                raise GoalConflict("stale_goal")
             accepted = {step.step_id: step for step in old.steps
                         if step.lifecycle is GoalLifecycle.SUCCEEDED and step.evidence}
-            if not set(revalidated_step_ids) <= accepted.keys():
-                raise GoalConflict("unaccepted_plan_evidence")
-            keep = ()
             if old.plan is not None:
-                keep = reusable_step_candidates(old.plan, proposal, revalidated_step_ids)
                 # Until effect reconciliation exists, don't lose uncertain execution
                 # state or allow completed effectful work to be blindly repeated.
                 from .capability import EffectKind
@@ -550,10 +598,10 @@ class GoalCore:
                     if step.lifecycle is GoalLifecycle.CREATED or step.step_id in keep:
                         continue
                     if (step.lifecycle is not GoalLifecycle.SUCCEEDED
-                            or hub.get(previous[step.step_id].action.capability_id).effect_kind
+                            or catalog.hub.get(previous[step.step_id].action.capability_id).effect_kind
                                is not EffectKind.READ_ONLY):
                         raise GoalConflict("plan_revision_requires_reconciliation")
-            elif revalidated_step_ids or old.steps:
+            elif old.steps:
                 raise GoalConflict("unbound_plan_evidence")
             steps = tuple(accepted[step.step_id] if step.step_id in keep else
                           GoalStep(step.step_id, GoalLifecycle.CREATED)

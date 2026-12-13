@@ -65,9 +65,13 @@ class CorePlanningTests(unittest.TestCase):
                                     cards=(state.card,)).state
         return request, changed, origin
 
+    def catalog(self):
+        return Catalog(self.hub, tuple(CatalogEntry(c.capability_id, c.summary, c.summary)
+                                       for c in self.hub.capabilities))
+
     def install(self, proposal, request, origin=None, **kwargs):
         return self.core.install_plan(proposal, request, self.conv,
-                                      origin=origin or self.origin, hub=self.hub, **kwargs)
+                                      origin=origin or self.origin, catalog=self.catalog(), **kwargs)
 
     def test_plan_is_persisted_in_existing_goal_and_preview_has_no_completion(self):
         request, state = self.new()
@@ -113,8 +117,8 @@ class CorePlanningTests(unittest.TestCase):
         other_request, other = self.new()
         with self.assertRaises(GoalConflict):
             self.install(self.candidate(other_request, first), other_request)
-        with self.assertRaises(GoalConflict):
-            self.install(self.candidate(request, first), request, revalidated_step_ids=(uuid4().hex,))
+        with self.assertRaises(ValueError):
+            self.install(self.candidate(request, first), request, expected_domain_id="unrelated")
         request2, cancelled, origin = self.change(first, GoalRelation.CANCEL)
         with self.assertRaises(GoalConflict):
             self.install(self.candidate(request2, cancelled), request2, origin)
@@ -129,7 +133,7 @@ class CorePlanningTests(unittest.TestCase):
             barrier.wait(timeout=5)
             try:
                 return GoalCore(self.profile).install_plan(candidate, request, self.conv,
-                                                            origin=self.origin, hub=self.hub)
+                                                            origin=self.origin, catalog=self.catalog())
             except GoalConflict:
                 return None
         with ThreadPoolExecutor(max_workers=2) as pool:
@@ -193,6 +197,11 @@ class CorePlanningTests(unittest.TestCase):
         installed = self.install(self.candidate(request, state, (read, calc, output, independent)), request)
         calls = []
         class ActualWorker:
+            def verify_observation(self, authorization, observed, evidence):
+                if authorization.proposal.capability_id != "test.read":
+                    return False
+                return bool(evidence) and int(source.read_text(encoding="utf-8")) == observed
+
             async def run(self, authorization):
                 action = authorization.proposal
                 calls.append(action.capability_id)
@@ -230,9 +239,8 @@ class CorePlanningTests(unittest.TestCase):
         stale_auth = authorize_step(calc, observed, request, self.origin)
         stale_candidate = next(c for c in ready_candidates(observed) if c.step_id == calc.step_id)
         new_request, revised, origin = self.change(observed)
-        valid = (read.step_id,) if int(source.read_text(encoding="utf-8")) == observed.steps[0].observed else ()
         updated = self.install(self.candidate(new_request, revised, (read, calc, output, independent)),
-                               new_request, origin, revalidated_step_ids=valid)
+                               new_request, origin, workers=workers)
         self.assertEqual(updated.steps[0], observed.steps[0])
         before = len(calls)
         scheduler = CanonicalScheduler(self.core)
@@ -267,3 +275,61 @@ class CorePlanningTests(unittest.TestCase):
         with self.assertRaises(GoalConflict):
             self.core.authorize_plan_step(candidate(first), request, self.conv,
                                           origin=self.origin, catalog=changed_catalog)
+
+    def test_revision_drops_stale_source_and_does_not_keep_unverified_dependents(self):
+        source = self.profile.root.parent / "value.txt"
+        source.write_text("first", encoding="utf-8")
+        catalog = self.catalog()
+        request, state = self.new()
+        first = PlanStep(uuid4().hex, ActionProposal("clock.read"), "Oku", "Değer okundu")
+        second = PlanStep(uuid4().hex, ActionProposal("clock.read"), "Kontrol et", "Değer gözlendi",
+                          dependencies=(first.step_id,))
+        third = replace(first, step_id=uuid4().hex, description="Bağımsız bekleyen adım")
+        installed = self.install(self.candidate(request, state, (first, second, third)), request)
+        calls = []
+        class Reader:
+            async def run(self, auth):
+                return WorkerResult(auth.capability.capability_id, auth.request.request_id,
+                                    auth.proposal.arguments, source.read_text(encoding="utf-8"))
+            def verify_observation(self, auth, observed, evidence):
+                calls.append(auth.proposal.capability_id)
+                return bool(evidence) and source.read_text(encoding="utf-8") == observed
+        registry = {"clock.read": Reader()}
+        for step in (first, second):
+            candidate = next(c for c in ready_candidates(installed) if c.step_id == step.step_id)
+            installed = asyncio.run(CanonicalScheduler(self.core).run_read_step(
+                candidate, request, self.conv, origin=self.origin, catalog=catalog, workers=registry))
+        source.write_text("changed", encoding="utf-8")
+        next_request, revised, origin = self.change(installed)
+        fresh = self.install(self.candidate(next_request, revised, (first, second, third)), next_request,
+                             origin, workers=registry)
+        self.assertEqual(calls, ["clock.read"])
+        self.assertEqual(fresh.progress.completed, 0)
+        self.assertTrue(all(step.observed is None and not step.evidence for step in fresh.steps))
+
+    def test_revision_verifier_cannot_commit_over_concurrent_cancel(self):
+        request, state = self.new()
+        proposal = self.candidate(request, state)
+        step = proposal.steps[0]
+        other = replace(step, step_id=uuid4().hex, description="Bekleyen adım")
+        installed = self.install(self.candidate(request, state, (step, other)), request)
+        catalog = self.catalog()
+        class Reader:
+            async def run(self, auth):
+                return WorkerResult(auth.capability.capability_id, auth.request.request_id,
+                                    auth.proposal.arguments, "12:00")
+        observed = asyncio.run(CanonicalScheduler(self.core).run_read_step(
+            ready_candidates(installed)[0], request, self.conv, origin=self.origin,
+            catalog=catalog, workers={"clock.read": Reader()}))
+        next_request, revised, origin = self.change(observed)
+        parent = self
+        class CancellingVerifier:
+            def verify_observation(self, auth, observed, evidence):
+                _, cancelled, _ = parent.change(revised, GoalRelation.CANCEL)
+                parent.assertEqual(cancelled.lifecycle, GoalLifecycle.CANCELLED)
+                return True
+        with self.assertRaises(GoalConflict):
+            self.install(self.candidate(next_request, revised, (step, other)), next_request, origin,
+                         workers={"clock.read": CancellingVerifier()})
+        self.assertEqual(self.core.read(revised.identity.goal_id, self.conv, next_request,
+                                        origin=origin).lifecycle, GoalLifecycle.CANCELLED)

@@ -218,7 +218,7 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
                             steps=tuple(PlanStep(uuid4().hex, ActionProposal(key), key, "observed")
                                         for key in keys))
         state = self.core.install_plan(plan, request, self.conv, origin=self.origin,
-                                       hub=self.catalog.hub)
+                                       catalog=self.catalog)
         return request, state
 
     def current(self, request, state):
