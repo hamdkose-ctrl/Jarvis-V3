@@ -35,6 +35,10 @@
 
 **Tipli kontrol RED/GREEN:** Gerçek tipli UI isteği önce yazı arayan BrainDecision/authorize yolunda reddedildi. Şimdi izin/Core aynı katalog ve Worker yolunu kullanarak doğrudan güvenilir tipli kontrolü kabul eder; sahte Brain kararı ve tekrarlanan kanıt parametresi kalktı. Yanlış UI işlemi, yabancı oturum, taşan/Boolean değer ve modelden gelen yazma reddedilir. 181 yerel Windows testinden 180 geçti, bir beklenen Windows dışı atlama. Tipli devre kabulü ile serbest dille eylem yetkisi ayrı koşullardır.
 
+**Kullanıcı 13 Aralık 05:14 TRT:** Ek onay olmadan doğrudan çalışma hedefi devam eder; net komutta soru yok, gerçekten belirsiz hedefte yalnız eksik bilgi sorulur. Bir defalık onay prototipi çalışma ağacından kaldırıldı; 82e589a yalnız geçmiş kanıttır.
+
+**06.3 tek adımlı aday:** Aynı yazılı giriş, aktif yerel terminalden orijinal isteği model çağrısından önce bağlar. Tek Brain yorumlar; yetki taşımaz. Core yalnız ölçülmüş sağlayıcıdan gelen, yeni ve tek belirli işlem için bağlanmış aynı istekle yüzdesi açık ses/parlaklığı; katalogdan istek metninde doğrulanan tek uygulama kimliği varsa açmayı işler. Boru, yanlış sağlayıcı/oturum, önceki referans, yanlış yüzde, bilinmeyen/iki uygulama ve geri döndürmesi belirsiz kapatma doğrudan yürütülmez. Yalnız uygulama kimliği literal veridir; genel anlam için hiçbir kelime kalıbı eklenmedi. Yeni sentetik ölçümde 11/11 doğru, yanlış teklif 0; ayrı bir örnek sağlayıcı yanıtı yüzünden ölçülemedi. Testte ayar ve açma adayları aynı Windows Worker; gerçek etki kanıtı ve birleşik 06 kabulü ayrı. Kullanıcıdan test istenmiyor.
+
 ## 2. Devir — 00–05 kapandı
 
 13 Aralık 2026 · [#18](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/18) kabul başı `14111347f4a40baa2d190c8656d817db794c324d`, birleşme `af70c79e73c9558a9746b36da66980518d2d1a89`. [Windows acceptance](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/49051435909) ve birleşme sonrası yerel Windows doğrulamasında 143 başarılı, 1 beklenen atlama, `validation.exit_code=0`. Aşağıdaki ölçümler #18'e aittir.

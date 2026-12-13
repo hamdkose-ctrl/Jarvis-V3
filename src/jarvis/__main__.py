@@ -19,7 +19,7 @@ from .memory import HistoryTurn, Memory
 from .brain import MAX_HISTORY, BrainContractError, decide as brain_decide
 from .candidates import Candidate, CandidateKind, CandidateSnapshot
 from .context import build_context
-from .core import (Authorization, Refusal, Refused, TrustedLocalControl, TrustedScope,
+from .core import (Authorization, LocalTextIngress, Refusal, Refused, TrustedLocalControl, TrustedScope,
                    describe as core_describe)
 from .decision import DecisionKind, GoalRelation
 from .windows_device import WindowsDevice
@@ -36,6 +36,8 @@ from .runtime import Correlation, EventStatus, RuntimeEvent, RuntimeProblem
 
 
 _WINDOWS_WAIT_NOTICE_SECONDS = 0.5
+# This is the actual Free model measured for 06.3, not an inferred permission or fallback.
+_WINDOWS_DIRECT_ENGINE = ("gemini", "gemini-3.5-flash-lite")
 
 
 class ProfileInUse(Exception):
@@ -112,8 +114,8 @@ async def run_windows_step(verdict, workers, scope):
         timer.cancel()
 
 
-def report_core_verdict(log, decision, catalog, scope, received, *, workers):
-    verdict = permission_apply(decision, catalog, scope)
+def report_core_verdict(log, decision, catalog, scope, received, *, workers, local_text=None):
+    verdict = permission_apply(decision, catalog, scope, local_text=local_text)
     record(log, decision.request.session_id, "core.verdict", "ok", received,
            request=decision.request, error_code=core_reason(verdict))
     if not isinstance(verdict, Authorization):
@@ -149,12 +151,13 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
     scope = TrustedScope(origin.profile_id, origin.session_id, origin.owner_id)
     worker = WindowsWorker(WindowsDevice())
     catalog = worker.catalog
+    local_terminal = sys.stdin.isatty()
     with (profile.log_dir / "events.jsonl").open("a", encoding="utf-8") as log:
         record(log, session_id, "application.started", "ok", started)
         print("JARVIS: Yazılı giriş açık. " + (
             "Model seçilmedi. Kesin saat, tarih ve ses komutları etkin." if route is None
             else f"Model denemesi: {route.provider_id}/{route.model_id}. "
-                 "Yalnız doğrulanmış kesin komutlar ve salt okunur işlemler yürütülür."), flush=True)
+                 "Yalnız doğrulanabilen yerel işlemler yürütülür."), flush=True)
         if conversation_id is not None:
             print(f"JARVIS: Konuşma: {conversation_id}", flush=True)
         if allow_alternative:
@@ -198,6 +201,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 context = build_context(memory, conversation_id, request, origin=origin,
                                         candidates=observed)
                 request = context.request
+                local_text = LocalTextIngress(request) if local_terminal else None
                 record(log, request.session_id, "request.received",
                        "not_processed" if route is None else "ok", received, request=request)
                 if route is None:
@@ -248,8 +252,10 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                    request=request)
                         response = "Hangi önceki yanıtı kastediyorsun?"
                     elif decision.kind is DecisionKind.TASK:
+                        checked_engine = ((turn.provider_id, turn.model_id) == _WINDOWS_DIRECT_ENGINE)
                         response = report_core_verdict(log, decision, catalog, scope, received,
-                                                       workers=worker.registry)
+                                                       workers=worker.registry,
+                                                       local_text=local_text if checked_engine else None)
                     else:
                         response = "Model yanıtı, işlem yürütülmedi: " + turn.reply_text
                     memory.record_reply(conversation_id, request.request_id, response,

@@ -10,7 +10,7 @@ from enum import StrEnum
 
 from .capability import Capability, EffectKind
 from .datapolicy import DataSource, Payload, evaluate
-from .decision import ActionProposal, BrainDecision, DecisionKind
+from .decision import ActionProposal, BrainDecision, DecisionKind, GoalRelation, TaskShape
 from .level_evidence import requested_percent
 from .request import Request, RequestSource, require_text
 
@@ -53,6 +53,18 @@ class TrustedScope:
         return isinstance(request, Request) and (
             request.profile_id, request.session_id, request.owner_id
         ) == (self.profile_id, self.session_id, self.owner_id)
+
+
+@dataclass(frozen=True, slots=True)
+class LocalTextIngress:
+    """Exact request captured from the local console before asking the model."""
+
+    request: Request = field(repr=False)
+
+    def __post_init__(self):
+        if (not isinstance(self.request, Request) or self.request.owner_id != "local"
+                or self.request.source is not RequestSource.TEXT or self.request.text is None):
+            raise ValueError("a local text request is required")
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,7 +120,8 @@ def _risk_for(capability: Capability) -> Risk:
 def authorize(decision: BrainDecision | TrustedLocalControl, catalog, scope: TrustedScope, *,
               external_request: Request | None = None,
               external_action: ActionProposal | None = None,
-              target_profile: str | None = None) -> Verdict:
+              target_profile: str | None = None,
+              local_text: LocalTextIngress | None = None) -> Verdict:
     """The single Core entry: structural scope + catalog + argument validation."""
     if not isinstance(decision, (BrainDecision, TrustedLocalControl)):
         raise ValueError("a decision or trusted control is required")
@@ -159,7 +172,18 @@ def authorize(decision: BrainDecision | TrustedLocalControl, catalog, scope: Tru
                            "İstenen düzey doğrulanmış 0–100 tam yüzdesi değil.", proposal)
     risk = _risk_for(capability)
     external = risk is Risk.EXTERNAL
-    if (typed and external) or (capability.requires_trusted_control and not typed):
+    direct = (
+        capability.allow_direct_local_text and isinstance(decision, BrainDecision)
+        and isinstance(local_text, LocalTextIngress) and local_text.request == request
+        and decision.task_shape is TaskShape.DIRECT and decision.relation is GoalRelation.NEW
+        and not request.context and not decision.references
+    )
+    if direct:
+        for spec in capability.arguments:
+            if spec.literal_ids and spec.literal_identity(request.text) != values.get(spec.name):
+                return Refused(Refusal.INVALID_ARGUMENTS,
+                               "İstekte tek bir eşleşen uygulama kimliği doğrulanmadı.", proposal)
+    if (typed and external) or (capability.requires_trusted_control and not (typed or direct)):
         return Refused(Refusal.UNVERIFIED_LOCAL_CONTROL,
                        "Cihaz işlemi için kullanıcıdan doğrudan doğrulanmış komut gerekir.", proposal)
     explicit = external_request is not None or external_action is not None

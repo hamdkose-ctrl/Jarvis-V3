@@ -15,12 +15,13 @@ from .worker import WorkerResult
 WINDOW_WAIT = 5.0
 _ZONE = ArgumentSpec("zone", ValueKind.TEXT)
 _LEVEL = ArgumentSpec("level", ValueKind.INTEGER, requires_request_percent=True)
-_APP = ArgumentSpec("app", ValueKind.TEXT)
+_APP = ArgumentSpec("app", ValueKind.TEXT, literal_ids=tuple(APPLICATIONS))
 
 
 def _capability(key, summary, argument, result, effect):
     return Capability(key, "pc", "pc", summary, Support.SUPPORTED, (argument,), result, effect,
-                      requires_trusted_control=effect is EffectKind.LOCAL_CHANGE)
+                      requires_trusted_control=effect is EffectKind.LOCAL_CHANGE,
+                      allow_direct_local_text=(argument.requires_request_percent or key == "pc.open_app"))
 
 
 _CAPABILITIES = (

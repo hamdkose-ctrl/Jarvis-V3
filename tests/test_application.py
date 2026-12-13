@@ -42,6 +42,60 @@ class ApplicationTests(unittest.TestCase):
         return [json.loads(line) for line in
                 (self.root / "logs" / "events.jsonl").read_text(encoding="utf-8").splitlines()]
 
+
+    def test_clear_local_text_level_runs_without_reasking(self):
+        stdout, writes, calls = self._exercise_natural_level(terminal=True)
+        self.assertEqual(calls, ["Ekranı 45 yap ama sesi değiştirme."])
+        self.assertEqual(writes, [("pc.set_brightness", "panel", 45)])
+        self.assertEqual(stdout.count("pc.set_brightness; gözlenen=45"), 1)
+        self.assertNotIn("Uygula", stdout)
+        self.assertNotIn("Sahte başarı", stdout)
+
+    def test_natural_level_does_not_run_off_terminal_or_with_unverified_model(self):
+        for terminal, provider, level, shape in (
+                (False, "gemini", 45, "direct"), (True, "other", 45, "direct"),
+                (True, "gemini", 54, "direct"), (True, "gemini", 45, "batch")):
+            with self.subTest(terminal=terminal, provider=provider, level=level, shape=shape):
+                _, writes, _ = self._exercise_natural_level(terminal=terminal, provider=provider,
+                                                             level=level, shape=shape)
+                self.assertEqual(writes, [])
+
+    def _exercise_natural_level(self, *, terminal, provider="gemini", level=45, shape="direct"):
+        from jarvis.decision import ActionProposal, Argument, GoalRelation, TaskShape
+        from jarvis.windows_device import Level
+
+        phrase = "Ekranı 45 yap ama sesi değiştirme."
+        route = SimpleNamespace(provider_id=provider, model_id="gemini-3.5-flash-lite")
+        stdin = StringIO(phrase + "\n")
+        stdin.isatty = lambda: terminal
+        stdout = StringIO()
+        calls = []
+        writes = []
+        current = Level("panel", 22)
+
+        async def answer(hub, profile, context, catalog, **kwargs):
+            calls.append(context.request.text)
+            action = ActionProposal("pc.set_brightness", (Argument("level", level),))
+            decision = BrainDecision(context.request, DecisionKind.TASK, "tek ayar",
+                                     relation=GoalRelation.NEW, task_shape=TaskShape(shape),
+                                     action=action if shape == "direct" else None,
+                                     reply="Sahte başarı")
+            return BrainTurn(decision, 1, provider, route.model_id)
+
+        def change(key, target, value):
+            nonlocal current
+            writes.append((key, target, value))
+            current = Level(target, value)
+
+        with tempfile.TemporaryDirectory() as root, patch("sys.stdin", stdin), \
+                redirect_stdout(stdout), patch("jarvis.__main__.brain_decide", answer), \
+                patch("jarvis.__main__.WindowsDevice") as canonical:
+            canonical.return_value.read_level.side_effect = lambda _: current
+            canonical.return_value.write_level.side_effect = change
+            self.assertEqual(text_session(ProfilePaths(Path(root) / "local"), 0,
+                                          hub=None, route=route), 0)
+        return stdout.getvalue(), writes, calls
+
     def test_empty_input_closes_cleanly(self):
         result = self.run_app()
         self.assertEqual(result.returncode, 0, result.stderr)

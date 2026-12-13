@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from unittest.mock import Mock
 from uuid import uuid4
 
-from jarvis.core import Authorization, Refused, TrustedLocalControl, TrustedScope
+from jarvis.core import Authorization, LocalTextIngress, Refused, TrustedLocalControl, TrustedScope
 from jarvis.decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape
 from jarvis.permission import apply
 from jarvis.reflex import propose_reflex
@@ -54,6 +54,33 @@ class DeviceAuthorityTests(unittest.IsolatedAsyncioTestCase):
         for proof in (other_proof, wrong_value):
             with self.subTest(proof=proof):
                 self.assertIsInstance(apply(proof, WindowsWorker.catalog, scope), Refused)
+
+    def test_local_text_ingress_must_bind_current_request_and_scope(self):
+        decision, scope = self.build("Parlaklığı 43 yap.", "pc.set_brightness", "level", 43)
+        other, _ = self.build("Parlaklığı 43 yap.", "pc.set_brightness", "level", 43)
+        self.assertIsInstance(apply(decision, WindowsWorker.catalog, scope), Refused)
+        self.assertIsInstance(apply(decision, WindowsWorker.catalog, scope,
+                                    local_text=LocalTextIngress(other.request)), Refused)
+        self.assertIsInstance(apply(decision, WindowsWorker.catalog, scope,
+                                    local_text=LocalTextIngress(decision.request)), Authorization)
+        bad_scope = replace(scope, owner_id="another")
+        self.assertIsInstance(apply(decision, WindowsWorker.catalog, bad_scope,
+                                    local_text=LocalTextIngress(decision.request)), Refused)
+
+    def test_direct_open_needs_exactly_one_named_supported_app_and_never_closes(self):
+        for sentence, capability, value, expected in (
+                ("Chrome'u açar mısın?", "pc.open_app", "chrome", Authorization),
+                ("CHROME’u açmanı istiyorum.", "pc.open_app", "chrome", Authorization),
+                ("Chrome'u aç.", "pc.open_app", "edge", Refused),
+                ("Edge ve Chrome'dan hangisini açsak?", "pc.open_app", "edge", Refused),
+                ("mychrome aracıyla göster.", "pc.open_app", "chrome", Refused),
+                ("Tarayıcıyı aç.", "pc.open_app", "chrome", Refused),
+                ("Chrome'u kapat.", "pc.close_app", "chrome", Refused),
+                ("Firefox'u aç.", "pc.open_app", "firefox", Refused)):
+            with self.subTest(text=sentence, capability=capability, value=value):
+                d, scope = self.build(sentence, capability, "app", value)
+                decision = apply(d, WindowsWorker.catalog, scope, local_text=LocalTextIngress(d.request))
+                self.assertIsInstance(decision, expected)
 
     def typed_control(self, selected, capability, name, value):
         origin = RequestOrigin(uuid4().hex, "local", "test", RequestSource.UI)
