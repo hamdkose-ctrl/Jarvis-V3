@@ -540,7 +540,8 @@ class Memory:
             return db.execute("DELETE FROM knowledge WHERE source=?", (source,)).rowcount
 
 
-    def recall(self, conversation_id: str, request: Request, *, exclude=(), limit=4):
+    def recall(self, conversation_id: str, request: Request, *, exclude=(), limit=4,
+               semantic_candidates=False):
         """Relevant literal candidates across this profile, strictly as historical data.
 
         The caller must decide whether this data can leave the device. No
@@ -549,6 +550,8 @@ class Memory:
         limit = self._limit(limit)
         if not isinstance(request, Request) or (request.owner_id, request.profile_id) != ("local", self._profile_id):
             raise ValueError("memory request scope mismatch")
+        if type(semantic_candidates) is not bool:
+            raise ValueError("invalid candidate mode")
         query = terms(request.text or "")
         with self._transaction() as db:
             self._conversation(db, conversation_id)
@@ -556,7 +559,7 @@ class Memory:
                                  (conversation_id, request.request_id)).fetchone()
             if current is None or self._turn(current).request != request:
                 raise ValueError("unknown or conflicting recall request")
-            if not query:
+            if not request.text or (not query and not semantic_candidates):
                 return (), (), ()
             def facts():
                 for row in db.execute("SELECT * FROM knowledge"):
@@ -565,7 +568,7 @@ class Memory:
                             (entry.key, entry.value, entry.source))):
                         continue
                     score = literal_score(query, entry.key, entry.value)
-                    if score:
+                    if score or semantic_candidates:
                         yield score, entry.updated_at, entry.version, entry
             def events():
                 for row in db.execute("SELECT * FROM turns WHERE sequence<? AND text IS NOT NULL",
@@ -576,7 +579,7 @@ class Memory:
                             or contains_secret(past.text)):
                         continue
                     score = literal_score(query, past.text)
-                    if score:
+                    if score or semantic_candidates:
                         # Only the user's historical words; no model assertion or attachments.
                         yield score, past.created_at, row["sequence"], HistoryTurn(past)
             def experiences():
@@ -585,7 +588,7 @@ class Memory:
                     if entry.updated_at > request.created_at or contains_secret(entry.feedback):
                         continue
                     score = literal_score(query, entry.capability_id, entry.feedback)
-                    if score:
+                    if score or semantic_candidates:
                         yield score, entry.updated_at, entry.version, entry
             ranked_facts = heapq.nlargest(limit, facts(), key=lambda item: item[:3])
             ranked_events = heapq.nlargest(limit, events(), key=lambda item: item[:3])
