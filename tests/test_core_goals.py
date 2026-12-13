@@ -253,6 +253,66 @@ class GoalTests(unittest.TestCase):
         with self.assertRaises(GoalConflict):
             self.core.record_direct(receipt, self.conv, origin=self.origin)
 
+    def test_experience_requires_real_core_receipt_and_explicit_feedback(self):
+        memory = Memory(self.profile)
+        conversation = memory.create_conversation(datetime.now(timezone.utc))
+        path = self.profile.root.parent / "experience.txt"
+        path.write_text("synthetic observed", encoding="utf-8")
+        capability = Capability("record.read", "records", "records", "Read",
+                                Support.SUPPORTED, (), ValueKind.TEXT, EffectKind.READ_ONLY)
+        catalog = Catalog(CapabilityHub((capability,)),
+                          (CatalogEntry("record.read", "Record", "Read a local test record"),))
+        request = self.request("Kaydı oku")
+        memory.record_request(conversation, request, origin=self.origin)
+        decision = replace(self.decision(request, shape=TaskShape.DIRECT),
+                           action=ActionProposal("record.read"))
+        scope = TrustedScope("p", request.session_id)
+
+        class Reader:
+            async def run(self, auth):
+                return WorkerResult(auth.capability.capability_id, auth.request.request_id,
+                                    auth.proposal.arguments, path.read_text(encoding="utf-8"))
+
+        receipt = asyncio.run(execute(apply(decision, catalog, scope),
+                                      {"record.read": Reader()}, scope))
+        self.assertIsInstance(receipt, Receipt)
+        goal = self.core.record_direct(receipt, conversation, origin=self.origin)
+        feedback = self.request("kayıt okuma yararlı")
+        args = dict(conversation_id=conversation, goal_id=goal.identity.goal_id,
+                    attempt_id=request.request_id, request=feedback,
+                    origin=self.origin, useful=True, feedback=feedback.text)
+        with self.assertRaises(ValueError):
+            memory.record_experience(**{**args, "attempt_id": uuid4().hex})
+        with self.assertRaises(ValueError):
+            memory.record_experience(**{**args, "feedback": "model suggestion"})
+        with self.assertRaises(ValueError):
+            Memory(ProfilePaths(self.profile.root.parent / "foreign")).record_experience(**args)
+        experience = memory.record_experience(**args)
+        self.assertEqual(Memory(self.profile).experiences(), (experience,))
+        self.assertEqual(experience.execution_request_id, request.request_id)
+        self.assertNotIn("yararlı", repr(experience))
+        self.assertEqual(self.core.read(goal.identity.goal_id, conversation, feedback,
+                                        origin=self.origin), goal)
+        with self.assertRaises(ValueError):
+            memory.record_experience(**args)
+        correction = self.request("kayıt okuma yetersiz")
+        corrected = memory.record_experience(**{**args, "request": correction,
+            "feedback": correction.text, "useful": False, "expected_version": experience.version})
+        self.assertGreater(corrected.version, experience.version)
+        self.assertFalse(corrected.useful)
+        self.assertFalse(memory.delete_experience(request.request_id, expected_version=experience.version))
+        new_conv = memory.create_conversation(datetime.now(timezone.utc))
+        current = self.request("kayıt okuma")
+        memory.record_request(new_conv, current, origin=self.origin)
+        self.assertEqual(memory.recall(new_conv, current)[2], (corrected,))
+        self.assertTrue(memory.forget_conversation(conversation))
+        self.assertEqual(memory.experiences(), ())
+        self.assertEqual(memory.recall(new_conv, current)[2], ())
+        self.assertEqual(self.core.read(goal.identity.goal_id, conversation, feedback,
+                                        origin=self.origin), goal)
+        with self.assertRaises(ValueError):
+            memory.record_experience(**args)
+
     def test_explicit_goal_selection_cannot_be_overridden_by_model(self):
         first, second = self.create("Bir"), self.create("İki")
         origin = replace(self.origin, available_references=(first.card.reference, second.card.reference))
