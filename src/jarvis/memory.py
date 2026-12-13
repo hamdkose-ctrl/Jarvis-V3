@@ -182,7 +182,7 @@ class Memory:
                         answered_by TEXT,
                         UNIQUE (conversation_id, request_id))""")
                     db.execute("PRAGMA user_version = 2")
-                elif version not in (2, 3, 4, 5):
+                elif version not in (2, 3, 4, 5, 6):
                     raise ValueError("unsupported memory schema version")
                 scope = db.execute("SELECT owner_id, profile_id FROM scope").fetchall()
                 if len(scope) != 1 or tuple(scope[0]) != ("local", self._profile_id):
@@ -196,7 +196,7 @@ class Memory:
                 if version in (0, 1, 2, 3):
                     db.execute("""CREATE TABLE reply_sources (
                         request_id TEXT NOT NULL REFERENCES turns(request_id) ON DELETE CASCADE,
-                        kind TEXT NOT NULL CHECK(kind IN ('knowledge','event','preference','experience')),
+                        kind TEXT NOT NULL CHECK(kind IN ('knowledge','event','preference','experience','reply')),
                         source_id TEXT NOT NULL,
                         PRIMARY KEY(request_id, kind, source_id))""")
                     db.execute("CREATE INDEX reply_sources_origin ON reply_sources(kind, source_id)")
@@ -215,12 +215,24 @@ class Memory:
                         db.execute("ALTER TABLE reply_sources RENAME TO old_reply_sources")
                         db.execute("""CREATE TABLE reply_sources (
                             request_id TEXT NOT NULL REFERENCES turns(request_id) ON DELETE CASCADE,
-                            kind TEXT NOT NULL CHECK(kind IN ('knowledge','event','preference','experience')),
+                            kind TEXT NOT NULL CHECK(kind IN ('knowledge','event','preference','experience','reply')),
                             source_id TEXT NOT NULL, PRIMARY KEY(request_id, kind, source_id))""")
                         db.execute("INSERT INTO reply_sources SELECT * FROM old_reply_sources")
                         db.execute("DROP TABLE old_reply_sources")
                         db.execute("CREATE INDEX reply_sources_origin ON reply_sources(kind, source_id)")
                     db.execute("PRAGMA user_version = 5")
+                if version == 5:
+                    db.execute("DROP INDEX reply_sources_origin")
+                    db.execute("ALTER TABLE reply_sources RENAME TO old_reply_sources")
+                    db.execute("""CREATE TABLE reply_sources (
+                        request_id TEXT NOT NULL REFERENCES turns(request_id) ON DELETE CASCADE,
+                        kind TEXT NOT NULL CHECK(kind IN ('knowledge','event','preference','experience','reply')),
+                        source_id TEXT NOT NULL, PRIMARY KEY(request_id, kind, source_id))""")
+                    db.execute("INSERT INTO reply_sources SELECT * FROM old_reply_sources")
+                    db.execute("DROP TABLE old_reply_sources")
+                    db.execute("CREATE INDEX reply_sources_origin ON reply_sources(kind, source_id)")
+                if version < 6:
+                    db.execute("PRAGMA user_version = 6")
                 yield db
                 db.commit()
             except BaseException:
@@ -333,13 +345,13 @@ class Memory:
                                    (source_id,)).fetchone()
             elif kind == "preference":
                 found = db.execute("SELECT 1 FROM preferences WHERE key=?", (source_id,)).fetchone()
-            elif kind == "event":
+            elif kind in ("event", "reply"):
                 require_identifier(source_id, "memory event id")
-                found = db.execute("SELECT 1 FROM turns WHERE request_id=? AND sequence<?",
+                found = db.execute("SELECT reply_at FROM turns WHERE request_id=? AND sequence<?",
                                    (source_id, row["sequence"])).fetchone()
-                # Propagate only provenance IDs, not the historical content itself.
-                validated.update(tuple(item) for item in db.execute(
-                    "SELECT kind, source_id FROM reply_sources WHERE request_id=?", (source_id,)))
+                if kind == "reply" and (found is None or found[0] is None
+                        or datetime.fromisoformat(found[0]) > datetime.fromisoformat(row["created_at"])):
+                    raise ValueError("reply source no longer visible")
             else:
                 raise ValueError("invalid memory source kind")
             if found is None:
@@ -349,10 +361,19 @@ class Memory:
 
     @staticmethod
     def _invalidate_replies(db, kind, source_ids):
-        for source_id in source_ids:
+        # Follow only actual response dependencies. A historical user statement
+        # is not its assistant reply and does not inherit the reply's sources.
+        pending = [(kind, str(source_id)) for source_id in source_ids]
+        visited = set()
+        while pending:
+            edge = pending.pop()
+            if edge in visited:
+                continue
+            visited.add(edge)
             dependents = tuple(row[0] for row in db.execute(
-                "SELECT request_id FROM reply_sources WHERE kind=? AND source_id=?", (kind, str(source_id))))
+                "SELECT request_id FROM reply_sources WHERE kind=? AND source_id=?", edge))
             for request_id in dependents:
+                pending.append(("reply", request_id))
                 db.execute("UPDATE turns SET reply=NULL, reply_provider=NULL, reply_model=NULL, reply_at=NULL "
                            "WHERE request_id=?", (request_id,))
                 db.execute("DELETE FROM reply_sources WHERE request_id=?", (request_id,))
@@ -615,6 +636,7 @@ class Memory:
                 (conversation_id, conversation_id)))
             self._invalidate_replies(db, "knowledge", versions)
             self._invalidate_replies(db, "event", events)
+            self._invalidate_replies(db, "reply", events)
             experience_versions = tuple(row[0] for row in db.execute(
                 "SELECT version FROM experiences WHERE conversation_id=?", (conversation_id,)))
             self._invalidate_replies(db, "experience", experience_versions)
