@@ -82,6 +82,20 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(verdict, Authorization)
         return verdict
 
+    async def test_dispatch_rejects_unbound_authorization_before_worker(self):
+        authorized = self.authorization()
+        for alteration in (
+            {"proposal": ActionProposal("pc.close_app")},
+            {"request": replace(authorized.request, profile_id="another")},
+            {"request": replace(authorized.request, session_id=uuid4().hex)},
+            {"request": replace(authorized.request, owner_id="unknown")},
+        ):
+            with self.subTest(fields=tuple(alteration)):
+                worker = ClockWorker()
+                step = await self.dispatch(replace(authorized, **alteration), worker)
+                self.assertIsInstance(step, NotAuthorized)
+                self.assertEqual(worker.calls, 0)
+
     async def test_one_typed_call_accepts_only_observed_results(self):
         worker = ClockWorker()
         step = await self.dispatch(self.authorization(), worker)

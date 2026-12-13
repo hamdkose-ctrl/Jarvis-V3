@@ -27,9 +27,11 @@ async def execute(verdict: object, workers, scope: TrustedScope, *, verifiers=No
     """Dispatch only with a Core verdict and an existing domain verifier."""
     if not isinstance(verdict, Authorization):
         return NotAuthorized("Core yetki vermedi; hiçbir Worker çağrılmadı.")
-    if not isinstance(scope, TrustedScope) or verdict.scope != scope:
+    if not isinstance(scope, TrustedScope) or verdict.scope != scope or not scope.matches(verdict.request):
         return NotAuthorized("Kapsam Core kararıyla aynı değil.")
     capability_id = verdict.capability.capability_id
+    if verdict.proposal.capability_id != capability_id:
+        return NotAuthorized("Core karari ile teklif farkli yeteneklere ait.")
     worker = workers.get(capability_id) if hasattr(workers, "get") else None
     if worker is None:
         return NotAuthorized("Bu yetenek için kayıtlı Worker yok.")

@@ -4,7 +4,7 @@ from .core import Instruction, PendingConfirmation, Refusal, Refused, TrustedSco
 from .decision import BrainDecision, ExpertProposal
 
 
-def apply(decision: BrainDecision | ExpertProposal, catalog, scope: TrustedScope, *,
+def apply(decision: BrainDecision | ExpertProposal | Instruction, catalog, scope: TrustedScope, *,
           instruction: Instruction | None = None,
           target_profile: str | None = None) -> Verdict:
     # Without explicit runtime evidence the external flow names its known gaps.

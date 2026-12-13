@@ -1,12 +1,12 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 13 Aralık 2026 · 00–05 TAMAMLANDI. 06 AKTİF ve ayrı ajanda.
+**Güncelleme:** 13 Aralık 2026 · 00–05 TAMAMLANDI. 06 son kabulde; 07 başlamadı.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
-## Düzeltme dalı — 00–05 bağımsız mimari denetim (13 Aralık 2026)
+## Tarihî kayıt — 00–05 bağımsız mimari denetim (13 Aralık 2026)
 
-Bu kart yalnız `fix/00-05-architecture-closeout` dalının aktif düzeltme işidir; aşağıdaki main kapanış kaydı tarihî tabandır. 06'nın #16 dalındaki aktif kartı ve 07–13 taslakları değiştirilmez. Kullanıcı düzeltmeyi yetkilendirdi, merge yetkisi vermedi.
+Bu kart birleşmiş [#33](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/33) için tarihî geliştirme kaydıdır; aşağıdaki alt adımlar aktif iş değildir. 06'nın güncel devri aşağıda, 07–13 taslaklarına yazılmadı.
 
 - Taban: `b0328ba1d81dd4787d41d2d34cb703533c8419c9`. Denetim M-001–M-016, kapsam 00.1–05.5.
 - İlk çakışmayan dilim: M-002 profil çıkışı (05.3, datapolicy sahibi), M-008 bozuk JSON (01.5/04.2, wire sahibi). Başarı: diğer hedef profil her çıkış biçiminde reddedilir; bozuk payload tek ValueError sınırına düşer; gerçek Core reddinde Worker çağrılmaz; geçerli girişler korunur.
@@ -38,11 +38,55 @@ Bu kart yalnız `fix/00-05-architecture-closeout` dalının aktif düzeltme işi
 | Alan | Gerçek durum |
 |---|---|
 | Aktif aşama | 06 — Refleks ve ilk Windows araçları |
-| Aktif alt görev | 06 için güncel adım ve sahiplik [#16](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/16) dalındaki karttan doğrulanır. |
+| Aktif alt görev | 06 son kabulü: test sonrası temizlik ve tek [#16](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/16) exact CI. |
 | Tamamlanan | 6/31 aşama (00–05). 02–05 kabulü [#18](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/18) ile main'e alındı. |
 | Kapsam sınırı | Windows araçları ve gerçek cihaz gözlemi 06, aktif hedef 08, gelişmiş hafıza 12, gerçek mesaj gönderimi 16 kapsamındadır. |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | 06 sahibi güncel main ile kendi dalının farkını ve kabul kanıtını karşılaştırır. Kapanmış 04.3 kartından yeniden başlama. |
+| Sıradaki | Temizlik başının yerel Windows + exact GitHub kabulünü, değişiklik sonrası aynı akışı ve #16 birleşme durumunu doğrula. |
+
+## Aktif kart — 06.3 / 06 son kabulü
+
+**Güncel uygulama ve kanıt:** 13:05 TRT kararıyla serbest komut korunur; kalan semantik hatalar tek Brain'e aittir. İkinci model veya kelime router yok. 06'nın dar ses/parlaklık/açma kapsamı güvenilir yerel istek, tek Core, açık veri, aygıtı tekrar okuyan tek Windows Worker ve kanonik makbuz kullanır. Kapatma tipli. Başka işlem, toplu iş, dış gönderim ve referansa dayanan yazma kapsam dışı.
+
+Önceki doğrulanmış ürün başı `6e0b6e4247e5107349a49ad5b4f9215bb2d6a62a`: [GitHub Windows acceptance](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/49097550856), exact job 151027944533, 198 başarılı + 1 beklenen atlama, 0 hata, iki çıkış 0. Aynı başta canlı model ve gerçek Windows ses/panel geri alındı, yalıtılmış Chrome açılıp kapandı; 20 gerçek saat/tarih, 0 model, iç refleks azami 0,021 ms. Önceki aynı üretim `22e9ab3`: 7/7 canlı karşı örnek dahil, gerçek cihaz çağrısı yok; tipli terminalden gerçek ses/panel doğrulandı.
+
+**Test sonrası temizlik:** İki tekrar çağrı sayısıyla RED (2→1) ve GREEN kanıtlandı: terminalin mükerrer şema doğrulaması Core'a, doğal yüzde ve aygıtın ortak taraması tek literal kanıta bırakıldı. Eski `requires_trusted_control` bayrağı kaldırıldı; kayıtlı yerel etki doğrulaması kalıyor. 4.032 sentetik Türkçe ifade, miktar ve iki aygıt için 12.096 eski–yeni karşılaştırma: davranış farkı 0. 31 üretim modülünde tek Core/Instruction/WorkerResult/Receipt ve değişen kaynaklarda aynı karmaşık işlev gövdesi yok. Gerçek durum geri okuması, iptal ve yetki kontrolleri korunur. Yeni baş için fresh exact Windows/Actions; PR gövdesi güncel kapanış kanıtıdır. #16 birleşmedi; 07 yok.
+
+### Önceki denemeler (tarihî; güncel kabul değildir)
+
+13 Aralık 2026 · #18 ve #26 birleşti. Yalnız 06 dalında güncel main b0328ba ile tek Brain istemi, gerçek model sağlayıcısı, referans oturumu ve #18'in dış yetki kapsamı korunur. Aynı yazılı girişte kesin refleks ve bağlamsal Brain ayrı öneri kaynaklarıdır; ikisi de tek Core ve Windows Worker'dan geçer. Bir model önerisi yerel yazma yetkisi değildir. Kelime kalıbı yalnız tam, tek anlamlı refleks için; kapsam değişmedi.
+
+- 06.1: tam saat/tarih ve açık sayısal ses, LLM yok. Olumsuz/bağlamsal/birleşik söz kesin refleks değildir; “sus” işi iptal etmez.
+- 06.2: önceki yetkili gerçek Windows ölçümünde ses %28→26→28 ve panel %100→99→100 okundu; Chrome yalnız kendi doğrulanmış yeni penceresinde açılıp kapatıldı. Aynı hedefe tekrar okuma olmadan makbuz yok. Bu ölçümler birleşik HEAD'in kanıtı değildir.
+- 06.3: önceki yerel başta 24 sentetik vakayı iki ayrı ücretsiz rota ölçtü, karma 22/24. Aykırı %130 teklifi geçersiz argüman, yöntem sorusuna eylem önerisi doğrulanmamış komut olarak reddedildi; gerçek cihaz yazımı 0. Yeni main üzerinde üretim istemi değişti: aynı tek yol, önce yan etkisiz yeni doğrulama. Model teklifi kendi başına cihazı çalıştırmamalı. Doğal eylemin doğru hedef/yetki/sonuç zinciri henüz kabul edilmedi.
+- 06.4: önceki ürün başı 8bc99d6, çevrimdışı Windows 165 geçti + 1 beklenen atlama. 32 gerçek saat/tarih girdisinde refleks p95 0,013 ms, Windows çağrısı p95 0,495 ms ve yazıdan makbuza p95 6,952 ms; LLM yok. Yavaş işlemde tek bildirim, Ctrl+C sonrası makbuz yoksa sonuç doğrulanmadı. Sonraki aşamalar başlamadı.
+- Doğrulama: tek #16, aşama bütünleşene kadar yerel test. Tam SHA'da Windows validator ve gereken gerçek cihaz/model kabulünden önce GitHub Actions yok. 06.1–06.4 önceki ayrıntılı yerel kanıtlar 18b64e0'a kadar tarihçede; bu kart tek güncel devir noktası.
+
+**Birleşim RED/GREEN:** Worker'ın çağırdığı ortak kapsam metodu ana dalda inline kalmıştı; birleştirmede CLI/Worker bu nedenle durdu. Core ve Worker aynı kapsam karşılaştırmasını kullanır. Test ikizleri Brain'in gerçek sağlayıcı alanlarını taşır. 179 yerel Windows testi, 178 geçti + 1 beklenen Windows dışı atlama, hata 0. Kullanıcı cihazı üzerinde değişiklik yok. Birleşik temiz SHA'nın ortak doğrulaması ayrı kaydedilir.
+
+**06.3 canlı RED:** Yerelde temiz birleşik 7b08f1e, kilitli Windows doğrulaması 8/8, 178 geçti + 1 beklenen atlama, iki çıkış kodu 0. Gemini Free ile Windows kataloğunda 12/12 ölçüm, 11/12 tam doğru, yanlış teklif 0. Yol haritasındaki “ekranı 45 yap ama sesi değiştirme” isteği batch seçildi ve geçerli ekran teklifi çıkmadı. Etki ve Worker çağrısı 0. Aynı tek Brain istemi, yapılması istenen işlem sayısını dokunulmaması istenen hedef/kısıttan ayıracak; yeni kelime kuralları yok. Karşıt gerçek batch, yöntem ve aktarım değişmemeli.
+
+**06.3 canlı GREEN:** Ürün başı 3f02e7a, Gemini Free ve gerçek Windows kataloğu ile 15/15 doğru, yanlış teklif 0. Önceki 12 vaka ve 3 yeni karşıt; parlaklık 45 tek teklif, diğer ayarı koru tek teklif, gerçek iki ayrı etki batch ve yürütülmedi. Yöntem, aktarma, olumsuzlama ve geçersiz değerler etki üretmedi. Worker çağrısı ve yazım 0. Aynı başta kilitli Windows 178 geçti + 1 beklenen atlama, exit 0. Bu ölçüm yalnız öneri ile Core kararını kanıtlar, fiziksel doğal komut kabulü değildir.
+
+**Tipli kontrol RED/GREEN:** Gerçek tipli UI isteği önce yazı arayan BrainDecision/authorize yolunda reddedildi. Şimdi izin/Core aynı katalog ve Worker yolunu kullanarak doğrudan güvenilir tipli kontrolü kabul eder; sahte Brain kararı ve tekrarlanan kanıt parametresi kalktı. Yanlış UI işlemi, yabancı oturum, taşan/Boolean değer ve modelden gelen yazma reddedilir. 181 yerel Windows testinden 180 geçti, bir beklenen Windows dışı atlama. Tipli devre kabulü ile serbest dille eylem yetkisi ayrı koşullardır.
+
+**Kullanıcı 13 Aralık 05:14 TRT:** Ek onay olmadan doğrudan çalışma hedefi devam eder; net komutta soru yok, gerçekten belirsiz hedefte yalnız eksik bilgi sorulur. Bir defalık onay prototipi çalışma ağacından kaldırıldı; 82e589a yalnız geçmiş kanıttır.
+
+**06.3 tek adımlı aday:** Aynı yazılı giriş, aktif yerel terminalden orijinal isteği model çağrısından önce bağlar. Tek Brain yorumlar; yetki taşımaz. Core yalnız ölçülmüş sağlayıcıdan gelen, yeni ve tek belirli işlem için bağlanmış aynı istekle yüzdesi açık ses/parlaklığı; katalogdan istek metninde doğrulanan tek uygulama kimliği varsa açmayı işler. Boru, yanlış sağlayıcı/oturum, önceki referans, yanlış yüzde, bilinmeyen/iki uygulama ve geri döndürmesi belirsiz kapatma doğrudan yürütülmez. Yalnız uygulama kimliği literal veridir; genel anlam için hiçbir kelime kalıbı eklenmedi. Yeni sentetik ölçümde 11/11 doğru, yanlış teklif 0; ayrı bir örnek sağlayıcı yanıtı yüzünden ölçülemedi. Testte ayar ve açma adayları aynı Windows Worker; gerçek etki kanıtı ve birleşik 06 kabulü ayrı. Kullanıcıdan test istenmiyor.
+
+**06 yerel aşama sonu, ürün başı 927a9e15ac56bc10a7c8c34f2f902384dcb7e669:** Ek seçim yok; yol haritasının kapsamı aynı. Net komut için yerel izin ve gerçek Windows geri okuması doğrulandı. Aynı Windows sürümünde:
+- Kilitli yerel kabul 8/8, 184 başarılı + 1 beklenen Windows dışı atlama; validation/test exit 0.
+- Gerçek Gemini ile bir sentetik doğal cümle, gerçek ekran %100→99→100; aynı panel ve iki okuma makbuzu. Kontrollü Brain ile tek doğal ses isteği gerçek çıkışta %60→59→60; canlı Gemini ses yolu ayrı cihaz ikiziyle doğrulandı. Ek onay, dış veri veya açık kullanıcı uygulaması değişmedi.
+- Canlı Gemini ile mevcut gerçek Chrome penceresi doğru yol ve aynı pencere sayesinde doğrulandı; yeni pencere yok. Edge'in kurulu kimliği ile ayrı boş profilde gerçek yerel pencere açılıp gözlendi; yalnız test penceresi kapandı. Yalnız test profili için başlatma parametreleri izolasyon; eski gerçek standart başlatma/normal kapatma kanıtı korunur.
+- Canlı Gemini → gerçek Core/Worker + cihaz ikizi 8/8; ses ve Chrome tek doğru işlem, yöntem, aktarma, olumsuzluk, koşul, belirsizlik ve örnek iddia karşıtlarında 0 çağrı. Önceki 15/15 anlama ve son 11 ölçülmüş 0 yanlış, bir sağlayıcı hatası ayrı (başarı sayılmadı).
+- Model olmadan 17 gerçek saat/tarih makbuzu; refleks iç medyan 0,006 ms, en çok 0,016 ms, Windows çağrısı medyanı 0,215 ms; “sus” görev iptal etmedi. Yavaş işlem, başarısız makbuz, Ctrl+C ve yanlış birleşik refleks zorunlu testte.
+- Gönderim: tek #16 taslağına aşama sonu Windows Actions için bir kez. CI geçmeden tamamlandı/merge sayma; önceki #18/26 üretim kabulü korunur. Sonraki aşama başlamadı.
+
+**06.3 denetim sonrası yerel aday — birleşme açık değil:** Kontrolsüz aynı yüzdeyi farklı aygıta bağlayan hata, katalogdaki açık aygıt adı ve tek sayının konumuyla reddedilir. Tek Brain çağrısında tam cümleden okunan tipli etki, ayrı araç önerisiyle karşılaştırılır; uyuşmazlıkta işlem yok. Yeni dış çağrı, kullanıcı onayı veya niyet kelime kalıbı yok. İlk alıntılı kaynak adayı canlı 12 vakada 8/12 (4 açık komutu gereksiz durdurdu), yerel tarihçeye alındı ve uygulanmıyor. Son tek çağrı adayında ilk 5 canlı doğru komut 5/5, sonraki 9 vaka sağlayıcı limiti nedeniyle ölçülmedi; gerçek ayar yazımı 0.
+
+**Kalan blok:** İki model alanına birden birbiriyle uyumlu yanlış değer verildiğinde, gerçek olmayan yöntem/olumsuzluk/aktarımın bazı örneklerinde Core yine eylem verebiliyor. Bu kontrollü karşı denetimde hiçbir aygıt çalıştırılmadı; gerçek modelin bunu kendiliğinden yaptığı iddia edilmez. Yanlış aygıt, iki alan birlikte yanlış olsa da bağımsız kaynak kontrolünden geçmedi. Bu yarım kabul #16’ya gönderilmeyecek, yeni Actions veya birleştirme yok. Hamdi 05:28: ancak yol haritasındaki davranış bütünü doğrulanırsa merge.
+
+**06.3 kapanış kilidi (yerel, 13 Aralık 05:57 TRT):** Tam biçimli yanlış model kararının yöntem/olumsuzluk/aktarma üzerinden eylem vermemesi zorunlu regresyon oldu. Sahte aygıtlı test üç alt durumda RED, işlem çalışmadı; uygulama kodu önceki 8062d50 ile aynı. Canlı mevcut tek ücretsiz model, yöntem sorusu/olumsuz açma/aktarma/alıntı 4/4 eylemsiz bıraktı. İlk 5 olumlu test de 5/5. Diğer 5 sentetik örnek sağlayıcı limiti nedeniyle ölçülmedi; ikinci kota uyarısından sonra deneme durdu. Canlı başarı zorunlu RED'i kaldırmaz. #16 ef2678c taslak/HOLD, kapsam veya yol haritası değişmedi.
 
 ## 2. Devir — 00–05 kapandı
 
@@ -330,3 +374,11 @@ Devam: son PR başını ve raporunu doğrula. 04.3'ü kapatmadan önce yeni kull
 ## 4. Devir ve kabul
 
 AGENTS.md protokolü geçerli. Yeni ajan gerçek main/PR/HEAD ve kanıtı kontrol eder, aktif kartı seçer. Yeni head için eski PASS kullanılmaz. Her checkpoint değişiklik/neden/dosya, gerçek kanıt, kalan risk ve sonraki kesin adımı içerir. Kapanışta test edilmiş HEAD sırf rapor için değiştirilmez; PR yorumu kanıtı ve sonraki checkpoint uzlaştırması kullanılır.
+
+**06.3 miktar sınırı, 13 Aralık 06:09 TRT:** Bitişik aralık ve toplamada (10-45, 50+10) Core ikinci rakamı taramada kaybedip ilkini mutlak düzey olarak kabul ediyordu. Mevcut miktar doğrulaması düzeltildi; beş alt ölçüm önce yetki vererek RED, düzeltmeden sonra Worker'a ulaşmadan GREEN. Yeni bir niyet kuralı yok. Yerel tam unittest: 189 test çalıştı, 1 beklenen atlama; tek kalan test_coherent_false_model_decision_cannot_authorize_a_noncommand üç alt durumda hâlâ RED. Ağ ve fiziksel aygıt yok. Harici #16 aynı taslak/HOLD, push ve Actions yok.
+
+**Devam koşulu:** Doğru sayısal hedef ayrı bir kontroldür, kullanıcının işlemi istediğinin kanıtı değildir. İlk adım, mevcut tek Brain içinde kullanıcıdan gelen bağımsız bir işaret veya ayrı bir kanıt bulunabiliyorsa olumsuzluk, yöntem ve aktarmayı yanlış yetkiden koruduğunu test etmek. Aynı model cevabına ek alan veya güven puanı ikinci kanıt değildir. Güvenilir bir yol mevcut mimariyle bulunamazsa olası tasarım değişikliğini kullanıcıyla paylaşmadan uygulama. Zorunlu RED durduğu sürece taslak kalkmaz ve 07 açılmaz; kullanıcıya test işi yok.
+
+**06.3 bağımsız çevrimdışı araştırma, 13 Aralık 10:31 TRT:** Ürün değişmedi (2d4060d). MiniLMv2 ve mDeBERTa bir bulut CPU'sunda 15 açık komut + 30 karşıt Türkçe cümlede salt sentetik veriyle denendi. Yanlış işlemi sıfırlayan en elverişli eşik açık komutların sırasıyla en fazla 1 ve 2'sini korudu; ikisi de elendi. Kullanıcının PC'sine kurulum, veri paylaşımı, ürün modeli seçimi veya ikinci yetki yolu yok. Mevcut Gemini Free üretim yolunda ayrı sentetik ölçüm 2/2 doğru, üçüncü çağrı kotaya takıldı, diğerleri ölçülmedi. Yöntem/olumsuzluk/aktarma için zorunlu RED açık. Daha güçlü bir yaklaşım gerekli: yalnız 06.3 etkisine dar, bağımsız, çevrimdışı doğrulama, görülmemiş Türkçe ve standart Windows ölçümüyle önce kanıtlanmalı; gerekli mimari değişiklik onaysız uygulanmaz. #16 taslak, push/Actions/merge yok.
+
+**06 ortak sözleşme provası, 13 Aralık 10:58 TRT:** #33 c7370cb ile 06 yerel 50f0fe8, ayrı Windows kopyasında uyarlanıyor. Tek Core doğrulaması, tek kanonik runtime.WorkerResult ve aynı Windows Worker korunur. Kesin refleks ve tipli kontrol güvenilir Instruction üretir; saat/tarih alanı yalnız sabit yerel argümanı bağlar; modelin cihaz yazma önerisinden sahte Instruction üretilmez. Bu yüzden yanlış öneriler reddediliyor, fakat geçerli serbest cihaz komutları da henüz yürümüyor. Bu 06.3 başarısı değil. Pozitif testler zorunlu kalır. Fiziksel aygıt ölçümü yapılmadı, #33 ve #16 uzak dalları değişmedi. Sonraki adım: birleşmiş temel tam SHA'sını doğrula; yalnız mevcut tek Brain/Core mimarisinde doğal cihaz komutu yetkisini çözmeden #16 hazır/merge değil.

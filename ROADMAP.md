@@ -224,8 +224,10 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ### 06 — Refleks ve ilk Windows araçları
 
-**Durum:** BAŞLANMADI  
-**Bağımlılık:** 05  
+**Durum:** AKTİF — 06.1–06.4 kodu ve gerçek Windows ölçümleri #16'da; test sonrası temizlik başının exact Windows Actions ve birleşme kontrolü bekleniyor.
+
+**Bağımlılık:** 05'in doğrulanmış Core/Worker sözleşmesi; 05'in gerçek Windows yürütme kabulü 06.2–06.3'te ayrıca ölçülür.
+
 **Kazanım:** İlk kullanılabilir yazılı PC asistanı.
 
 **İş sırası**
@@ -237,7 +239,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 **Gerçek kabul:** Windows'ta ses/parlaklık/açma gerçek değerleri; yanlış birleşik komut refleksi tetiklemez. Refleks 0 LLM ve hedef <5 ms yalnız iç karar süresi için; uçtan uca Windows gecikmesi ayrı.
 
-**Kanıt / SHA:** Henüz yok.
+**Kanıt / SHA:** [#16](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/16) exact test ve cihaz raporunu taşır. Birleşmeden tamamlanmış sayılmaz.
 
 ### 07 — Ses ve persona
 

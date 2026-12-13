@@ -10,8 +10,9 @@ from enum import StrEnum
 
 from .capability import Capability, EffectKind
 from .datapolicy import DataSource, Payload, evaluate
-from .decision import ActionProposal, BrainDecision, DecisionKind, ExpertProposal
-from .request import (ContextReference, Request, check_references, require_identifier,
+from .decision import ActionProposal, BrainDecision, DecisionKind, ExpertProposal, GoalRelation, TaskShape
+from .level_evidence import requested_percent
+from .request import (ContextReference, Request, RequestSource, check_references, require_identifier,
                       require_references, require_text)
 from .runtime import Correlation, EffectState, ResultStatus, WorkerResult
 
@@ -58,15 +59,23 @@ class TrustedScope:
         elif self.available_references:
             raise ValueError("references require a scoped request")
 
+    def matches(self, request: Request) -> bool:
+        """Compare the trusted profile, owner, session and scoped request."""
+        return (isinstance(request, Request)
+                and (request.profile_id, request.session_id, request.owner_id)
+                == (self.profile_id, self.session_id, self.owner_id)
+                and (self.request_id is None or self.request_id == request.request_id))
+
 
 @dataclass(frozen=True, slots=True)
 class Instruction:
-    """Trusted ingress/domain binding, never decoded from Brain or expert output."""
+    """Trusted typed action or local ingress; neither is decoded from model output."""
 
     request: Request = field(repr=False)
     action: ActionProposal | None = field(default=None, repr=False)
     missing: tuple[str, ...] = ()
     argument_payloads: tuple[tuple[str, Payload], ...] = field(default=(), repr=False)
+    local_console: bool = False
 
     def __post_init__(self):
         if not isinstance(self.request, Request) or (
@@ -74,6 +83,10 @@ class Instruction:
             raise ValueError("invalid instruction")
         if type(self.missing) is not tuple:
             raise ValueError("invalid instruction gaps")
+        if type(self.local_console) is not bool or (self.local_console and (
+                self.request.source is not RequestSource.TEXT or self.request.owner_id != "local"
+                or self.action is not None or self.missing or self.argument_payloads)):
+            raise ValueError("invalid local console attestation")
         for name in self.missing:
             require_text(name, "instruction gap")
         if len(set(self.missing)) != len(self.missing):
@@ -158,6 +171,10 @@ def accept_result(authorization: Authorization, expected: Correlation, result: o
         return Mismatch("Worker sonucu tipli değil.")
     if not result.matches_execution(expected, authorization.proposal):
         return Mismatch("Sonuç bu yetkili deneme ve argümanlara ait değil.", result)
+    if result.status is ResultStatus.UNKNOWN:
+        return Mismatch("Tamamlanma kanıtlanmadı; etki belirsiz.", result)
+    if result.status is ResultStatus.FAILED and result.effect is EffectState.NONE:
+        return Mismatch("Tamamlanma kanıtlanmadı; işlem uygulanmadı.", result)
     if result.status is not ResultStatus.SUCCEEDED:
         return Mismatch("Tamamlanma kanıtlanmadı.", result)
     if not result.matches_value_kind(authorization.capability.result_kind):
@@ -183,18 +200,27 @@ def _risk_for(capability: Capability) -> Risk:
     return Risk.EXTERNAL
 
 
-def authorize(decision: BrainDecision | ExpertProposal, catalog, scope: TrustedScope, *,
+def authorize(decision: BrainDecision | ExpertProposal | Instruction, catalog, scope: TrustedScope, *,
               instruction: Instruction | None = None,
               target_profile: str | None = None) -> Verdict:
     """The only permission decision: exact request, reference, action and provenance."""
-    if not isinstance(decision, (BrainDecision, ExpertProposal)):
-        raise ValueError("a proposal is required")
+    if not isinstance(decision, (BrainDecision, ExpertProposal, Instruction)):
+        raise ValueError("a proposal or typed instruction is required")
+    typed = isinstance(decision, Instruction)
+    if typed:
+        if instruction is not None:
+            return Refused(Refusal.SCOPE_MISMATCH, "Birden fazla talimat verildi.")
+        instruction = decision
+        request = instruction.request
+        if request.source not in (RequestSource.UI, RequestSource.TEXT) or (
+            request.ui is not None and (instruction.action is None
+                                        or request.ui.action_id != instruction.action.capability_id)
+        ):
+            return Refused(Refusal.SCOPE_MISMATCH, "Kontrol bu kaynak ve işlemle eşleşmiyor.")
     if not isinstance(scope, TrustedScope):
         raise ValueError("a trusted scope is required")
     request = decision.request
-    if ((request.profile_id, request.session_id, request.owner_id) !=
-            (scope.profile_id, scope.session_id, scope.owner_id)
-            or (scope.request_id is not None and scope.request_id != request.request_id)):
+    if not scope.matches(request):
         return Refused(Refusal.SCOPE_MISMATCH, "İstek bu kullanıcı, profil ve oturuma ait değil.")
     if instruction is not None and (
             not isinstance(instruction, Instruction) or instruction.request != request):
@@ -215,14 +241,35 @@ def authorize(decision: BrainDecision | ExpertProposal, catalog, scope: TrustedS
                   "unsupported capability": Refusal.UNSUPPORTED_CAPABILITY}.get(
                       str(error), Refusal.INVALID_ARGUMENTS)
         return Refused(reason, "Argüman veya yetenek doğrulanmadı: " + str(error), proposal)
-    if decision.expert_id is not None and decision.expert_id != capability.expert_id:
+    if not typed and decision.expert_id is not None and decision.expert_id != capability.expert_id:
         return Refused(Refusal.OWNER_MISMATCH,
                        "Öneri, seçilen uzmanın alanına ait değil.", proposal)
     if (isinstance(decision, BrainDecision) and decision.domain_id is not None
             and decision.domain_id != capability.domain_id):
         return Refused(Refusal.OWNER_MISMATCH,
                        "Öneri, seçilen alanın dışında.", proposal)
-    references = (decision.references if isinstance(decision, BrainDecision) else decision.evidence)
+    if typed and capability.effect_kind is EffectKind.EXTERNAL_CHANGE:
+        return Refused(Refusal.UNVERIFIED_ACTION, "Yerel kontrol harici bir eylem başlatamaz.", proposal)
+    values = {argument.name: argument.value for argument in proposal.arguments}
+    for spec in capability.arguments:
+        if spec.requires_request_percent and spec.name in values:
+            value = values[spec.name]
+            device = capability.capability_id if not typed and capability.local_level_labels else None
+            if typed and request.ui is not None:
+                level = value
+            elif request.text is not None:
+                level = requested_percent(request.text, for_device=device,
+                                          capabilities=catalog.hub.capabilities)
+            else:
+                level = None
+            if level is None or not 0 <= level <= 100 or level != value:
+                detail = "İstenen yüzde veya aygıt doğrulanmadı." if device else "İstenen yüzde doğrulanmadı."
+                return Refused(Refusal.INVALID_ARGUMENTS, detail, proposal)
+        if not typed and spec.literal_ids and (
+                request.text is None or spec.literal_identity(request.text) != values.get(spec.name)):
+            return Refused(Refusal.INVALID_ARGUMENTS, "Uygulama kimliği doğrulanmadı.", proposal)
+    references = (() if typed else
+                  decision.references if isinstance(decision, BrainDecision) else decision.evidence)
     references += request.context + tuple(arg.value for arg in proposal.arguments
                                           if isinstance(arg.value, ContextReference))
     try:
@@ -240,6 +287,23 @@ def authorize(decision: BrainDecision | ExpertProposal, catalog, scope: TrustedS
                        + ", ".join(instruction.missing), proposal)
     risk = _risk_for(capability)
     external = risk is Risk.EXTERNAL
+    # Brain is the only semantic interpreter. This exception binds a proposal to an
+    # actual local user's request and checked data, not an independent reading of intent.
+    direct = (
+        risk is Risk.LOCAL_CHANGE and capability.domain_id == "pc"
+        and capability.allow_direct_local_text and isinstance(decision, BrainDecision)
+        and instruction is not None and instruction.local_console
+        and scope.request_id == request.request_id
+        and decision.task_shape is TaskShape.DIRECT and decision.relation is GoalRelation.NEW
+        and not references
+    )
+    if direct:
+        spec = capability.arguments[0]
+        expected = (("set", capability.local_level_subject, values[spec.name])
+                    if spec.requires_request_percent else ("open", values[spec.name], None))
+        effect = decision.local_effect
+        if effect is None or (effect.operation, effect.target, effect.value) != expected:
+            return Refused(Refusal.UNVERIFIED_ACTION, "Modelin işlem ve hedef bilgisi uyuşmadı.", proposal)
     known_sources = dict(instruction.argument_payloads) if bound else {}
     arguments = tuple((arg.name, known_sources.get(arg.name, Payload(DataSource.MODEL, arg.value)))
                       for arg in proposal.arguments if type(arg.value) is str)
@@ -251,7 +315,7 @@ def authorize(decision: BrainDecision | ExpertProposal, catalog, scope: TrustedS
         if policy.asks_user:
             return PendingConfirmation(capability, proposal, policy.reason)
         return Refused(Refusal.DATA_POLICY, policy.reason, proposal)
-    if not bound:
+    if not (bound or direct):
         return Refused(Refusal.UNVERIFIED_ACTION, "İşlem ve hedef güvenilir alan girdisiyle doğrulanmadı.", proposal)
     return Authorization(capability, proposal, request, scope, risk, arguments)
 

@@ -26,7 +26,7 @@ REPAIR_PROMPT = ("Önceki yanıtın sözleşmeye uymadı ({reason}). Yalnız ge�
 
 JSON_SHAPE = (
     '{"schema_version":1,"kind":"brain_decision","payload":{'
-    '"intent":"Kullanıcı ...","kind":"chat|task|explanation|audit",'
+    '"local_effect":null,"intent":"Kullanıcı ...","kind":"chat|task|explanation|audit",'
     '"relation":"new","task_shape":null,"domain_id":null,"expert_id":null,'
     '"references":[],"missing_fields":[],"action":null,"reply":"kullanıcıya yanıt"}}'
 )
@@ -54,7 +54,9 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
         "Son üçünde action=null. Çelişkili bir eylem isteğinde iki seçenekten birini uygulama. "
         "kind=task, action=null, missing_fields içinde eksik kararı belirt ve açıklama iste.",
         "task_shape task dışında null. Task ise intent içinde istenen işlemleri kısaca belirt ve "
-        "kapsamını araçlardan bağımsız seç. scheduled: ileri zamana bağlı. "
+        "kapsamını araçlardan bağımsız seç. Yalnız yapılması istenen işlemleri say. "
+        "Bir şeyi aynı bırakmak veya bir eylemi yapmamak olumlu işlemin sınırıdır, ikinci iş değildir. "
+        "scheduled: ileri zamana bağlı. "
         "long: önce bilgi toplama, sonra bu veriden seçim, analiz, gruplama veya çıktı üretme "
         "gibi bağımlı adımlar. Tek bir sonuç istenmesi işi tek adım yapmaz. "
         "batch: birbirinin sonucuna ihtiyaç duymayan ayrı işlemler veya ayrı hedeflere sorgular. "
@@ -66,8 +68,18 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
         "Yalnız aşağıdaki referans kimliklerini kullan; başka kaynak uydurma.",
         "Emin değilsen uydurma; belirsizliği reply ile söyle ve eksik alanları yaz.",
     ]
-    lines.append("Katalog:")
     capabilities = {cap.capability_id: cap for cap in catalog.hub.capabilities}
+    if any(cap.allow_direct_local_text for cap in capabilities.values()):
+        lines.append(
+            'Önce local_effect alanını yalnız kullanıcının bütün son cümlesinden çıkar, henüz kart seçme. '
+            'Kullanıcı bir cihaz işini sana şimdi yaptırıyorsa tek açık etkiyi '
+            '{"target":"screen|audio|chrome|edge","operation":"set|open","value":null} ile belirt. '
+            "set için value açık 0–100 tam sayı, open için null. Hedefi cümleden tanı. "
+            "Birinin ne dediği, olumsuz talimat, yöntem, örnek, koşullu/sonraki iş veya belirsiz hedefte "
+            "local_effect null. Korunacak ayar hedef değildir. Soru biçimindeki gerçek rica işlem olabilir. "
+            "Yerel effect ile seçilen action aynı işlem ve hedef değilse action=null."
+        )
+    lines.append("Katalog:")
     for item in catalog.cards()[:MAX_CARDS]:
         cap = capabilities.get(item.entry_id)
         description = _clip(item.title + " " + item.summary)

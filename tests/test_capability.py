@@ -55,6 +55,15 @@ class CapabilityTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.hub.validate("test.read")
 
+    def test_only_a_local_change_can_allow_direct_local_text(self):
+        arguments = (ArgumentSpec("app", ValueKind.TEXT, literal_ids=("chrome",)),)
+        local = replace(self.entry, arguments=arguments, effect_kind=EffectKind.LOCAL_CHANGE,
+                        allow_direct_local_text=True)
+        self.assertTrue(local.allow_direct_local_text)
+        for effect in (EffectKind.READ_ONLY, EffectKind.EXTERNAL_CHANGE):
+            with self.subTest(effect=effect), self.assertRaises(ValueError):
+                replace(local, effect_kind=effect)
+
     def test_argument_schema_rejects_missing_extra_wrong_type_and_reference(self):
         valid = ActionProposal("test.read", (self.target, Argument("limit", 10)))
         self.assertIs(self.hub.validate(valid), self.entry)

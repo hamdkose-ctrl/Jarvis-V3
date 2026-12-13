@@ -94,6 +94,12 @@ class BrainPromptTests(BrainCase):
         history_lines = [line for line in prompt.splitlines() if line.startswith("- kullanıcı:")]
         self.assertLessEqual(len(history_lines), MAX_HISTORY)
 
+    def test_prompt_exposes_typed_action_schema_to_model(self):
+        prompt = system_prompt(self.catalog, self.ask("Please open a.txt"))
+        self.assertIn("files.open | (target:text)", prompt)
+        self.assertIn('"capability_id"', prompt)
+        self.assertIn('"arguments"', prompt)
+
     def test_explicit_preferences_reach_the_brain_prompt(self):
         self.memory.set_preference("hitap", "bana patron diye hitap et",
                                    updated_at=datetime.now(timezone.utc))
