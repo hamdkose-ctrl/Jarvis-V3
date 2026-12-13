@@ -110,6 +110,15 @@ class CoreTests(unittest.TestCase):
                             external_request=self.request, external_action=decision.action)
         self.assertIsInstance(allowed, Authorization)
         self.assertEqual(str(allowed.risk), "external")
+        cross_profile = authorize(decision, catalog(mail), self.scope,
+                                  external_request=self.request, external_action=decision.action,
+                                  target_profile="other")
+        self.assertIsInstance(cross_profile, Refused)
+        self.assertIs(cross_profile.reason, Refusal.DATA_POLICY)
+        cross_profile_read = authorize(self.decision(action=self.open_action()),
+                                       catalog(capability()), self.scope, target_profile="other")
+        self.assertIsInstance(cross_profile_read, Refused)
+        self.assertIs(cross_profile_read.reason, Refusal.DATA_POLICY)
 
     def test_chat_answer_cannot_report_work_it_never_did(self):
         for kind in (DecisionKind.CHAT, DecisionKind.EXPLANATION, DecisionKind.AUDIT):
