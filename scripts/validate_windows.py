@@ -44,6 +44,7 @@ REQUIRED_TESTS = frozenset({
     "test_scheduler.SchedulerExecutionTests.test_worker_heartbeat_extends_ttl_but_not_deadline",
     "test_scheduler.SchedulerExecutionTests.test_expired_heartbeat_rejects_late_observation",
     "test_scheduler.SchedulerExecutionTests.test_ready_driver_runs_independent_steps_without_manual_rescan",
+    "test_scheduler.SchedulerExecutionTests.test_revised_plan_admits_independent_work_while_old_worker_drains",
     "test_scheduler.SchedulerExecutionTests.test_competing_goal_wakes_on_physical_resource_exit",
     "test_scheduler.SchedulerExecutionTests.test_pause_resume_fences_old_read_until_actual_exit",
     "test_scheduler.SchedulerExecutionTests.test_control_priority_defers_ready_admission",

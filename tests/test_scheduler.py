@@ -505,6 +505,38 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.lifecycle, GoalLifecycle.FAILED)
         self.assertFalse(result.steps[0].evidence)
 
+    async def test_revised_plan_admits_independent_work_while_old_worker_drains(self):
+        request, state = self.plan("read_a")
+        kwargs = dict(catalog=self.catalog, workers=self.workers,
+                      requirements=lambda auth: (("file:" + auth.capability.capability_id,), ()))
+        old = asyncio.create_task(self.scheduler.run_ready(state.identity, request, self.conv,
+                                                           origin=self.origin, **kwargs))
+        try:
+            await self.wait_started("read_a")
+            live = self.current(request, state)
+            origin = replace(self.origin, available_references=(live.card.reference,))
+            revision = origin.create(uuid4().hex, datetime.now(timezone.utc), text="Diğer dosyayı oku")
+            decision = BrainDecision(revision, DecisionKind.TASK, "Diğer dosyayı oku",
+                                     GoalRelation.CHANGE, task_shape=TaskShape.DIRECT,
+                                     references=(live.card.reference,))
+            changed = self.core.resolve(decision, self.conv, origin=origin, cards=(live.card,)).state
+            proposal = PlanProposal(changed.identity, changed.version, TaskShape.LONG,
+                                    revision.request_id, changed.plan_version,
+                                    (PlanStep(uuid4().hex, ActionProposal("read_b"), "Oku", "observed"),))
+            revised = self.core.install_plan(proposal, revision, self.conv, origin=origin,
+                                             catalog=self.catalog)
+            new = asyncio.create_task(self.scheduler.run_ready(revised.identity, revision, self.conv,
+                                                               origin=origin, **kwargs))
+            await self.wait_started("read_b")
+            self.assertFalse(old.done())
+            self.assertEqual(self.count, {"read_a": 1, "read_b": 1})
+        finally:
+            self.gate.set()
+        await asyncio.wait_for(old, 5)
+        result = await asyncio.wait_for(new, 5)
+        self.assertEqual(result.lifecycle, GoalLifecycle.SUCCEEDED)
+        self.assertEqual(result.steps[0].observed, "read_b")
+
     async def test_ready_driver_runs_independent_steps_without_manual_rescan(self):
         request, state = self.plan("read_a", "read_b")
         task = asyncio.create_task(self.scheduler.run_ready_reads(

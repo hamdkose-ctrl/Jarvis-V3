@@ -262,6 +262,12 @@ class ReservationBook:
             return True
 
 
+@dataclass(frozen=True, slots=True)
+class _PlanDriver:
+    request: object
+    task: asyncio.Task
+
+
 class CanonicalScheduler:
     """One application-owned scheduler; read and guarded local work.
 
@@ -280,8 +286,9 @@ class CanonicalScheduler:
             raise ValueError("invalid reservation book")
         self._tasks: set[asyncio.Task] = set()
         self._resource_probe = resource_probe
-        self._plans: dict[GoalIdentity, asyncio.Task] = {}
-        self._plan_requests = {}
+        # Each installed plan revision owns its driver, not its own scheduler.
+        # The common ReservationBook still fences physical conflicts across revisions.
+        self._plans: dict[tuple[GoalIdentity, int], _PlanDriver] = {}
 
     async def run_step(self, candidate, request, conversation_id, *,
                             origin, catalog, workers, exclusive=(), demands=(),
@@ -491,20 +498,22 @@ class CanonicalScheduler:
         if state.identity != goal or (state.current_plan is not None and
                 state.current_plan.request_id != request.request_id):
             raise GoalConflict("goal_scope_mismatch")
-        existing = self._plans.get(goal)
+        if state.current_plan is None or state.lifecycle not in RUNNABLE:
+            return state
+        key = (goal, state.plan_version)
+        existing = self._plans.get(key)
         if existing is not None:
-            if self._plan_requests[goal] != request:
+            if existing.request != request:
                 raise GoalConflict("plan_driver_already_active")
-            return await asyncio.shield(existing)
-        task = asyncio.create_task(self._drive(goal, request, conversation_id,
+            return await asyncio.shield(existing.task)
+        task = asyncio.create_task(self._drive(goal, state.plan_version, request, conversation_id,
                     origin, catalog, workers, requirements, control_pending,
                     allow_local_change, heartbeat_ttl))
-        self._plans[goal] = task
-        self._plan_requests[goal] = request
+        driver = _PlanDriver(request, task)
+        self._plans[key] = driver
         def done(finished):
-            if self._plans.get(goal) is finished:
-                del self._plans[goal]
-                del self._plan_requests[goal]
+            if self._plans.get(key) is driver:
+                del self._plans[key]
             if not finished.cancelled():
                 finished.exception()
         task.add_done_callback(done)
@@ -515,7 +524,7 @@ class CanonicalScheduler:
             raise ValueError('read-only entry cannot admit local change')
         return await self.run_ready(goal, request, conversation_id, **kwargs)
 
-    async def _drive(self, goal, request, conversation_id, origin, catalog,
+    async def _drive(self, goal, plan_version, request, conversation_id, origin, catalog,
                      workers, requirements, control_pending, allow_local_change, heartbeat_ttl):
         active = set()
         async def read():
@@ -529,7 +538,8 @@ class CanonicalScheduler:
             # short admission transaction is serialized, never the worker body.
             attempted = set()
             blocked_on = set()
-            while state.lifecycle in RUNNABLE and not control_pending():
+            while (state.plan_version == plan_version and state.lifecycle in RUNNABLE
+                   and not control_pending()):
                 candidate = next((c for c in ready_candidates(state)
                                   if c.step_id not in attempted), None)
                 if candidate is None:
@@ -571,6 +581,6 @@ class CanonicalScheduler:
     async def drain(self):
         """Application shutdown barrier, not a UI close handler."""
         while self._tasks or self._plans:
-            pending = set(self._tasks) | set(self._plans.values())
+            pending = set(self._tasks) | {driver.task for driver in self._plans.values()}
             await asyncio.gather(*(asyncio.shield(t) for t in pending),
                                  return_exceptions=True)
