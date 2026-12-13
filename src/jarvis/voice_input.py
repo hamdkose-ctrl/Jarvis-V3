@@ -185,6 +185,37 @@ class VoiceInputError(RuntimeError):
     """The local microphone or recognizer could not deliver a final utterance."""
 
 
+def listen_for_interrupt(vad_path, device, audible, stop):
+    """Return the local detection time. This input creates no transcript or request."""
+    import numpy as np
+    import sherpa_onnx as sherpa
+    import sounddevice as sd
+
+    while not audible.wait(.02):
+        if stop.is_set():
+            return None
+    if stop.is_set():
+        return None
+    config = sherpa.VadModelConfig()
+    config.silero_vad.model = str(vad_path)
+    config.silero_vad.min_speech_duration = .12
+    detector = sherpa.VoiceActivityDetector(config, buffer_size_in_seconds=2)
+    frame_count = config.silero_vad.window_size
+    selected = sd.default.device[0] if device is None else device
+    with sd.RawInputStream(device=selected, samplerate=RATE, blocksize=frame_count,
+                           channels=1, dtype="int16", latency="low") as stream:
+        while not stop.is_set():
+            data, overflow = stream.read(frame_count)
+            if overflow:
+                raise VoiceInputError("Sesle kesme sırasında mikrofon taşması.")
+            if stop.is_set():
+                break
+            detector.accept_waveform(np.frombuffer(data, dtype="<i2").astype(np.float32) / 32768)
+            if detector.is_speech_detected() and not stop.is_set():
+                return time.perf_counter()
+    return None
+
+
 def microphone_requests(origin, model_dir, device=None, *, output=None):
     """Capture only after explicit local interaction and yield one final per turn."""
     try:
@@ -214,7 +245,8 @@ def microphone_requests(origin, model_dir, device=None, *, output=None):
                 print("JARVIS: " + ("Ses kapalı." if choice == "m" else "Ses açık."), flush=True)
             continue
         if output is not None:
-            output.stop()
+            if not output.stop():
+                raise VoiceInputError("Önceki ses akışı mikrofonu henüz bırakmadı.")
         stop, ready = Event(), Event()
         results = []
 

@@ -11,6 +11,7 @@ import sys
 import warnings
 from contextlib import contextmanager
 from datetime import date, datetime, time, timezone
+from functools import partial
 from pathlib import Path
 from time import perf_counter
 from uuid import uuid4
@@ -32,7 +33,7 @@ from .provider_catalog import provider_hub
 from .provider_http import valid_bearer, valid_cloudflare_account
 from .reflex import propose_reflex
 from .request import RequestOrigin, RequestSource, UIInput
-from .voice_input import VoiceInputError, microphone_requests
+from .voice_input import VoiceInputError, listen_for_interrupt, microphone_requests
 from .voice_output import VoiceOutput
 from .runtime import Correlation, EventStatus, RuntimeEvent, RuntimeProblem
 
@@ -192,7 +193,8 @@ def run_local_control(profile, started, proposal):
 
 def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                  allow_alternative=False, task_class=None, conversation_id=None,
-                 voice_model_dir=None, microphone=None, speech_model_dir=None, speaker=None) -> int:
+                 voice_model_dir=None, microphone=None, speech_model_dir=None, speaker=None,
+                 voice_barge_in=False) -> int:
     memory = Memory(profile)
     if conversation_id is not None:
         memory.require_conversation(conversation_id)
@@ -210,7 +212,13 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
         def output_error():
             print("JARVIS: Ses çıkışı kullanılamıyor. Yanıtlar ekranda devam edecek.",
                   file=sys.stderr, flush=True)
-        output = VoiceOutput.open(speech_model_dir, speaker, on_error=output_error)
+        def listener_error():
+            print("JARVIS: Sesle kesme kullanılamıyor. Enter ile kesebilirsin.", file=sys.stderr, flush=True)
+
+        listener = (partial(listen_for_interrupt, voice_model_dir / "vad" / "silero_vad.onnx",
+                            microphone) if voice_barge_in else None)
+        output = VoiceOutput.open(speech_model_dir, speaker, on_error=output_error,
+                                  listener=listener, on_listener_error=listener_error)
 
     def publish(response, receipt=None):
         print("JARVIS: " + response, flush=True)
@@ -407,6 +415,8 @@ def main() -> int:
     parser.add_argument("--microphone", type=int, help="Açıkça seçilen yerel mikrofon numarası.")
     parser.add_argument("--speech-model-dir", type=Path, help="Yanıtları seçilen yerel SEDA TTS sesiyle oku.")
     parser.add_argument("--speaker", type=int, help="Açıkça seçilen yerel çıkış aygıtı numarası.")
+    parser.add_argument("--voice-barge-in", action="store_true",
+                        help="Kulaklıkla deneme: JARVIS konuşurken mikrofonla sesi kes.")
     memory_action = parser.add_mutually_exclusive_group()
     memory_action.add_argument("--list-conversations", action="store_true", help="Yerel konuşma kimliklerini listele.")
     memory_action.add_argument("--show-conversation", metavar="ID", help="Seçilen yerel konuşmanın son 20 kaydını göster.")
@@ -449,6 +459,9 @@ def main() -> int:
     if args.speech_model_dir is not None and (
             args.voice_model_dir is None or not args.speech_model_dir.is_dir()):
         parser.error("Sesli yanıt için mikrofon girişi ve yerel TTS modeli gerekli.")
+    if args.voice_barge_in and (args.speech_model_dir is None or
+            not (args.voice_model_dir / "vad" / "silero_vad.onnx").is_file()):
+        parser.error("Sesle kesme, açık mikrofon ve ses modeli ile yerel Silero VAD dosyası gerektirir.")
     if args.voice_model_dir is not None and (
             managing_memory or control is not None or args.configure_free is not None
             or route is None or not args.voice_model_dir.is_dir() or not sys.stdin.isatty()):
@@ -512,7 +525,8 @@ def main() -> int:
                                 allow_alternative=args.allow_free_alternative, task_class=task_class,
                                 conversation_id=args.resume_conversation,
                                 voice_model_dir=args.voice_model_dir, microphone=args.microphone,
-                                speech_model_dir=args.speech_model_dir, speaker=args.speaker)
+                                speech_model_dir=args.speech_model_dir, speaker=args.speaker,
+                                voice_barge_in=args.voice_barge_in)
     except ProfileInUse:
         print("JARVIS: Bu profil zaten açık.", file=sys.stderr, flush=True)
         return 2

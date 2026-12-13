@@ -46,6 +46,8 @@ Bu kart birleşmiş [#33](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/33) i�
 
 ## Aktif kart — 07.2 doğrulanmış yanıtın sesli sunumu
 
+13 Aralık · Kapanış dilimi, `9169f04`. Normal sesli oturumda konuşma algılandığında yalnız etkin ses akışı kesilecek. `voice_input.py` yerel Silero algılayıcısı yalnız hoparlör çıktı verirken dinler. Sesli kesme açık kullanıcı seçimiyle etkin ve kulaklıkla sınanır. `voice_output.py` etkin sesin kendi kesme sinyalini alır, mikrofona yeni istek göndermeden önce akışı bırakır. `__main__.py` giriş seçeneği, testlerde bir ses bir dinleyici, kesme ve aygıt arızası; gerçek Windows sesi ve güncel CI ayrı. Bu dilim yeni komut yorumlama veya cihaz yazma yetkisi açmaz. İlk adım kulaklıklı gerçek ortam denemesinden önce kontrollü sürücü regresyonu.
+
 13 Aralık · Kullanıcı `3636e3a` üstünde doğal saat ifadesini duydu ve başlangıçta takılma bildirdi. Ses sürücüsü üretici ilk PCM bloğunu hazırlamadan açılıyordu. Aynı `voice_output.play` akışında başlangıç tamponunu hazırla, ilk PCM gelmeden sürücü açma. Kısa yanıtı, üretici beklemesini, kesmeyi ve zaman aşımını birlikte koru. Önce fake sürücü regresyonu, sonra tam Windows doğrulaması ve fiziksel dinleme. Saat ifadesi korunuyor.
 
 13 Aralık · `d317c03` başlangıç tamponu yerelde 260 başarılı ve 1 beklenen atlama. Gerçek hoparlörde kısa saat örneği tamamlandı, sürücü tampon hatası 0. Kullanıcının başlangıç değerlendirmesi iyi, konuşma hızı biraz yüksek. Sıradaki dar değişiklik SEDA'nın kendi süre ölçeğini 1,10 yapmak. Aynı metin ve tohumla önceki süreyi kıyasla, kısa saat biçimi ve kesme davranışı korunur.

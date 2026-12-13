@@ -61,6 +61,7 @@ REQUIRED_TESTS = frozenset({
     "test_live_device_probe.DeviceTests.test_summary_does_not_turn_missing_into_pass",
     "test_live_device_probe.DeviceTests.test_timeout_before_first_audio_keeps_timeout",
     "test_live_device_probe.DeviceTests.test_output_opens_only_after_first_pcm_is_available",
+    "test_live_device_probe.DeviceTests.test_session_detection_stops_speech_and_releases_listener",
     "test_live_device_probe.DeviceTests.test_interrupt_while_buffering_never_opens_speaker",
     "test_voice_contract_candidate.CaptureTests.test_capture_fault_invalidates_pending_final",
     "test_voice_contract_candidate.CaptureTests.test_missing_token_never_owns_idle_capture",
