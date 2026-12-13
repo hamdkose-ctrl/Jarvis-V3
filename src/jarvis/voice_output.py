@@ -138,12 +138,12 @@ class PlaybackBuffer:
 
 def chunks_pcm(tts, text):
     import numpy as np
-    for chunk in tts.stream(text, length_scale=1.10):
+    for chunk in tts.stream(text, length_scale=1.18):
         data = np.asarray(chunk, dtype=np.float32)
         if data.ndim != 1 or not np.isfinite(data).all():
             raise ValueError('invalid TTS audio')
         if data.size:
-            yield (np.clip(data, -1, 1) * (32767 * .84)).astype('<i2').tobytes()
+            yield (np.clip(data, -1, 1) * 32767).astype('<i2').tobytes()
 
 
 SEDA_VOICE_ID = 'seda-tts-v0.1'
