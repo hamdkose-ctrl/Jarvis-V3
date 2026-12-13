@@ -18,8 +18,9 @@ from jarvis.paths import ProfilePaths
 from jarvis.permission import apply
 from jarvis.worker import WorkerResult
 from jarvis.decision import ActionProposal, BrainDecision, DecisionKind, GoalRelation, TaskShape
-from jarvis.planning import PlanProposal, PlanStep
+from jarvis.planning import PlanProposal, PlanStep, StepInput
 from jarvis.request import ContextReference, RequestOrigin, RequestSource
+from jarvis.resource_probe import ResourceSnapshot, WindowsResourceProbe, _available_cpu
 from jarvis.runtime import Correlation, GoalIdentity, GoalLifecycle
 from jarvis.scheduler import (
     CanonicalScheduler, CapacityDemand, ReservationBook, candidate_current, ready_candidates,
@@ -313,3 +314,77 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
         await a
         self.assertEqual(self.current(request, state).lifecycle, GoalLifecycle.FAILED)
         self.assertFalse(self.current(request, state).steps[0].evidence)
+
+
+    async def test_ready_driver_runs_independent_steps_without_manual_rescan(self):
+        request, state = self.plan("read_a", "read_b")
+        task = asyncio.create_task(self.scheduler.run_ready_reads(
+            state.identity, request, self.conv, origin=self.origin,
+            catalog=self.catalog, workers=self.workers,
+            requirements=lambda auth: ((auth.capability.capability_id,), ())))
+        try:
+            await self.wait_started("read_a")
+            await self.wait_started("read_b")
+            self.assertFalse(task.done())
+        finally:
+            self.gate.set()
+        result = await asyncio.wait_for(task, 10)
+        self.assertEqual(result.lifecycle, GoalLifecycle.SUCCEEDED)
+        self.assertEqual(self.count, {"read_a": 1, "read_b": 1})
+
+    async def test_control_priority_defers_ready_admission(self):
+        request, state = self.plan("read_a")
+        kwargs = dict(origin=self.origin, catalog=self.catalog, workers=self.workers,
+                      requirements=lambda auth: ((), ()))
+        result = await self.scheduler.run_ready_reads(
+            state.identity, request, self.conv, **kwargs, control_pending=lambda: True)
+        self.assertEqual(result, state)
+        self.assertEqual(self.count["read_a"], 0)
+        self.gate.set()
+        result = await self.scheduler.run_ready_reads(state.identity, request, self.conv, **kwargs)
+        self.assertEqual(result.lifecycle, GoalLifecycle.SUCCEEDED)
+
+    async def test_real_probe_interface_changes_admission_without_static_limit(self):
+        class Probe:
+            def __init__(self):
+                self.available = 5
+            def sample(self):
+                return ResourceSnapshot(self.available, None)
+        probe = Probe()
+        self.scheduler._resource_probe = probe
+        request, state = self.plan("read_a")
+        candidate = ready_candidates(state)[0]
+        self.assertIsNone(await self.run_step(request, candidate, "read_a",
+                                             demands=(CapacityDemand("ram_bytes", 6),)))
+        self.assertEqual(self.count["read_a"], 0)
+        probe.available = 7
+        self.gate.set()
+        result = await self.run_step(request, candidate, "read_a",
+                                     demands=(CapacityDemand("ram_bytes", 6),))
+        self.assertEqual(result.lifecycle, GoalLifecycle.SUCCEEDED)
+
+
+class ResourceProbeTests(unittest.TestCase):
+    def test_unknown_and_zero_are_not_admission_budget(self):
+        sample = ResourceSnapshot(1024, 0, None, 100)
+        self.assertEqual(sample.admission_budget(),
+                         (CapacityDemand("ram_bytes", 1024),
+                          CapacityDemand("gpu_millicores", 100)))
+        with self.assertRaises(ValueError):
+            ResourceSnapshot(-1, None)
+        self.assertIsNone(_available_cpu(None, (2, 4, 4), 8))
+        self.assertEqual(_available_cpu((0, 0, 0), (2, 4, 4), 8), 2000)
+        self.assertIsNone(_available_cpu((2, 4, 4), (1, 5, 5), 8))
+        self.assertIsNone(_available_cpu((0, 0, 0), (2, 4, 4), 128))
+
+    def test_windows_physical_memory_observation(self):
+        import os
+        if os.name != "nt":
+            with self.assertRaises(OSError):
+                WindowsResourceProbe()
+            return
+        sample = WindowsResourceProbe().sample()
+        self.assertIsInstance(sample.ram_available_bytes, int)
+        self.assertGreaterEqual(sample.ram_available_bytes, 0)
+        self.assertIsNone(sample.vram_available_bytes)
+        self.assertIsNone(sample.gpu_available_millicores)
