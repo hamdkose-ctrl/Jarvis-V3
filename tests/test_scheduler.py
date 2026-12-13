@@ -12,7 +12,7 @@ from threading import Barrier
 import unittest
 from uuid import uuid4
 
-from jarvis.core_goals import AttemptStatus, GoalCore, GoalConflict, GoalResolution, GoalState, GoalStep, describe_resolution
+from jarvis.core_goals import EffectStatus, AttemptStatus, GoalCore, GoalConflict, GoalResolution, GoalState, GoalStep, describe_resolution
 from jarvis.capability import Capability, CapabilityHub, EffectKind, Support, ValueKind
 from jarvis.catalog import Catalog, CatalogEntry
 from jarvis.core import TrustedScope
@@ -476,3 +476,59 @@ asyncio.run(work())
                                              request, origin=self.origin)
         self.assertEqual(records[0].status, AttemptStatus.REJECTED)
         self.assertIsNone(records[0].artifact)
+
+    async def test_effect_journal_storage_never_retries_uncertain_operation(self):
+        # Storage-level fixture, NOT a production effect adapter or scheduler.
+        # The real file represents the external effect; the canonical dispatcher
+        # must later call this hook after its permission/physical fence.
+        from hashlib import sha256
+        capability = replace(self.catalog.hub.get("read_a"), effect_kind=EffectKind.LOCAL_CHANGE)
+        self.catalog = Catalog(CapabilityHub((capability,)), (self.catalog.entries[0],))
+        for phase in ("before_effect", "after_effect", "after_receipt"):
+            request, state = self.plan("read_a")
+            step = state.steps[0]
+            trace = Correlation.from_request(request, goal=state.identity,
+                        plan_version=state.plan_version, step_id=step.step_id,
+                        attempt_id=uuid4().hex)
+            path = self.root / phase
+            digest = sha256(str(path).encode()).hexdigest()
+            with self.core._transaction(write=True) as db:
+                self.core._start_record(db, trace, capability.capability_id)
+                running = replace(state, lifecycle=GoalLifecycle.RUNNING, version=state.version+1,
+                                  steps=(replace(step, lifecycle=GoalLifecycle.RUNNING,
+                                                 attempt_id=trace.attempt_id),))
+                self.core._write_state(db, state, running)
+                operation = self.core._record_effect_intent(db, trace, capability, digest)
+            with self.core._transaction(write=True) as db:
+                with self.assertRaises(GoalConflict):
+                    self.core._record_effect_intent(db, trace, capability, digest)
+            if phase != "before_effect":
+                with path.open("a", encoding="utf-8") as output:
+                    output.write(operation + "\n")
+            if phase == "after_receipt":
+                # Fixture observes the actual persisted effect before giving evidence.
+                self.assertEqual(path.read_text(encoding="utf-8").splitlines(), [operation])
+                receipt = ContextReference("fixture_receipt", operation)
+                with self.core._transaction(write=True) as db:
+                    self.core._finish_record(db, trace, capability.capability_id,
+                        AttemptStatus.ACCEPTED, observed=operation, effect_receipt=receipt)
+                    self.core._commit_read_steps(db, running, (replace(running.steps[0],
+                        lifecycle=GoalLifecycle.SUCCEEDED, attempt_id=None, value=operation,
+                        evidence=(ContextReference("core_receipt", trace.attempt_id),)),))
+            reopened = GoalCore(ProfilePaths(self.root / "p"))
+            reopened.recover_after_process_exit()
+            row, = reopened.effect_records(state.identity.goal_id, self.conv, request,
+                                          origin=self.origin)
+            self.assertEqual(row.operation_id, operation)
+            self.assertEqual(row.status, EffectStatus.CONFIRMED if phase == "after_receipt"
+                             else EffectStatus.UNKNOWN)
+            self.assertEqual(bool(row.receipt), phase == "after_receipt")
+            recovered = reopened.read(state.identity.goal_id, self.conv, request, origin=self.origin)
+            self.assertEqual(ready_candidates(recovered), ())
+            self.assertEqual(recovered.lifecycle, GoalLifecycle.SUCCEEDED if phase == "after_receipt"
+                             else GoalLifecycle.UNKNOWN)
+            self.assertEqual(reopened.recover_after_process_exit(), 0)
+            if phase == "before_effect":
+                self.assertFalse(path.exists())
+            else:
+                self.assertEqual(path.read_text(encoding="utf-8").splitlines(), [operation])

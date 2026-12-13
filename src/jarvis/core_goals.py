@@ -25,7 +25,7 @@ GOAL_REFERENCE = "goal"
 TERMINAL = frozenset({GoalLifecycle.SUCCEEDED, GoalLifecycle.PARTIAL,
                       GoalLifecycle.FAILED, GoalLifecycle.CANCELLED, GoalLifecycle.UNKNOWN})
 RUNNABLE = frozenset({GoalLifecycle.CREATED, GoalLifecycle.RUNNING})
-_SCHEMA = 4
+_SCHEMA = 5
 _APPLICATION = 0x4A563347
 MAX_CARDS = 24
 
@@ -36,6 +36,60 @@ class GoalConflict(ValueError):
 
 class GoalStorageError(ValueError):
     """The store cannot be trusted; do not reset or reconstruct it silently."""
+
+
+class EffectStatus(StrEnum):
+    INTENT = "intent"
+    UNKNOWN = "unknown"
+    CONFIRMED = "confirmed"
+
+
+@dataclass(frozen=True, slots=True)
+class EffectRecord:
+    """Durable evidence only. An operation ID never grants execution authority."""
+
+    operation_id: str
+    goal: GoalIdentity
+    step_id: str
+    attempt_id: str
+    plan_version: int
+    capability_id: str
+    target_digest: str = field(repr=False)
+    status: EffectStatus
+    receipt: ContextReference | None = field(default=None, repr=False)
+
+    def __post_init__(self):
+        for value in (self.operation_id, self.step_id, self.attempt_id):
+            require_identifier(value, "effect identity")
+        if (not isinstance(self.goal, GoalIdentity) or type(self.plan_version) is not int
+                or self.plan_version < 1 or not isinstance(self.status, EffectStatus)):
+            raise ValueError("invalid effect record")
+        require_text(self.capability_id, "capability id")
+        _require_digest(self.target_digest)
+        if (self.status is EffectStatus.CONFIRMED) != isinstance(self.receipt, ContextReference):
+            raise ValueError("confirmed effect requires receipt")
+        if self.status is not EffectStatus.CONFIRMED and self.receipt is not None:
+            raise ValueError("unexpected effect receipt")
+
+
+def _require_digest(value):
+    if type(value) is not str or len(value) != 64 or any(c not in "0123456789abcdef" for c in value):
+        raise ValueError("invalid effect target digest")
+
+
+def _create_effect_table(db):
+    db.execute("""CREATE TABLE effect_journal(
+        operation TEXT PRIMARY KEY,
+        goal_id TEXT NOT NULL REFERENCES goals(id),
+        step_id TEXT NOT NULL,
+        attempt TEXT NOT NULL UNIQUE REFERENCES executions(attempt),
+        plan_version INTEGER NOT NULL CHECK(plan_version > 0),
+        capability TEXT NOT NULL,
+        target_digest TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('intent','unknown','confirmed')),
+        receipt TEXT,
+        UNIQUE(goal_id, step_id),
+        CHECK((status = 'confirmed') = (receipt IS NOT NULL)))""")
 
 
 class AttemptStatus(StrEnum):
@@ -426,6 +480,7 @@ class GoalCore:
                         db.execute("""CREATE TABLE mutations(
                             request_id TEXT PRIMARY KEY, goal_id TEXT NOT NULL REFERENCES goals(id))""")
                         _create_attempt_table(db)
+                        _create_effect_table(db)
                         db.execute(f"PRAGMA application_id = {_APPLICATION}")
                         db.execute(f"PRAGMA user_version = {_SCHEMA}")
                     elif version == 1 and app == _APPLICATION:
@@ -434,15 +489,18 @@ class GoalCore:
                                 (self._owner_id, self._profile_id)]:
                             raise GoalStorageError("goal database scope mismatch")
                         _create_attempt_table(db)
+                        _create_effect_table(db)
                         db.execute(f"PRAGMA user_version = {_SCHEMA}")
-                    elif version in (2, 3) and app == _APPLICATION:
+                    elif version in (2, 3, 4) and app == _APPLICATION:
                         if db.execute("SELECT owner, profile FROM scope").fetchall() != [
                                 (self._owner_id, self._profile_id)]:
                             raise GoalStorageError("goal database scope mismatch")
                         if version == 2:
                             db.execute("ALTER TABLE executions ADD COLUMN observed TEXT")
                             db.execute("ALTER TABLE executions ADD COLUMN problem TEXT")
-                        db.execute("ALTER TABLE executions ADD COLUMN artifact TEXT")
+                        if version < 4:
+                            db.execute("ALTER TABLE executions ADD COLUMN artifact TEXT")
+                        _create_effect_table(db)
                         db.execute(f"PRAGMA user_version = {_SCHEMA}")
                     elif version != _SCHEMA or app != _APPLICATION:
                         raise GoalStorageError("unsupported goal database")
@@ -500,6 +558,19 @@ class GoalCore:
         surviving = {s.attempt_id for s in new.steps if s.attempt_id is not None}
         for step in old.steps:
             if step.attempt_id is not None and step.attempt_id not in surviving:
+                # An intent without a committed receipt is uncertain even when a
+                # user cancels or the process exits. Never remove its operation ID.
+                effect = db.execute("SELECT status FROM effect_journal WHERE attempt=?",
+                                    (step.attempt_id,)).fetchone()
+                if effect is not None:
+                    successor = next((s for s in new.steps if s.step_id == step.step_id), None)
+                    if effect[0] == EffectStatus.CONFIRMED:
+                        if successor is None or successor.lifecycle is not GoalLifecycle.SUCCEEDED:
+                            raise GoalConflict("confirmed_effect_requires_accepted_state")
+                    elif successor is None or successor.lifecycle is not GoalLifecycle.UNKNOWN:
+                        raise GoalConflict("unconfirmed_effect_requires_unknown")
+                    db.execute("UPDATE effect_journal SET status=? WHERE attempt=? AND status=?",
+                               (EffectStatus.UNKNOWN, step.attempt_id, EffectStatus.INTENT))
                 db.execute("UPDATE executions SET status=?, problem=? "
                            "WHERE attempt=? AND goal_id=? AND status=?",
                            (AttemptStatus.INTERRUPTED, "attempt_interrupted", step.attempt_id,
@@ -511,8 +582,78 @@ class GoalCore:
                    (trace.attempt_id, trace.goal.goal_id, trace.plan_version, trace.step_id,
                     trace.request_id, capability_id, AttemptStatus.STARTED))
 
+    def _record_effect_intent(self, db, trace, capability, target_digest):
+        """Private storage hook for the future authorized physical effect fence.
+
+        Must be called in a write transaction after live permission, lease and
+        plan checks. Commit before the physical call. This is not a dispatch API.
+        """
+        from .capability import Capability, EffectKind
+        _require_digest(target_digest)
+        if (not isinstance(trace, Correlation) or trace.goal is None
+                or trace.step_id is None or trace.attempt_id is None
+                or not isinstance(capability, Capability)
+                or capability.effect_kind is EffectKind.READ_ONLY):
+            raise GoalConflict("effect_claim_required")
+        state = self._read(db, trace.goal.goal_id)
+        action = self._planned_action(state, trace.step_id)
+        if (state.identity != trace.goal or state.plan_version != trace.plan_version
+                or state.lifecycle not in RUNNABLE or state.current_plan is None
+                or state.current_plan.request_id != trace.request_id
+                or action.capability_id != capability.capability_id
+                or not any(s.step_id == trace.step_id and s.attempt_id == trace.attempt_id
+                           and s.lifecycle is GoalLifecycle.RUNNING for s in state.steps)):
+            raise GoalConflict("stale_effect_claim")
+        if db.execute("SELECT 1 FROM executions WHERE attempt=? AND goal_id=? AND step_id=? "
+                      "AND plan_version=? AND capability=? AND request_id=? AND status=?",
+                      (trace.attempt_id, trace.goal.goal_id, trace.step_id, trace.plan_version,
+                       capability.capability_id, trace.request_id, AttemptStatus.STARTED)).fetchone() is None:
+            raise GoalConflict("missing_effect_attempt")
+        if db.execute("SELECT 1 FROM effect_journal WHERE goal_id=? AND step_id=?",
+                      (trace.goal.goal_id, trace.step_id)).fetchone() is not None:
+            raise GoalConflict("effect_already_recorded")
+        operation = uuid4().hex
+        db.execute("INSERT INTO effect_journal VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+                   (operation, trace.goal.goal_id, trace.step_id, trace.attempt_id,
+                    trace.plan_version, capability.capability_id, target_digest, EffectStatus.INTENT))
+        return operation
+
+    def effect_records(self, goal_id, conversation_id, request: Request, *, origin):
+        """Scoped read-only history. No receipt is inferred from an intent."""
+        self._scope(request, origin)
+        require_identifier(goal_id, "goal id")
+        require_identifier(conversation_id, "conversation id")
+        with self._transaction() as db:
+            state = self._read(db, goal_id)
+            if state.conversation_id != conversation_id:
+                raise GoalConflict("goal_conversation_mismatch")
+            rows = db.execute("SELECT operation, step_id, attempt, plan_version, capability, "
+                              "target_digest, status, receipt FROM effect_journal WHERE goal_id=?",
+                              (goal_id,))
+            try:
+                return tuple(EffectRecord(op, state.identity, step, attempt, version, capability,
+                                          digest, EffectStatus(status),
+                                          None if raw is None else ContextReference(**json.loads(raw)))
+                             for op, step, attempt, version, capability, digest, status, raw in rows)
+            except (TypeError, ValueError, KeyError):
+                raise GoalStorageError("invalid effect record") from None
+
     def _finish_record(self, db, trace, capability_id, status, *,
-                       observed=None, problem=None, artifact=None):
+                       observed=None, problem=None, artifact=None, effect_receipt=None):
+        # Only the trusted domain verification boundary may provide this receipt.
+        # No effect dispatch/reconciliation is enabled in this preparation slice.
+        effect = db.execute("SELECT status, operation FROM effect_journal WHERE attempt=?",
+                            (trace.attempt_id,)).fetchone()
+        if effect is None:
+            if effect_receipt is not None:
+                raise GoalConflict("effect_intent_missing")
+        elif (effect[0] != EffectStatus.INTENT or status is not AttemptStatus.ACCEPTED
+                or not isinstance(effect_receipt, ContextReference)):
+            raise GoalConflict("effect_reconciliation_required")
+        else:
+            db.execute("UPDATE effect_journal SET status=?, receipt=? WHERE operation=? AND status=?",
+                       (EffectStatus.CONFIRMED, json.dumps(asdict(effect_receipt), ensure_ascii=True),
+                        effect[1], EffectStatus.INTENT))
         if status is AttemptStatus.ACCEPTED:
             if observed is None or problem is not None:
                 raise GoalConflict("missing_accepted_observation")
@@ -588,6 +729,10 @@ class GoalCore:
                     self._write_state(db, old, replace(old, steps=steps, lifecycle=lifecycle,
                                                      version=old.version + 1))
                 recovered += 1
+            # A journal intent can never survive an abandoned claim as runnable.
+            if db.execute("SELECT 1 FROM effect_journal WHERE status=? LIMIT 1",
+                          (EffectStatus.INTENT,)).fetchone() is not None:
+                raise GoalStorageError("orphaned effect intent")
             if db.execute("SELECT 1 FROM executions WHERE status=? LIMIT 1",
                           (AttemptStatus.STARTED,)).fetchone() is not None:
                 raise GoalStorageError("orphaned execution record")
@@ -737,6 +882,9 @@ class GoalCore:
                     or request.request_id != (old.last_request_id or old.original_request_id)
                     or (old.plan is not None and old.plan.request_id == request.request_id)):
                 raise GoalConflict("plan_request_not_linked")
+            if db.execute("SELECT 1 FROM effect_journal WHERE goal_id=? AND status IN (?, ?) LIMIT 1",
+                          (old.identity.goal_id, EffectStatus.INTENT, EffectStatus.UNKNOWN)).fetchone():
+                raise GoalConflict("effect_reconciliation_required")
             accepted = {step.step_id: step for step in old.steps
                         if step.lifecycle is GoalLifecycle.SUCCEEDED and step.evidence}
             if not set(revalidated_step_ids) <= accepted.keys():
@@ -956,8 +1104,11 @@ class GoalCore:
         The durable record contains the actual accepted scalar observation.
         """
         from .worker import Receipt
+        from .capability import EffectKind
         if not isinstance(receipt, Receipt):
             raise ValueError("accepted Core receipt required")
+        if receipt.authorization.capability.effect_kind is not EffectKind.READ_ONLY:
+            raise GoalConflict("effect_intent_required")
         auth = receipt.authorization
         request = auth.request
         self._scope(request, origin)
