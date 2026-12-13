@@ -168,6 +168,10 @@ Devam: son PR başını ve raporunu doğrula. 04.3'ü kapatmadan önce yeni kull
 
 21. 03 seçim biçimi ve oturum devamı RED → Brain 19, oturum 6, Worker 7 test geçti. Gözlenen geçmiş ve aday aynı son altı turla sınırlı. Son canlı denemede tek dosya iki seçimde doğru, iki adayda bir soru, ilgisiz istekte seçim yok. Önceki denemelerde geçersiz kaynak dizisi ve farklı eksik alan adı görüldü. 05.4 mevcut onay testi sabit saat yerine geçici dosyadan rastgele veriyi tek kez okuyarak kanıtlıyor. Üretim aracı değil. Sonraki işlem sabit başta bağımsız ve mevcut kümeler, canlı okuma, yerel Windows ve CI. Son baş kanıtı #18 açıklamasında tutulacak.
 
+22. 2208a0f yerel 142 geçti + 1 beklenen atlama. Gemini bağımsız 12/12, katalog 5 yanıt sonrası kota. Canlı model → Core → geçici dosya Worker gözlemi eşleşti, yabancı profilde 0 çağrı. Bağımsız denetim iki açık buldu. Önce tests/test_text_session.py ile soru sonrasındaki çıktının önceki soruya yanıt olamamasını ve işlem belirsizliğinde kullanıcıya soru sorulmasını doğrula. context.py aynı gözlemden soru öncesi kaynakları belirler, brain.py ve __main__.py aynı kümeden yararlanır. Doğrulanmamış model metni görev başarısı olamaz. Yeni başta ölçümü yenile.
+
+23. 03.4 ve 04.3 iki RED → 7/7 oturum testi. Kaynak sorusunun kendi çıktısı ve sonraki yanıtlar o sorunun adayı değil. Yeni konu seçimleri bağımsız kalır. Eksik işlem alanı kullanıcının açıklayabileceği soruya dönüştü. Son tam SHA kanıtı, kota ve canlı kabul sınırı için #18 açıklamasını kontrol et. 00–01 arşiv kabulü korunuyor. 02–05 kodu bu dalda, ana dala birleştirme yetkisi yok.
+
 ## 3. Checkpoint ve kuruluş kapanışı
 
 - 03.2–03.4 kabul: exact `89a806dd2cdb08f29a12f4cda87e5b4d76f27008` [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48669393719) SUCCESS + [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/5#issuecomment-7603586655) PASSED, `validation.exit_code=0`, 87 test, 1 beklenen skip, 8/8 aşama ok, CPython 3.14.11, SQLite 3.50.4. 19/154, 3/31. Merge kullanıcı yetkisinde; PR #5 açık. 03 alt işleri (03.1–03.4) tamam; 03.5 12'ye bağlı.

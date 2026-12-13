@@ -100,10 +100,25 @@ class TextSessionTests(unittest.TestCase):
         selected = [{"kind": "last_output", "reference_id": first.request.request_id}]
         self.session("Başka bir konu\n", dict(references=selected))
         self.assertIsNotNone(self.memory.open_question(self.conversation))
+        recent = self.memory.history(self.conversation)[-1].request.request_id
+        rejected = self.session("Önceki sorum için onu kastettim\n",
+                                dict(relation="continue", references=[
+                                    {"kind": "last_output", "reference_id": recent}]))
+        self.assertNotIn("Kaynak: resolved", rejected)
+        self.assertIn("Hangi önceki yanıtı", rejected)
+        self.assertIsNotNone(self.memory.open_question(self.conversation))
         output = self.session("Önceki sorum için ilk yanıtı kastettim\n",
                               dict(relation="continue", references=selected))
         self.assertIn("Kaynak: resolved", output)
         self.assertIsNone(self.memory.open_question(self.conversation))
+
+    def test_unresolved_task_asks_without_repeating_a_claim_of_success(self):
+        output = self.session("Taşı, hayır taşıma\n",
+                              dict(kind="task", task_shape="direct", missing_fields=["işlem"],
+                                   reply="Taşıdım."))
+        self.assertIn("işlem", output)
+        self.assertIn("?", output)
+        self.assertNotIn("Taşıdım", output)
 
     def test_non_task_model_text_has_no_execution_status_in_history(self):
         for kind in ("chat", "explanation", "audit"):

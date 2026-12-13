@@ -77,6 +77,21 @@ class ConversationContext:
             raise ValueError("no trusted candidate snapshot")
         return resolve_reference(reference, self.candidates)
 
+    @property
+    def question_outputs(self) -> tuple[ContextReference, ...]:
+        """Only still-observed outputs that existed before the pending question."""
+        question = self.open_question
+        if question is None or question.reference_kind != "last_output":
+            return ()
+        previous = set()
+        for turn in self.history:
+            if turn.request.request_id == question.request_id:
+                return tuple(ref for ref in self.available_references
+                             if ref.kind == question.reference_kind and ref.reference_id in previous)
+            if turn.reply is not None:
+                previous.add(turn.request.request_id)
+        return ()
+
     def requires_user_question(self) -> bool:
         """Candidates exist, but nothing is selected yet: ask, do not guess."""
         return bool(self.available_references) and not self.request.context

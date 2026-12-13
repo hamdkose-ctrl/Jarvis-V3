@@ -131,8 +131,10 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
                 suffix = f" {turn.request.request_id}" if turn.request.request_id in output_ids else ""
                 lines.append(f"- JARVIS{suffix}: {_clip(turn.reply)}")
     if context.open_question is not None:
-        lines.append("Bekleyen kaynak sorusunu yanıtlıyorsa relation=continue ve ilgili referansı "
-                     "seç. İlgisiz yeni istek bu soruyu yanıtlamaz.")
+        lines.append("Bekleyen kaynak sorusunu yanıtlıyorsa relation=continue ve yalnız soru "
+                     "öncesindeki ilgili referansı seç. İlgisiz yeni istek bu soruyu yanıtlamaz. "
+                     "Soru öncesi yanıt kimlikleri: " +
+                     json.dumps([ref.reference_id for ref in context.question_outputs]))
     return "\n".join(lines)
 
 

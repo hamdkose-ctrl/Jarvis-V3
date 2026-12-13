@@ -165,38 +165,41 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 else:
                     decision = turn.decision
                     record(log, session_id, "brain.decided", "ok", received, request=request)
-                    resolved = [context.resolve(reference).status.value
-                                for reference in decision.references]
-                    if resolved:
-                        print("JARVIS: Kaynak: " + ",".join(resolved), flush=True)
                     pending = context.open_question
-                    if (pending and decision.relation is GoalRelation.CONTINUE
-                            and not decision.missing_fields and len(decision.references) == 1
-                            and decision.references[0].kind == pending.reference_kind):
-                        ids = [turn.request.request_id for turn in context.history]
-                        selected = decision.references[0].reference_id
-                        if pending.request_id in ids and selected in ids[:ids.index(pending.request_id)]:
+                    unresolved = False
+                    if pending and decision.relation is GoalRelation.CONTINUE and decision.references:
+                        unresolved = (len(decision.references) != 1 or
+                                      decision.references[0] not in context.question_outputs)
+                        if not unresolved and not decision.missing_fields:
                             memory.answer_question(conversation_id, pending.request_id,
                                                    answered_by=request.request_id)
+                    if decision.references and not unresolved:
+                        resolved = [context.resolve(ref).status.value for ref in decision.references]
+                        print("JARVIS: Kaynak: " + ",".join(resolved), flush=True)
                     print(f"JARVIS: Karar: {decision.kind.value}; istem={turn.prompt_chars} karakter.", flush=True)
-                    if decision.kind is DecisionKind.TASK:
-                        verdict = permission_apply(decision, catalog,
-                                                   TrustedScope(profile.root.name, session_id))
-                        record(log, session_id, "core.verdict", "ok", received,
-                               request=request, error_code=core_reason(verdict))
-                        # This entry point has no execution receipt. A proposal is not a result.
-                        response = core_describe(verdict) + " " + task_preview(decision)
-                    else:
-                        # Preserve the same provenance in the transcript and subsequent context.
-                        response = "Model yanıtı, işlem yürütülmedi: " + turn.reply_text
-                    if "reference" in decision.missing_fields and context.requires_user_question():
-                        if context.open_question is None:
+                    if unresolved or ("reference" in decision.missing_fields
+                                      and context.requires_user_question()):
+                        if pending is None:
                             memory.ask(conversation_id, request.request_id,
                                        reference_kind=observed.candidates[0].kind.value,
                                        asked_at=datetime.now(timezone.utc))
                             record(log, session_id, "reference.question", "waiting", received,
                                    request=request)
                         response = "Hangi önceki yanıtı kastediyorsun?"
+                    elif decision.kind is DecisionKind.TASK:
+                        verdict = permission_apply(decision, catalog,
+                                                   TrustedScope(profile.root.name, session_id))
+                        record(log, session_id, "core.verdict", "ok", received,
+                               request=request, error_code=core_reason(verdict))
+                        # This entry point has no execution receipt. A proposal is not a result.
+                        if decision.missing_fields:
+                            fields = ", ".join(decision.missing_fields)
+                            response = f"Yürütülmedi. Şu bilgiyi netleştirir misin? {fields}"
+                        else:
+                            response = core_describe(verdict) + " " + task_preview(decision)
+                    else:
+                        # Preserve the same provenance in the transcript and subsequent context.
+                        response = "Model yanıtı, işlem yürütülmedi: " + turn.reply_text
                     memory.record_reply(conversation_id, request.request_id, response,
                                         provider_id=turn.provider_id, model_id=turn.model_id,
                                         created_at=datetime.now(timezone.utc))
