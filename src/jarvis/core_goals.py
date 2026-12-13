@@ -17,6 +17,8 @@ from .request import (ContextReference, Request, RequestOrigin, require_identifi
 from .runtime import GoalIdentity, GoalLifecycle, Progress
 
 GOAL_REFERENCE = "goal"
+GOAL_QUESTION_REFERENCE = "goal_question"
+CONTROL_REFERENCES = frozenset({GOAL_REFERENCE, GOAL_QUESTION_REFERENCE})
 TERMINAL = frozenset({GoalLifecycle.SUCCEEDED, GoalLifecycle.PARTIAL,
                       GoalLifecycle.FAILED, GoalLifecycle.CANCELLED, GoalLifecycle.UNKNOWN})
 RUNNABLE = frozenset({GoalLifecycle.CREATED, GoalLifecycle.RUNNING})
@@ -85,7 +87,7 @@ class GoalState:
             raise ValueError("invalid result reference")
         require_value(self.result_value)
         require_references(self.source_references)
-        if any(ref.kind == GOAL_REFERENCE for ref in self.source_references):
+        if any(ref.kind in CONTROL_REFERENCES for ref in self.source_references):
             raise ValueError("goal control reference is not a resource")
         if self.lifecycle in (GoalLifecycle.SUCCEEDED, GoalLifecycle.PARTIAL):
             if not self.evidence or self.result_reference is None:
@@ -145,6 +147,30 @@ class BrainFeedback:
             raise ValueError("missing clarification fields")
         for name in self.missing_fields:
             require_text(name, "missing field")
+
+
+@dataclass(frozen=True, slots=True)
+class GoalQuestion:
+    """Pending target clarification; never an instruction or execution permit."""
+    conversation_id: str
+    request_id: str
+    relation: GoalRelation
+    intent: str = field(repr=False)
+    source_references: tuple[ContextReference, ...] = field(default=(), repr=False)
+
+    def __post_init__(self):
+        require_identifier(self.conversation_id, "conversation id")
+        require_identifier(self.request_id, "question request id")
+        if not isinstance(self.relation, GoalRelation) or self.relation is GoalRelation.NEW:
+            raise ValueError("invalid goal question relation")
+        require_text(self.intent, "question intent")
+        require_references(self.source_references)
+        if any(ref.kind in CONTROL_REFERENCES for ref in self.source_references):
+            raise ValueError("invalid question sources")
+
+    @property
+    def reference(self):
+        return ContextReference(GOAL_QUESTION_REFERENCE, self.request_id)
 
 
 @dataclass(frozen=True, slots=True)
@@ -290,6 +316,11 @@ class GoalCore:
                         db.execute("CREATE INDEX goal_conversation ON goals(conversation)")
                         db.execute("""CREATE TABLE mutations(
                             request_id TEXT PRIMARY KEY, goal_id TEXT NOT NULL REFERENCES goals(id))""")
+                        db.execute("""CREATE TABLE goal_questions(
+                            request_id TEXT PRIMARY KEY, conversation TEXT NOT NULL,
+                            relation TEXT NOT NULL, intent TEXT NOT NULL, sources TEXT NOT NULL,
+                            answered_by TEXT REFERENCES mutations(request_id))""")
+                        db.execute("CREATE INDEX question_conversation ON goal_questions(conversation, answered_by)")
                         db.execute(f"PRAGMA application_id = {_APPLICATION}")
                         db.execute(f"PRAGMA user_version = {_SCHEMA}")
                     elif version != _SCHEMA or app != _APPLICATION:
@@ -358,6 +389,43 @@ class GoalCore:
     def cards(self, conversation_id, request: Request, *, origin: RequestOrigin, offset=0):
         return self.card_page(conversation_id, request, origin=origin, offset=offset)[0]
 
+    def _question_row(self, row):
+        try:
+            question_id, conversation, relation, intent, sources = row
+            decoded = json.loads(sources)
+            if type(decoded) is not list:
+                raise ValueError("invalid question sources")
+            return GoalQuestion(conversation, question_id, GoalRelation(relation), intent,
+                                tuple(ContextReference(**item) for item in decoded))
+        except (TypeError, ValueError, KeyError, RecursionError):
+            raise GoalStorageError("invalid persisted goal question") from None
+
+    def questions(self, conversation_id, request: Request, *, origin: RequestOrigin):
+        self._scope(request, origin)
+        require_identifier(conversation_id, "conversation id")
+        if not self._path.exists():
+            return ()
+        with self._transaction() as db:
+            rows = db.execute("SELECT request_id, conversation, relation, intent, sources "
+                              "FROM goal_questions WHERE conversation=? AND answered_by IS NULL "
+                              "ORDER BY rowid DESC LIMIT ?", (conversation_id, MAX_CARDS))
+            return tuple(self._question_row(row) for row in rows)
+
+    def _ask_target(self, request, conversation_id, relation, intent, sources):
+        from dataclasses import asdict
+        question = GoalQuestion(conversation_id, request.request_id, relation, intent, sources)
+        with self._transaction(write=True) as db:
+            self._no_duplicate(db, request.request_id)
+            row = db.execute("SELECT request_id, conversation, relation, intent, sources "
+                             "FROM goal_questions WHERE request_id=?", (question.request_id,)).fetchone()
+            if row is None:
+                db.execute("INSERT INTO goal_questions VALUES (?, ?, ?, ?, ?, NULL)",
+                           (question.request_id, conversation_id, relation.value, intent,
+                            json.dumps([asdict(ref) for ref in sources], ensure_ascii=True)))
+            elif self._question_row(row) != question:
+                raise GoalConflict("duplicate_request")
+        return self._feedback(request, "goal_selection_required")
+
     def read(self, goal_id, conversation_id, request: Request, *, origin: RequestOrigin):
         self._scope(request, origin)
         require_identifier(goal_id, "goal id")
@@ -388,16 +456,17 @@ class GoalCore:
             return GoalResolution()
         relation = decision.relation
         refs = tuple(ref for ref in decision.references if ref.kind == GOAL_REFERENCE)
-        sources = tuple(dict.fromkeys(ref for ref in decision.references if ref.kind != GOAL_REFERENCE))
-        explicit_sources = tuple(ref for ref in request.context if ref.kind != GOAL_REFERENCE)
-        if any(ref not in origin.available_references for ref in sources):
+        question_refs = tuple(ref for ref in decision.references if ref.kind == GOAL_QUESTION_REFERENCE)
+        sources = tuple(dict.fromkeys(ref for ref in decision.references if ref.kind not in CONTROL_REFERENCES))
+        explicit_sources = tuple(ref for ref in request.context if ref.kind not in CONTROL_REFERENCES)
+        if any(ref not in origin.available_references for ref in sources + question_refs):
             return self._feedback(request, "unobserved_goal")
         if explicit_sources and not set(explicit_sources) <= set(sources):
             return self._feedback(request, "missing_data", ("reference",))
         selected = tuple(ref for ref in request.context if ref.kind == GOAL_REFERENCE)
         if selected and (len(selected) != 1 or refs != selected):
             return self._feedback(request, "goal_selection_required")
-        if (not refs and (relation is GoalRelation.NEW or
+        if (not refs and not question_refs and (relation is GoalRelation.NEW or
                           (relation is GoalRelation.CONTINUE and sources and source_selection_valid))):
             if decision.task_shape is TaskShape.DIRECT or decision.task_shape is None:
                 return GoalResolution()
@@ -412,29 +481,53 @@ class GoalCore:
             except GoalConflict as error:
                 return self._feedback(request, str(error))
             return GoalResolution(state=state)
-        if relation is GoalRelation.CONTINUE and not refs and (
+        if relation is GoalRelation.CONTINUE and not refs and not question_refs and (
                 decision.references or "reference" in decision.missing_fields):
             # A prior source question is not automatically a goal question.
             return GoalResolution()
+        if relation in (None, GoalRelation.NEW):
+            if decision.missing_fields:
+                return self._feedback(request, "missing_data", decision.missing_fields)
+            return self._feedback(request, "invalid_goal_relation")
+        if len(refs) != 1 and not question_refs and (
+                not decision.missing_fields or decision.missing_fields == ("goal",)):
+            try:
+                return self._ask_target(request, conversation_id, relation, decision.intent, sources)
+            except GoalConflict as error:
+                return self._feedback(request, str(error))
         if decision.missing_fields:
             return self._feedback(request, "missing_data", decision.missing_fields)
-        if relation in (None, GoalRelation.NEW):
-            return self._feedback(request, "invalid_goal_relation")
-        if len(refs) != 1:
+        if len(refs) != 1 or len(question_refs) > 1:
             return self._feedback(request, "goal_selection_required")
         card = next((item for item in cards if item.reference == refs[0]), None)
         if card is None:
             return self._feedback(request, "unobserved_goal")
-        return self._apply_card(request, card, relation, decision.intent, sources=sources)
+        return self._apply_card(request, card, relation, decision.intent, sources=sources,
+                                question_id=question_refs[0].reference_id if question_refs else None)
 
-    def _apply_card(self, request, card, relation, intent, *, sources=()):
+    def _apply_card(self, request, card, relation, intent, *, sources=(), question_id=None):
         try:
             with self._transaction(write=True) as db:
                 old = self._read(db, card.identity.goal_id)
                 if old.card != card:
                     raise GoalConflict("stale_goal")
+                if question_id is not None:
+                    row = db.execute("SELECT request_id, conversation, relation, intent, sources "
+                                     "FROM goal_questions WHERE request_id=? AND conversation=? "
+                                     "AND answered_by IS NULL",
+                                     (question_id, card.conversation_id)).fetchone()
+                    if row is None:
+                        raise GoalConflict("stale_question")
+                    question = self._question_row(row)
+                    if question.relation is not relation:
+                        raise GoalConflict("question_relation_mismatch")
+                    intent = question.intent
+                    sources = tuple(dict.fromkeys(question.source_references + sources))
                 new = _reduce(old, relation, intent, sources)
                 self._cas(db, old, new, request.request_id)
+                if question_id is not None:
+                    db.execute("UPDATE goal_questions SET answered_by=? WHERE request_id=?",
+                               (request.request_id, question_id))
         except GoalConflict as error:
             return self._feedback(request, str(error))
         return GoalResolution(state=new)
@@ -490,7 +583,7 @@ class GoalCore:
                           TaskShape.DIRECT, lifecycle=GoalLifecycle.SUCCEEDED,
                           steps=(GoalStep(uuid4().hex, GoalLifecycle.SUCCEEDED, evidence),),
                           result_reference=ref, evidence=evidence, result_value=receipt.observed,
-                          source_references=tuple(ref for ref in request.context if ref.kind != GOAL_REFERENCE))
+                          source_references=tuple(ref for ref in request.context if ref.kind not in CONTROL_REFERENCES))
         with self._transaction(write=True) as db:
             self._insert(db, state, request.request_id)
         return state
@@ -511,6 +604,9 @@ def describe_resolution(resolution: GoalResolution) -> str:
             "duplicate_request": "Bu istek daha önce işlendi; tekrar uygulanmadı.",
             "invalid_goal_relation": "Hedefle ilişkisi net değil. Hangi hedef ve işlem?",
             "unknown_goal": "Hedef kaydı bulunamadı.",
+            "stale_question": "Bu hedef sorusu artık açık değil; işlem yapılmadı.",
+            "question_relation_mismatch": "Yanıt bekleyen hedef işlemiyle uyuşmadı; işlem yapılmadı.",
+            "goal_store_unavailable": "Hedef kayıtlarına erişilemiyor; hiçbir görev değiştirilmedi.",
         }
         if feedback.reason == "missing_data":
             return "İşlem yapılmadı. Eksik bilgi: " + ", ".join(feedback.missing_fields)
