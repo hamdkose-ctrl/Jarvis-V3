@@ -11,7 +11,7 @@ from enum import StrEnum
 from .capability import Capability, EffectKind
 from .datapolicy import DataSource, Payload, evaluate
 from .decision import ActionProposal, BrainDecision, DecisionKind, GoalRelation, TaskShape
-from .level_evidence import requested_percent
+from .level_evidence import binds_level_target, requested_percent
 from .request import Request, RequestSource, require_text
 
 
@@ -179,6 +179,17 @@ def authorize(decision: BrainDecision | TrustedLocalControl, catalog, scope: Tru
         and not request.context and not decision.references
     )
     if direct:
+        spec = capability.arguments[0]
+        expected = (("set", capability.local_level_subject, values.get(spec.name))
+                    if spec.requires_request_percent else ("open", values.get(spec.name), None))
+        read = decision.local_effect
+        if read is None or (read.operation, read.target, read.value) != expected:
+            return Refused(Refusal.UNVERIFIED_LOCAL_CONTROL,
+                           "Asıl komut ile önerilen işlem uyuşmadı; ayar değişmedi.", proposal)
+        if capability.local_level_labels and not binds_level_target(
+                request.text, capability.capability_id, catalog.hub.capabilities):
+            return Refused(Refusal.INVALID_ARGUMENTS,
+                           "Düzeyin hangi aygıta ait olduğu doğrulanamadı.", proposal)
         for spec in capability.arguments:
             if spec.literal_ids and spec.literal_identity(request.text) != values.get(spec.name):
                 return Refused(Refusal.INVALID_ARGUMENTS,

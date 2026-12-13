@@ -47,6 +47,10 @@
 - Model olmadan 17 gerçek saat/tarih makbuzu; refleks iç medyan 0,006 ms, en çok 0,016 ms, Windows çağrısı medyanı 0,215 ms; “sus” görev iptal etmedi. Yavaş işlem, başarısız makbuz, Ctrl+C ve yanlış birleşik refleks zorunlu testte.
 - Gönderim: tek #16 taslağına aşama sonu Windows Actions için bir kez. CI geçmeden tamamlandı/merge sayma; önceki #18/26 üretim kabulü korunur. Sonraki aşama başlamadı.
 
+**06.3 denetim sonrası yerel aday — birleşme açık değil:** Kontrolsüz aynı yüzdeyi farklı aygıta bağlayan hata, katalogdaki açık aygıt adı ve tek sayının konumuyla reddedilir. Tek Brain çağrısında tam cümleden okunan tipli etki, ayrı araç önerisiyle karşılaştırılır; uyuşmazlıkta işlem yok. Yeni dış çağrı, kullanıcı onayı veya niyet kelime kalıbı yok. İlk alıntılı kaynak adayı canlı 12 vakada 8/12 (4 açık komutu gereksiz durdurdu), yerel tarihçeye alındı ve uygulanmıyor. Son tek çağrı adayında ilk 5 canlı doğru komut 5/5, sonraki 9 vaka sağlayıcı limiti nedeniyle ölçülmedi; gerçek ayar yazımı 0.
+
+**Kalan blok:** İki model alanına birden birbiriyle uyumlu yanlış değer verildiğinde, gerçek olmayan yöntem/olumsuzluk/aktarımın bazı örneklerinde Core yine eylem verebiliyor. Bu kontrollü karşı denetimde hiçbir aygıt çalıştırılmadı; gerçek modelin bunu kendiliğinden yaptığı iddia edilmez. Yanlış aygıt, iki alan birlikte yanlış olsa da bağımsız kaynak kontrolünden geçmedi. Bu yarım kabul #16’ya gönderilmeyecek, yeni Actions veya birleştirme yok. Hamdi 05:28: ancak yol haritasındaki davranış bütünü doğrulanırsa merge.
+
 ## 2. Devir — 00–05 kapandı
 
 13 Aralık 2026 · [#18](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/18) kabul başı `14111347f4a40baa2d190c8656d817db794c324d`, birleşme `af70c79e73c9558a9746b36da66980518d2d1a89`. [Windows acceptance](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/49051435909) ve birleşme sonrası yerel Windows doğrulamasında 143 başarılı, 1 beklenen atlama, `validation.exit_code=0`. Aşağıdaki ölçümler #18'e aittir.

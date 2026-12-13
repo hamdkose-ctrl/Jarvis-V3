@@ -115,6 +115,8 @@ class Capability:
     effect_kind: EffectKind
     requires_trusted_control: bool = False
     allow_direct_local_text: bool = False
+    local_level_labels: tuple[str, ...] = ()
+    local_level_subject: str | None = None
 
     def __post_init__(self) -> None:
         for name, value in (("capability id", self.capability_id),
@@ -135,6 +137,13 @@ class Capability:
                     or len(self.arguments) != 1 or not (
                         self.arguments[0].requires_request_percent or self.arguments[0].literal_ids))):
             raise ValueError("direct local text requires explicit supported argument data")
+        direct_level = self.allow_direct_local_text and self.arguments[0].requires_request_percent
+        if (type(self.local_level_labels) is not tuple or bool(self.local_level_labels) != direct_level
+                or any(type(name) is not str or not name.isalpha() for name in self.local_level_labels)):
+            raise ValueError("direct level requires catalog device labels")
+        if (direct_level and self.local_level_subject not in ("screen", "audio")
+                or not direct_level and self.local_level_subject is not None):
+            raise ValueError("direct level requires a catalog subject")
         if type(self.arguments) is not tuple or not all(
                 isinstance(item, ArgumentSpec) for item in self.arguments):
             raise ValueError("invalid argument schema")

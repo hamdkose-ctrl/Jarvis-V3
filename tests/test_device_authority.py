@@ -7,7 +7,7 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 from jarvis.core import Authorization, LocalTextIngress, Refused, TrustedLocalControl, TrustedScope
-from jarvis.decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape
+from jarvis.decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, LocalEffect, TaskShape
 from jarvis.permission import apply
 from jarvis.reflex import propose_reflex
 from jarvis.request import RequestOrigin, RequestSource, UIInput
@@ -17,13 +17,14 @@ from jarvis.worker import NotAuthorized, Receipt, execute
 
 
 class DeviceAuthorityTests(unittest.IsolatedAsyncioTestCase):
-    def build(self, text, capability, name, value):
+    def build(self, text, capability, name, value, effect=None):
         origin = RequestOrigin(uuid4().hex, "local", "test", RequestSource.TEXT)
         request = origin.create(uuid4().hex, datetime.now(timezone.utc), text=text)
         scope = TrustedScope(origin.profile_id, origin.session_id)
         decision = BrainDecision(request, DecisionKind.TASK, "test", GoalRelation.NEW,
                                  task_shape=TaskShape.DIRECT,
-                                 action=ActionProposal(capability, (Argument(name, value),)))
+                                 action=ActionProposal(capability, (Argument(name, value),)),
+                                 local_effect=effect)
         return decision, scope
 
     async def test_model_only_local_proposals_never_call_the_device(self):
@@ -56,7 +57,8 @@ class DeviceAuthorityTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsInstance(apply(proof, WindowsWorker.catalog, scope), Refused)
 
     def test_local_text_ingress_must_bind_current_request_and_scope(self):
-        decision, scope = self.build("Parlaklığı 43 yap.", "pc.set_brightness", "level", 43)
+        decision, scope = self.build("Parlaklığı 43 yap.", "pc.set_brightness", "level", 43,
+                                     LocalEffect("screen", "set", 43))
         other, _ = self.build("Parlaklığı 43 yap.", "pc.set_brightness", "level", 43)
         self.assertIsInstance(apply(decision, WindowsWorker.catalog, scope), Refused)
         self.assertIsInstance(apply(decision, WindowsWorker.catalog, scope,
@@ -78,9 +80,54 @@ class DeviceAuthorityTests(unittest.IsolatedAsyncioTestCase):
                 ("Chrome'u kapat.", "pc.close_app", "chrome", Refused),
                 ("Firefox'u aç.", "pc.open_app", "firefox", Refused)):
             with self.subTest(text=sentence, capability=capability, value=value):
-                d, scope = self.build(sentence, capability, "app", value)
+                effect = LocalEffect(value, "open", None) if value in ("chrome", "edge") else None
+                d, scope = self.build(sentence, capability, "app", value, effect)
                 decision = apply(d, WindowsWorker.catalog, scope, local_text=LocalTextIngress(d.request))
                 self.assertIsInstance(decision, expected)
+
+    async def test_audited_false_local_proposals_cannot_reach_windows(self):
+        device = Mock(spec=WindowsDevice)
+        worker = WindowsWorker(device)
+        for text, key, field, value in (
+                ("Ekranı 45 yap ama sesi değiştirme.", "pc.set_volume", "level", 45),
+                ("Ses düzeyini 45 yapmanın yolu nedir?", "pc.set_volume", "level", 45),
+                ("Chrome'u açma.", "pc.open_app", "app", "chrome")):
+            with self.subTest(text=text):
+                decision, scope = self.build(text, key, field, value)
+                verdict = apply(decision, worker.catalog, scope,
+                                local_text=LocalTextIngress(decision.request))
+                self.assertIsInstance(verdict, Refused)
+                self.assertIsInstance(await execute(verdict, worker.registry, scope), NotAuthorized)
+        self.assertFalse(device.mock_calls)
+
+    def test_absolute_level_binds_explicit_device_even_when_the_other_is_mentioned(self):
+        for text, good, bad in (
+                ("Ekranı 45 yap ama sesi değiştirme.", "pc.set_brightness", "pc.set_volume"),
+                ("Sesi değiştirme, ekranı yüzde 45'e getir.", "pc.set_brightness", "pc.set_volume"),
+                ("Ekranı değiştirme, hoparlörü yüzde kırk beşe getir.", "pc.set_volume", "pc.set_brightness"),
+                ("Hoparlörü ve ekranı aynı anda 45 yap.", None, "pc.set_brightness"),
+                ("Değeri 45'e getir.", None, "pc.set_volume")):
+            with self.subTest(text=text):
+                wrong_subject = "screen" if bad == "pc.set_brightness" else "audio"
+                wrong, scope = self.build(text, bad, "level", 45, LocalEffect(wrong_subject, "set", 45))
+                self.assertIsInstance(apply(wrong, WindowsWorker.catalog, scope,
+                                            local_text=LocalTextIngress(wrong.request)), Refused)
+                if good:
+                    right_subject = "screen" if good == "pc.set_brightness" else "audio"
+                    right, scope = self.build(text, good, "level", 45, LocalEffect(right_subject, "set", 45))
+                    self.assertIsInstance(apply(right, WindowsWorker.catalog, scope,
+                                                local_text=LocalTextIngress(right.request)), Authorization)
+
+    def test_typed_effect_read_and_proposal_must_agree(self):
+        for text, key, field, value, read in (
+                ("Ekranı 45 yap.", "pc.set_brightness", "level", 45, LocalEffect("screen", "set", 44)),
+                ("Sesi 45 yap.", "pc.set_volume", "level", 45, LocalEffect("screen", "set", 45)),
+                ("Chrome'u aç.", "pc.open_app", "app", "chrome", LocalEffect("edge", "open", None)),
+                ("Ekranı 45 yap.", "pc.set_brightness", "level", 45, None)):
+            with self.subTest(text=text, read=read):
+                d, scope = self.build(text, key, field, value, read)
+                self.assertIsInstance(apply(d, WindowsWorker.catalog, scope,
+                                            local_text=LocalTextIngress(d.request)), Refused)
 
     def typed_control(self, selected, capability, name, value):
         origin = RequestOrigin(uuid4().hex, "local", "test", RequestSource.UI)

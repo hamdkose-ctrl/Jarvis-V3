@@ -15,7 +15,7 @@ from .capability import (
 )
 from .decision import (
     ActionProposal, Argument, BrainDecision, DecisionKind, ExpertProposal,
-    GoalRelation, TaskShape,
+    GoalRelation, LocalEffect, TaskShape,
 )
 from .request import (
     ContextReference, Request, RequestOrigin, RequestSource, UIInput, check_references,
@@ -168,6 +168,8 @@ def _proposal_payload(raw, kind, cls, request):
         raise ValueError("trusted request required")
     names = [item.name for item in fields(cls) if item.name != "request"]
     payload = _payload(raw, kind)
+    if cls is BrainDecision and type(payload) is dict and "local_effect" not in payload:
+        payload = {**payload, "local_effect": None}
     # Correlation is the trusted caller's binding, not model evidence: an echoed id
     # is optional, and a wrong one is still rejected instead of being rewritten.
     expected = set(names)
@@ -217,6 +219,7 @@ def decode_brain_decision(raw: str, *, request: Request, hub: CapabilityHub,
         task_shape=_optional(lambda value: _enum(TaskShape, value)),
         references=_references, missing_fields=lambda value: _array(value, lambda item: item),
         action=_optional(_action),
+        local_effect=_optional(lambda value: _record(LocalEffect, value)),
     )
     known = _available(request, available_references)
     check_references(decision.references, known)

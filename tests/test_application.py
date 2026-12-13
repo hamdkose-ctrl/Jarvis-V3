@@ -61,7 +61,7 @@ class ApplicationTests(unittest.TestCase):
                 self.assertEqual(writes, [])
 
     def _exercise_natural_level(self, *, terminal, provider="gemini", level=45, shape="direct"):
-        from jarvis.decision import ActionProposal, Argument, GoalRelation, TaskShape
+        from jarvis.decision import ActionProposal, Argument, GoalRelation, LocalEffect, TaskShape
         from jarvis.windows_device import Level
 
         phrase = "Ekranı 45 yap ama sesi değiştirme."
@@ -79,7 +79,8 @@ class ApplicationTests(unittest.TestCase):
             decision = BrainDecision(context.request, DecisionKind.TASK, "tek ayar",
                                      relation=GoalRelation.NEW, task_shape=TaskShape(shape),
                                      action=action if shape == "direct" else None,
-                                     reply="Sahte başarı")
+                                     reply="Sahte başarı",
+                                     local_effect=LocalEffect("screen", "set", level))
             return BrainTurn(decision, 1, provider, route.model_id)
 
         def change(key, target, value):
