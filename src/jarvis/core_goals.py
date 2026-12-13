@@ -765,6 +765,22 @@ class GoalCore:
         except ValueError:
             return False
 
+    def renew_attempt(self, auth, conversation_id, *, origin, catalog, lease, book, ttl_s):
+        """Renew only the current started read attempt; never extend its deadline."""
+        from .core import Authorization, Risk
+        if (not isinstance(auth, Authorization) or auth.correlation != lease.correlation
+                or auth.risk is not Risk.READ):
+            return False
+        try:
+            self._scope(auth.request, origin)
+            with self._transaction() as db:
+                state, _ = self._claimed_step(db, lease, auth.request, conversation_id)
+                self._validate_plan_authorization(state, auth, conversation_id, origin, catalog,
+                                                  claimed=True)
+                return book.started(lease) and book.heartbeat(lease, ttl_s=ttl_s)
+        except ValueError:
+            return False
+
     def revalidate_local_effect(self, auth, conversation_id, *, origin, catalog, lease, book):
         """One final live Core check at the registered local mutation boundary.
 

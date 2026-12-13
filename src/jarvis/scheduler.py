@@ -219,6 +219,13 @@ class ReservationBook:
             entry.expires = min(max(entry.expires, now + ttl), entry.deadline)
             return True
 
+    def remaining(self, lease: Lease) -> float:
+        """Current TTL/deadline budget, not a fresh duration at Worker start."""
+        with self._lock:
+            entry = self._lookup(lease)
+            now = self._clock()
+            return max(0.0, entry.expires - now) if self._live(entry, now) else 0.0
+
     def revoke(self, lease: Lease) -> bool:
         """Fence precisely this attempt without releasing its physical resources."""
         with self._lock:
@@ -256,7 +263,7 @@ class ReservationBook:
 
 
 class CanonicalScheduler:
-    """One application-owned scheduler; currently the read-only vertical slice.
+    """One application-owned scheduler; read and guarded local work.
 
     The caller supplies Core-authorized actions and actual resource identities.
     No UI lifetime is attached to owned tasks. No new semantic router is used.
@@ -278,7 +285,7 @@ class CanonicalScheduler:
 
     async def run_step(self, candidate, request, conversation_id, *,
                             origin, catalog, workers, exclusive=(), demands=(),
-                            capacity=None, deadline_s=60, allow_local_change=False):
+                            capacity=None, deadline_s=60, allow_local_change=False, heartbeat_ttl_s=None):
         try:
             authorization = await self._authorize(candidate, request, conversation_id,
                                                   origin=origin, catalog=catalog,
@@ -291,13 +298,15 @@ class CanonicalScheduler:
             return None
         step = next(s for s in state.current_plan.steps if s.step_id == candidate.step_id)
         deadline_s = min(_seconds(deadline_s), step.wait_limit_s)
-        task, _ = await self._start_read_step(candidate, authorization, conversation_id,
+        task, _ = await self._start_step(candidate, authorization, conversation_id,
             origin=origin, catalog=catalog, workers=workers, exclusive=exclusive,
-            demands=demands, capacity=capacity, deadline_s=deadline_s)
+            demands=demands, capacity=capacity, deadline_s=deadline_s, heartbeat_ttl_s=heartbeat_ttl_s)
         return None if task is None else await asyncio.shield(task)
 
     async def run_read_step(self, candidate, request, conversation_id, **kwargs):
-        """Existing read-only callers use the same execution path."""
+        """Read-only callers cannot opt into local mutation."""
+        if kwargs.pop('allow_local_change', False):
+            raise ValueError('read-only entry cannot admit local change')
         return await self.run_step(candidate, request, conversation_id, **kwargs)
 
     async def _authorize(self, candidate, request, conversation_id, *, origin, catalog,
@@ -315,9 +324,9 @@ class CanonicalScheduler:
             raise GoalConflict("step_not_authorized")
         return verdict
 
-    async def _start_read_step(self, candidate, authorization, conversation_id, *,
+    async def _start_step(self, candidate, authorization, conversation_id, *,
                                origin, catalog, workers, exclusive=(), demands=(),
-                               capacity=None, deadline_s=60, control_pending=lambda: False):
+                               capacity=None, deadline_s=60, control_pending=lambda: False, heartbeat_ttl_s=None):
         """Return an owned task and a signal set after admission, or None for a stale/blocked candidate.
 
         UI cancellation cancels only its await. The owned work drains while
@@ -326,7 +335,7 @@ class CanonicalScheduler:
         """
         from .core import Authorization
         from .capability import EffectKind
-        from .worker import GuardedLocalWorker
+        from .worker import GuardedLocalWorker, HeartbeatWorker
         if (not isinstance(candidate, ReadyCandidate)
                 or not isinstance(authorization, Authorization)
                 or authorization.capability.effect_kind not in (EffectKind.READ_ONLY, EffectKind.LOCAL_CHANGE)):
@@ -334,6 +343,11 @@ class CanonicalScheduler:
         if authorization.capability.effect_kind is EffectKind.LOCAL_CHANGE and (
                 not exclusive or not isinstance(workers.get(authorization.capability.capability_id), GuardedLocalWorker)):
             return None, None
+        if heartbeat_ttl_s is not None:
+            heartbeat_ttl_s = _seconds(heartbeat_ttl_s)
+            if (authorization.capability.effect_kind is not EffectKind.READ_ONLY
+                    or not isinstance(workers.get(authorization.capability.capability_id), HeartbeatWorker)):
+                return None, None
         trace = authorization.correlation
         if trace is None:
             raise GoalConflict("plan_authorization_required")
@@ -352,12 +366,13 @@ class CanonicalScheduler:
             return None, None
         lease = self.reservations.try_reserve(
             trace, exclusive=exclusive, demands=demands, capacity=capacity,
-            ttl_s=deadline_s, deadline_s=deadline_s)
+            ttl_s=deadline_s if heartbeat_ttl_s is None else heartbeat_ttl_s,
+            deadline_s=deadline_s)
         if lease is None:
             return None, None
         admitted = asyncio.Event()
         task = asyncio.create_task(self._run_owned(candidate, lease, authorization,
-                    conversation_id, origin, catalog, workers, deadline_s, admitted))
+                    conversation_id, origin, catalog, workers, admitted, heartbeat_ttl_s))
         self._tasks.add(task)
         def done(finished):
             self._tasks.discard(finished)
@@ -367,7 +382,7 @@ class CanonicalScheduler:
         return task, admitted
 
     async def _run_owned(self, candidate, lease, authorization, conversation_id,
-                         origin, catalog, workers, deadline_s, admitted):
+                         origin, catalog, workers, admitted, heartbeat_ttl_s):
         from .worker import execute
         book, core = self.reservations, self.core
         request = authorization.request
@@ -384,12 +399,20 @@ class CanonicalScheduler:
             # Worker.run is async. Actual adapters must move blocking operations
             # off the event loop, and return only after their physical work exits.
             admitted.set()
+            async def heartbeat():
+                return await asyncio.to_thread(core.renew_attempt, authorization, conversation_id,
+                    origin=origin, catalog=catalog, lease=lease, book=book, ttl_s=heartbeat_ttl_s)
             worker = asyncio.create_task(execute(authorization, workers, authorization.scope,
                 revalidate_plan=lambda auth: asyncio.to_thread(core.revalidate_plan_authorization,
                     auth, conversation_id, origin=origin, catalog=catalog, lease=lease, book=book),
                 admit_local=lambda: core.revalidate_local_effect(authorization, conversation_id,
-                    origin=origin, catalog=catalog, lease=lease, book=book)))
-            done, _ = await asyncio.wait((worker,), timeout=deadline_s)
+                    origin=origin, catalog=catalog, lease=lease, book=book),
+                heartbeat=heartbeat if heartbeat_ttl_s is not None else None))
+            while True:
+                done, _ = await asyncio.wait((worker,), timeout=book.remaining(lease))
+                if done or not book.valid(lease):
+                    break
+                # A real adapter heartbeat extended TTL; wait only the remaining budget.
             if not done:
                 # Deadline closes acceptance now, not when a stuck driver
                 # eventually returns. Physical reservation remains occupied.
@@ -447,10 +470,11 @@ class CanonicalScheduler:
                         pass
                 book.release_after_exit(lease)
 
-    async def run_ready_reads(self, goal: GoalIdentity, request, conversation_id, *,
-                              origin, catalog, workers, requirements,
-                              control_pending=lambda: False):
-        """Drive one accepted read-only plan through dependency-ready waves.
+    async def run_ready(self, goal: GoalIdentity, request, conversation_id, *,
+                        origin, catalog, workers, requirements,
+                        control_pending=lambda: False, allow_local_change=False,
+                        heartbeat_ttl=lambda auth: None):
+        """Drive one accepted plan through dependency-ready waves.
 
         requirements is a trusted adapter callback taking Authorization and
         returning (exclusive resource identities, capacity demands). No resource
@@ -472,8 +496,9 @@ class CanonicalScheduler:
             if self._plan_requests[goal] != request:
                 raise GoalConflict("plan_driver_already_active")
             return await asyncio.shield(existing)
-        task = asyncio.create_task(self._drive_reads(goal, request, conversation_id,
-                    origin, catalog, workers, requirements, control_pending))
+        task = asyncio.create_task(self._drive(goal, request, conversation_id,
+                    origin, catalog, workers, requirements, control_pending,
+                    allow_local_change, heartbeat_ttl))
         self._plans[goal] = task
         self._plan_requests[goal] = request
         def done(finished):
@@ -485,8 +510,13 @@ class CanonicalScheduler:
         task.add_done_callback(done)
         return await asyncio.shield(task)
 
-    async def _drive_reads(self, goal, request, conversation_id, origin, catalog,
-                           workers, requirements, control_pending):
+    async def run_ready_reads(self, goal, request, conversation_id, **kwargs):
+        if kwargs.pop('allow_local_change', False):
+            raise ValueError('read-only entry cannot admit local change')
+        return await self.run_ready(goal, request, conversation_id, **kwargs)
+
+    async def _drive(self, goal, request, conversation_id, origin, catalog,
+                     workers, requirements, control_pending, allow_local_change, heartbeat_ttl):
         active = set()
         async def read():
             return await asyncio.to_thread(self.core.read, goal.goal_id,
@@ -507,7 +537,8 @@ class CanonicalScheduler:
                 attempted.add(candidate.step_id)
                 try:
                     authorization = await self._authorize(candidate, request, conversation_id,
-                                                          origin=origin, catalog=catalog)
+                                                          origin=origin, catalog=catalog,
+                                                          allow_local_change=allow_local_change)
                 except (GoalConflict, ValueError):
                     continue
                 if workers.get(authorization.capability.capability_id) is None:
@@ -515,11 +546,11 @@ class CanonicalScheduler:
                 exclusive, demands = requirements(authorization)
                 plan_step = next(s for s in state.current_plan.steps
                                  if s.step_id == candidate.step_id)
-                task, admitted = await self._start_read_step(
+                task, admitted = await self._start_step(
                     candidate, authorization, conversation_id, origin=origin,
                     catalog=catalog, workers=workers, exclusive=exclusive,
                     demands=demands, deadline_s=plan_step.wait_limit_s,
-                    control_pending=control_pending)
+                    control_pending=control_pending, heartbeat_ttl_s=heartbeat_ttl(authorization))
                 if task is not None:
                     active.add(task)
                     await admitted.wait()

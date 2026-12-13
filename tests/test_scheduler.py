@@ -445,6 +445,66 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(path.exists())
         self.assertEqual(self.current(request, state).lifecycle, GoalLifecycle.UNKNOWN)
 
+    async def test_ready_driver_runs_guarded_local_worker(self):
+        request, state = self.local_plan()
+        path = self.root / "auto-local.txt"
+        class Writer:
+            async def run_guarded(self, auth, admit):
+                if not admit():
+                    raise RuntimeError("not admitted")
+                path.write_text("saved", encoding="utf-8")
+                return WorkerResult(auth.capability.capability_id, auth.request.request_id,
+                                    auth.proposal.arguments, path.read_text(encoding="utf-8"))
+        kwargs = dict(origin=self.origin, catalog=self.catalog,
+                      workers={"fixture.local": Writer()}, requirements=lambda auth: (("file:auto",), ()))
+        blocked = await self.scheduler.run_ready_reads(state.identity, request, self.conv, **kwargs)
+        self.assertEqual(blocked, state)
+        self.assertFalse(path.exists())
+        finished = await self.scheduler.run_ready(state.identity, request, self.conv,
+                                                   allow_local_change=True, **kwargs)
+        self.assertEqual(finished.lifecycle, GoalLifecycle.SUCCEEDED)
+        self.assertEqual(path.read_text(encoding="utf-8"), "saved")
+
+    async def test_worker_heartbeat_extends_ttl_but_not_deadline(self):
+        now = [100.0]
+        book = ReservationBook(clock=lambda: now[0])
+        scheduler = CanonicalScheduler(self.core, reservations=book)
+        self.addAsyncCleanup(scheduler.drain)
+        request, state = self.plan("read_a")
+        reports = []
+        class Reader:
+            async def run_with_heartbeat(self, auth, heartbeat):
+                now[0] = 102.0
+                reports.append(await heartbeat())
+                now[0] = 104.0
+                reports.append(await heartbeat())
+                return WorkerResult(auth.capability.capability_id, auth.request.request_id,
+                                    auth.proposal.arguments, "observed")
+        result = await scheduler.run_step(ready_candidates(state)[0], request, self.conv,
+             origin=self.origin, catalog=self.catalog, workers={"read_a": Reader()},
+             heartbeat_ttl_s=3, deadline_s=5)
+        self.assertEqual(reports, [True, True])
+        self.assertEqual(result.lifecycle, GoalLifecycle.SUCCEEDED)
+
+    async def test_expired_heartbeat_rejects_late_observation(self):
+        now = [100.0]
+        scheduler = CanonicalScheduler(self.core, reservations=ReservationBook(clock=lambda: now[0]))
+        self.addAsyncCleanup(scheduler.drain)
+        request, state = self.plan("read_a")
+        reports = []
+        class Reader:
+            async def run_with_heartbeat(self, auth, heartbeat):
+                now[0] = 103.0
+                reports.append(await heartbeat())
+                return WorkerResult(auth.capability.capability_id, auth.request.request_id,
+                                    auth.proposal.arguments, "late")
+        result = await scheduler.run_step(ready_candidates(state)[0], request, self.conv,
+             origin=self.origin, catalog=self.catalog, workers={"read_a": Reader()},
+             heartbeat_ttl_s=3, deadline_s=10)
+        self.assertEqual(reports, [False])
+        self.assertEqual(result.lifecycle, GoalLifecycle.FAILED)
+        self.assertFalse(result.steps[0].evidence)
+
     async def test_ready_driver_runs_independent_steps_without_manual_rescan(self):
         request, state = self.plan("read_a", "read_b")
         task = asyncio.create_task(self.scheduler.run_ready_reads(
