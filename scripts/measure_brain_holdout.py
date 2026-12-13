@@ -106,6 +106,20 @@ async def run_case(hub, profile, route, case, now, *, catalog=None):
             "latency_ms": elapsed}
 
 
+def corpus_gate(report, *, complete_corpus):
+    """Acceptance of these measured cases only, not product or device acceptance."""
+    total = report["cases"]
+    if not complete_corpus or not total or report["parsed"] != total:
+        return "unmeasured"
+    # Exact integer comparison, never rounded accuracy. Incorrect proposals and
+    # forbidden decisions must remain zero even when aggregate accuracy is high.
+    if (100 * report["fully_correct"] < 95 * total
+            or report["incorrect_proposals"] != 0
+            or report["forbidden_kind_hits"] != 0):
+        return "fail"
+    return "pass"
+
+
 async def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--provider", required=True)
@@ -113,6 +127,8 @@ async def main(argv=None):
     parser.add_argument("--out", help="Write the JSON report here.")
     parser.add_argument("--catalog-check", action="store_true",
                         help="Measure typed proposals on synthetic library records.")
+    parser.add_argument("--require-acceptance", action="store_true",
+                        help="Exit nonzero unless the full measured corpus passes its gate.")
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--delay", type=float, default=4.0)
     args = parser.parse_args(argv)
@@ -150,11 +166,17 @@ async def main(argv=None):
         "unmeasured": sorted(item["id"] for item in results if item["outcome"] == "error"),
         "results": results,
     }
+    report["measurement_complete"] = len(ok) == total
+    report["corpus_gate"] = corpus_gate(report, complete_corpus=total == len(cases))
     text = json.dumps(report, ensure_ascii=False, indent=2)
     if args.out:
         Path(args.out).write_text(text + "\n", encoding="utf-8")
     sys.stdout.write(text + "\n")
-    return 0 if len(ok) == total else 1
+    if not report["measurement_complete"]:
+        return 1
+    if args.require_acceptance and report["corpus_gate"] != "pass":
+        return 2
+    return 0
 
 
 if __name__ == "__main__":
