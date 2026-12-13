@@ -172,6 +172,10 @@ Devam: son PR başını ve raporunu doğrula. 04.3'ü kapatmadan önce yeni kull
 
 23. 03.4 ve 04.3 iki RED → 7/7 oturum testi. Kaynak sorusunun kendi çıktısı ve sonraki yanıtlar o sorunun adayı değil. Yeni konu seçimleri bağımsız kalır. Eksik işlem alanı kullanıcının açıklayabileceği soruya dönüştü. Son tam SHA kanıtı, kota ve canlı kabul sınırı için #18 açıklamasını kontrol et. 00–01 arşiv kabulü korunuyor. 02–05 kodu bu dalda, ana dala birleştirme yetkisi yok.
 
+24. f5a8a8f Windows yerel ve Actions 49050991016 çıkış 0, 143 geçti + 1 beklenen atlama. Canlı 03 dört kaynak senaryosu ve 05 tek okuma, yabancı profil reddi doğrulandı. 04.3 niyet ve ilişki 43/43, eylem 20/20, tam karar 39/43. İki bağımlı istekte ve gerçek kullanıcı örneğinde direct hatası tekrarlandı. Kullanıcı #18 için Windows, niyet/hedef ≥%95 ve kritik yanlış öneri 0 koşullarıyla merge yetkisi verdi. Son işlem: brain.py görev biçiminde tek sonuç ile tek işlem ayrımını belirginleştir, eksik araç durumunda da biçimi koru. Beklentileri değiştirmeden aynı 43 örnek, kullanıcı örneği, 03/05 ve Windows/CI yeni tam başta. 06 ayrı.
+
+25. 04.3 dar canlı doğrulama: iki bağımsız sorgu/iş batch, iki bağımlı iş long, çelişki new/direct, eksik alan var ve eylem yok. Kullanıcının kendi örneği long, eylem yok. Son tam baş, ölçüm ve birleştirme için [#18](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/18) kanıtına bak. Baş değişirse ölçümü yenile. Gerçek cihaz kontrolü, kalıcı hedef ve gelişmiş hafıza ilgili sonraki aşamalarda.
+
 ## 3. Checkpoint ve kuruluş kapanışı
 
 - 03.2–03.4 kabul: exact `89a806dd2cdb08f29a12f4cda87e5b4d76f27008` [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48669393719) SUCCESS + [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/5#issuecomment-7603586655) PASSED, `validation.exit_code=0`, 87 test, 1 beklenen skip, 8/8 aşama ok, CPython 3.14.11, SQLite 3.50.4. 19/154, 3/31. Merge kullanıcı yetkisinde; PR #5 açık. 03 alt işleri (03.1–03.4) tamam; 03.5 12'ye bağlı.

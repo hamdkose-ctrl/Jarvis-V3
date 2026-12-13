@@ -59,9 +59,11 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
         "kind=task, action=null, missing_fields içinde eksik kararı belirt ve açıklama iste.",
         "task_shape task dışında null. Task ise intent içinde istenen işlemleri kısaca belirt ve "
         "kapsamını araçlardan bağımsız seç. scheduled: ileri zamana bağlı. "
-        "direct: tek basit işlem veya tek görev kontrolü. Ayrı hedeflere ayrı sorgular batch. "
-        "Her işlem için girdiler baştan verildiyse batch. Sadece bir adımın çıktısı diğerinin "
-        "girdisi oluyorsa long. Birden çok işlemde intent içinde bu bağı ya da bağımsızlığı belirt.",
+        "long: önce bilgi toplama, sonra bu veriden seçim, analiz, gruplama veya çıktı üretme "
+        "gibi bağımlı adımlar. Tek bir sonuç istenmesi işi tek adım yapmaz. "
+        "batch: birbirinin sonucuna ihtiyaç duymayan ayrı işlemler veya ayrı hedeflere sorgular. "
+        "direct: yalnız tek basit işlem veya tek görev kontrolü. Araç veya bilgi eksikse de "
+        "task_shape istenen işin biçimidir, null bırakma.",
         "En son reply alanında Türkçe ve kısa yanıt ver. İşlem yapamazsın, yaptığını iddia etme. "
         "Uygun araç yoksa action=null ve sınırı dürüstçe bildir.",
         "Yalnız aşağıdaki katalog kartlarındaki capability/domain/expert kimliklerini kullan.",
@@ -168,6 +170,7 @@ async def decide(hub: ProviderHub, profile: ProfilePaths, context: ConversationC
             "\nClassify this Turkish utterance as a whole. Identify the outer speech act first. "
             "A report of a request is chat, not permission to act on the reported words. "
             "Use the complete Turkish numeral including tens. Check every target. "
+            "Distinguish independent operations (batch) from dependent steps (long). "
             "Return one JSON decision."),
     ]
     for attempt in range(2):
