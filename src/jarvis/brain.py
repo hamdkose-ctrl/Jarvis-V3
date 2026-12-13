@@ -5,7 +5,7 @@ history and the references the trusted origin observed. It proposes; it never
 executes, authorizes or invents a capability.
 """
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 import json
 
 from .capability import Support
@@ -165,6 +165,17 @@ def system_prompt(catalog: Catalog, context: ConversationContext, *, include_rec
     return "\n".join(lines)
 
 
+def prompt_memory_sources(context: ConversationContext, *, include_recall: bool):
+    """Exact bounded Memory provenance, not a Brain decision or an action reference."""
+    sources = [("preference", item.key) for item in context.preferences[:MAX_PREFERENCES]]
+    sources.extend(("event", turn.request.request_id)
+                   for turn in context.model_history[-MAX_HISTORY:])
+    if include_recall:
+        sources.extend(("knowledge", str(item.version)) for item in context.recalled_knowledge[:4])
+        sources.extend(("event", turn.request.request_id) for turn in context.recalled_events[:4])
+    return tuple(dict.fromkeys(sources))
+
+
 class BrainContractError(ValueError):
     """The model could not produce a valid decision even after one bounded repair."""
 
@@ -177,6 +188,7 @@ class BrainTurn:
     prompt_chars: int
     provider_id: str
     model_id: str
+    memory_sources: tuple[tuple[str, str], ...] = field(default=(), repr=False)
 
     @property
     def reply_text(self) -> str:
@@ -222,7 +234,8 @@ async def decide(hub: ProviderHub, profile: ProfilePaths, context: ConversationC
                              ModelMessage(MessageRole.USER,
                                           REPAIR_PROMPT.format(reason=str(error)[:80]))))
             continue
-        return BrainTurn(decision, len(prompt), reply.provider_id, reply.model_id)
+        return BrainTurn(decision, len(prompt), reply.provider_id, reply.model_id,
+                         prompt_memory_sources(context, include_recall=allow_recall))
     raise BrainContractError("contract_mismatch")
 
 
