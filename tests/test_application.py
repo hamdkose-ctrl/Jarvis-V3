@@ -403,8 +403,10 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual([turn.request.source for turn in turns], received)
         self.assertRegex(turns[0].reply, r"clock.read; gözlenen=\d\d:\d\d:\d\d")
         output = open_voice.return_value
+        observed = turns[0].reply.rsplit("gözlenen=", 1)[1]
+        hour, minute, _ = observed.split(":")
         self.assertEqual([call.args[0] for call in output.speak.call_args_list],
-                         [turn.reply for turn in turns])
+                         [f"Saat {int(hour)} {minute}.", turns[1].reply])
         output.stop.assert_called_once_with()
 
     def test_written_model_report_cannot_execute_or_store_a_success_claim(self):

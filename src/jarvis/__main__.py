@@ -10,7 +10,7 @@ import sqlite3
 import sys
 import warnings
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timezone
 from pathlib import Path
 from time import perf_counter
 from uuid import uuid4
@@ -109,7 +109,7 @@ def report_core_verdict(log, decision, catalog, scope, received, *, worker, inst
     verdict = permission_apply(decision, catalog, scope, instruction=instruction)
     record(log, decision.request.session_id, "core.verdict", "ok", received,
            request=decision.request, error_code=core_reason(verdict))
-    accepted = False
+    receipt = None
     if not isinstance(verdict, Authorization):
         response = core_describe(verdict)
     else:
@@ -121,10 +121,11 @@ def report_core_verdict(log, decision, catalog, scope, received, *, worker, inst
                    waiting_started, request=decision.request)
             print("JARVIS: Bekleme durdu. Windows işleminin sonucu doğrulanmadı.", flush=True)
             raise
-        accepted = isinstance(step, Receipt)
-        record(log, decision.request.session_id, "worker.result", "ok" if accepted else "error",
+        if isinstance(step, Receipt):
+            receipt = step
+        record(log, decision.request.session_id, "worker.result", "ok" if receipt else "error",
                started, finished=finished, request=decision.request,
-               error_code=None if accepted else "worker.unverified")
+               error_code=None if receipt else "worker.unverified")
         response = step_describe(step)
     if isinstance(verdict, Refused) and verdict.reason is Refusal.MISSING_DATA:
         response = response.rstrip(".") + ". Netleştirir misin?"
@@ -132,7 +133,23 @@ def report_core_verdict(log, decision, catalog, scope, received, *, worker, inst
         preview = task_preview(decision)
         if preview:
             response += " " + preview
-    return response, accepted
+    return response, receipt
+
+
+def spoken_response(response, receipt):
+    """Use observed values to speak normally while retaining the terminal receipt."""
+    if receipt is None:
+        return response
+    capability = receipt.authorization.capability.capability_id
+    if capability == "clock.read":
+        observed = time.fromisoformat(receipt.observed)
+        return f"Saat {observed.hour} {observed.minute:02d}."
+    if capability == "date.read":
+        observed = date.fromisoformat(receipt.observed)
+        months = ("Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
+                  "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık")
+        return f"Bugün {observed.day} {months[observed.month - 1]} {observed.year}."
+    return "İşlem tamamlandı."
 
 
 def control_proposal(capability_id, value):
@@ -161,16 +178,16 @@ def run_local_control(profile, started, proposal):
         record(log, origin.session_id, "application.started", "ok", started)
         record(log, origin.session_id, "request.received", "ok", started, request=request)
         try:
-            response, accepted = report_core_verdict(
+            response, receipt = report_core_verdict(
                 log, Instruction(request, proposal), worker.catalog, scope, started, worker=worker,
             )
         except KeyboardInterrupt:
             record(log, origin.session_id, "application.stopped", "cancelled", started)
             raise
         print("JARVIS: " + response, flush=True)
-        record(log, origin.session_id, "application.stopped", "ok" if accepted else "error", started,
-               error_code=None if accepted else "control.unverified")
-    return 0 if accepted else 1
+        record(log, origin.session_id, "application.stopped", "ok" if receipt else "error", started,
+               error_code=None if receipt else "control.unverified")
+    return 0 if receipt else 1
 
 
 def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
@@ -195,10 +212,10 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                   file=sys.stderr, flush=True)
         output = VoiceOutput.open(speech_model_dir, speaker, on_error=output_error)
 
-    def publish(response):
+    def publish(response, receipt=None):
         print("JARVIS: " + response, flush=True)
         if output is not None:
-            output.speak(response)
+            output.speak(spoken_response(response, receipt))
 
     if source is RequestSource.VOICE:
         requests = microphone_requests(origin, voice_model_dir, microphone, output=output)
@@ -234,9 +251,9 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     record(log, session_id, "reflex.matched", "ok", reflex_started,
                            finished=reflex_finished, request=request)
                     control = Instruction(request, proposal)
-                    response, _ = report_core_verdict(log, control, catalog, scope, received,
+                    response, receipt = report_core_verdict(log, control, catalog, scope, received,
                                                    worker=worker)
-                    publish(response)
+                    publish(response, receipt)
                     continue
                 # Only answers that already existed when this turn was typed are observable.
                 context = build_context(memory, conversation_id, request, origin=origin,
@@ -270,6 +287,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                           "Soruyu daha açık yazar mısınız?", flush=True)
                 else:
                     decision = turn.decision
+                    receipt = None
                     record(log, session_id, "brain.decided", "ok", received, request=request)
                     pending = context.open_question
                     unresolved = False
@@ -301,7 +319,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         instruction = read_instruction(request, decision.action)
                         if instruction is None and (turn.provider_id, turn.model_id) == _WINDOWS_DIRECT_ENGINE:
                             instruction = local_console
-                        response, _ = report_core_verdict(
+                        response, receipt = report_core_verdict(
                             log, decision, catalog, scoped, received, worker=worker, instruction=instruction,
                         )
                     else:
@@ -309,7 +327,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     memory.record_reply(conversation_id, request.request_id, response,
                                         provider_id=turn.provider_id, model_id=turn.model_id,
                                         created_at=datetime.now(timezone.utc))
-                    publish(response)
+                    publish(response, receipt)
         except KeyboardInterrupt:
             record(log, session_id, "application.stopped", "cancelled", started)
             print("\nJARVIS: Kapatıldı.", flush=True)
