@@ -598,8 +598,10 @@ class CorePlanningTests(unittest.TestCase):
                                         origin=origin).lifecycle, GoalLifecycle.CANCELLED)
 
     def test_text_ingress_real_provider_boundary_and_registered_observation_revision(self):
-        """Controlled model, real Brain/wire/CLI, actual SQLite and file observation."""
+        """Controlled model, real Brain/wire, desktop text and gated voice, real SQLite."""
         from jarvis.__main__ import text_session
+        from jarvis.desktop_session import DesktopSession
+        from jarvis.voice_input import CaptureGate
         memory = Memory(self.profile)
         self.conv = memory.create_conversation(datetime.now(timezone.utc))
         source = self.profile.root.parent / "input.txt"
@@ -648,6 +650,8 @@ class CorePlanningTests(unittest.TestCase):
         route = ModelRoute("local", "controlled-plan", ModelAccess.LOCAL)
         calls = []
         parent = self
+        reported = threading.Event()
+        admitted_during_voice = []
         class Model:
             async def generate(self, route, call, *, credential):
                 calls.append(call)
@@ -665,6 +669,11 @@ class CorePlanningTests(unittest.TestCase):
                 elif len(calls) == 3:
                     parent.assertTrue(entered.is_set())
                     parent.assertFalse(release.is_set())
+                    parent.assertIs(call.request.source, RequestSource.VOICE)
+                    release.set()
+                    parent.assertTrue(await asyncio.to_thread(reported.wait, 3))
+                    desktop.consume_pending()
+                    admitted_during_voice.append(desktop._submit("Bu sesli isteğin ortasına girme"))
                     second_turn.set()
                     result = BrainDecision(call.request, DecisionKind.TASK, "Sayıyı oku",
                                            GoalRelation.NEW, "fixture", "fixture", TaskShape.DIRECT,
@@ -675,24 +684,46 @@ class CorePlanningTests(unittest.TestCase):
                 return ModelReply(route.model_id, raw)
         providers = ProviderHub((ProviderBinding(route, Model(), (ModelClass.BRAIN,)),))
         output = io.StringIO()
-        class Input:
-            def isatty(self):
-                return False
+        class ControlledDesktop(DesktopSession):
+            def configure(self, text_origin, voice_origin, *_):
+                self._text_origin, self._voice_origin = text_origin, voice_origin
 
-            def __iter__(self):
+            def consume_pending(self):
+                while not self._events.empty():
+                    self._consume(*self._events.get_nowait())
+
+            def notice(self, text):
+                super().notice(text)
+                reported.set()
+
+            def request_status(self, text):
+                super().request_status(text)
+                reported.set()
+
+            def requests(self):
                 try:
-                    yield "Önceki hesabı üç kat olarak değiştir"
-                    parent.assertTrue(entered.wait(5), "accepted plan did not start in the session")
-                    yield "Sayıyı oku"
+                    parent.assertTrue(self._submit("Önceki hesabı üç kat olarak değiştir"))
+                    yield self._requests.get_nowait()
+                    self.consume_pending()
+                    parent.assertTrue(entered.wait(3), "accepted plan did not start in the session")
+                    gate = CaptureGate()
+                    voice = self._voice_origin
+                    token = gate.begin(voice.profile_id, voice.session_id)
+                    parent.assertTrue(gate.release(token))
+                    self._consume("final", gate.final(token, "Sayıyı oku"))
+                    yield self._requests.get_nowait()
                     parent.assertTrue(second_turn.is_set())
                 finally:
                     release.set()
 
-        with patch("sys.stdin", Input()), redirect_stdout(output):
+        desktop = ControlledDesktop(None)
+        with redirect_stdout(output):
             code = text_session(self.profile, perf_counter(), hub=providers, route=route,
                                 conversation_id=self.conv, catalog=catalog, workers=workers,
-                                verifiers=verifiers)
+                                verifiers=verifiers, desktop=desktop, voice_model_dir=Path("controlled"))
         self.assertEqual(code, 0)
+        self.assertEqual(admitted_during_voice, [False],
+                         'background plan status unlocked a foreground request')
         self.assertEqual(len(calls), 3)  # two decisions, exactly one plan model call
         self.assertEqual(verified, ["fixture.read"])
         current = self.core.read(state.identity.goal_id, self.conv, request, origin=self.origin)

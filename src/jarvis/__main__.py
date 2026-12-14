@@ -260,8 +260,13 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
         if desktop is not None:
             desktop.request_status(message)
 
+    def plan_notice(message):
+        print("JARVIS: " + message, flush=True)
+        if desktop is not None:
+            desktop.notice(message)
+
     plans = SchedulerSession(goal_core, catalog=catalog, workers=planning_workers,
-                             verifiers=planning_verifiers, report=request_status,
+                             verifiers=planning_verifiers, report=plan_notice,
                              resource_probe=WindowsResourceProbe())
     on_working = None if desktop is None else desktop.working
     if desktop is not None:
