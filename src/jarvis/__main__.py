@@ -30,7 +30,7 @@ from .core_goals import (
 from .decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape
 from .plan_model import PlanUnavailable, propose_plan
 from .windows_device import WindowsDevice
-from .windows_worker import WindowsWorker, read_instruction
+from .windows_worker import WindowsWorker
 from .worker import Receipt, describe as step_describe, execute
 from .permission import apply as permission_apply
 from .credentials import CredentialError, ProfileSecrets
@@ -464,7 +464,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             available_references=tuple(dict.fromkeys(
                                 context.selected_references + context.available_references)),
                         )
-                        instruction = read_instruction(request, decision.action)
+                        instruction = (catalog.read_input(request, decision.action)
+                                       if catalog.read_input is not None else None)
                         if instruction is None and (turn.provider_id, turn.model_id) == _WINDOWS_DIRECT_ENGINE:
                             instruction = ingress
                         response, receipt = report_core_verdict(

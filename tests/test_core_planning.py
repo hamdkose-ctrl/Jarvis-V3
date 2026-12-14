@@ -17,7 +17,7 @@ from uuid import uuid4
 from jarvis.capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
 from jarvis.catalog import Catalog, CatalogEntry
 from jarvis.core_goals import GoalCore, GoalConflict, GoalResolution, describe_resolution
-from jarvis.core import Authorization, TrustedScope
+from jarvis.core import Authorization, Instruction, Mismatch, TrustedScope
 from jarvis.decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape
 from jarvis.paths import ProfilePaths
 from jarvis.planning import PlanProposal, PlanStep, StepInput
@@ -26,9 +26,17 @@ from jarvis.provider import (ModelAccess, ModelRoute, ModelReply, OutputMode, Mo
                              ProviderBinding, ProviderHub)
 from jarvis.memory import Memory
 from jarvis.wire import encode_message
-from jarvis.request import ContextReference, RequestOrigin, RequestSource
+from jarvis.request import ContextReference, RequestOrigin, RequestSource, UIInput
 from jarvis.runtime import Correlation, EffectState, GoalLifecycle, ResultStatus
 from jarvis.worker import NotAuthorized, Receipt, WorkerResult, execute
+
+def fixture_read_input(request, action):
+    # Only deterministic test capabilities have this synthetic data source.
+    if action.capability_id in {"clock.read", "test.read", "test.calculate", "test.present",
+                                "fixture.read", "fixture.multiply", "fixture.render"}:
+        return Instruction(request, action)
+    return None
+
 
 def fixture_observation(auth, correlation, value):
     return WorkerResult(correlation, auth.capability.capability_id, ResultStatus.SUCCEEDED,
@@ -79,7 +87,7 @@ class CorePlanningTests(unittest.TestCase):
 
     def catalog(self):
         return Catalog(self.hub, tuple(CatalogEntry(c.capability_id, c.summary, c.summary)
-                                       for c in self.hub.capabilities))
+                                       for c in self.hub.capabilities), read_input=fixture_read_input)
 
     def install(self, proposal, request, origin=None, **kwargs):
         return self.core.install_plan(proposal, request, self.conv,
@@ -109,6 +117,67 @@ class CorePlanningTests(unittest.TestCase):
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
         self.assertEqual(GoalCore(self.profile).read(state.identity.goal_id, self.conv, request,
                                                      origin=self.origin), installed)
+
+    def test_plan_uses_the_same_trusted_windows_read_binding_for_text_and_voice(self):
+        from jarvis.core import Refused
+        from jarvis.windows_device import WindowsDevice
+        from jarvis.windows_worker import WindowsWorker
+
+        worker = WindowsWorker(WindowsDevice())
+        catalog = worker.catalog
+        for source, zone in ((RequestSource.TEXT, "UTC"), (RequestSource.VOICE, "local"),
+                             (RequestSource.TEXT, "local")):
+            with self.subTest(source=source, zone=zone):
+                origin = replace(self.origin, source=source)
+                request = self.request(origin)
+                state = self.core.resolve(BrainDecision(request, DecisionKind.TASK, request.text,
+                                                        GoalRelation.NEW, task_shape=TaskShape.LONG), self.conv,
+                                          origin=origin, cards=()).state
+                step = PlanStep(uuid4().hex, ActionProposal("clock.read", (Argument("zone", zone),)),
+                                "Saati oku", "Saat sonucu")
+                plan = self.core.install_plan(self.candidate(request, state, (step,)), request,
+                                              self.conv, origin=origin, catalog=catalog)
+                trace = Correlation.from_request(request, goal=plan.identity, plan_version=plan.plan_version,
+                                                step_id=step.step_id, attempt_id=uuid4().hex)
+                with patch.object(CapabilityHub, "validate", autospec=True,
+                                  side_effect=CapabilityHub.validate) as validate:
+                    verdict = self.core.authorize_plan_step(trace, request, self.conv,
+                                                            origin=origin, catalog=catalog)
+                    with self.subTest("single catalog validation"):
+                        self.assertEqual(validate.call_count, 1)
+                if zone == "UTC":
+                    self.assertIsInstance(verdict, Refused)
+                    with patch.object(worker, "run") as dispatch:
+                        outcome = asyncio.run(execute(verdict, worker.registry, TrustedScope("p", request.session_id),
+                                                      verifiers=worker.verifiers))
+                    self.assertIsInstance(outcome, NotAuthorized)
+                    dispatch.assert_not_called()
+                else:
+                    self.assertIsInstance(verdict, Authorization)
+                    self.assertEqual(verdict.request.source, source)
+                    with patch.object(CapabilityHub, "validate", autospec=True,
+                                      side_effect=CapabilityHub.validate) as validate:
+                        self.assertTrue(self.core.revalidate_plan_authorization(
+                            verdict, self.conv, origin=origin, catalog=catalog))
+                    self.assertEqual(validate.call_count, 1)
+                    unavailable = replace(catalog, read_input=None)
+                    self.assertIsInstance(self.core.authorize_plan_step(
+                        trace, request, self.conv, origin=origin, catalog=unavailable), Refused)
+
+    def test_plan_read_does_not_expand_phone_or_mismatched_ui_authority(self):
+        from jarvis.core import Refusal, Refused
+        from jarvis.windows_worker import WindowsWorker
+
+        catalog = WindowsWorker.catalog
+        for source, arguments in ((RequestSource.PHONE, {"text": "Saati oku"}),
+                                  (RequestSource.UI, {"ui": UIInput("date.read")})):
+            with self.subTest(source=source):
+                origin = replace(self.origin, source=source)
+                request = origin.create(uuid4().hex, datetime.now(timezone.utc), **arguments)
+                action = ActionProposal("clock.read", (Argument("zone", "local"),))
+                verdict = self.core._plan_verdict(request, action, origin, catalog)
+                self.assertIsInstance(verdict, Refused)
+                self.assertIs(verdict.reason, Refusal.SCOPE_MISMATCH)
 
     def test_production_read_worker_and_stale_plan_fence(self):
         from jarvis.windows_device import WindowsDevice
@@ -260,7 +329,7 @@ class CorePlanningTests(unittest.TestCase):
         )
         self.hub = CapabilityHub(capabilities)
         catalog = Catalog(self.hub, tuple(CatalogEntry(c.capability_id, c.summary, c.summary)
-                                          for c in capabilities))
+                                          for c in capabilities), read_input=fixture_read_input)
         request, state = self.new()
         read = PlanStep(uuid4().hex, ActionProposal("test.read"), "Oku", "Sayı okundu")
         calc = PlanStep(uuid4().hex, ActionProposal("test.calculate"), "Hesapla", "Sonuç hesaplandı",
@@ -315,6 +384,16 @@ class CorePlanningTests(unittest.TestCase):
         self.assertIsInstance(authorize_step(independent, installed, request, self.origin), Authorization)
         self.assertIsInstance(asyncio.run(execute(read_auth, workers, read_auth.scope, verifiers=verifiers)), NotAuthorized)
         self.assertEqual(calls, [])
+        source.unlink()
+        self.assertIsInstance(perform(read_auth, self.origin), Mismatch)
+        for dependent in (calc, output):
+            with self.assertRaisesRegex(GoalConflict, "plan_dependencies_incomplete"):
+                authorize_step(dependent, installed, request, self.origin)
+        self.assertEqual(calls, ["test.read"])
+        self.assertEqual(self.core.read(installed.identity.goal_id, self.conv, request,
+                                        origin=self.origin), installed)
+        source.write_text("21", encoding="utf-8")
+        calls.clear()
         receipt = perform(read_auth, self.origin)
         self.assertIsInstance(receipt, Receipt)
         observed = accept(receipt, self.origin)
@@ -353,7 +432,7 @@ class CorePlanningTests(unittest.TestCase):
         first = PlanStep(uuid4().hex, ActionProposal("clock.read"), "İlk", "Saat okundu")
         second = replace(first, step_id=uuid4().hex, description="İkinci")
         installed = self.install(self.candidate(request, state, (first, second)), request)
-        catalog = Catalog(self.hub, (CatalogEntry("clock.read", "Clock", "Read"),))
+        catalog = Catalog(self.hub, (CatalogEntry("clock.read", "Clock", "Read"),), read_input=fixture_read_input)
         def candidate(step):
             return Correlation.from_request(request, goal=state.identity, plan_version=installed.plan_version,
                                             step_id=step.step_id, attempt_id=uuid4().hex)

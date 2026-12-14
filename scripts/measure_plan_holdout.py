@@ -30,6 +30,14 @@ from jarvis.runtime import Correlation, EffectState, ResultStatus
 from jarvis.worker import Receipt, WorkerResult, execute
 
 
+def fixture_read_input(request, action):
+    from jarvis.core import Instruction
+
+    if action.capability_id in {"fixture.read", "fixture.multiply", "fixture.render"}:
+        return Instruction(request, action)
+    return None
+
+
 def fixture_catalog():
     caps = (
         Capability("fixture.read", "fixture", "fixture", "Test kaydından sayı oku",
@@ -43,7 +51,7 @@ def fixture_catalog():
                    ValueKind.TEXT, EffectKind.READ_ONLY),
     )
     return Catalog(CapabilityHub(caps), tuple(CatalogEntry(c.capability_id, c.summary, c.summary)
-                                               for c in caps))
+                                               for c in caps), read_input=fixture_read_input)
 
 
 def expected_chain(plan, factor):

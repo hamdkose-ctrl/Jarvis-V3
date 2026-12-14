@@ -15,11 +15,12 @@ import unicodedata
 from uuid import uuid4
 
 from .capability import EffectKind
-from .core import Authorization, Instruction, Receipt, Risk, TrustedScope, authorize
-from .decision import BrainDecision, ContractValue, DecisionKind, GoalRelation, TaskShape, require_value
+from .core import Authorization, Receipt, Refusal, Refused, TrustedScope, authorize
+from .decision import (BrainDecision, ContractValue, DecisionKind, ExpertProposal, GoalRelation,
+                       TaskShape, require_value)
 from .paths import ProfilePaths
 from .planning import PlanProposal, describe_plan, reusable_step_candidates, validate_catalog
-from .request import (ContextReference, Request, RequestOrigin, require_identifier,
+from .request import (ContextReference, Request, RequestOrigin, RequestSource, require_identifier,
                       check_references, require_text, require_references)
 from .runtime import Correlation, EffectState, GoalIdentity, GoalLifecycle, Progress, ResultStatus
 from .wire import decode_plan_record
@@ -825,9 +826,15 @@ class GoalCore:
                             request.request_id, origin.available_references)
 
     def _plan_verdict(self, request, action, origin, catalog):
-        if catalog.hub.validate(action).effect_kind is not EffectKind.READ_ONLY:
+        if (request.source not in (RequestSource.TEXT, RequestSource.VOICE, RequestSource.UI)
+                or request.ui is not None and request.ui.action_id != action.capability_id):
+            return Refused(Refusal.SCOPE_MISMATCH, "Plan adımı bu girişle eşleşmiyor.", action)
+        capability = catalog.hub.get(action.capability_id)
+        if capability.effect_kind is not EffectKind.READ_ONLY:
             raise GoalConflict("plan_effect_not_yet_supported")
-        return authorize(Instruction(request, action), catalog, self._plan_scope(request, origin))
+        proposal = ExpertProposal(request, capability.expert_id, action)
+        instruction = catalog.read_input(request, action) if catalog.read_input is not None else None
+        return authorize(proposal, catalog, self._plan_scope(request, origin), instruction=instruction)
 
     def _check_install_snapshot(self, db, old, proposal, request, conversation_id):
         if (old.conversation_id != conversation_id or proposal.shape is not old.task_shape
@@ -984,8 +991,6 @@ class GoalCore:
         """
         state = self.assert_plan_current(correlation, conversation_id, request, origin=origin)
         action = self._bound_plan_action(state, correlation, origin)
-        if catalog.hub.get(action.capability_id).effect_kind is not EffectKind.READ_ONLY:
-            raise GoalConflict("plan_effect_not_yet_supported")
         verdict = self._plan_verdict(request, action, origin, catalog)
         return replace(verdict, correlation=correlation) if isinstance(verdict, Authorization) else verdict
 
@@ -996,14 +1001,8 @@ class GoalCore:
         self._scope(request, origin)
         self._check_plan_correlation(state, auth.correlation, conversation_id, request)
         action = self._bound_plan_action(state, auth.correlation, origin)
-        capability = catalog.hub.validate(action)
-        if (auth.scope != self._plan_scope(request, origin)
-                or auth.risk is not Risk.READ or capability.effect_kind is not EffectKind.READ_ONLY
-                or auth.capability != capability or auth.proposal.capability_id != action.capability_id
-                or not action.matches_arguments(auth.proposal.arguments)):
-            raise GoalConflict("plan_authorization_mismatch")
-        # The same shared Core check still applies to the fresh bound action.
-        # A dataclass carrying the right correlation is not sufficient authority.
+        # Recompute the canonical verdict for the fresh bound action; correlation
+        # alone cannot authorize a call, and the common Core validates it once.
         verdict = self._plan_verdict(request, action, origin, catalog)
         if not isinstance(verdict, Authorization) or replace(verdict, correlation=auth.correlation) != auth:
             raise GoalConflict("plan_authorization_mismatch")
