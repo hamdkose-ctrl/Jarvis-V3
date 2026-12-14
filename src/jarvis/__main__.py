@@ -27,9 +27,10 @@ from .core_goals import (
     CONTROL_REFERENCES, BrainFeedback, GoalConflict, GoalCore, GoalResolution, GoalStorageError,
     describe_resolution,
 )
-from .decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation
+from .decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape
+from .plan_model import PlanUnavailable, propose_plan
 from .windows_device import WindowsDevice
-from .windows_worker import WindowsWorker, read_instruction
+from .windows_worker import WindowsWorker
 from .worker import Receipt, describe as step_describe, execute
 from .permission import apply as permission_apply
 from .credentials import CredentialError, ProfileSecrets
@@ -214,7 +215,7 @@ def run_local_control(profile, started, proposal):
 def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                  allow_alternative=False, task_class=None, conversation_id=None,
                  voice_model_dir=None, microphone=None, speech_model_dir=None, speaker=None,
-                 desktop=None) -> int:
+                 desktop=None, catalog=None, workers=None) -> int:
     memory = Memory(profile)
     goal_core = GoalCore(profile)
     if conversation_id is not None:
@@ -228,7 +229,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
     origin = voice_origin if source is RequestSource.VOICE else text_origin
     scope = TrustedScope(origin.profile_id, origin.session_id, origin.owner_id)
     worker = WindowsWorker(WindowsDevice())
-    catalog = worker.catalog
+    catalog = worker.catalog if catalog is None else catalog
+    planning_workers = worker.registry if workers is None else workers
     interactive = desktop is None and source is RequestSource.TEXT and sys.stdin is not None and sys.stdin.isatty()
     output = None
     if speech_model_dir is not None:
@@ -403,11 +405,43 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                 and not decision.missing_fields):
                             memory.answer_question(conversation_id, pending.request_id,
                                                    answered_by=goal_resolution.source_answered_by or request.request_id)
+                        state = goal_resolution.state
+                        response = describe_resolution(goal_resolution)
+                        if (state is not None and state.task_shape in (TaskShape.BATCH, TaskShape.LONG)
+                                and state.current_plan is None and not decision.missing_fields
+                                and request.request_id == (state.last_request_id or state.original_request_id)
+                                and decision.relation in (GoalRelation.NEW, GoalRelation.ADD, GoalRelation.CHANGE,
+                                                          GoalRelation.CONTINUE, GoalRelation.RESUME)):
+                            try:
+                                proposal = asyncio.run(propose_plan(
+                                    hub, profile, state, decision, catalog, route=route,
+                                    available_references=goal_origin.available_references,
+                                    allow_alternative=allow_alternative,
+                                    on_event=lambda event: write_event(log, event)))
+                                state = goal_core.install_plan(
+                                    proposal, request, conversation_id, origin=goal_origin,
+                                    catalog=catalog, workers=planning_workers,
+                                    expected_expert_id=decision.expert_id,
+                                    expected_domain_id=decision.domain_id)
+                                response = describe_resolution(GoalResolution(state=state))
+                                record(log, session_id, "plan.installed", "ok", received, request=request, goal=state)
+                            except PlanUnavailable as error:
+                                record(log, session_id, "plan.unavailable", "waiting", received,
+                                       request=request, error_code=str(error))
+                                response += " Plan henüz oluşturulmadı; uygun yetenek veya geçerli plan yok."
+                            except ProviderError as error:
+                                record(log, session_id, "plan.unavailable", "waiting", received,
+                                       request=request, error_code=error.problem.value)
+                                response += " Plan için model erişimi sağlanamadı."
+                            except (GoalConflict, GoalStorageError):
+                                record(log, session_id, "plan.conflict", "waiting", received,
+                                       request=request, error_code="plan_conflict")
+                                response = "Hedef değişti veya plan güvenle kabul edilemedi; yeni plan kurulmadı."
                         record(log, session_id, "goal.resolved", "waiting" if goal_resolution.feedback else "ok",
-                               received, request=request, goal=goal_resolution.state,
+                               received, request=request, goal=state,
                                error_code=None if goal_resolution.feedback is None else
                                "goal." + goal_resolution.feedback.reason)
-                        publish(request, describe_resolution(goal_resolution), turn=turn)
+                        publish(request, response, turn=turn)
                         continue
                     unresolved = source_answer and not source_valid
                     if source_answer and source_valid and not decision.missing_fields:
@@ -430,7 +464,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             available_references=tuple(dict.fromkeys(
                                 context.selected_references + context.available_references)),
                         )
-                        instruction = read_instruction(request, decision.action)
+                        instruction = (catalog.read_input(request, decision.action)
+                                       if catalog.read_input is not None else None)
                         if instruction is None and (turn.provider_id, turn.model_id) == _WINDOWS_DIRECT_ENGINE:
                             instruction = ingress
                         response, receipt = report_core_verdict(

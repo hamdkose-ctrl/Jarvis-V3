@@ -60,8 +60,8 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 | 05 | Core ve hafif yetki | TAMAMLANDI | 01–04 | Kullanıcıyı yormayan gerçek yürütme sınırı. |
 | 06 | Refleks ve ilk Windows araçları | TAMAMLANDI | 05 | İlk kullanılabilir yazılı PC asistanı. |
 | 07 | Ses ve persona | DAR TESLİM BİRLEŞTİ | 06; ses olayları 01'de tanımlanan aynı girişten gider. | İlk gerçek voice-first JARVIS. |
-| 08 | Hedef ve yaşam döngüsü | AKTİF | 05–07 | Tek kalıcı görev gerçeği. |
-| 09 | Planlama | BAŞLANMADI | 08 | Tek planlama sözleşmesi. |
+| 08 | Hedef ve yaşam döngüsü | TAMAMLANDI | 05–07 | Tek kalıcı görev gerçeği. |
+| 09 | Planlama | AKTİF | 08 | Tek planlama sözleşmesi. |
 | 10 | Canonical Scheduler | BAŞLANMADI | 08–09 | Çok görevli tek motor. |
 | 11 | Kalıcı sonuç ve etkiler | BAŞLANMADI | 08–10 | Güvenilir teslim ve restart. |
 | 12 | Hafıza ve kişisel uyum | BAŞLANMADI | 03,08,11 | Kullanıcıyı tanıyan JARVIS. |
@@ -290,7 +290,7 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. 21.6 deney hedefleri: konuşma bit
 
 ### 08 — Hedef ve yaşam döngüsü
 
-**Durum:** AKTİF — #27
+**Durum:** TAMAMLANDI
 **Bağımlılık:** 05–07  
 **Kazanım:** Tek kalıcı görev gerçeği.
 
@@ -304,11 +304,11 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. 21.6 deney hedefleri: konuşma bit
 
 **Gerçek kabul:** İki gerçek kayıt aç, doğru hedefi değiştir/durdur; yanlış owner ve eski sürüm reddedilir. İptal yeni yürütme teklifini geçersiz kılar. Diğer işin ve konuşmanın durumu korunur.
 
-**Kanıt / SHA:** Henüz yok.
+**Kanıt / SHA:** [#27](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/27), test edilen `baa7919a600f2e3834cd7838319fa09e7c6fbc49`, ana dal `82f042822871c1534b31d8cdfbb750858314c01c`, dosya farkı yok. Windows 306 başarılı + 1 beklenen atlama; canlı 9/9 iki koşu, bağımsız kod denetimi engel bulmadı.
 
 ### 09 — Planlama
 
-**Durum:** BAŞLANMADI  
+**Durum:** AKTİF — #25
 **Bağımlılık:** 08  
 **Kazanım:** Tek planlama sözleşmesi.
 
