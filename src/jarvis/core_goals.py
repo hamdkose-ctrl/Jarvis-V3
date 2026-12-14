@@ -421,7 +421,7 @@ class GoalCore:
 
     def card_page(self, conversation_id, request: Request, *, origin: RequestOrigin, offset=0):
         """Bounded typed paging. Open goals first; order is never a target selection."""
-        return self._load_cards(conversation_id, request, origin, offset=offset)
+        return self._load_cards(conversation_id, request, origin, offset=offset, find_related=False)
 
     def relevant_cards(self, conversation_id, request: Request, *, origin: RequestOrigin):
         """Surface possible targets from the entire conversation, never decide meaning."""
@@ -435,7 +435,10 @@ class GoalCore:
         if not self._path.exists():
             return (), False
         with self._transaction() as db:
-            return self._read_cards(db, conversation_id, request, offset=offset, find_related=find_related)
+            if find_related:
+                cards, more, _ = self._read_related_view(db, conversation_id, request)
+                return cards, more
+            return self._read_cards(db, conversation_id, request, offset=offset)
 
     def observe(self, conversation_id, request: Request, *, origin: RequestOrigin) -> GoalObservation:
         self._scope(request, origin)
@@ -443,14 +446,11 @@ class GoalCore:
         if not self._path.exists():
             return GoalObservation(request, conversation_id)
         with self._transaction() as db:
-            cards, more = self._read_cards(db, conversation_id, request, find_related=True)
+            cards, more, versions = self._read_related_view(db, conversation_id, request)
             questions = self._read_questions(db, conversation_id)
-            # This includes off-page versions without exposing off-page cards to Brain.
-            versions = (self._read_versions(db, conversation_id) if more else
-                        tuple((card.reference, card.lifecycle) for card in cards))
             return GoalObservation(request, conversation_id, cards, more, questions, versions)
 
-    def _read_cards(self, db, conversation_id, request, *, offset=0, find_related=False):
+    def _read_cards(self, db, conversation_id, request, *, offset=0):
         terminal = tuple(sorted(item.value for item in TERMINAL))
         terminal_order = "json_extract(state, '$.lifecycle') IN (" + ",".join("?" for _ in terminal) + ")"
         rows = db.execute(
@@ -475,40 +475,74 @@ class GoalCore:
                     if card.reference == selected[0]:
                         return (card,) + cards[:MAX_CARDS - 1], more or len(cards) == MAX_CARDS
 
-        if not find_related or not more or request.text is None:
-            return cards, more
-        terms = _goal_terms(request.text)
-        if not terms:
-            return cards, more
+        return cards, more
 
-        # Count shared terms within this conversation only. Rank by the rarest
-        # shared term first, so any number of common words cannot hide a named goal.
-        frequencies = Counter()
-        matches = []
-        rows = db.execute(
-            "SELECT id, json_extract(state, '$.intent'), json_extract(state, '$.lifecycle') "
-            "FROM goals WHERE conversation=? ORDER BY id", (conversation_id,))
-        for goal_id, intent, lifecycle in rows:
-            shared = terms & _goal_terms(intent) if isinstance(intent, str) else frozenset()
-            exact_id = goal_id in terms
-            if exact_id or shared:
-                frequencies.update(shared)
-                matches.append((goal_id, exact_id, shared, lifecycle not in terminal))
+    def _read_related_view(self, db, conversation_id, request):
+        # The same metadata scan supplies ranking and the pre-Brain version fence.
+        # Fetch full states only for the final, bounded set of cards.
+        metadata = {
+            goal_id: (version, lifecycle, intent)
+            for goal_id, version, lifecycle, intent in db.execute(
+                "SELECT id, version, json_extract(state, '$.lifecycle'), "
+                "json_extract(state, '$.intent') FROM goals WHERE conversation=? ORDER BY id",
+                (conversation_id,))
+        }
+        terminal = {item.value for item in TERMINAL}
+        open_ids, terminal_ids = [], []
+        for goal_id, (_, lifecycle, _) in metadata.items():
+            (terminal_ids if lifecycle in terminal else open_ids).append(goal_id)
+        visible = (open_ids + terminal_ids)[:MAX_CARDS]
+        more = len(metadata) > MAX_CARDS
 
-        def rank(item):
-            _, exact_id, shared, open_goal = item
-            return exact_id, tuple(sorted(-frequencies[term] for term in shared)), open_goal
+        selected = tuple(ref for ref in request.context if ref.kind == GOAL_REFERENCE)
+        selected_id = None
+        if len(selected) == 1:
+            goal_id, separator, version = selected[0].reference_id.partition(":")
+            if separator:
+                require_identifier(goal_id, "selected goal id")
+                if goal_id in metadata and version == str(metadata[goal_id][0]):
+                    selected_id = goal_id
+                    if goal_id not in visible:
+                        visible = [goal_id, *visible[:MAX_CARDS - 1]]
 
-        ranked = tuple(item[0] for item in nlargest(MAX_CARDS, matches, key=rank))
-        if not ranked:
-            return cards, more
-        marks = ",".join("?" for _ in ranked)
-        rows = db.execute(
-            "SELECT id, conversation, version, state FROM goals WHERE conversation=? "
-            f"AND id IN ({marks})", (conversation_id, *ranked))
-        by_id = {row[0]: self._row(row).card for row in rows}
-        matched = tuple(by_id[goal_id] for goal_id in ranked)
-        return tuple(dict.fromkeys(matched + cards))[:MAX_CARDS], more
+        if selected_id is None and more and (terms := _goal_terms(request.text or "")):
+            # Literal retrieval only. Brain remains responsible for selecting a target.
+            frequencies = Counter()
+            matches = []
+            for goal_id, (_, lifecycle, intent) in metadata.items():
+                shared = terms & _goal_terms(intent) if isinstance(intent, str) else frozenset()
+                exact_id = goal_id in terms
+                if exact_id or shared:
+                    frequencies.update(shared)
+                    matches.append((goal_id, exact_id, shared, lifecycle not in terminal))
+
+            def rank(item):
+                _, exact_id, shared, open_goal = item
+                return exact_id, tuple(sorted(-frequencies[term] for term in shared)), open_goal
+
+            ranked = (item[0] for item in nlargest(MAX_CARDS, matches, key=rank))
+            visible = list(dict.fromkeys((*ranked, *visible)))[:MAX_CARDS]
+
+        cards = ()
+        if visible:
+            marks = ",".join("?" for _ in visible)
+            rows = db.execute(
+                "SELECT id, conversation, version, state FROM goals WHERE conversation=? "
+                f"AND id IN ({marks})", (conversation_id, *visible))
+            by_id = {row[0]: self._row(row).card for row in rows}
+            cards = tuple(by_id[goal_id] for goal_id in visible)
+
+        if not more:
+            return cards, more, tuple((card.reference, card.lifecycle) for card in cards)
+        versions = []
+        for goal_id, (version, lifecycle, _) in metadata.items():
+            try:
+                lifecycle = GoalLifecycle(lifecycle)
+                require_identifier(goal_id, "candidate goal id")
+            except ValueError:
+                raise GoalStorageError("invalid goal candidate") from None
+            versions.append((ContextReference(GOAL_REFERENCE, f"{goal_id}:{version}"), lifecycle))
+        return cards, more, tuple(versions)
 
     def cards(self, conversation_id, request: Request, *, origin: RequestOrigin, offset=0):
         return self.card_page(conversation_id, request, origin=origin, offset=offset)[0]
@@ -538,20 +572,6 @@ class GoalCore:
                           "FROM goal_questions WHERE conversation=? AND answered_by IS NULL "
                           "ORDER BY rowid DESC LIMIT ?", (conversation_id, MAX_CARDS))
         return tuple(self._question_row(row) for row in rows)
-
-    @staticmethod
-    def _read_versions(db, conversation_id):
-        rows = db.execute("SELECT id, version, json_extract(state, '$.lifecycle') "
-                          "FROM goals WHERE conversation=? ORDER BY id", (conversation_id,))
-        versions = []
-        for goal_id, version, lifecycle in rows:
-            try:
-                lifecycle = GoalLifecycle(lifecycle)
-                require_identifier(goal_id, "candidate goal id")
-            except ValueError:
-                raise GoalStorageError("invalid goal candidate") from None
-            versions.append((ContextReference(GOAL_REFERENCE, f"{goal_id}:{version}"), lifecycle))
-        return tuple(versions)
 
     def _ask_target(self, request, conversation_id, relation, intent, sources, cards, versions):
         from dataclasses import asdict
