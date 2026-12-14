@@ -6,7 +6,7 @@ from enum import StrEnum
 from math import isfinite
 
 from .capability import ValueKind
-from .decision import ContractValue, require_value
+from .decision import ActionProposal, Argument, ContractValue, require_value
 from .request import (
     ContextReference, Request, RequestSource, require_identifier,
     require_references, require_text, require_utc,
@@ -127,13 +127,14 @@ class WorkerResult:
     value: ContractValue = field(default=None, repr=False)
     evidence: tuple[ContextReference, ...] = field(default=(), repr=False)
     problem: RuntimeProblem | None = None
+    arguments: tuple[Argument, ...] = field(default=(), repr=False)
 
     def __post_init__(self) -> None:
         if (not isinstance(self.correlation, Correlation)
                 or self.correlation.attempt_id is None
                 or (self.correlation.goal is not None and self.correlation.step_id is None)):
             raise ValueError("result requires an execution attempt")
-        require_text(self.capability_id, "capability id")
+        ActionProposal(self.capability_id, self.arguments)
         if not isinstance(self.status, ResultStatus) or not isinstance(self.effect, EffectState):
             raise ValueError("invalid result status")
         require_value(self.value)
@@ -154,6 +155,12 @@ class WorkerResult:
         if self.effect is EffectState.CONFIRMED and self.status not in (
                 ResultStatus.SUCCEEDED, ResultStatus.PARTIAL):
             raise ValueError("confirmed effect requires evidence-bearing result")
+
+    def matches_execution(self, expected: Correlation, proposal: ActionProposal) -> bool:
+        """Shape and exact attempt/arguments only, never evidence acceptance."""
+        return (isinstance(expected, Correlation) and isinstance(proposal, ActionProposal)
+                and self.correlation == expected and self.capability_id == proposal.capability_id
+                and proposal.matches_arguments(self.arguments))
 
     def matches_value_kind(self, kind: ValueKind) -> bool:
         """Shape only; actual declared kind comes from the catalog, not the Worker."""

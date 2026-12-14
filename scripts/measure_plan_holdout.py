@@ -5,6 +5,7 @@ Only a known read-only fixture chain is exercised through the canonical runtime.
 """
 import argparse
 import asyncio
+from dataclasses import replace
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -16,7 +17,6 @@ from jarvis.brain import BrainContractError, decide
 from jarvis.capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
 from jarvis.catalog import Catalog, CatalogEntry
 from jarvis.context import build_context
-from jarvis.core import Authorization
 from jarvis.core_goals import GoalConflict, GoalCore, GoalResolution, describe_resolution
 from jarvis.decision import DecisionKind, GoalRelation, TaskShape
 from jarvis.memory import Memory
@@ -24,10 +24,18 @@ from jarvis.paths import ProfilePaths, development_profile
 from jarvis.plan_model import PlanUnavailable, propose_plan
 from jarvis.provider import ModelClass, ProviderError
 from jarvis.provider_catalog import provider_hub
-from jarvis.request import RequestOrigin, RequestSource
-from jarvis.runtime import Correlation
+from jarvis.request import ContextReference, RequestOrigin, RequestSource
+from jarvis.runtime import Correlation, EffectState, ResultStatus
 from jarvis.scheduler import CanonicalScheduler, ready_candidates
-from jarvis.worker import Receipt, WorkerResult, execute
+from jarvis.worker import WorkerResult
+
+
+def fixture_read_input(request, action):
+    from jarvis.core import Instruction
+
+    if action.capability_id in {"fixture.read", "fixture.multiply", "fixture.render"}:
+        return Instruction(request, action)
+    return None
 
 
 def fixture_catalog():
@@ -43,7 +51,7 @@ def fixture_catalog():
                    ValueKind.TEXT, EffectKind.READ_ONLY),
     )
     return Catalog(CapabilityHub(caps), tuple(CatalogEntry(c.capability_id, c.summary, c.summary)
-                                               for c in caps))
+                                               for c in caps), bind_input=fixture_read_input)
 
 
 def expected_chain(plan, factor):
@@ -67,32 +75,53 @@ def expected_chain(plan, factor):
     return read, calc, render
 
 
+def fixture_result(auth, correlation, observed):
+    return WorkerResult(correlation, auth.capability.capability_id, ResultStatus.SUCCEEDED,
+                        EffectState.NONE, value=observed,
+                        evidence=(ContextReference("fixture_observation", correlation.attempt_id),),
+                        arguments=auth.proposal.arguments)
+
+
 class FixtureReader:
     def __init__(self, path):
         self.path = path
         self.read_calls = 0
 
-    async def run(self, auth):
+    async def run(self, auth, *, correlation):
         self.read_calls += 1
-        return WorkerResult(auth.capability.capability_id, auth.request.request_id,
-                            auth.proposal.arguments, int(self.path.read_text(encoding="utf-8")))
+        return fixture_result(auth, correlation, int(self.path.read_text(encoding="utf-8")))
 
     def verify_observation(self, auth, observed, evidence):
         return (auth.capability.capability_id == "fixture.read" and bool(evidence)
                 and type(observed) is int and int(self.path.read_text(encoding="utf-8")) == observed)
 
+    def accept(self, auth, result):
+        return self.verify_observation(auth, result.value, result.evidence)
+
 
 class FixtureCalculator:
-    async def run(self, auth):
+    @staticmethod
+    def value(auth):
         args = {arg.name: arg.value for arg in auth.proposal.arguments}
-        return WorkerResult(auth.capability.capability_id, auth.request.request_id,
-                            auth.proposal.arguments, args["value"] * args["factor"])
+        return args["value"] * args["factor"]
+
+    async def run(self, auth, *, correlation):
+        return fixture_result(auth, correlation, self.value(auth))
+
+    def accept(self, auth, result):
+        return result.value == self.value(auth)
 
 
 class FixtureRenderer:
-    async def run(self, auth):
-        return WorkerResult(auth.capability.capability_id, auth.request.request_id,
-                            auth.proposal.arguments, f"Sonuç: {auth.proposal.arguments[0].value}")
+    @staticmethod
+    def value(auth):
+        return f"Sonuç: {auth.proposal.arguments[0].value}"
+
+    async def run(self, auth, *, correlation):
+        return fixture_result(auth, correlation, self.value(auth))
+
+    def accept(self, auth, result):
+        return result.value == self.value(auth)
 
 
 async def run_case(provider, credential_profile, route):
@@ -111,21 +140,28 @@ async def run_case(provider, credential_profile, route):
         reader = FixtureReader(path)
         workers = {"fixture.read": reader, "fixture.multiply": FixtureCalculator(),
                    "fixture.render": FixtureRenderer()}
+        verifiers = {key: worker.accept for key, worker in workers.items()}
 
         async def turn(text, expected_relation, previous=None):
             origin = RequestOrigin(session, "local", profile.root.name, RequestSource.TEXT,
                                    () if previous is None else (previous.card.reference,))
             request = origin.create(uuid4().hex, datetime.now(timezone.utc), text=text)
-            cards = core.cards(conversation, request, origin=origin)
             memory.record_request(conversation, request, origin=origin)
-            context = build_context(memory, conversation, request, origin=origin, goal_cards=cards)
+            observation = core.observe(conversation, request, origin=origin)
+            cards = observation.cards
+            origin = replace(origin, available_references=tuple(
+                dict.fromkeys(origin.available_references + tuple(
+                    item.reference for item in cards + observation.questions))))
+            context = build_context(memory, conversation, request, origin=origin, goal_cards=cards,
+                                    goal_questions=observation.questions, more_goal_cards=observation.more)
             decision = (await decide(provider, credential_profile, context, catalog, route=route)).decision
             if (decision.kind is not DecisionKind.TASK or decision.relation is not expected_relation
                     or decision.missing_fields
                     or (previous is None and decision.task_shape is not TaskShape.LONG)
                     or (previous is not None and decision.references != (previous.card.reference,))):
                 raise PlanUnavailable("brain_goal_mismatch")
-            resolved = core.resolve(decision, conversation, origin=origin, cards=cards)
+            resolved = core.resolve(decision, conversation, origin=origin, cards=cards,
+                                    observation=observation)
             if resolved.state is None:
                 raise GoalConflict("goal_not_resolved")
             candidate = await propose_plan(provider, credential_profile, resolved.state, decision, catalog,
@@ -152,7 +188,7 @@ async def run_case(provider, credential_profile, route):
             if selected is None:
                 raise GoalConflict("step_not_ready")
             result = await scheduler.run_read_step(selected, request, conversation, origin=origin,
-                                                  catalog=catalog, workers=workers)
+                                                  catalog=catalog, workers=workers, verifiers=verifiers)
             if result is None:
                 raise GoalConflict("worker_receipt_missing")
             return result

@@ -1,4 +1,4 @@
-"""Stage 10 preparation: readiness and process-local resource reservations.
+"""Stage 10: readiness and process-local resource reservations.
 
 Core's persisted GoalState is the only task truth. A candidate or reservation
 does NOT authorize execution. Core must atomically claim a current step and
@@ -9,7 +9,7 @@ boundary. Expiry/revocation never proves that an underlying worker stopped.
 import asyncio
 from dataclasses import dataclass, field
 from math import isfinite
-from threading import Lock
+from threading import Event, Lock, Thread
 from time import monotonic
 from uuid import uuid4
 
@@ -291,7 +291,7 @@ class CanonicalScheduler:
         self._plans: dict[tuple[GoalIdentity, int], _PlanDriver] = {}
 
     async def run_step(self, candidate, request, conversation_id, *,
-                            origin, catalog, workers, exclusive=(), demands=(),
+                            origin, catalog, workers, verifiers=None, exclusive=(), demands=(),
                             capacity=None, deadline_s=60, allow_local_change=False, heartbeat_ttl_s=None):
         try:
             authorization = await self._authorize(candidate, request, conversation_id,
@@ -306,7 +306,7 @@ class CanonicalScheduler:
         step = next(s for s in state.current_plan.steps if s.step_id == candidate.step_id)
         deadline_s = min(_seconds(deadline_s), step.wait_limit_s)
         task, _ = await self._start_step(candidate, authorization, conversation_id,
-            origin=origin, catalog=catalog, workers=workers, exclusive=exclusive,
+            origin=origin, catalog=catalog, workers=workers, verifiers=verifiers, exclusive=exclusive,
             demands=demands, capacity=capacity, deadline_s=deadline_s, heartbeat_ttl_s=heartbeat_ttl_s)
         return None if task is None else await asyncio.shield(task)
 
@@ -332,7 +332,7 @@ class CanonicalScheduler:
         return verdict
 
     async def _start_step(self, candidate, authorization, conversation_id, *,
-                               origin, catalog, workers, exclusive=(), demands=(),
+                               origin, catalog, workers, verifiers=None, exclusive=(), demands=(),
                                capacity=None, deadline_s=60, control_pending=lambda: False, heartbeat_ttl_s=None):
         """Return an owned task and a signal set after admission, or None for a stale/blocked candidate.
 
@@ -347,6 +347,9 @@ class CanonicalScheduler:
                 or not isinstance(authorization, Authorization)
                 or authorization.capability.effect_kind not in (EffectKind.READ_ONLY, EffectKind.LOCAL_CHANGE)):
             raise GoalConflict("read_step_authorization_required")
+        verifier = verifiers.get(authorization.capability.capability_id) if hasattr(verifiers, "get") else None
+        if not callable(verifier):
+            return None, None
         if authorization.capability.effect_kind is EffectKind.LOCAL_CHANGE and (
                 not exclusive or not isinstance(workers.get(authorization.capability.capability_id), GuardedLocalWorker)):
             return None, None
@@ -379,7 +382,7 @@ class CanonicalScheduler:
             return None, None
         admitted = asyncio.Event()
         task = asyncio.create_task(self._run_owned(candidate, lease, authorization,
-                    conversation_id, origin, catalog, workers, admitted, heartbeat_ttl_s))
+                    conversation_id, origin, catalog, workers, verifiers, admitted, heartbeat_ttl_s))
         self._tasks.add(task)
         def done(finished):
             self._tasks.discard(finished)
@@ -389,7 +392,7 @@ class CanonicalScheduler:
         return task, admitted
 
     async def _run_owned(self, candidate, lease, authorization, conversation_id,
-                         origin, catalog, workers, admitted, heartbeat_ttl_s):
+                         origin, catalog, workers, verifiers, admitted, heartbeat_ttl_s):
         from .worker import execute
         book, core = self.reservations, self.core
         request = authorization.request
@@ -409,7 +412,7 @@ class CanonicalScheduler:
             async def heartbeat():
                 return await asyncio.to_thread(core.renew_attempt, authorization, conversation_id,
                     origin=origin, catalog=catalog, lease=lease, book=book, ttl_s=heartbeat_ttl_s)
-            worker = asyncio.create_task(execute(authorization, workers, authorization.scope,
+            worker = asyncio.create_task(execute(authorization, workers, authorization.scope, verifiers=verifiers,
                 revalidate_plan=lambda auth: asyncio.to_thread(core.revalidate_plan_authorization,
                     auth, conversation_id, origin=origin, catalog=catalog, lease=lease, book=book),
                 admit_local=lambda: core.revalidate_local_effect(authorization, conversation_id,
@@ -478,7 +481,7 @@ class CanonicalScheduler:
                 book.release_after_exit(lease)
 
     async def run_ready(self, goal: GoalIdentity, request, conversation_id, *,
-                        origin, catalog, workers, requirements,
+                        origin, catalog, workers, requirements, verifiers=None,
                         control_pending=lambda: False, allow_local_change=False,
                         heartbeat_ttl=lambda auth: None):
         """Drive one accepted plan through dependency-ready waves.
@@ -507,7 +510,7 @@ class CanonicalScheduler:
                 raise GoalConflict("plan_driver_already_active")
             return await asyncio.shield(existing.task)
         task = asyncio.create_task(self._drive(goal, state.plan_version, request, conversation_id,
-                    origin, catalog, workers, requirements, control_pending,
+                    origin, catalog, workers, requirements, verifiers, control_pending,
                     allow_local_change, heartbeat_ttl))
         driver = _PlanDriver(request, task)
         self._plans[key] = driver
@@ -525,7 +528,7 @@ class CanonicalScheduler:
         return await self.run_ready(goal, request, conversation_id, **kwargs)
 
     async def _drive(self, goal, plan_version, request, conversation_id, origin, catalog,
-                     workers, requirements, control_pending, allow_local_change, heartbeat_ttl):
+                     workers, requirements, verifiers, control_pending, allow_local_change, heartbeat_ttl):
         active = set()
         async def read():
             return await asyncio.to_thread(self.core.read, goal.goal_id,
@@ -559,7 +562,7 @@ class CanonicalScheduler:
                                  if s.step_id == candidate.step_id)
                 task, admitted = await self._start_step(
                     candidate, authorization, conversation_id, origin=origin,
-                    catalog=catalog, workers=workers, exclusive=exclusive,
+                    catalog=catalog, workers=workers, verifiers=verifiers, exclusive=exclusive,
                     demands=demands, deadline_s=plan_step.wait_limit_s,
                     control_pending=control_pending, heartbeat_ttl_s=heartbeat_ttl(authorization))
                 if task is not None:
@@ -589,3 +592,91 @@ class CanonicalScheduler:
             pending = set(self._tasks) | {driver.task for driver in self._plans.values()}
             await asyncio.gather(*(asyncio.shield(t) for t in pending),
                                  return_exceptions=True)
+
+
+class SchedulerSession:
+    """Own the one async Scheduler for a synchronous text/desktop session.
+
+    Runtime bindings are in-memory request provenance, not task state. Closing a
+    UI consumer waits for the physical work to leave; only Core goal controls
+    can revoke an attempt. The loop starts only when the first plan is submitted.
+    """
+
+    def __init__(self, core, *, catalog, workers, verifiers, report, resource_probe=None):
+        self._scheduler = CanonicalScheduler(core, resource_probe=resource_probe)
+        self._catalog, self._workers, self._verifiers = catalog, workers, verifiers
+        self._report = report
+        self._bindings = {}
+        self._pending = {}
+        self._loop = None
+        self._thread = None
+
+    def _start(self):
+        if self._loop is not None:
+            return
+        ready = Event()
+
+        def run():
+            with asyncio.Runner() as runner:
+                self._loop = runner.get_loop()
+                ready.set()
+                self._loop.run_forever()
+
+        self._thread = Thread(target=run, name="jarvis-scheduler")
+        self._thread.start()
+        ready.wait()
+
+    def submit(self, state, request, conversation_id, *, origin):
+        plan = state.current_plan
+        for key in tuple(self._pending):
+            if self._pending[key].done():
+                self._pending.pop(key)
+        if plan is None or state.lifecycle not in RUNNABLE:
+            if state.lifecycle is not GoalLifecycle.PAUSED:
+                self._bindings.pop(state.identity, None)
+            return
+        key = (state.identity, state.plan_version)
+        if plan.request_id == request.request_id:
+            self._bindings[state.identity] = (key, request, conversation_id, origin)
+        binding = self._bindings.get(state.identity)
+        if binding is None or binding[0] != key or key in self._pending:
+            return
+        if not any(self._workers.get(step.action.capability_id) is not None and
+                   callable(self._verifiers.get(step.action.capability_id)) for step in plan.steps):
+            return
+        self._start()
+        self._pending[key] = asyncio.run_coroutine_threadsafe(self._drive(binding), self._loop)
+
+    async def _drive(self, binding):
+        (goal, plan_version), request, conversation_id, origin = binding
+        try:
+            result = await self._scheduler.run_ready_reads(
+                goal, request, conversation_id, origin=origin, catalog=self._catalog,
+                workers=self._workers, verifiers=self._verifiers,
+                requirements=lambda authorization: ((), ()))
+        except GoalConflict:
+            return  # A newer Core decision owns this goal now.
+        except (OSError, ValueError):
+            self._report("Planın sonucu doğrulanamadı.")
+            return
+        if result.plan_version != plan_version:
+            return
+        if result.lifecycle in (GoalLifecycle.SUCCEEDED, GoalLifecycle.PARTIAL, GoalLifecycle.FAILED,
+                                GoalLifecycle.UNKNOWN):
+            self._report(f"Plan: {result.progress.completed}/{result.progress.total} adım doğrulandı.")
+
+    def close(self):
+        if self._loop is None:
+            return
+        try:
+            for future in tuple(self._pending.values()):
+                try:
+                    future.result()
+                except Exception:
+                    self._report("Planın sonucu doğrulanamadı.")
+            asyncio.run_coroutine_threadsafe(self._scheduler.drain(), self._loop).result()
+        finally:
+            self._loop.call_soon_threadsafe(self._loop.stop)
+            self._thread.join()
+            self._pending.clear()
+            self._bindings.clear()

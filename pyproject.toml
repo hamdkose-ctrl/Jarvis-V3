@@ -5,6 +5,9 @@ description = "Windows-first personal assistant"
 requires-python = ">=3.14,<3.15"
 dependencies = []
 
+[project.optional-dependencies]
+voice = ["sedalib[tts]==1.4.1", "sounddevice==0.5.6", "numpy==2.5.5"]
+
 [build-system]
 requires = ["uv_build==0.13.13"]
 build-backend = "uv_build"

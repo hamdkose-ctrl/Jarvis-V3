@@ -18,10 +18,10 @@ from jarvis.request import RequestOrigin, RequestSource
 
 HOLDOUT = Path(__file__).parent / "holdout" / "turkish_brain.jsonl"
 CATEGORIES = {"negation", "quotation", "question", "command", "irony", "typo",
-              "compound", "contradiction", "long", "relation", "audit"}
+              "compound", "contradiction", "long", "relation", "audit", "temporal"}
 KINDS = {"chat", "explanation", "task", "audit"}
 RELATIONS = {"new", "continue", "add", "change", "pause", "resume", "cancel"}
-SHAPES = {"direct", "batch", "long"}
+SHAPES = {"direct", "batch", "long", "scheduled"}
 
 
 def cases():

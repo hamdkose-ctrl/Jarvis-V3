@@ -10,6 +10,7 @@ from threading import Barrier
 import unittest
 from uuid import uuid4
 
+from jarvis.core import Instruction
 from jarvis.core_goals import GoalCore, GoalState, GoalStep
 from jarvis.capability import Capability, CapabilityHub, EffectKind, Support, ValueKind
 from jarvis.catalog import Catalog, CatalogEntry
@@ -20,7 +21,7 @@ from jarvis.planning import PlanProposal, PlanStep, StepInput
 from jarvis.request import ContextReference, RequestOrigin, RequestSource
 from jarvis.resource_probe import (ResourceSnapshot, WindowsResourceProbe, NvidiaResourceProbe,
                                    _available_cpu, _NvmlMemory, _NvmlUtilization)
-from jarvis.runtime import Correlation, GoalIdentity, GoalLifecycle
+from jarvis.runtime import Correlation, EffectState, GoalIdentity, GoalLifecycle, ResultStatus
 from jarvis.scheduler import (
     CanonicalScheduler, CapacityDemand, ReservationBook, candidate_current, ready_candidates,
 )
@@ -173,6 +174,29 @@ class ReservationTests(unittest.TestCase):
         self.assertNotEqual(leases[0], leases[1])
 
 
+def fixture_binding(request, action):
+    if action is None or action.capability_id not in {"read_a", "read_b", "fixture.local"}:
+        return None
+    return Instruction(request, ActionProposal(action.capability_id))
+
+
+def fixture_result(auth, correlation, value):
+    success = value is not None
+    return WorkerResult(
+        correlation, auth.capability.capability_id,
+        ResultStatus.SUCCEEDED if success else ResultStatus.FAILED,
+        EffectState.CONFIRMED if success and auth.capability.effect_kind is EffectKind.LOCAL_CHANGE else EffectState.NONE,
+        value=value, evidence=(ContextReference("test_file_observation", correlation.attempt_id),) if success else (),
+        arguments=auth.proposal.arguments,
+    )
+
+
+def file_verifier(path):
+    def verify(auth, result):
+        return path.exists() and result.value == path.read_text(encoding="utf-8")
+    return verify
+
+
 class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
     """Real SQLite CAS and file observations; controllable async Worker timing."""
 
@@ -186,7 +210,7 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.catalog = Catalog(CapabilityHub(tuple(
             Capability(key, "files", "files", key, Support.SUPPORTED, (),
                        ValueKind.TEXT, EffectKind.READ_ONLY) for key in ("read_a", "read_b")
-        )), tuple(CatalogEntry(key, key, "Read a fixture") for key in ("read_a", "read_b")))
+        )), tuple(CatalogEntry(key, key, "Read a fixture") for key in ("read_a", "read_b")), bind_input=fixture_binding)
         self.scheduler = CanonicalScheduler(self.core)
         self.addAsyncCleanup(self.scheduler.drain)
         self.gate = asyncio.Event()
@@ -198,17 +222,18 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
         test = self
 
         class Reader:
-            async def run(self, auth):
+            async def run(self, auth, *, correlation):
                 key = auth.capability.capability_id
                 test.count[key] += 1
                 test.started[key].set()
                 await test.gate.wait()
                 value = await asyncio.to_thread((test.root / key).read_text, encoding="utf-8")
-                return WorkerResult(key, auth.request.request_id, auth.proposal.arguments, value)
+                return fixture_result(auth, correlation, value)
 
         for key in self.started:
             (self.root / key).write_text(key, encoding="utf-8")
         self.workers = {key: Reader() for key in self.started}
+        self.verifiers = {key: file_verifier(self.root / key) for key in self.started}
 
     def plan(self, *keys):
         request = self.origin.create(uuid4().hex, datetime.now(timezone.utc), text="Dosyaları oku")
@@ -227,7 +252,7 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
 
     def run_step(self, request, candidate, key, **kw):
         return self.scheduler.run_read_step(candidate, request, self.conv,
-                   origin=self.origin, catalog=self.catalog, workers=self.workers, **kw)
+                   origin=self.origin, catalog=self.catalog, workers=self.workers, verifiers=self.verifiers, **kw)
 
     async def wait_started(self, key):
         await asyncio.wait_for(self.started[key].wait(), 5)
@@ -354,10 +379,10 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
     async def test_worker_self_cancel_does_not_leave_running_state(self):
         request, state = self.plan("read_a")
         class Reader:
-            async def run(self, auth):
+            async def run(self, auth, *, correlation):
                 raise asyncio.CancelledError()
         result = await self.scheduler.run_step(ready_candidates(state)[0], request, self.conv,
-            origin=self.origin, catalog=self.catalog, workers={"read_a": Reader()})
+            origin=self.origin, catalog=self.catalog, workers={"read_a": Reader()}, verifiers=self.verifiers)
         self.assertEqual(result.lifecycle, GoalLifecycle.FAILED)
         self.assertFalse(result.steps[0].evidence)
 
@@ -388,7 +413,7 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
         capability = Capability("fixture.local", "files", "files", "Write fixture",
                                 Support.SUPPORTED, (), ValueKind.TEXT, EffectKind.LOCAL_CHANGE)
         self.catalog = Catalog(CapabilityHub((capability,)),
-                               (CatalogEntry("fixture.local", "Write", "Write fixture"),))
+                               (CatalogEntry("fixture.local", "Write", "Write fixture"),), bind_input=fixture_binding)
         request, state = self.plan("fixture.local")
         return request, state
 
@@ -403,11 +428,10 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
                     raise RuntimeError("not admitted")
                 path.write_text("observed", encoding="utf-8")
                 calls.append(admit())
-                return WorkerResult(auth.capability.capability_id, auth.request.request_id,
-                                    auth.proposal.arguments, path.read_text(encoding="utf-8"))
+                return fixture_result(auth, auth.correlation, path.read_text(encoding="utf-8"))
         workers = {"fixture.local": Writer()}
         candidate = ready_candidates(state)[0]
-        kwargs = dict(origin=self.origin, catalog=self.catalog, workers=workers,
+        kwargs = dict(origin=self.origin, catalog=self.catalog, workers=workers, verifiers={"fixture.local": file_verifier(path)},
                       allow_local_change=True)
         self.assertIsNone(await self.scheduler.run_step(candidate, request, self.conv, **kwargs))
         self.assertFalse(path.exists())
@@ -429,11 +453,10 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
                 calls.append(admit())
                 if calls[-1]:
                     path.write_text("unexpected", encoding="utf-8")
-                return WorkerResult(auth.capability.capability_id, auth.request.request_id,
-                                    auth.proposal.arguments, None)
+                return fixture_result(auth, auth.correlation, None)
         task = asyncio.create_task(self.scheduler.run_step(
             ready_candidates(state)[0], request, self.conv, origin=self.origin,
-            catalog=self.catalog, workers={"fixture.local": Writer()},
+            catalog=self.catalog, workers={"fixture.local": Writer()}, verifiers={"fixture.local": file_verifier(path)},
             allow_local_change=True, exclusive=("file:fixture",)))
         try:
             await asyncio.wait_for(started.wait(), 5)
@@ -453,10 +476,9 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
                 if not admit():
                     raise RuntimeError("not admitted")
                 path.write_text("saved", encoding="utf-8")
-                return WorkerResult(auth.capability.capability_id, auth.request.request_id,
-                                    auth.proposal.arguments, path.read_text(encoding="utf-8"))
+                return fixture_result(auth, auth.correlation, path.read_text(encoding="utf-8"))
         kwargs = dict(origin=self.origin, catalog=self.catalog,
-                      workers={"fixture.local": Writer()}, requirements=lambda auth: (("file:auto",), ()))
+                      workers={"fixture.local": Writer()}, verifiers={"fixture.local": file_verifier(path)}, requirements=lambda auth: (("file:auto",), ()))
         blocked = await self.scheduler.run_ready_reads(state.identity, request, self.conv, **kwargs)
         self.assertEqual(blocked, state)
         self.assertFalse(path.exists())
@@ -478,10 +500,9 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
                 reports.append(await heartbeat())
                 now[0] = 104.0
                 reports.append(await heartbeat())
-                return WorkerResult(auth.capability.capability_id, auth.request.request_id,
-                                    auth.proposal.arguments, "observed")
+                return fixture_result(auth, auth.correlation, "read_a")
         result = await scheduler.run_step(ready_candidates(state)[0], request, self.conv,
-             origin=self.origin, catalog=self.catalog, workers={"read_a": Reader()},
+             origin=self.origin, catalog=self.catalog, workers={"read_a": Reader()}, verifiers=self.verifiers,
              heartbeat_ttl_s=3, deadline_s=5)
         self.assertEqual(reports, [True, True])
         self.assertEqual(result.lifecycle, GoalLifecycle.SUCCEEDED)
@@ -496,10 +517,9 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
             async def run_with_heartbeat(self, auth, heartbeat):
                 now[0] = 103.0
                 reports.append(await heartbeat())
-                return WorkerResult(auth.capability.capability_id, auth.request.request_id,
-                                    auth.proposal.arguments, "late")
+                return fixture_result(auth, auth.correlation, "read_a")
         result = await scheduler.run_step(ready_candidates(state)[0], request, self.conv,
-             origin=self.origin, catalog=self.catalog, workers={"read_a": Reader()},
+             origin=self.origin, catalog=self.catalog, workers={"read_a": Reader()}, verifiers=self.verifiers,
              heartbeat_ttl_s=3, deadline_s=10)
         self.assertEqual(reports, [False])
         self.assertEqual(result.lifecycle, GoalLifecycle.FAILED)
@@ -507,7 +527,7 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_revised_plan_admits_independent_work_while_old_worker_drains(self):
         request, state = self.plan("read_a")
-        kwargs = dict(catalog=self.catalog, workers=self.workers,
+        kwargs = dict(catalog=self.catalog, workers=self.workers, verifiers=self.verifiers,
                       requirements=lambda auth: (("file:" + auth.capability.capability_id,), ()))
         old = asyncio.create_task(self.scheduler.run_ready(state.identity, request, self.conv,
                                                            origin=self.origin, **kwargs))
@@ -552,7 +572,7 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.gate.set()
         final = await asyncio.wait_for(self.scheduler.run_ready(
             state.identity, request, self.conv, origin=self.origin, catalog=self.catalog,
-            workers=self.workers, requirements=lambda auth: ((), ())), 5)
+            workers=self.workers, verifiers=self.verifiers, requirements=lambda auth: ((), ())), 5)
         self.assertTrue(changed)
         self.assertEqual(final.lifecycle, GoalLifecycle.SUCCEEDED)
         self.assertEqual(self.count["read_a"], 1)
@@ -561,7 +581,7 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
         request, state = self.plan("read_a", "read_b")
         task = asyncio.create_task(self.scheduler.run_ready_reads(
             state.identity, request, self.conv, origin=self.origin,
-            catalog=self.catalog, workers=self.workers,
+            catalog=self.catalog, workers=self.workers, verifiers=self.verifiers,
             requirements=lambda auth: ((auth.capability.capability_id,), ())))
         try:
             await self.wait_started("read_a")
@@ -586,7 +606,7 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
             await self.wait_started("read_a")
             b = asyncio.create_task(self.scheduler.run_ready_reads(
                 second.identity, req2, self.conv, origin=self.origin,
-                catalog=self.catalog, workers=self.workers, requirements=requirements))
+                catalog=self.catalog, workers=self.workers, verifiers=self.verifiers, requirements=requirements))
             await asyncio.wait_for(seen.wait(), 5)
             self.assertFalse(b.done())
             self.assertEqual(self.count["read_b"], 0)
@@ -619,7 +639,7 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_control_priority_defers_ready_admission(self):
         request, state = self.plan("read_a")
-        kwargs = dict(origin=self.origin, catalog=self.catalog, workers=self.workers,
+        kwargs = dict(origin=self.origin, catalog=self.catalog, workers=self.workers, verifiers=self.verifiers,
                       requirements=lambda auth: ((), ()))
         result = await self.scheduler.run_ready_reads(
             state.identity, request, self.conv, **kwargs, control_pending=lambda: True)
