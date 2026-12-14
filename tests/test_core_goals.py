@@ -468,12 +468,16 @@ class GoalTests(unittest.TestCase):
             calls.append(context)
             request = context.request
             if len(calls) == 1:
+                prompt = system_prompt(_catalog, context)
+                self.assertIn("Hedefin belirsiz olması ilişkiyi new yapmaz", prompt)
+                self.assertIn('missing_fields=["goal"]', prompt)
                 decision = self.decision(request, GoalRelation.CANCEL, missing=("goal",),
                                          shape=TaskShape.DIRECT)
             elif len(calls) == 2:
                 self.assertEqual(len(context.goal_questions), 1)
-                self.assertIn(context.goal_questions[0].reference.reference_id,
-                              system_prompt(_catalog, context))
+                prompt = system_prompt(_catalog, context)
+                self.assertIn(context.goal_questions[0].reference.reference_id, prompt)
+                self.assertIn("önceki relation değerini aynen koru", prompt)
                 decision = BrainDecision(request, DecisionKind.CHAT, "Sohbet", reply="Selam")
             else:
                 question, = context.goal_questions
