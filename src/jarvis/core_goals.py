@@ -10,6 +10,7 @@ import json
 import sqlite3
 from uuid import uuid4
 
+from .core import Receipt
 from .decision import BrainDecision, ContractValue, DecisionKind, GoalRelation, TaskShape, require_value
 from .paths import ProfilePaths
 from .request import (ContextReference, Request, RequestOrigin, require_identifier,
@@ -675,7 +676,6 @@ class GoalCore:
         Caller must use the existing Core/Worker acceptance boundary first.
         The durable record contains the actual accepted typed observation.
         """
-        from .worker import Receipt
         if not isinstance(receipt, Receipt):
             raise ValueError("accepted Core receipt required")
         auth = receipt.authorization
@@ -690,7 +690,8 @@ class GoalCore:
         if isinstance(receipt.observed, ContextReference) and receipt.observed.kind in CONTROL_REFERENCES:
             raise ValueError("control reference is not a result artifact")
         ref = ContextReference("core_receipt", request.request_id)
-        evidence = (ref, receipt.observed) if isinstance(receipt.observed, ContextReference) else (ref,)
+        artifact = (receipt.observed,) if isinstance(receipt.observed, ContextReference) else ()
+        evidence = tuple(dict.fromkeys((ref,) + receipt.result.evidence + artifact))
         state = GoalState(GoalIdentity(uuid4().hex, self._owner_id, self._profile_id),
                           conversation_id, request.request_id, auth.capability.capability_id,
                           TaskShape.DIRECT, lifecycle=GoalLifecycle.SUCCEEDED,

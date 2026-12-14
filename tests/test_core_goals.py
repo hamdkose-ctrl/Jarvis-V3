@@ -20,16 +20,16 @@ from jarvis.brain import BrainTurn, system_prompt
 from jarvis.capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
 from jarvis.catalog import Catalog, CatalogEntry
 from jarvis.context import build_context
-from jarvis.core import TrustedScope
+from jarvis.core import Instruction, Receipt, TrustedScope
 from jarvis.core_goals import GoalCore, GoalConflict, GoalStorageError, MAX_CARDS, describe_resolution
 from jarvis.decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape
 from jarvis.memory import Memory
 from jarvis.paths import ProfilePaths
 from jarvis.permission import apply
 from jarvis.request import ContextReference, RequestOrigin, RequestSource, UIInput
-from jarvis.runtime import GoalLifecycle
+from jarvis.runtime import EffectState, GoalLifecycle, ResultStatus, WorkerResult
 from jarvis.wire import decode_brain_decision, encode_message
-from jarvis.worker import Receipt, WorkerResult, execute
+from jarvis.worker import execute
 
 
 class GoalTests(unittest.TestCase):
@@ -216,6 +216,29 @@ class GoalTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_context(memory, self.conv, request, origin=self.origin, goal_cards=(goal.card,))
 
+    def verified_read(self, decision, catalog, read):
+        request = decision.request
+        scope = TrustedScope(request.profile_id, request.session_id, request_id=request.request_id)
+
+        class Reader:
+            async def run(self, auth, *, correlation):
+                return WorkerResult(
+                    correlation, auth.capability.capability_id, ResultStatus.SUCCEEDED,
+                    EffectState.NONE, read(),
+                    evidence=(ContextReference("test_read", correlation.attempt_id),),
+                    arguments=auth.proposal.arguments,
+                )
+
+        def verify(_auth, result):
+            return (result.value == read() and
+                    result.evidence == (ContextReference("test_read", result.correlation.attempt_id),))
+
+        verdict = apply(decision, catalog, scope, instruction=Instruction(request, decision.action))
+        receipt = asyncio.run(execute(verdict, {"record.read": Reader()}, scope,
+                                      verifiers={"record.read": verify}))
+        self.assertIsInstance(receipt, Receipt)
+        return receipt
+
     def test_short_receipt_records_actual_file_observation_only_once(self):
         path = self.profile.root.parent / "record.txt"
         path.write_text("observed", encoding="utf-8")
@@ -226,14 +249,7 @@ class GoalTests(unittest.TestCase):
         request = self.request("Kaydı oku")
         decision = replace(self.decision(request, shape=TaskShape.DIRECT),
                            action=ActionProposal("record.read"))
-        scope = TrustedScope("p", request.session_id)
-        class Reader:
-            async def run(self, auth):
-                return WorkerResult(auth.capability.capability_id, auth.request.request_id,
-                                    auth.proposal.arguments, path.read_text(encoding="utf-8"))
-        receipt = asyncio.run(execute(apply(decision, catalog, scope),
-                                      {"record.read": Reader()}, scope))
-        self.assertIsInstance(receipt, Receipt)
+        receipt = self.verified_read(decision, catalog, lambda: path.read_text(encoding="utf-8"))
         self.assertFalse(self.core.resolve(decision, self.conv, origin=self.origin, cards=()).handled)
         with self.assertRaises(ValueError):
             self.core.record_direct(decision, self.conv, origin=self.origin)
@@ -241,6 +257,9 @@ class GoalTests(unittest.TestCase):
         self.assertEqual(result.lifecycle, GoalLifecycle.SUCCEEDED)
         self.assertEqual(result.result_value, path.read_text(encoding="utf-8"))
         self.assertEqual(result.progress.completed, 1)
+        self.assertEqual(result.result_reference, ContextReference("core_receipt", request.request_id))
+        self.assertEqual(result.evidence, (result.result_reference,) + receipt.result.evidence)
+        self.assertEqual(result.steps[0].evidence, result.evidence)
         self.assertEqual(GoalCore(self.profile).read(result.identity.goal_id, self.conv, self.request(),
                                                     origin=self.origin), result)
         with self.assertRaises(GoalConflict):
@@ -278,30 +297,48 @@ class GoalTests(unittest.TestCase):
         async def decide(_hub, _profile, context, _catalog, **kwargs):
             calls.append(context)
             request = context.request
-            if len(calls) <= 2:
-                decision = self.decision(request, intent=("Piyasa" if len(calls) == 1 else "Dosya"))
-            elif len(calls) == 3:
-                first = next(card for card in context.goal_cards if card.intent == "Piyasa")
-                decision = self.decision(request, GoalRelation.PAUSE, refs=(first.reference,),
-                                         shape=TaskShape.DIRECT)
+            turn = len(calls)
+            if turn <= 2:
+                decision = self.decision(request, intent=("Piyasa" if turn == 1 else "Dosya"))
+            elif turn == 4:
+                decision = BrainDecision(request, DecisionKind.CHAT, "Sohbet", reply="Merhaba.")
             else:
-                decision = BrainDecision(request, DecisionKind.CHAT, "Sohbet",
-                                         reply="Merhaba.")
+                relation, title, intent = {
+                    3: (GoalRelation.CHANGE, "Piyasa", "Yalnızca BIST"),
+                    5: (GoalRelation.PAUSE, "Dosya", "Dosya beklesin"),
+                    6: (GoalRelation.CANCEL, "Yalnızca BIST", "BIST işini iptal et"),
+                }[turn]
+                selected = next(card for card in context.goal_cards if card.intent == title)
+                decision = self.decision(request, relation, intent=intent, refs=(selected.reference,),
+                                         shape=TaskShape.DIRECT)
             return BrainTurn(decision, 100, "test", "test")
+
+        commands = ("Piyasayı araştır\nDosyayı incele\nPiyasa işini BIST ile sınırla\n"
+                    "Merhaba\nDosyayı beklet\nBIST işini iptal et\n")
         output = io.StringIO()
-        with patch("sys.stdin", io.StringIO("Piyasayı araştır\nDosyayı incele\nPiyasa işini beklet\nMerhaba\n")), \
-                patch("jarvis.__main__.brain_decide", decide), redirect_stdout(output):
+        with patch("sys.stdin", io.StringIO(commands)), \
+                patch("jarvis.__main__.brain_decide", decide), \
+                patch("jarvis.__main__.run_windows_step") as worker, redirect_stdout(output):
             code = text_session(self.profile, perf_counter(), hub=object(),
                                 route=SimpleNamespace(provider_id="test", model_id="test"))
         self.assertEqual(code, 0)
-        self.assertEqual(len(calls), 4)
-        conv = Memory(self.profile).conversations()[0]
-        cards = self.core.cards(conv, self.request(), origin=self.origin)
-        self.assertEqual({card.intent: card.lifecycle for card in cards},
-                         {"Piyasa": GoalLifecycle.PAUSED, "Dosya": GoalLifecycle.CREATED})
+        worker.assert_not_called()
+        self.assertEqual(len(calls), 6)
+        self.assertEqual([tuple(sorted(card.intent for card in call.goal_cards)) for call in calls[:3]],
+                         [(), ("Piyasa",), ("Dosya", "Piyasa")])
+        memory = Memory(self.profile)
+        conv = memory.conversations()[0]
+        cards = {card.intent: card for card in GoalCore(self.profile).cards(
+            conv, self.request(), origin=self.origin)}
+        self.assertEqual({title: (card.lifecycle, card.version, card.plan_version)
+                          for title, card in cards.items()},
+                         {"Yalnızca BIST": (GoalLifecycle.CANCELLED, 3, 2),
+                          "Dosya": (GoalLifecycle.PAUSED, 2, 1)})
+        self.assertEqual(cards["Yalnızca BIST"].identity,
+                         next(c.identity for c in calls[2].goal_cards if c.intent == "Piyasa"))
+        self.assertIn("Merhaba", memory.history(conv)[3].reply)
         self.assertIn("duraklatıldı", output.getvalue())
-        self.assertIn("Merhaba", output.getvalue())
-
+        self.assertIn("iptal edildi", output.getvalue())
 
     def test_source_identity_survives_restart_and_revision(self):
         first = ContextReference("last_output", uuid4().hex)
@@ -403,15 +440,9 @@ class GoalTests(unittest.TestCase):
         request = self.request("Kaydı oku")
         decision = replace(self.decision(request, shape=TaskShape.DIRECT),
                            action=ActionProposal("record.read"))
-        scope = TrustedScope("p", request.session_id)
-        class Reader:
-            async def run(self, auth):
-                return WorkerResult(auth.capability.capability_id, auth.request.request_id,
-                                    auth.proposal.arguments, ref)
-        receipt = asyncio.run(execute(apply(decision, catalog, scope),
-                                      {"record.read": Reader()}, scope))
+        receipt = self.verified_read(decision, catalog, lambda: ref)
         state = self.core.record_direct(receipt, self.conv, origin=self.origin)
-        self.assertIn(ref, state.evidence)
+        self.assertEqual(state.evidence, (state.result_reference,) + receipt.result.evidence + (ref,))
         self.assertEqual(GoalCore(self.profile).read(state.identity.goal_id, self.conv,
                                                     self.request(), origin=self.origin).result_value, ref)
 

@@ -5,7 +5,7 @@ Sıfırdan, bağımsız Windows-first JARVIS. Bağlayıcı mimari ve çalışma 
 ## Geliştirme ortamı (00.3 ev PC doğrulandı; üretim kabulü henüz yok)
 
 - CPython 3.14 x64 (normal GIL), uv 0.13.13. Python 3.14.11, 8 Aralık 2026 bakım sürümü, güncel patch adayıdır; gerçek Windows kurulumu ve SQLite sürümü doğrulanacak. Kurulu 3.15 değiştirilmez.
-- Tek kaynak paketi `src/jarvis`; tek başlangıç `python -m jarvis` 00.4 kodunda. Ev PC geliştirme doğrulaması ac62a494 üzerinde başarılı; henüz anlama ve görev yürütme yok.
+- Tek kaynak paketi `src/jarvis`; tek başlangıç `python -m jarvis` 00.4 kodunda. Ev PC geliştirme doğrulaması ac62a494 üzerinde başarılı; o sürümde henüz anlama ve görev yürütme yoktu.
 - 00.3 manifesti runtime bağımlılığı içermez. uv ve beraberindeki sabit uv_build backend geliştirici araçlarıdır. Python otomatik indirme kapalı. Kurulum ve uygulama başlatma ayrı işlemlerdir.
 - Yerel geliştirme profili `%LOCALAPPDATA%\Jarvis-V3\development\profiles\default`; `config.toml`, `data`, `logs` bu kökün altında. Yol çözümü dosya/dizin oluşturmaz. Testler ayrı geçici kök kullanır. Sırlar bu TOML dosyasına yazılmaz; ileride gerçek OS korumalı sır deposu kullanılır.
 - SQLite WAL, düzeltilmiş sürüm ve ihtiyaç doğrulanmadan açılmaz.
@@ -52,7 +52,7 @@ Bir serbest yazılı girdi gönder; uygulama benzersiz Request ID ile alındığ
 
 ## 04.1–04.5 tek semantik Brain (04 kapandı)
 
-Yazılı girişte her istek tek bir Brain çağrısına gider: `brain.system_prompt` kısa katalog kartlarını, kırpılmış geçmişi, açık tercihleri, seçili referansları ve gözlenen adayları tek sınırlı istemde birleştirir; kullanıcı metni ayrı kullanıcı mesajı olarak gider. Model yalnız `brain_decision` JSON zarfı döndürür ve `wire.decode_brain_decision` bunu katı biçimde çözer.
+Kesin refleks dışındaki model destekli yazılı istekte `brain.system_prompt` kısa katalog kartlarını, kırpılmış geçmişi, açık tercihleri, seçili referansları ve gözlenen adayları tek sınırlı istemde birleştirir; kullanıcı metni ayrı kullanıcı mesajı olarak gider. Model yalnız `brain_decision` JSON zarfı döndürür ve `wire.decode_brain_decision` bunu katı biçimde çözer.
 
 - Karar sohbet/açıklama/görev/denetim ayrımını, hedef ilişkisini (`new|continue|add|change|pause|resume|cancel`), görev şeklini ve uzman seçimini taşır; `reply` tek sesin metnidir.
 - Brain hiçbir eylem yürütmez ve hiçbir işi yaptığını iddia etmez; öneri yalnız `Yürütülmedi: …` satırıyla raporlanır.
@@ -71,6 +71,10 @@ Yazılı oturumda her istek tek `context.build_context` paketine girer: mevcut R
 - Bekleyen soru tek Memory'de gerçek kayıttır (`Memory.ask/open_question/answer_question`, şema v2). Yalnız açık yanıt kapatır; ilgisiz yeni istekler soruyu tüketmez, kendi işlerine devam eder ve hiçbiri bağlam/izin kaydına dönüşmez.
 - Model görünümü kırpılmıştır (`SHORT_FIELD_LIMIT`): kaynak metin ile kullanıcı isteği ayrı alanlarda kalır, kayıtların kendisi değiştirilmez.
 
+## 06.1 — kesin yazılı refleks
+
+`sus` / `mute` (Jarvis'in sesi, görev iptali değil), `saat kaç`, `tarih ne` ve `sesi 20 yap` gibi 0–100 arası açık tam komutlar model çağrısı yapmadan Core'a tipli öneri olarak gider. Alıntı, olumsuzluk, birleşik istek, bağlamsal atıf ve aralık dışı değerler bu yola girmez. 06.2 ile bu giriş gerçek Windows Worker'a bağlandı. Kayıtlı yetenek yoksa sonuç açıkça `Yürütülmedi` olur.
+
 ## Windows PR doğrulaması
 
 PR'larda `Windows acceptance` GitHub Actions iş akışı aynı depodaki güncel PR başının tam SHA'sını Windows ortamında test eder. Yanlış SHA ve kirli checkout reddedilir; geçici ortamda kilit ve zorunlu testler doğrulanır. Başarılı çalışma için `validation.exit_code=0` ve tamamlanmış JSON raporu gerekir. Her yeni SHA yeniden test edilir.
@@ -82,3 +86,28 @@ python -I scripts/validate_windows.py --repo . --sha <exact-sha> --uv <absolute-
 ```
 
 Kilitli derleme paketi önbellekteyse `--offline` eklenebilir. Yerel sonuç GitHub Actions kanıtı değildir. Canlı model, gerçek cihaz etkisi ve kullanıcı kabulü gereken aşamalarda bu kanıtlar ayrıca doğrulanır.
+
+## 06.2 — Windows Worker
+
+`python -m jarvis` içinde `Saat kaç?` ve `Tarih ne?` yerel değerleri okur. **`Sesi 20 yap` gerçek varsayılan multimedya çıkışını değiştirir.** Sessiz durumu değişmez. `sus` ve `mute` için Jarvis ses yeteneği henüz yoktur.
+
+Tek tipli Worker, Core kararıyla WMI üzerinden tek etkin ve desteklenen paneli ve standart Program Files kurulumlarındaki Chrome veya Edge'i de denetler. Açık bir pencere varsa yenisini başlatmaz. Kapatma yalnız tek doğrulanmış görünür pencereye normal kapatma isteği gönderir. Süreç zorla sonlandırılmaz. Doğrulanan durum pencere görünürlüğüdür. Arka plan süreçleri çalışabilir.
+
+## 06.3 — Tipli terminal kontrolü
+
+`python -m jarvis --control clock.read local` doğrudan Windows saatini okur. Aynı biçimle `pc.set_volume` ve `pc.set_brightness` bir tam sayı, `pc.open_app` ve `pc.close_app` ise `chrome` veya `edge` alır. Uygulama ve ayar kontrolleri gerçek PC'yi etkiler. Bu ayrı bir model veya yürütme yolu değildir: açık kontrol, aynı Core ve Windows Worker ile doğrulanır. Yalnız doğrulanmış sonuçta çıkış kodu 0'dır.
+
+Etkileşimli Windows terminalinde doğrulanmış Gemini rotasındaki serbest «Ekranı 45 yap ama sesi değiştirme» veya «Chrome'u aç» gibi açık tek komutlar ikinci onay istemez. Yalnız ses, parlaklık ve kayıtlı uygulamayı açma bu kapsamdadır; kapatma tipli kontroldür. Core gerçek istek, kapsam, hedef ve değeri kontrol eder, Windows'un okuduğu sonuçtan sonra başarı bildirir. Cümlenin anlamını tek Brain yorumlar; olası yorum hatası bağımsız ikinci bir modelle denetlenmez.
+
+## 07 — Tek konuşma ekranı ve ses
+
+Yerel konuşma ekranı aynı JARVIS oturumunu kullanır. Yazı, açık mikrofon turu, geçmiş ve doğrulanan sonuçlar aynı oturumdan geçer; arayüz kendi görevi veya izni üretmez. Yalnız yazılı ekran için `python -m jarvis --desktop` kullanılabilir. Serbest istek ve ses için var olan doğrulanmış Brain rotası ve yerel ses modelleri seçilir:
+
+```powershell
+uv sync --locked --extra voice
+uv run --locked --extra voice python -m jarvis --desktop --provider gemini --model gemini-3.5-flash-lite --voice-model-dir 'C:\Models\seda-v0.2' --speech-model-dir 'C:\Models\seda-tts-v0.1'
+```
+
+**Konuş** mikrofonu açar, **Konuşmayı bitir** tek son metni aynı oturuma verir. Sessizlik komut oluşturmaz. Konuşma bitmeden parçalar yürütülmez. Mikrofon sesi yerelde yazıya çevrilir; son metin seçili Brain modeline gönderilebilir. **Sesi kes**, **Sesi kapat** ve **Sesi aç** yalnız JARVIS'in sesini kontrol eder; iş ve Windows ses ayarı değişmez. Ses arızasında yazılı giriş ve doğrulanan sonuçlar çalışır. Geçmiş aynı profilde saklanır; önceki bir konuşma `--resume-conversation` ile yeniden açılır.
+
+Terminal kullanılıyorsa `--desktop` verilmez. Mikrofon Enter ile açılır ve sonraki Enter ile kapanır; `m` JARVIS'i sessize alır, `u` geri açar, `q` oturumu kapatır. `--microphone` ve `--speaker` ile yerel aygıt numarası seçilebilir. Konuşma ekranındaki **Sesi kes** düğmesi yalnız etkin JARVIS yanıtını durdurur. Sesli giriş sohbet ve desteklenen salt okunur işlemler içindir. Windows ayarları ve uygulama açma için yazılı giriş kullanılır. SEDA eğitim sesi: Ahenk TTS, CC BY 4.0.

@@ -190,6 +190,17 @@ class ProviderBinding:
 
 
 @dataclass(frozen=True, slots=True)
+class ModelHealth:
+    """Read-only last observation, not a promise of current model availability."""
+
+    route: ModelRoute
+    task_classes: tuple[ModelClass, ...]
+    last_event: RuntimeEvent | None = field(default=None, repr=False)
+    cooldown_problem: ProviderProblem | None = None
+    retry_after_s: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class ProviderHub:
     """Developer-owned bindings are the only catalog, not proof of live health.
 
@@ -201,6 +212,9 @@ class ProviderHub:
     # Only developer-approved, live-tested text/JSON pairs, never arbitrary model output.
     alternatives: tuple[tuple[ModelRoute, ModelRoute], ...] = ()
     _cooldowns: dict[tuple[Path, str], tuple[float, ProviderProblem]] = field(
+        default_factory=dict, init=False, repr=False, compare=False)
+
+    _last_observations: dict[tuple[Path, ModelRoute], RuntimeEvent] = field(
         default_factory=dict, init=False, repr=False, compare=False)
 
     def __post_init__(self):
@@ -236,6 +250,23 @@ class ProviderHub:
 
     def routes(self) -> tuple[ModelRoute, ...]:
         return tuple(binding.route for binding in self.bindings)
+
+    def health(self, profile: ProfilePaths) -> tuple[ModelHealth, ...]:
+        """One view of catalog support, observed access and existing retry state."""
+        if not isinstance(profile, ProfilePaths):
+            raise ValueError("trusted profile required")
+        root = profile.root.resolve()
+        now = monotonic()
+        rows = []
+        for binding in self.bindings:
+            route = binding.route
+            pending = self._cooldowns.get((root, route.provider_id))
+            active = pending is not None and pending[0] > now
+            rows.append(ModelHealth(
+                route, binding.task_classes, self._last_observations.get((root, route)),
+                pending[1] if active else None,
+                remaining_seconds(pending[0] - now) if active else None))
+        return tuple(rows)
 
     def route_for(self, task_class: ModelClass, *, provider_id: str | None = None,
                   model_id: str | None = None) -> ModelRoute:
@@ -307,9 +338,7 @@ class ProviderHub:
                               overall: asyncio.Timeout) -> ModelReply:
         route = binding.route
         def emit(started, *, attempt_id=None, error=None, usage=None, cancelled=False):
-            if on_event is None:
-                return
-            on_event(RuntimeEvent(
+            event = RuntimeEvent(
                 Correlation.from_request(call.request, attempt_id=attempt_id),
                 "provider", "model.attempt" if attempt_id is not None else "model.blocked",
                 datetime.now(timezone.utc), round((perf_counter() - started) * 1000, 3),
@@ -317,7 +346,13 @@ class ProviderHub:
                 source=call.request.source,
                 problem=None if error is None else RuntimeProblem(error.problem.value),
                 model=ModelDiagnostic(route.provider_id, route.model_id, usage,
-                                      None if error is None else error.retry_after)))
+                                      None if error is None else error.retry_after))
+            # A blocked sensitive request or user cancellation is not a provider
+            # health observation. All other outcomes use the existing event.
+            if not cancelled and (error is None or error.problem is not ProviderProblem.SENSITIVE_INPUT):
+                self._last_observations[(profile.root.resolve(), route)] = event
+            if on_event is not None:
+                on_event(event)
 
         credential = None
         preflight = perf_counter()
