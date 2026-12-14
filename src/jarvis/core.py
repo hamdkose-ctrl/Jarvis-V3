@@ -84,7 +84,7 @@ class Instruction:
         if type(self.missing) is not tuple:
             raise ValueError("invalid instruction gaps")
         if type(self.local_direct) is not bool or (self.local_direct and (
-                self.request.source not in (RequestSource.TEXT, RequestSource.VOICE) or self.request.owner_id != "local"
+                self.request.source is not RequestSource.TEXT or self.request.owner_id != "local"
                 or self.action is not None or self.missing or self.argument_payloads)):
             raise ValueError("invalid direct local input attestation")
         for name in self.missing:
@@ -248,6 +248,8 @@ def authorize(decision: BrainDecision | ExpertProposal | Instruction, catalog, s
             and decision.domain_id != capability.domain_id):
         return Refused(Refusal.OWNER_MISMATCH,
                        "Öneri, seçilen alanın dışında.", proposal)
+    if request.source is RequestSource.VOICE and capability.effect_kind is not EffectKind.READ_ONLY:
+        return Refused(Refusal.UNVERIFIED_ACTION, "Bu işlem için yazılı giriş kullan.", proposal)
     if typed and capability.effect_kind is EffectKind.EXTERNAL_CHANGE:
         return Refused(Refusal.UNVERIFIED_ACTION, "Yerel kontrol harici bir eylem başlatamaz.", proposal)
     values = {argument.name: argument.value for argument in proposal.arguments}

@@ -423,11 +423,11 @@ class ApplicationTests(unittest.TestCase):
                          [f"Saat {int(hour)} {minute}.", turns[1].reply])
         output.stop.assert_called_once_with()
 
-    def test_released_voice_final_can_write_once_but_raw_voice_cannot(self):
+    def test_released_and_raw_voice_cannot_write_windows_state(self):
         from uuid import uuid4
         from jarvis.decision import ActionProposal, Argument, GoalRelation, LocalEffect, TaskShape
         from jarvis.voice_input import CaptureGate
-        from jarvis.windows_device import Level, WindowsDevice
+        from jarvis.windows_device import WindowsDevice
 
         received = []
 
@@ -454,19 +454,18 @@ class ApplicationTests(unittest.TestCase):
         with redirect_stdout(stdout), patch("jarvis.__main__.microphone_finals", new=incoming), \
                 patch("jarvis.__main__.brain_decide", new=answer), \
                 patch("jarvis.__main__.VoiceOutput.open") as speech, \
-                patch.object(WindowsDevice, "read_level", side_effect=[Level("one", 47), Level("one", 48)]), \
+                patch.object(WindowsDevice, "read_level") as read, \
                 patch.object(WindowsDevice, "write_level") as write:
             self.assertEqual(text_session(ProfilePaths(self.root), 0, hub=None, route=route,
                                           voice_model_dir=self.root, speech_model_dir=self.root), 0)
         speaker = speech.return_value
         self.assertTrue(speaker.speak.call_args_list[0].args[0].startswith("Yürütülmedi:"))
-        self.assertEqual(speaker.speak.call_args_list[1].args[0], "Ekran parlaklığı yüzde 48.")
+        self.assertTrue(speaker.speak.call_args_list[1].args[0].startswith("Yürütülmedi:"))
         self.assertEqual(len(received), 2)
-        write.assert_called_once_with("pc.set_brightness", "one", 48)
-        self.assertIn("Yürütülmedi:", stdout.getvalue())
-        self.assertEqual(stdout.getvalue().count("pc.set_brightness; gözlenen=48"), 1)
-        verified = [e["request_id"] for e in self.records() if e["event"] == "worker.result"]
-        self.assertEqual(verified, [received[1]])
+        read.assert_not_called()
+        write.assert_not_called()
+        self.assertEqual(sum(line.startswith("JARVIS: Yürütülmedi:") for line in stdout.getvalue().splitlines()), 2)
+        self.assertFalse([e for e in self.records() if e["event"] == "worker.result"])
 
     def test_written_model_report_cannot_execute_or_store_a_success_claim(self):
         from jarvis.decision import ActionProposal, Argument, GoalRelation, TaskShape

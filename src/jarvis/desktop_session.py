@@ -93,16 +93,16 @@ class DesktopSession:
         elif control is Control.END_CAPTURE:
             if self._capture_stop is not None:
                 self._capture_stop.set()
+        elif control is Control.STOP_SPEECH:
+            if self._output is not None:
+                self._output.interrupt_current()
         elif self._output is not None and not self._audio_busy:
             self._audio_busy = True
 
             def audio_control():
                 try:
                     with self._audio_lock:
-                        if control is Control.STOP_SPEECH:
-                            self._output.stop()
-                        else:
-                            self._output.set_muted(control is Control.MUTE)
+                        self._output.set_muted(control is Control.MUTE)
                 finally:
                     self._events.put(("audio_done", control))
 

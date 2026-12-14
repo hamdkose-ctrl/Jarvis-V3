@@ -243,17 +243,17 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ### 07 — Ses ve persona
 
-**Durum:** AKTİF — 07.1 cihaz ve STT doğrulaması, hazırlık #29.
+**Durum:** AKTİF — 14 Aralık kullanıcı kararıyla düğme kontrollü ilk ses teslimi, #29.
 **Bağımlılık:** 06; ses olayları 01'de tanımlanan aynı girişten gider.  
 **Kazanım:** İlk gerçek voice-first JARVIS.
 
 **İş sırası**
 
-- 07.1 Cihaz seçimi, microphone capture, VAD ve STT; Türkçe streaming/endpointing, gürültü/yankı, wake word veya kullanıcı kontrollü konuşma başlatma; yanlış tetikleme yönetimi.
-- 07.2 Tek TTS/output sahibi, bir etkin ses kimliği, kısa ve akıcı yanıt, streaming/bölümleme, mute, barge-in; ses arızası iş ilerlemesini bloke etmez. Farklı motor sesi aynıymış gibi gizleme.
+- 07.1 Açık düğme kontrolüyle mikrofon turunu başlat/bitir, seçili yerel aygıttan bir kesin Türkçe transkript al. Sessizlikte veya aygıt arızasında istek üretme.
+- 07.2 Tek TTS/output sahibi ve bir etkin ses kimliği. Düğmeyle etkin sesi kes, sessize al ve geri aç. Ses arızasında yazı ve iş devam eder.
 - 07.3 Tek Persona: karakter, kullanıcı tercihi ve bilgi doğruluğu ayrı. Uzmanlar tek JARVIS adına konuşur. İlk kalıcı, sade konuşma arayüzü ve kontrolü; ileride aynı UI genişler, geçici ikinci arayüz yok. Durum (dinliyor/düşünüyor/konuşuyor/çalışıyor) şimdi; tam arayüz 21, maskot 26.
-- 07.4 Yazı, STT ve varsa canlı ses akışının aynı Brain/Core girişine paritesi; kullanıcı söz kesince yalnız ilgili ses durur, eski TTS yeni cevabı kapatmaz.
-- 07.5 Sesin gerçek cihazda p50/p95 gecikme ve anlaşılırlığı; temel PC komutlarını sesle çalıştır. 10'da uzun görev sırasında eşzamanlı iletişim yeniden kabul edilir.
+- 07.4 Yazı ve açık mikrofon turu aynı Brain/Core girişinden geçer. Sesle sohbet ve saat/tarih gibi salt okunur doğrulanmış işlemler desteklenir. Windows'u değiştiren işlemler mevcut yazılı kontrolden yürür. Elle kesme yalnız etkin sesi durdurur, eski TTS yeni cevabı kapatmaz.
+- 07.5 Gerçek Windows cihazda düğmeyle sesli saat/tarih, ortak sohbet geçmişi, elle ses kesme, sessize alma ve geri açmayı doğrula. 10'da uzun görev sırasında eşzamanlı iletişim yeniden kabul edilir.
 
 **Bu aşamadaki araştırma ve koşullu deneyler**
 
@@ -270,7 +270,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 | Nemotron ASR | 600M |
 | Vosk Türkçe | Çevrimdışı alternatif |
 
-Silero VAD ve Sherpa-ONNX altyapı adayları. Hedef: konuşma bitişinden kesin metne <500 ms, kritik komut %99, boşta CPU yaklaşık %1–2 altında, kesme <200 ms. Gerçek mikrofon, gürültü/yankı, doğal Türkçe ve yanlış tetiklenme ile ölç. RAM, CPU ve GPU gerçek cihazda ölçülür; hiçbir model için sabit RAM hedefi veya kabul sınırı yoktur. Hız, doğruluk ve kaynak kullanımı birlikte değerlendirilir.
+Silero VAD ve Sherpa-ONNX altyapı adayları. 21.6 deney hedefleri: konuşma bitişinden kesin metne <500 ms, kritik komut %99, boşta CPU yaklaşık %1–2 altında, kesme <200 ms. Gerçek mikrofon, gürültü/yankı, doğal Türkçe ve yanlış tetiklenme ile ölç. RAM, CPU ve GPU gerçek cihazda ölçülür; hiçbir model için sabit RAM hedefi veya kabul sınırı yoktur. Hız, doğruluk ve kaynak kullanımı birlikte değerlendirilir.
 
 | TTS adayı | Defterden aktarılan not (doğrulanacak) |
 |---|---|
@@ -284,7 +284,7 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. Hedef: konuşma bitişinden kesin 
 
 İlk TTS karşılaştırması Antalia-2 Mini ve SEDA TTS; doğal Türkçe, tek etkin ses kimliği, duygu, düşük gecikme, ücretsiz, Windows ve GPU zorunluluğu olmadan çalışma. Kesin kazanan yoktur. Barge-in ve uzun görev sırasında iletişim ortak Voice sahibinde; farklı motoru aynı sesmiş gibi sunma. 26'da gerçek voice olayları maskotu sürer.
 
-**Gerçek kabul:** Gerçek mikrofon/hoparlör, Türkçe anlama, ses kesme, mute ve geri açma. Kritik komut doğruluğu %99 ve STT <500 ms, kesme <200 ms deney hedefleri; RAM hedefi yok. İş devamı 10'da tekrar ölçülür.
+**Gerçek kabul:** Normal konuşma ekranında gerçek mikrofonla Türkçe saat veya tarih sorusu doğrulanmış sonucu üretir, hoparlör ve geçmiş aynı sonucu taşır. Elle kesme yalnız aynı sesi durdurur, mute sessiz kalır, geri açma yeni yanıtı çalar. Yazılı PC kontrolleri korunur. Otomatik sesle kesme, kısa sesli PC komutlarının güvenilirliği ve tekrarlanan fiziksel ilk-hece anlaşılırlığı 21.6 kapsamındadır. İş devamı 10'da tekrar ölçülür.
 
 **Kanıt / SHA:** Henüz yok.
 
@@ -549,6 +549,7 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. Hedef: konuşma bitişinden kesin 
 - 21.3 Günlük, görev/plan, uzmanlar, ayarlar, ekran/PC ve telefon yüzeyi; gerçek durum ve kullanıcı kontrolü, tek tema, kompakt ve erişilebilir; telefon transport 23.
 - 21.4 İşe ait progress, iptal/devam, hatalar, sağlayıcı/cihaz gerçek sağlık durumu; UI lifecycle veya yetki otoritesi değildir. Tipli düğme aynı Core, serbest dil tek Brain.
 - 21.5 Windows DPI, ekran boyutu, tıklama/drag-drop, geçişler, klavye/focus, görünür tek panel, seçili alan, hata taşması ve gerçek kullanıcı görsel kabulü. Gereksiz onay modalı yok.
+- 21.6 07'den ertelenen ses kabulü: yerel otomatik «Dur» ve yankı/dolgu karşıtları, doğal Türkçe kısa PC komutları (olumlu, olumsuz ve benzer hedefler), fiziksel ilk hecenin anlaşılırlığı ve cihaz p50/p95. STT <500 ms, kritik komut %99 ve kesme <200 ms deney hedefleri korunur. Sesli Windows değişiklikleri doğrulanmış hedef ve gerçek aygıt kabulünden sonra ortak Core yoluna açılır.
 
 **Gerçek kabul:** Gerçek Windows'ta yazı/ses/UI ile aynı işlem; dosya ekle/önizle/çıktı aç, panel geçişi, görev devamı ve cihaz ayarı; görsel kabul ayrı.
 

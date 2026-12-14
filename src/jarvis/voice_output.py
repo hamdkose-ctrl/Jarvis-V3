@@ -150,7 +150,7 @@ SEDA_VOICE_ID = 'seda-tts-v0.1'
 
 
 def play(sd, pcm_chunks, rate, device, *, cut_after_ms=None, interrupt_at=None,
-         playback=None, audible=None, timeout=30, clock=time.perf_counter):
+         playback=None, timeout=30, clock=time.perf_counter):
     """One explicit device stream and voice generation. Abort only that stream.
     Driver-abort return is not evidence of physical acoustic silence.
     """
@@ -221,8 +221,6 @@ def play(sd, pcm_chunks, rate, device, *, cut_after_ms=None, interrupt_at=None,
             if count:
                 if metrics['first_device_handoff_ms'] is None:
                     metrics['first_device_handoff_ms'] = (clock()-started)*1000
-                    if audible is not None:
-                        audible.set()
                 metrics['handed_frames'] += count//2
         except Exception as exc:
             errors.append(type(exc).__name__)
@@ -292,7 +290,7 @@ def play(sd, pcm_chunks, rate, device, *, cut_after_ms=None, interrupt_at=None,
 class VoiceOutput:
     """One session-owned voice. Its stop control affects only current speech."""
 
-    def __init__(self, sd, synthesizer, device, *, on_error, listener=None, on_listener_error=None):
+    def __init__(self, sd, synthesizer, device, *, on_error):
         self._sd = sd
         self._synthesizer = synthesizer
         self._device = device
@@ -302,12 +300,9 @@ class VoiceOutput:
         self._interrupt = None
         self._muted = False
         self._failed = Event()
-        self._listener = listener
-        self._on_listener_error = on_listener_error
-        self._listener_stuck = Event()
 
     @classmethod
-    def open(cls, model_dir, speaker, *, on_error, listener=None, on_listener_error=None):
+    def open(cls, model_dir, speaker, *, on_error):
         try:
             import sounddevice as sd
             from sedalib import Synthesizer
@@ -325,8 +320,7 @@ class VoiceOutput:
         except Exception:
             on_error()
             return None
-        return cls(sd, synthesizer, device, on_error=on_error, listener=listener,
-                   on_listener_error=on_listener_error)
+        return cls(sd, synthesizer, device, on_error=on_error)
 
     def _disable(self):
         if not self._failed.is_set():
@@ -345,6 +339,12 @@ class VoiceOutput:
     def muted(self):
         return self._muted
 
+    def interrupt_current(self):
+        """Signal the current playback without waiting for a later reply."""
+        interrupt = self._interrupt
+        if interrupt is not None and self.speaking:
+            interrupt.set()
+
     def stop(self):
         if self._thread is not None and self._thread.is_alive():
             self._interrupt.set()
@@ -352,7 +352,7 @@ class VoiceOutput:
             if self._thread.is_alive():
                 self._disable()
                 return False
-        return not self._listener_stuck.is_set()
+        return True
 
     def set_muted(self, value):
         if value:
@@ -369,48 +369,15 @@ class VoiceOutput:
         def render():
             if interrupt.is_set():
                 return
-            audible = Event()
-            listener_stop = Event()
-            detected = []
-            listener = self._listener
-            monitor = None
-            if listener is not None:
-                def watch():
-                    try:
-                        when = listener(audible, listener_stop)
-                        if when is not None:
-                            detected.append(when)
-                    except Exception:
-                        self._listener = None
-                        if self._on_listener_error is not None:
-                            self._on_listener_error()
-
-                monitor = Thread(target=watch, daemon=True)
-                monitor.start()
-
-            def interruption():
-                if interrupt.is_set():
-                    return time.perf_counter()
-                return detected[0] if detected else None
-
             try:
                 report = play(
                     self._sd, chunks_pcm(self._synthesizer, text),
                     self._synthesizer.sample_rate, self._device, playback=self._buffer,
-                    audible=audible, interrupt_at=interruption,
+                    interrupt_at=lambda: time.perf_counter() if interrupt.is_set() else None,
                 )
             except Exception:
                 self._disable()
                 return
-            finally:
-                listener_stop.set()
-                if monitor is not None:
-                    monitor.join(timeout=2)
-                    if monitor.is_alive():
-                        self._listener = None
-                        self._listener_stuck.set()
-                        if self._on_listener_error is not None:
-                            self._on_listener_error()
             if report["status"] not in {"cut_not_exercised", "cut", "cut_before_audio"}:
                 self._disable()
 

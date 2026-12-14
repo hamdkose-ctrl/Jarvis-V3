@@ -89,7 +89,7 @@ class TkViewTests(unittest.TestCase):
         self.assertNotIn('Sesi değiştirme', self.view.history.get('1.0','end'))
 
     def test_controls_are_typed_and_do_not_mutate_state(self):
-        self.view.render(snapshot(microphone_available=True, speaker_available=True, activities=frozenset({Activity.WORKING})))
+        self.view.render(snapshot(microphone_available=True, speaker_available=True, activities=frozenset({Activity.WORKING, Activity.SPEAKING})))
         self.view.capture.invoke(); self.view.stop.invoke(); self.view.mute.invoke()
         self.assertEqual(self.controls,[Control.BEGIN_CAPTURE, Control.STOP_SPEECH, Control.MUTE])
         self.assertFalse(self.view.binding.snapshot.muted)
@@ -108,12 +108,12 @@ class TkViewTests(unittest.TestCase):
     def test_independent_device_failure_preserves_other_controls(self):
         self.view.render(snapshot(microphone_available=False, speaker_available=True))
         self.view.capture.invoke(); self.view.stop.invoke(); self.view.mute.invoke()
-        self.assertEqual(self.controls,[Control.STOP_SPEECH,Control.MUTE])
+        self.assertEqual(self.controls,[Control.MUTE])
         self.assertIn('Mikrofon kullanılamıyor',self.view.status.cget('text'))
         self.view.render(snapshot(revision=1,microphone_available=True,speaker_available=False))
         self.view.capture.invoke(); self.view.stop.invoke(); self.view.mute.invoke()
         self.assertEqual(self.controls[-1:], [Control.BEGIN_CAPTURE])
-        self.assertEqual(len(self.controls),3)
+        self.assertEqual(len(self.controls),2)
         self.assertIn('Hoparlör kullanılamıyor',self.view.status.cget('text'))
         self.view.entry.insert(0,'Merhaba'); self.view.send.invoke()
         self.assertEqual(self.sent,['Merhaba'])
@@ -125,6 +125,17 @@ class TkViewTests(unittest.TestCase):
         self.assertIn('Çalışıyor',self.view.status.cget('text'))
 
 class DesktopFlowTests(unittest.TestCase):
+    def test_stop_button_dispatches_before_a_pending_reply_can_take_the_audio_lock(self):
+        from unittest.mock import Mock
+        from jarvis.desktop_session import DesktopSession
+
+        desktop = DesktopSession(Mock())
+        output = desktop._output = Mock()
+        with desktop._audio_lock:
+            desktop._control(Control.STOP_SPEECH)
+            output.interrupt_current.assert_called_once_with()
+            output.stop.assert_not_called()
+
     def test_desktop_listening_status_requires_an_open_stream(self):
         from types import SimpleNamespace
         from unittest.mock import Mock, patch
@@ -158,18 +169,17 @@ class DesktopFlowTests(unittest.TestCase):
         from jarvis.__main__ import text_session
         from jarvis.brain import BrainTurn
         from jarvis.decision import (
-            ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, LocalEffect, TaskShape,
+            ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape,
         )
         from jarvis.desktop_session import DesktopSession
         from jarvis.memory import Memory
         from jarvis.paths import ProfilePaths
         from jarvis.request import RequestSource
         from jarvis.voice_input import CaptureGate
-        from jarvis.windows_device import Level, WindowsDevice
 
         calls = []
         observed = []
-        text = "Ekranı yüzde 48 yap."
+        text = "Şu anda yerel saat nedir?"
 
         def capture(_recognizer, _driver, _device, stop, *, origin, ready):
             gate = CaptureGate()
@@ -183,10 +193,9 @@ class DesktopFlowTests(unittest.TestCase):
         async def answer(hub, profile, context, catalog, *, route, allow_alternative, on_event):
             calls.append((context.request.request_id, context.request.source))
             result = BrainDecision(
-                context.request, DecisionKind.TASK, "tek parlaklık ayarı",
+                context.request, DecisionKind.TASK, "yerel saat",
                 relation=GoalRelation.NEW, task_shape=TaskShape.DIRECT, domain_id="pc",
-                action=ActionProposal("pc.set_brightness", (Argument("level", 48),)),
-                local_effect=LocalEffect("screen", "set", 48),
+                action=ActionProposal("clock.read", (Argument("zone", "local"),)),
             )
             return BrainTurn(result, 5, route.provider_id, route.model_id)
 
@@ -207,7 +216,7 @@ class DesktopFlowTests(unittest.TestCase):
                     elif observed == ["pressed"] and Activity.LISTENING in view.binding.snapshot.activities:
                         view.capture.invoke()
                         observed.append("released")
-                    elif "pc.set_brightness; gözlenen=48" in view.history.get("1.0", "end"):
+                    elif "clock.read; gözlenen=" in view.history.get("1.0", "end"):
                         observed.append(view.history.get("1.0", "end"))
                         root.after_cancel(deadline)
                         desktop.close()
@@ -218,17 +227,14 @@ class DesktopFlowTests(unittest.TestCase):
             root.after(15, interact)
             with patch("jarvis.__main__.brain_decide", new=answer), \
                     patch("jarvis.desktop_session.open_microphone", return_value=(object(), driver, 0)), \
-                    patch("jarvis.desktop_session.capture", new=capture), \
-                    patch.object(WindowsDevice, "read_level", side_effect=[Level("one", 49), Level("one", 48)]), \
-                    patch.object(WindowsDevice, "write_level") as write:
+                    patch("jarvis.desktop_session.capture", new=capture):
                 self.assertEqual(desktop.run(lambda ui: text_session(
                     profile, 0, hub=None, route=route, desktop=ui, voice_model_dir=Path(folder))), 0)
-                write.assert_called_once_with("pc.set_brightness", "one", 48)
 
             self.assertEqual(observed[:2], ["pressed", "released"])
             self.assertEqual(len(observed), 3)
             self.assertEqual(observed[2].count(text), 1)
-            self.assertEqual(observed[2].count("pc.set_brightness; gözlenen=48"), 1)
+            self.assertEqual(observed[2].count("clock.read; gözlenen="), 1)
             memory = Memory(profile)
             turn, = memory.history(memory.conversations()[0])
             self.assertEqual(calls, [(turn.request.request_id, RequestSource.VOICE)])

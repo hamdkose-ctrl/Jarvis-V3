@@ -17,8 +17,8 @@ from jarvis.worker import NotAuthorized, Receipt, execute
 
 
 class DeviceAuthorityTests(unittest.IsolatedAsyncioTestCase):
-    def build(self, text, capability, name, value, effect=None):
-        origin = RequestOrigin(uuid4().hex, "local", "test", RequestSource.TEXT)
+    def build(self, text, capability, name, value, effect=None, *, source=RequestSource.TEXT):
+        origin = RequestOrigin(uuid4().hex, "local", "test", source)
         request = origin.create(uuid4().hex, datetime.now(timezone.utc), text=text)
         scope = TrustedScope(origin.profile_id, origin.session_id, request_id=request.request_id)
         decision = BrainDecision(request, DecisionKind.TASK, "test", GoalRelation.NEW,
@@ -73,6 +73,16 @@ class DeviceAuthorityTests(unittest.IsolatedAsyncioTestCase):
         bad_scope = replace(scope, owner_id="another")
         self.assertIsInstance(apply(decision, WindowsWorker.catalog, bad_scope,
                                     instruction=local), Refused)
+
+    def test_voice_scope_rejects_bound_windows_write_and_allows_bound_read(self):
+        decision, scope = self.build("Parlaklığı 43 yap.", "pc.set_brightness", "level", 43,
+                                     source=RequestSource.VOICE)
+        bound = Instruction(decision.request, decision.action)
+        self.assertIsInstance(apply(decision, WindowsWorker.catalog, scope, instruction=bound), Refused)
+        decision, scope = self.build("Saat kaç?", "clock.read", "zone", "local",
+                                     source=RequestSource.VOICE)
+        bound = Instruction(decision.request, decision.action)
+        self.assertIsInstance(apply(decision, WindowsWorker.catalog, scope, instruction=bound), Authorization)
 
     def test_direct_open_needs_exactly_one_named_supported_app_and_never_closes(self):
         for sentence, capability, value, expected in (

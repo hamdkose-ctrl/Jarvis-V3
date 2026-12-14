@@ -34,7 +34,7 @@ from .provider_http import valid_bearer, valid_cloudflare_account
 from .reflex import propose_reflex
 from .request import RequestOrigin, RequestSource, UIInput
 from .voice_input import (
-    FinalSpeech, VoiceInputError, listen_for_interrupt, microphone_finals, request_from_final,
+    FinalSpeech, VoiceInputError, microphone_finals, request_from_final,
 )
 from .voice_output import VoiceOutput
 from .runtime import Correlation, EventStatus, RuntimeEvent, RuntimeProblem
@@ -208,7 +208,7 @@ def run_local_control(profile, started, proposal):
 def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                  allow_alternative=False, task_class=None, conversation_id=None,
                  voice_model_dir=None, microphone=None, speech_model_dir=None, speaker=None,
-                 voice_barge_in=False, desktop=None) -> int:
+                 desktop=None) -> int:
     memory = Memory(profile)
     if conversation_id is not None:
         memory.require_conversation(conversation_id)
@@ -230,16 +230,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
             if desktop is not None:
                 desktop.notice(message)
             print("JARVIS: " + message, file=sys.stderr, flush=True)
-        def listener_error():
-            message = "Sesle kesme kullanılamıyor. Ses kesme kontrolünü kullanabilirsin."
-            if desktop is not None:
-                desktop.notice(message)
-            print("JARVIS: " + message, file=sys.stderr, flush=True)
-
-        listener = (partial(listen_for_interrupt, voice_model_dir / "vad" / "silero_vad.onnx",
-                            microphone) if voice_barge_in else None)
-        output = VoiceOutput.open(speech_model_dir, speaker, on_error=output_error,
-                                  listener=listener, on_listener_error=listener_error)
+        output = VoiceOutput.open(speech_model_dir, speaker, on_error=output_error)
 
     def publish(response, receipt=None, *, speak=True):
         print("JARVIS: " + response, flush=True)
@@ -301,9 +292,9 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 context = build_context(memory, conversation_id, request, origin=request_origin,
                                         history_limit=MAX_HISTORY, observe_outputs=True)
                 request = context.request
-                # A bare VOICE Request, partial, or barge-in signal is never proof of direct input.
+                # Windows writes remain on the local text surface for this release.
                 local_text = request.source is RequestSource.TEXT and (interactive or desktop is not None)
-                ingress = Instruction(request, local_direct=True) if local_text or captured else None
+                ingress = Instruction(request, local_direct=True) if local_text else None
                 record(log, request.session_id, "request.received",
                        "not_processed" if route is None else "ok", received, request=request)
                 if route is None:
@@ -452,8 +443,6 @@ def main() -> int:
     parser.add_argument("--microphone", type=int, help="Açıkça seçilen yerel mikrofon numarası.")
     parser.add_argument("--speech-model-dir", type=Path, help="Yanıtları seçilen yerel SEDA TTS sesiyle oku.")
     parser.add_argument("--speaker", type=int, help="Açıkça seçilen yerel çıkış aygıtı numarası.")
-    parser.add_argument("--voice-barge-in", action="store_true",
-                        help="Kulaklıkla deneme: JARVIS konuşurken mikrofonla sesi kes.")
     parser.add_argument("--desktop", action="store_true", help="Yerel JARVIS konuşma ekranını aç.")
     memory_action = parser.add_mutually_exclusive_group()
     memory_action.add_argument("--list-conversations", action="store_true", help="Yerel konuşma kimliklerini listele.")
@@ -497,9 +486,6 @@ def main() -> int:
     if args.speech_model_dir is not None and (
             args.voice_model_dir is None or not args.speech_model_dir.is_dir()):
         parser.error("Sesli yanıt için mikrofon girişi ve yerel TTS modeli gerekli.")
-    if args.voice_barge_in and (args.speech_model_dir is None or
-            not (args.voice_model_dir / "vad" / "silero_vad.onnx").is_file()):
-        parser.error("Sesle kesme, açık mikrofon ve ses modeli ile yerel Silero VAD dosyası gerektirir.")
     if args.voice_model_dir is not None and (
             managing_memory or control is not None or args.configure_free is not None
             or route is None or not args.voice_model_dir.is_dir()
@@ -567,7 +553,7 @@ def main() -> int:
                 allow_alternative=args.allow_free_alternative, task_class=task_class,
                 conversation_id=args.resume_conversation, voice_model_dir=args.voice_model_dir,
                 microphone=args.microphone, speech_model_dir=args.speech_model_dir,
-                speaker=args.speaker, voice_barge_in=args.voice_barge_in,
+                speaker=args.speaker,
             )
             if args.desktop:
                 import tkinter as tk

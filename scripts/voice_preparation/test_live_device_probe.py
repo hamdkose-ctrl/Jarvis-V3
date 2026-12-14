@@ -162,7 +162,7 @@ class DeviceTests(unittest.TestCase):
         errors = []
         generated = []
 
-        def played(sd, chunks, rate, device, *, playback, audible, interrupt_at):
+        def played(sd, chunks, rate, device, *, playback, interrupt_at):
             generated.append(next(chunks))
             started.set()
             for _ in range(100):
@@ -204,18 +204,13 @@ class DeviceTests(unittest.TestCase):
         self.assertEqual(report['status'], 'device_completed')
         self.assertEqual(report['handed_frames'], 160)
 
-    def test_session_detection_stops_speech_and_releases_listener(self):
-        from time import perf_counter
+    def test_session_stop_aborts_active_speech(self):
         from unittest.mock import patch
         from jarvis.voice_output import VoiceOutput
-        sd = FakeSD()
+        delivering = Event()
+        sd = FakeSD(on_buffer=lambda _: delivering.set())
         completed = Event()
         results = []
-
-        def listener(audible, stop):
-            if audible.wait(1) and not stop.is_set():
-                return perf_counter()
-            return None
 
         def tracked(*args, **kwargs):
             result = play(*args, **kwargs)
@@ -224,15 +219,17 @@ class DeviceTests(unittest.TestCase):
             return result
 
         session = VoiceOutput(sd, SimpleNamespace(sample_rate=8000), 1,
-                              on_error=lambda: self.fail("unexpected voice error"),
-                              listener=listener)
+                              on_error=lambda: self.fail("unexpected voice error"))
         with patch("jarvis.voice_output.play", side_effect=tracked), \
                 patch("jarvis.voice_output.chunks_pcm", return_value=iter([bytes(320)]*300)):
             session.speak("test")
             try:
+                self.assertTrue(delivering.wait(2))
+                session.interrupt_current()
                 self.assertTrue(completed.wait(2))
             finally:
                 self.assertTrue(session.stop())
+        self.assertTrue(completed.is_set())
         self.assertEqual(results[0]["status"], "cut")
         self.assertGreater(results[0]["handed_frames"], 0)
         self.assertTrue(sd.stream.aborted)

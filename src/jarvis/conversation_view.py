@@ -84,7 +84,7 @@ def control_available(snapshot: Snapshot, control: Control) -> bool:
     if control is Control.END_CAPTURE:
         return snapshot.capture_open
     if control is Control.STOP_SPEECH:
-        return snapshot.speaker_available or Activity.SPEAKING in snapshot.activities
+        return Activity.SPEAKING in snapshot.activities
     if control in (Control.MUTE, Control.UNMUTE):
         return snapshot.speaker_available
     return False

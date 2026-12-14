@@ -44,7 +44,13 @@ Bu kart birleşmiş [#33](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/33) i�
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
 | Sıradaki | Ölçülen hoparlör referansıyla cihazda ses kesme adayını sınayıp kısa komutları etkisiz gerçek mikrofon deneyine al. |
 
-## Duraklatılan kart — 07.1/07.2 gerçek ses doğrulaması
+## Aktif kart — 07 dar kapsamlı kabul
+
+14 Aralık · Kullanıcı 07'yi düğmeyle mikrofon turu, tek konuşma ekranı, yerel sesli yanıt, elle kesme ve mute/geri açma ile sınırlamayı onayladı. Sesli güvenli ilk işlem saat/tarih okuma; Windows'a etkili yazma mevcut yazılı girişten. 21.6, geciken otomatik «Dur», kısa sesli PC komutları ve fiziksel ilk-hece anlaşılabilirliğini tek yol haritasında taşır. Dosyalar ROADMAP, VoiceInput/VoiceOutput, ortak giriş ve mevcut regresyonlar. İlk adım doğrulanmamış otomatik VAD tetikleyicisini ve sesin doğrudan yazma yetkisini kaldırmak. Normal sesli saat, elle kesme, mute/geri açma ve fresh exact Windows kanıtı güncel adayla alınacak. Birleştirme ayrı yetkidir.
+
+Bağımsız incelemede iki karşıt vaka bulundu. Core, ses kaynağındaki bağlı bir talimata rağmen yalnız salt okumaya izin verir. Sesi kes düğmesi bekleyen yeni yanıta aktarılmadan tıklama anındaki oynatmayı durdurur. İki vaka önce RED verdi, karşıt testler zorunlu Windows paketine eklendi.
+
+### Önceki devir — 07 ve 08 hazırlığı
 
 14 Aralık · Kullanıcı ses çalışmalarını duraklattı ve 08'e geçmek istedi. 07 kabulü açık, 08 üretim entegrasyonu için önkoşul. 08 hazırlığı salt okunur denetlendi: #27 `7fe241e1ae3966bb840b9fdb003a08b18ec90b9c` üzerinde 24 hedef yaşam döngüsü testi Windows'ta geçti. Güncel main ve 07 taslağıyla yapılan ayrı birleştirme simülasyonlarının her ikisi de PROGRESS.md, ortak doğrulayıcı, uygulama girişi, Brain ve Context'te çakışma gösterdi. Tek hedef, tek Core yazarı, iki bağımsız hedef, restart ve iptal çiti taslakta sınandı; canlı model ve birleşik Worker zinciri açık. Kod izinde `GoalCore.record_direct` ve `assert_runnable` için yalnız test çağrıları bulundu. 08.5'in gerçek bağlantısı, ortak girişteki mevcut Core/Worker makbuzunu tek sefer kaydetmek ve sonraki yürütme teklifini geçerli hedef sürümüne bağlamak; sahte makbuz veya ikinci yürütme yolu yok. Bu entegrasyonun hazırlığı yapılabilir, üretim teslimi 07 kabulüne/kullanıcının açık kapsam kararına bağlı. #27 ve #29 değişmedi.
 
