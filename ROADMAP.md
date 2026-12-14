@@ -59,8 +59,8 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 | 04 | Tek Brain | TAMAMLANDI | 01–03 | Doğal Türkçe anlayan ilk Brain. |
 | 05 | Core ve hafif yetki | TAMAMLANDI | 01–04 | Kullanıcıyı yormayan gerçek yürütme sınırı. |
 | 06 | Refleks ve ilk Windows araçları | TAMAMLANDI | 05 | İlk kullanılabilir yazılı PC asistanı. |
-| 07 | Ses ve persona | AKTİF | 06; ses olayları 01'de tanımlanan aynı girişten gider. | İlk gerçek voice-first JARVIS. |
-| 08 | Hedef ve yaşam döngüsü | BAŞLANMADI | 05–07 | Tek kalıcı görev gerçeği. |
+| 07 | Ses ve persona | DAR TESLİM BİRLEŞTİ | 06; ses olayları 01'de tanımlanan aynı girişten gider. | İlk gerçek voice-first JARVIS. |
+| 08 | Hedef ve yaşam döngüsü | AKTİF | 05–07 | Tek kalıcı görev gerçeği. |
 | 09 | Planlama | BAŞLANMADI | 08 | Tek planlama sözleşmesi. |
 | 10 | Canonical Scheduler | BAŞLANMADI | 08–09 | Çok görevli tek motor. |
 | 11 | Kalıcı sonuç ve etkiler | BAŞLANMADI | 08–10 | Güvenilir teslim ve restart. |
@@ -243,7 +243,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ### 07 — Ses ve persona
 
-**Durum:** AKTİF — 14 Aralık kullanıcı kararıyla düğme kontrollü ilk ses teslimi, #29.
+**Durum:** Dar teslim birleşti. Otomatik kesme, kısa sesli PC komutları ve ilk-hece kabulü 21.6'da açık.
 **Bağımlılık:** 06; ses olayları 01'de tanımlanan aynı girişten gider.  
 **Kazanım:** İlk gerçek voice-first JARVIS.
 
@@ -286,11 +286,11 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. 21.6 deney hedefleri: konuşma bit
 
 **Gerçek kabul:** Normal konuşma ekranında gerçek mikrofonla Türkçe saat veya tarih sorusu doğrulanmış sonucu üretir, hoparlör ve geçmiş aynı sonucu taşır. Elle kesme yalnız aynı sesi durdurur, mute sessiz kalır, geri açma yeni yanıtı çalar. Yazılı PC kontrolleri korunur. Otomatik sesle kesme, kısa sesli PC komutlarının güvenilirliği ve tekrarlanan fiziksel ilk-hece anlaşılırlığı 21.6 kapsamındadır. İş devamı 10'da tekrar ölçülür.
 
-**Kanıt / SHA:** Henüz yok.
+**Kanıt / SHA:** [#29](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/29) · test başı `7d12510`, main `27a26fc` aynı ağaç.
 
 ### 08 — Hedef ve yaşam döngüsü
 
-**Durum:** BAŞLANMADI  
+**Durum:** AKTİF — #27
 **Bağımlılık:** 05–07  
 **Kazanım:** Tek kalıcı görev gerçeği.
 

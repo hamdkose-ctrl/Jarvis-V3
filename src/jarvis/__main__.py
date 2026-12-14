@@ -11,6 +11,7 @@ import sys
 import warnings
 from contextlib import contextmanager
 from datetime import date, datetime, time, timezone
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from time import perf_counter
@@ -22,6 +23,10 @@ from .brain import BrainContractError, decide as brain_decide, task_preview
 from .context import MAX_HISTORY, build_context
 from .capability import ValueKind
 from .core import Authorization, Instruction, Refusal, Refused, TrustedScope, describe as core_describe
+from .core_goals import (
+    CONTROL_REFERENCES, BrainFeedback, GoalConflict, GoalCore, GoalResolution, GoalStorageError,
+    describe_resolution,
+)
 from .decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation
 from .windows_device import WindowsDevice
 from .windows_worker import WindowsWorker, read_instruction
@@ -67,9 +72,10 @@ def profile_owner(profile: ProfilePaths):
         yield
 
 
-def record(log, session_id, event, status, started, *, request=None, error_code=None, finished=None):
+def record(log, session_id, event, status, started, *, request=None, error_code=None, finished=None, goal=None):
     end = perf_counter() if finished is None else finished
-    trace = Correlation(session_id) if request is None else Correlation.from_request(request)
+    work = {} if goal is None else {'goal': goal.identity, 'plan_version': goal.plan_version}
+    trace = Correlation(session_id) if request is None else Correlation.from_request(request, **work)
     entry = RuntimeEvent(
         correlation=trace, component="application", event=event,
         timestamp=datetime.now(timezone.utc),
@@ -210,6 +216,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                  voice_model_dir=None, microphone=None, speech_model_dir=None, speaker=None,
                  desktop=None) -> int:
     memory = Memory(profile)
+    goal_core = GoalCore(profile)
     if conversation_id is not None:
         memory.require_conversation(conversation_id)
     profile.log_dir.mkdir(parents=True, exist_ok=True)
@@ -280,7 +287,10 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 if conversation_id is None:
                     conversation_id = memory.create_conversation(request.created_at)
                     print(f"JARVIS: Konuşma: {conversation_id}", flush=True)
-                memory.record_request(conversation_id, request, origin=request_origin)
+                if not memory.record_request(conversation_id, request, origin=request_origin):
+                    record(log, session_id, "request.replayed", "not_processed", received,
+                           request=request, error_code="request.duplicate")
+                    continue
                 # A context-free protocol command cannot consume a pending question.
                 reflex_started = perf_counter()
                 proposal = propose_reflex(request)
@@ -306,10 +316,37 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         )
                         publish(request, response, receipt)
                     continue
-                # Only answers that already existed when this turn was typed are observable.
-                context = build_context(memory, conversation_id, request, origin=request_origin,
-                                        history_limit=MAX_HISTORY, observe_outputs=True)
+                cards, more, questions, goal_store_failed = (), False, (), False
+                goal_observation = None
+                if route is not None:
+                    try:
+                        # Reconcile a committed Core answer before the model sees the old question.
+                        pending = memory.open_question(conversation_id)
+                        while pending is not None:
+                            committed = goal_core.committed_source_answer(
+                                conversation_id, pending.request_id, request, origin=request_origin)
+                            if committed is None:
+                                break
+                            memory.answer_question(conversation_id, pending.request_id,
+                                                   answered_by=committed.source_answered_by)
+                            pending = memory.open_question(conversation_id)
+                        goal_observation = goal_core.observe(conversation_id, request, origin=request_origin)
+                        cards, more, questions = (goal_observation.cards, goal_observation.more,
+                                                  goal_observation.questions)
+                    except GoalStorageError:
+                        cards, more, questions = (), False, ()
+                        goal_store_failed = True
+                # GoalCore already checked this request's owner, profile and conversation.
+                # Observe only its returned versioned cards/questions before Context checks them.
+                goal_origin = replace(request_origin, available_references=tuple(dict.fromkeys(
+                    request_origin.available_references + tuple(item.reference for item in cards + questions))))
+                # Memory supplies one atomic snapshot of the observed conversation sources.
+                context = build_context(memory, conversation_id, request, origin=goal_origin,
+                                        history_limit=MAX_HISTORY, observe_outputs=True,
+                                        goal_cards=cards, goal_questions=questions, more_goal_cards=more)
                 request = context.request
+                goal_origin = replace(goal_origin, available_references=tuple(dict.fromkeys(
+                    goal_origin.available_references + context.available_references)))
                 # Windows writes remain on the local text surface for this release.
                 local_text = request.source is RequestSource.TEXT and (interactive or desktop is not None)
                 ingress = Instruction(request, local_direct=True) if local_text else None
@@ -342,18 +379,42 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     decision = turn.decision
                     receipt = None
                     record(log, session_id, "brain.decided", "ok", received, request=request)
-                    pending = context.open_question
-                    unresolved = False
-                    if pending and decision.relation is GoalRelation.CONTINUE and decision.references:
-                        unresolved = (len(decision.references) != 1 or
-                                      decision.references[0] not in context.question_outputs)
-                        if not unresolved and not decision.missing_fields:
-                            memory.answer_question(conversation_id, pending.request_id,
-                                                   answered_by=request.request_id)
-                    if decision.references and not unresolved:
-                        resolved = [context.resolve(ref).status.value for ref in decision.references]
-                        print("JARVIS: Kaynak: " + ",".join(resolved), flush=True)
                     print(f"JARVIS: Karar: {decision.kind.value}; istem={turn.prompt_chars} karakter.", flush=True)
+                    pending = context.open_question
+                    sources = tuple(ref for ref in decision.references if ref.kind not in CONTROL_REFERENCES)
+                    source_answer = (pending is not None and decision.relation is GoalRelation.CONTINUE
+                                     and bool(sources) and sources == decision.references)
+                    source_valid = (not source_answer or
+                                    (len(sources) == 1 and sources[0] in context.question_outputs))
+                    try:
+                        if goal_store_failed and decision.kind is DecisionKind.TASK:
+                            raise GoalStorageError("goal store unavailable")
+                        goal_resolution = goal_core.resolve(
+                            decision, conversation_id, origin=goal_origin, cards=context.goal_cards,
+                            source_selection_valid=source_valid,
+                            source_question_id=pending.request_id if source_answer else None,
+                            observation=goal_observation,
+                        )
+                    except GoalStorageError:
+                        goal_resolution = GoalResolution(feedback=BrainFeedback(
+                            request.request_id, "goal_store_unavailable", ("goal",)))
+                    if goal_resolution.handled:
+                        if (goal_resolution.state is not None and source_answer and source_valid
+                                and not decision.missing_fields):
+                            memory.answer_question(conversation_id, pending.request_id,
+                                                   answered_by=goal_resolution.source_answered_by or request.request_id)
+                        record(log, session_id, "goal.resolved", "waiting" if goal_resolution.feedback else "ok",
+                               received, request=request, goal=goal_resolution.state,
+                               error_code=None if goal_resolution.feedback is None else
+                               "goal." + goal_resolution.feedback.reason)
+                        publish(request, describe_resolution(goal_resolution), turn=turn)
+                        continue
+                    unresolved = source_answer and not source_valid
+                    if source_answer and source_valid and not decision.missing_fields:
+                        memory.answer_question(conversation_id, pending.request_id, answered_by=request.request_id)
+                    if sources and not unresolved:
+                        resolved = [context.resolve(ref).status.value for ref in sources]
+                        print("JARVIS: Kaynak: " + ",".join(resolved), flush=True)
                     if unresolved or ("reference" in decision.missing_fields
                                       and context.requires_user_question()):
                         if pending is None:
@@ -376,6 +437,16 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             log, decision, catalog, scoped, received, worker=worker,
                             instruction=instruction, on_working=on_working,
                         )
+                        if receipt is not None:
+                            try:
+                                recorded = goal_core.record_direct(receipt, conversation_id, origin=goal_origin)
+                            except (GoalStorageError, GoalConflict):
+                                record(log, session_id, "goal.receipt", "error", received, request=request,
+                                       error_code="goal.receipt_not_recorded")
+                                response += " Sonuç görev geçmişine kaydedilemedi."
+                            else:
+                                record(log, session_id, "goal.receipt", "ok", received, request=request,
+                                       goal=recorded)
                     else:
                         response = "Model yanıtı, işlem yürütülmedi: " + turn.reply_text
                     publish(request, response, receipt, turn=turn)

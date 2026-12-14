@@ -418,6 +418,21 @@ class ApplicationTests(unittest.TestCase):
         self.assertRegex(turns[0].reply, r"clock.read; gözlenen=\d\d:\d\d:\d\d")
         output = open_voice.return_value
         observed = turns[0].reply.rsplit("gözlenen=", 1)[1]
+        from jarvis.core_goals import GoalCore
+        from jarvis.request import RequestOrigin
+        from jarvis.runtime import GoalLifecycle
+
+        request = turns[0].request
+        origin = RequestOrigin(request.session_id, request.owner_id, request.profile_id, request.source)
+        goals = GoalCore(ProfilePaths(self.root))
+        conv = memory.conversations()[0]
+        cards = goals.cards(conv, request, origin=origin)
+        self.assertEqual(len(cards), 1)
+        accepted = goals.read(cards[0].identity.goal_id, conv, request, origin=origin)
+        self.assertEqual(accepted.lifecycle, GoalLifecycle.SUCCEEDED)
+        self.assertEqual(accepted.result_value, observed)
+        self.assertEqual(accepted.result_reference.reference_id, request.request_id)
+        self.assertEqual({ref.kind for ref in accepted.evidence}, {"core_receipt", "windows_observation"})
         hour, minute, _ = observed.split(":")
         self.assertEqual([call.args[0] for call in output.speak.call_args_list],
                          [f"Saat {int(hour)} {minute}.", turns[1].reply])

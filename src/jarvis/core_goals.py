@@ -1,0 +1,853 @@
+"""Stage 08: Core's single persistent goal authority.
+
+Brain proposes a relation and selects a versioned, observed reference. Core alone
+reduces state. No scheduling, external effects, language routing or Memory writes.
+"""
+
+from collections import Counter
+from contextlib import closing, contextmanager
+from dataclasses import dataclass, field, replace
+from heapq import nlargest
+import json
+import re
+import sqlite3
+import unicodedata
+from uuid import uuid4
+
+from .core import Receipt
+from .decision import BrainDecision, ContractValue, DecisionKind, GoalRelation, TaskShape, require_value
+from .paths import ProfilePaths
+from .request import (ContextReference, Request, RequestOrigin, require_identifier,
+                      require_text, require_references)
+from .runtime import GoalIdentity, GoalLifecycle, Progress
+
+GOAL_REFERENCE = "goal"
+GOAL_QUESTION_REFERENCE = "goal_question"
+CONTROL_REFERENCES = frozenset({GOAL_REFERENCE, GOAL_QUESTION_REFERENCE})
+TERMINAL = frozenset({GoalLifecycle.SUCCEEDED, GoalLifecycle.PARTIAL,
+                      GoalLifecycle.FAILED, GoalLifecycle.CANCELLED, GoalLifecycle.UNKNOWN})
+RUNNABLE = frozenset({GoalLifecycle.CREATED, GoalLifecycle.RUNNING})
+_SCHEMA = 3  # unmerged preparation schema
+_APPLICATION = 0x4A563347
+MAX_CARDS = 24
+
+
+class GoalConflict(ValueError):
+    """A stale version, duplicate request or terminal/invalid transition."""
+
+
+class GoalStorageError(ValueError):
+    """The store cannot be trusted; do not reset or reconstruct it silently."""
+
+
+@dataclass(frozen=True, slots=True)
+class GoalStep:
+    step_id: str
+    lifecycle: GoalLifecycle
+    evidence: tuple[ContextReference, ...] = field(default=(), repr=False)
+
+    def __post_init__(self):
+        require_identifier(self.step_id, "step id")
+        if not isinstance(self.lifecycle, GoalLifecycle):
+            raise ValueError("invalid step lifecycle")
+        require_references(self.evidence)
+        if self.lifecycle in (GoalLifecycle.SUCCEEDED, GoalLifecycle.PARTIAL) and not self.evidence:
+            raise ValueError("completed step requires evidence")
+
+
+@dataclass(frozen=True, slots=True)
+class GoalState:
+    identity: GoalIdentity
+    conversation_id: str
+    original_request_id: str
+    intent: str = field(repr=False)
+    task_shape: TaskShape
+    lifecycle: GoalLifecycle = GoalLifecycle.CREATED
+    version: int = 1
+    plan_version: int = 1
+    steps: tuple[GoalStep, ...] = ()
+    result_reference: ContextReference | None = None
+    evidence: tuple[ContextReference, ...] = field(default=(), repr=False)
+    result_value: ContractValue = field(default=None, repr=False)
+    source_references: tuple[ContextReference, ...] = field(default=(), repr=False)
+
+    def __post_init__(self):
+        if not isinstance(self.identity, GoalIdentity):
+            raise ValueError("invalid goal identity")
+        require_identifier(self.conversation_id, "conversation id")
+        require_identifier(self.original_request_id, "original request id")
+        require_text(self.intent, "goal intent")
+        if not isinstance(self.task_shape, TaskShape) or not isinstance(self.lifecycle, GoalLifecycle):
+            raise ValueError("invalid goal type or lifecycle")
+        if any(type(v) is not int or v < 1 for v in (self.version, self.plan_version)):
+            raise ValueError("invalid goal version")
+        if self.plan_version > self.version:
+            raise ValueError("invalid plan version")
+        if type(self.steps) is not tuple or not all(isinstance(s, GoalStep) for s in self.steps):
+            raise ValueError("invalid goal steps")
+        if len({s.step_id for s in self.steps}) != len(self.steps):
+            raise ValueError("duplicate goal steps")
+        require_references(self.evidence)
+        if self.result_reference is not None and not isinstance(self.result_reference, ContextReference):
+            raise ValueError("invalid result reference")
+        require_value(self.result_value)
+        require_references(self.source_references)
+        if any(ref.kind in CONTROL_REFERENCES for ref in self.source_references):
+            raise ValueError("goal control reference is not a resource")
+        if self.lifecycle in (GoalLifecycle.SUCCEEDED, GoalLifecycle.PARTIAL):
+            if not self.evidence or self.result_reference is None:
+                raise ValueError("completed goal requires evidence and result reference")
+            if self.lifecycle is GoalLifecycle.SUCCEEDED and any(
+                    s.lifecycle is not GoalLifecycle.SUCCEEDED for s in self.steps):
+                raise ValueError("incomplete step in successful goal")
+        elif self.result_reference is not None or self.result_value is not None:
+            raise ValueError("unaccepted result")
+
+    @property
+    def progress(self) -> Progress:
+        return Progress(sum(s.lifecycle is GoalLifecycle.SUCCEEDED for s in self.steps),
+                        len(self.steps) if self.steps else None)
+
+    @property
+    def card(self) -> "GoalCard":
+        return GoalCard(self.identity, self.conversation_id, self.intent,
+                        self.lifecycle, self.version, self.plan_version)
+
+
+@dataclass(frozen=True, slots=True)
+class GoalCard:
+    """Read-only projection, never a grant of permission."""
+    identity: GoalIdentity
+    conversation_id: str
+    intent: str = field(repr=False)
+    lifecycle: GoalLifecycle
+    version: int
+    plan_version: int
+
+    def __post_init__(self):
+        if not isinstance(self.identity, GoalIdentity):
+            raise ValueError("invalid card identity")
+        require_identifier(self.conversation_id, "conversation id")
+        require_text(self.intent, "card intent")
+        if not isinstance(self.lifecycle, GoalLifecycle) or any(
+                type(v) is not int or v < 1 for v in (self.version, self.plan_version)):
+            raise ValueError("invalid card state")
+
+    @property
+    def reference(self) -> ContextReference:
+        return ContextReference(GOAL_REFERENCE, f"{self.identity.goal_id}:{self.version}")
+
+
+@dataclass(frozen=True, slots=True)
+class BrainFeedback:
+    """Core's typed reverse clarification, correlated to the original request."""
+    request_id: str
+    reason: str
+    missing_fields: tuple[str, ...]
+
+    def __post_init__(self):
+        require_identifier(self.request_id, "request id")
+        require_text(self.reason, "reason")
+        if type(self.missing_fields) is not tuple or not self.missing_fields:
+            raise ValueError("missing clarification fields")
+        for name in self.missing_fields:
+            require_text(name, "missing field")
+
+
+@dataclass(frozen=True, slots=True)
+class GoalQuestion:
+    """Pending target clarification; never an instruction or execution permit."""
+    conversation_id: str
+    request_id: str
+    relation: GoalRelation
+    intent: str = field(repr=False)
+    source_references: tuple[ContextReference, ...] = field(default=(), repr=False)
+    candidate_references: tuple[ContextReference, ...] = field(default=(), repr=False)
+
+    def __post_init__(self):
+        require_identifier(self.conversation_id, "conversation id")
+        require_identifier(self.request_id, "question request id")
+        if not isinstance(self.relation, GoalRelation) or self.relation is GoalRelation.NEW:
+            raise ValueError("invalid goal question relation")
+        require_text(self.intent, "question intent")
+        require_references(self.source_references)
+        if any(ref.kind in CONTROL_REFERENCES for ref in self.source_references):
+            raise ValueError("invalid question sources")
+        require_references(self.candidate_references)
+        if (any(ref.kind != GOAL_REFERENCE for ref in self.candidate_references)
+                or len(set(self.candidate_references)) != len(self.candidate_references)):
+            raise ValueError("invalid question candidates")
+
+    @property
+    def reference(self):
+        return ContextReference(GOAL_QUESTION_REFERENCE, self.request_id)
+
+
+@dataclass(frozen=True, slots=True)
+class GoalObservation:
+    """Local, request-bound version view; only the bounded cards and questions reach Brain."""
+
+    request: Request = field(repr=False)
+    conversation_id: str
+    cards: tuple[GoalCard, ...] = field(default=(), repr=False)
+    more: bool = False
+    questions: tuple[GoalQuestion, ...] = field(default=(), repr=False)
+    versions: tuple[tuple[ContextReference, GoalLifecycle], ...] = field(default=(), repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class GoalResolution:
+    """Exactly one of state or feedback; neither means normal non-goal flow."""
+    state: GoalState | None = None
+    feedback: BrainFeedback | None = None
+    source_answered_by: str | None = None
+
+    def __post_init__(self):
+        if self.state is not None and self.feedback is not None:
+            raise ValueError("conflicting goal resolution")
+        if self.source_answered_by is not None:
+            require_identifier(self.source_answered_by, "source answer request")
+            if self.state is None:
+                raise ValueError("source answer requires committed state")
+
+    @property
+    def handled(self):
+        return self.state is not None or self.feedback is not None
+
+
+def _encode(state):
+    from dataclasses import asdict
+    return json.dumps(asdict(state), ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+
+
+def _decode(raw):
+    def unique(pairs):
+        obj = {}
+        for key, value in pairs:
+            if key in obj:
+                raise ValueError("duplicate state field")
+            obj[key] = value
+        return obj
+
+    def invalid_constant(_):
+        raise ValueError("invalid state number")
+
+    try:
+        data = json.loads(raw, object_pairs_hook=unique, parse_constant=invalid_constant)
+        from dataclasses import fields
+        if type(data) is not dict or set(data) != {f.name for f in fields(GoalState)}:
+            raise ValueError("invalid state schema")
+        data["identity"] = GoalIdentity(**data["identity"])
+        data["task_shape"] = TaskShape(data["task_shape"])
+        data["lifecycle"] = GoalLifecycle(data["lifecycle"])
+        def references(items):
+            if type(items) is not list:
+                raise ValueError("invalid stored references")
+            return tuple(ContextReference(**item) for item in items)
+        if type(data["steps"]) is not list:
+            raise ValueError("invalid stored steps")
+        if any(type(s) is not dict or set(s) != {"step_id", "lifecycle", "evidence"}
+               for s in data["steps"]):
+            raise ValueError("invalid stored step fields")
+        data["steps"] = tuple(GoalStep(step_id=s["step_id"],
+                                lifecycle=GoalLifecycle(s["lifecycle"]),
+                                evidence=references(s["evidence"])) for s in data["steps"])
+        data["evidence"] = references(data["evidence"])
+        data["source_references"] = references(data["source_references"])
+        if type(data["result_value"]) is dict:
+            data["result_value"] = ContextReference(**data["result_value"])
+        if data["result_reference"] is not None:
+            data["result_reference"] = ContextReference(**data["result_reference"])
+        return GoalState(**data)
+    except (TypeError, ValueError, KeyError, AttributeError, OverflowError, RecursionError):
+        raise GoalStorageError("invalid persisted goal") from None
+
+
+def _lifecycle_problem(lifecycle: GoalLifecycle, relation: GoalRelation) -> str | None:
+    if lifecycle in TERMINAL:
+        return "terminal_goal"
+    if relation is GoalRelation.PAUSE and lifecycle not in (
+            GoalLifecycle.CREATED, GoalLifecycle.RUNNING, GoalLifecycle.WAITING):
+        return "invalid_pause"
+    if relation is GoalRelation.RESUME and lifecycle is not GoalLifecycle.PAUSED:
+        return "invalid_resume"
+    if relation is GoalRelation.CONTINUE and lifecycle is GoalLifecycle.PAUSED:
+        return "paused_goal_requires_resume"
+    return None
+
+
+def _goal_terms(text: str) -> frozenset[str]:
+    normalized = unicodedata.normalize("NFKC", text).casefold().replace("\u0307", "")
+    return frozenset(re.findall(r"[^\W_]+", normalized))
+
+
+def _reduce(state: GoalState, relation: GoalRelation, intent: str, sources=()) -> GoalState:
+    """Pure lifecycle reducer. A plan revision invalidates every older proposal."""
+    if problem := _lifecycle_problem(state.lifecycle, relation):
+        raise GoalConflict(problem)
+    next_state = state.lifecycle
+    plan_version = state.plan_version
+    new_intent = state.intent
+    source_refs = state.source_references
+    if relation is GoalRelation.PAUSE:
+        next_state = GoalLifecycle.PAUSED
+    elif relation is GoalRelation.RESUME:
+        next_state = GoalLifecycle.CREATED
+    elif relation is GoalRelation.CANCEL:
+        next_state = GoalLifecycle.CANCELLED
+    elif relation in (GoalRelation.ADD, GoalRelation.CHANGE):
+        # 09 owns plan construction. Preserve existing evidence; don't invent steps.
+        new_intent = state.intent + "\n" + intent if relation is GoalRelation.ADD else intent
+        plan_version += 1
+        if sources:
+            source_refs = tuple(dict.fromkeys(source_refs + sources)) if relation is GoalRelation.ADD else sources
+    elif relation is GoalRelation.CONTINUE:
+        combined = tuple(dict.fromkeys(source_refs + sources))
+        if combined != source_refs:
+            source_refs = combined
+            plan_version += 1
+    else:
+        raise GoalConflict("invalid_relation")
+    return replace(state, lifecycle=next_state, intent=new_intent,
+                   version=state.version + 1, plan_version=plan_version,
+                   source_references=source_refs)
+
+
+class GoalCore:
+    """Core-owned SQLite goal store; no arbitrary public state replacement."""
+
+    def __init__(self, profile: ProfilePaths, *, owner_id="local"):
+        if not isinstance(profile, ProfilePaths):
+            raise ValueError("trusted profile required")
+        require_text(owner_id, "owner id")
+        self._profile = profile
+        self._owner_id = owner_id
+        self._profile_id = profile.root.name
+        self._path = profile.data_dir / "goals.sqlite3"
+
+    def _scope(self, request, origin):
+        if not isinstance(origin, RequestOrigin):
+            raise ValueError("trusted origin required")
+        origin.check(request)
+        if (request.owner_id, request.profile_id) != (self._owner_id, self._profile_id):
+            raise ValueError("goal owner/profile mismatch")
+
+    @contextmanager
+    def _transaction(self, *, write=False):
+        self._profile.data_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            with closing(sqlite3.connect(self._path, timeout=5, isolation_level=None)) as db:
+                if db.execute("PRAGMA journal_mode").fetchone()[0] != "delete":
+                    raise GoalStorageError("unsupported goal journal")
+                db.execute("PRAGMA synchronous = FULL")
+                db.execute("PRAGMA foreign_keys = ON")
+                db.execute("PRAGMA secure_delete = ON")
+                # A new database needs a write transaction; existing reads do not.
+                fresh = db.execute("PRAGMA user_version").fetchone()[0] == 0
+                db.execute("BEGIN IMMEDIATE" if write or fresh else "BEGIN")
+                try:
+                    version = db.execute("PRAGMA user_version").fetchone()[0]
+                    app = db.execute("PRAGMA application_id").fetchone()[0]
+                    if version == 0 and app == 0:
+                        if db.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone():
+                            raise GoalStorageError("unknown goal database")
+                        db.execute("CREATE TABLE scope(owner TEXT NOT NULL, profile TEXT NOT NULL)")
+                        db.execute("INSERT INTO scope VALUES (?, ?)", (self._owner_id, self._profile_id))
+                        db.execute("""CREATE TABLE goals(
+                            id TEXT PRIMARY KEY, conversation TEXT NOT NULL,
+                            version INTEGER NOT NULL CHECK(version > 0), state TEXT NOT NULL)""")
+                        db.execute("CREATE INDEX goal_conversation ON goals(conversation)")
+                        db.execute("""CREATE TABLE mutations(
+                            request_id TEXT PRIMARY KEY, goal_id TEXT NOT NULL REFERENCES goals(id))""")
+                        db.execute("""CREATE TABLE goal_questions(
+                            request_id TEXT PRIMARY KEY, conversation TEXT NOT NULL,
+                            relation TEXT NOT NULL, intent TEXT NOT NULL, sources TEXT NOT NULL,
+                            candidates TEXT NOT NULL,
+                            answered_by TEXT REFERENCES mutations(request_id))""")
+                        db.execute("CREATE INDEX question_conversation ON goal_questions(conversation, answered_by)")
+                        db.execute("""CREATE TABLE source_answers(
+                            conversation TEXT NOT NULL, question_id TEXT NOT NULL,
+                            answered_by TEXT NOT NULL REFERENCES mutations(request_id),
+                            PRIMARY KEY(conversation, question_id))""")
+                        db.execute(f"PRAGMA application_id = {_APPLICATION}")
+                        db.execute(f"PRAGMA user_version = {_SCHEMA}")
+                    elif version != _SCHEMA or app != _APPLICATION:
+                        raise GoalStorageError("unsupported goal database")
+                    if db.execute("SELECT owner, profile FROM scope").fetchall() != [
+                            (self._owner_id, self._profile_id)]:
+                        raise GoalStorageError("goal database scope mismatch")
+                    yield db
+                    db.commit()
+                except BaseException:
+                    db.rollback()
+                    raise
+        except sqlite3.Error:
+            raise GoalStorageError("goal database unavailable") from None
+
+    def _row(self, row):
+        if row is None:
+            raise GoalConflict("unknown_goal")
+        goal_id, conversation, version, raw = row
+        state = _decode(raw)
+        if (state.identity.goal_id, state.conversation_id, state.version,
+                state.identity.owner_id, state.identity.profile_id) != (
+                goal_id, conversation, version, self._owner_id, self._profile_id):
+            raise GoalStorageError("goal row identity mismatch")
+        return state
+
+    def _read(self, db, goal_id):
+        return self._row(db.execute(
+            "SELECT id, conversation, version, state FROM goals WHERE id=?", (goal_id,)).fetchone())
+
+    def _no_duplicate(self, db, request_id, *, allow_question=False):
+        if (db.execute("SELECT 1 FROM mutations WHERE request_id=?", (request_id,)).fetchone()
+                or (not allow_question and db.execute(
+                    "SELECT 1 FROM goal_questions WHERE request_id=?", (request_id,)).fetchone())):
+            raise GoalConflict("duplicate_request")
+
+    def _insert(self, db, state, request_id):
+        self._no_duplicate(db, request_id)
+        db.execute("INSERT INTO goals VALUES (?, ?, ?, ?)",
+                   (state.identity.goal_id, state.conversation_id, state.version, _encode(state)))
+        db.execute("INSERT INTO mutations VALUES (?, ?)", (request_id, state.identity.goal_id))
+
+    def _cas(self, db, old, new, request_id):
+        self._no_duplicate(db, request_id)
+        result = db.execute("UPDATE goals SET version=?, state=? WHERE id=? AND version=?",
+                            (new.version, _encode(new), old.identity.goal_id, old.version))
+        if result.rowcount != 1:
+            raise GoalConflict("stale_goal")
+        db.execute("INSERT INTO mutations VALUES (?, ?)", (request_id, old.identity.goal_id))
+
+    def card_page(self, conversation_id, request: Request, *, origin: RequestOrigin, offset=0):
+        """Bounded typed paging. Open goals first; order is never a target selection."""
+        return self._load_cards(conversation_id, request, origin, offset=offset)
+
+    def relevant_cards(self, conversation_id, request: Request, *, origin: RequestOrigin):
+        """Surface possible targets from the entire conversation, never decide meaning."""
+        return self._load_cards(conversation_id, request, origin, find_related=True)
+
+    def _load_cards(self, conversation_id, request, origin, *, offset=0, find_related=False):
+        self._scope(request, origin)
+        require_identifier(conversation_id, "conversation id")
+        if type(offset) is not int or offset < 0:
+            raise ValueError("invalid goal page offset")
+        if not self._path.exists():
+            return (), False
+        with self._transaction() as db:
+            return self._read_cards(db, conversation_id, request, offset=offset, find_related=find_related)
+
+    def observe(self, conversation_id, request: Request, *, origin: RequestOrigin) -> GoalObservation:
+        self._scope(request, origin)
+        require_identifier(conversation_id, "conversation id")
+        if not self._path.exists():
+            return GoalObservation(request, conversation_id)
+        with self._transaction() as db:
+            cards, more = self._read_cards(db, conversation_id, request, find_related=True)
+            questions = self._read_questions(db, conversation_id)
+            # This includes off-page versions without exposing off-page cards to Brain.
+            versions = (self._read_versions(db, conversation_id) if more else
+                        tuple((card.reference, card.lifecycle) for card in cards))
+            return GoalObservation(request, conversation_id, cards, more, questions, versions)
+
+    def _read_cards(self, db, conversation_id, request, *, offset=0, find_related=False):
+        terminal = tuple(sorted(item.value for item in TERMINAL))
+        terminal_order = "json_extract(state, '$.lifecycle') IN (" + ",".join("?" for _ in terminal) + ")"
+        rows = db.execute(
+            "SELECT id, conversation, version, state FROM goals WHERE conversation=? "
+            f"ORDER BY {terminal_order}, id LIMIT ? OFFSET ?",
+            (conversation_id, *terminal, MAX_CARDS + 1, offset)).fetchall()
+        cards = tuple(self._row(row).card for row in rows[:MAX_CARDS])
+        more = len(rows) > MAX_CARDS
+
+        # A trusted typed selection can name a card outside the current page.
+        selected = tuple(ref for ref in request.context if ref.kind == GOAL_REFERENCE)
+        if len(selected) == 1:
+            if any(card.reference == selected[0] for card in cards):
+                return cards, more
+            goal_id, separator, _ = selected[0].reference_id.partition(":")
+            if separator:
+                require_identifier(goal_id, "selected goal id")
+                row = db.execute("SELECT id, conversation, version, state FROM goals "
+                                 "WHERE id=? AND conversation=?", (goal_id, conversation_id)).fetchone()
+                if row is not None:
+                    card = self._row(row).card
+                    if card.reference == selected[0]:
+                        return (card,) + cards[:MAX_CARDS - 1], more or len(cards) == MAX_CARDS
+
+        if not find_related or not more or request.text is None:
+            return cards, more
+        terms = _goal_terms(request.text)
+        if not terms:
+            return cards, more
+
+        # Count shared terms within this conversation only. Rank by the rarest
+        # shared term first, so any number of common words cannot hide a named goal.
+        frequencies = Counter()
+        matches = []
+        rows = db.execute(
+            "SELECT id, json_extract(state, '$.intent'), json_extract(state, '$.lifecycle') "
+            "FROM goals WHERE conversation=? ORDER BY id", (conversation_id,))
+        for goal_id, intent, lifecycle in rows:
+            shared = terms & _goal_terms(intent) if isinstance(intent, str) else frozenset()
+            exact_id = goal_id in terms
+            if exact_id or shared:
+                frequencies.update(shared)
+                matches.append((goal_id, exact_id, shared, lifecycle not in terminal))
+
+        def rank(item):
+            _, exact_id, shared, open_goal = item
+            return exact_id, tuple(sorted(-frequencies[term] for term in shared)), open_goal
+
+        ranked = tuple(item[0] for item in nlargest(MAX_CARDS, matches, key=rank))
+        if not ranked:
+            return cards, more
+        marks = ",".join("?" for _ in ranked)
+        rows = db.execute(
+            "SELECT id, conversation, version, state FROM goals WHERE conversation=? "
+            f"AND id IN ({marks})", (conversation_id, *ranked))
+        by_id = {row[0]: self._row(row).card for row in rows}
+        matched = tuple(by_id[goal_id] for goal_id in ranked)
+        return tuple(dict.fromkeys(matched + cards))[:MAX_CARDS], more
+
+    def cards(self, conversation_id, request: Request, *, origin: RequestOrigin, offset=0):
+        return self.card_page(conversation_id, request, origin=origin, offset=offset)[0]
+
+    def _question_row(self, row):
+        try:
+            question_id, conversation, relation, intent, sources, candidates = row
+            decoded, targets = json.loads(sources), json.loads(candidates)
+            if type(decoded) is not list or type(targets) is not list:
+                raise ValueError("invalid question references")
+            return GoalQuestion(conversation, question_id, GoalRelation(relation), intent,
+                                tuple(ContextReference(**item) for item in decoded),
+                                tuple(ContextReference(**item) for item in targets))
+        except (TypeError, ValueError, KeyError, RecursionError):
+            raise GoalStorageError("invalid persisted goal question") from None
+
+    def questions(self, conversation_id, request: Request, *, origin: RequestOrigin):
+        self._scope(request, origin)
+        require_identifier(conversation_id, "conversation id")
+        if not self._path.exists():
+            return ()
+        with self._transaction() as db:
+            return self._read_questions(db, conversation_id)
+
+    def _read_questions(self, db, conversation_id):
+        rows = db.execute("SELECT request_id, conversation, relation, intent, sources, candidates "
+                          "FROM goal_questions WHERE conversation=? AND answered_by IS NULL "
+                          "ORDER BY rowid DESC LIMIT ?", (conversation_id, MAX_CARDS))
+        return tuple(self._question_row(row) for row in rows)
+
+    @staticmethod
+    def _read_versions(db, conversation_id):
+        rows = db.execute("SELECT id, version, json_extract(state, '$.lifecycle') "
+                          "FROM goals WHERE conversation=? ORDER BY id", (conversation_id,))
+        versions = []
+        for goal_id, version, lifecycle in rows:
+            try:
+                lifecycle = GoalLifecycle(lifecycle)
+                require_identifier(goal_id, "candidate goal id")
+            except ValueError:
+                raise GoalStorageError("invalid goal candidate") from None
+            versions.append((ContextReference(GOAL_REFERENCE, f"{goal_id}:{version}"), lifecycle))
+        return tuple(versions)
+
+    def _ask_target(self, request, conversation_id, relation, intent, sources, cards, versions):
+        from dataclasses import asdict
+        question = GoalQuestion(conversation_id, request.request_id, relation, intent, sources)
+        with self._transaction(write=True) as db:
+            self._no_duplicate(db, request.request_id, allow_question=True)
+            row = db.execute("SELECT request_id, conversation, relation, intent, sources, candidates, answered_by "
+                             "FROM goal_questions WHERE request_id=?", (question.request_id,)).fetchone()
+            if row is not None:
+                if (row[-1] is not None
+                        or replace(self._question_row(row[:-1]), candidate_references=()) != question):
+                    raise GoalConflict("duplicate_request")
+                return self._feedback(request, "goal_selection_required")
+
+            # Keep the versions observed before the Brain call, never read newer ones here.
+            eligible = tuple(ref for ref, lifecycle in versions
+                             if _lifecycle_problem(lifecycle, relation) is None)
+            if not eligible:
+                reasons = {
+                    GoalRelation.CANCEL: "no_goal_to_cancel",
+                    GoalRelation.PAUSE: "no_goal_to_pause",
+                    GoalRelation.RESUME: "no_goal_to_resume",
+                }
+                return self._feedback(request, reasons.get(relation, "no_open_goal"))
+
+            eligible_refs = set(eligible)
+            visible = tuple(card.reference for card in cards if card.reference in eligible_refs)
+            candidates = tuple(dict.fromkeys((*visible, *eligible)))
+            db.execute("INSERT INTO goal_questions VALUES (?, ?, ?, ?, ?, ?, NULL)",
+                       (question.request_id, conversation_id, relation.value, intent,
+                        json.dumps([asdict(ref) for ref in sources], ensure_ascii=True),
+                        json.dumps([asdict(ref) for ref in candidates], ensure_ascii=True)))
+        return self._feedback(request, "goal_selection_required")
+
+    def read(self, goal_id, conversation_id, request: Request, *, origin: RequestOrigin):
+        self._scope(request, origin)
+        require_identifier(goal_id, "goal id")
+        require_identifier(conversation_id, "conversation id")
+        if not self._path.exists():
+            raise GoalConflict("unknown_goal")
+        with self._transaction() as db:
+            state = self._read(db, goal_id)
+            if state.conversation_id != conversation_id:
+                raise GoalConflict("goal_conversation_mismatch")
+            return state
+
+    def _feedback(self, request, reason, fields=("goal",)):
+        return GoalResolution(feedback=BrainFeedback(request.request_id, reason, fields))
+
+    def _source_answer(self, db, conversation_id, question_id):
+        row = db.execute(
+            "SELECT a.answered_by, m.goal_id FROM source_answers a "
+            "JOIN mutations m ON a.answered_by=m.request_id "
+            "WHERE a.conversation=? AND a.question_id=?",
+            (conversation_id, question_id)).fetchone()
+        if row is None:
+            return None
+        state = self._read(db, row[1])
+        if state.conversation_id != conversation_id or state.original_request_id != row[0]:
+            raise GoalStorageError("source answer scope mismatch")
+        return GoalResolution(state=state, source_answered_by=row[0])
+
+    def committed_source_answer(self, conversation_id, question_id, request, *, origin):
+        """Read committed answer provenance before a recovered source question is shown."""
+        self._scope(request, origin)
+        require_identifier(conversation_id, "conversation id")
+        require_identifier(question_id, "source question id")
+        if not self._path.exists():
+            return None
+        with self._transaction() as db:
+            return self._source_answer(db, conversation_id, question_id)
+
+    def resolve(self, decision: BrainDecision, conversation_id, *, origin: RequestOrigin,
+                cards: tuple[GoalCard, ...], source_selection_valid=True,
+                source_question_id=None, observation: GoalObservation | None = None) -> GoalResolution:
+        """Consume an already-decoded decision exactly once; never reclassify it."""
+        if not isinstance(decision, BrainDecision):
+            raise ValueError("trusted decision envelope required")
+        request = decision.request
+        self._scope(request, origin)
+        require_identifier(conversation_id, "conversation id")
+        if type(cards) is not tuple or not all(isinstance(c, GoalCard) and
+                (c.identity.owner_id, c.identity.profile_id, c.conversation_id) ==
+                (self._owner_id, self._profile_id, conversation_id)
+                and c.reference in origin.available_references for c in cards):
+            raise ValueError("untrusted goal cards")
+        if observation is not None and (not isinstance(observation, GoalObservation)
+                or (observation.request, observation.conversation_id, observation.cards)
+                != (request, conversation_id, cards)):
+            raise ValueError("goal observation scope mismatch")
+        if type(source_selection_valid) is not bool:
+            raise ValueError("invalid source selection verdict")
+        if source_question_id is not None:
+            require_identifier(source_question_id, "source question id")
+            if source_question_id == request.request_id:
+                raise ValueError("question cannot answer itself")
+        if decision.kind is not DecisionKind.TASK:
+            return GoalResolution()
+        relation = decision.relation
+        refs = tuple(ref for ref in decision.references if ref.kind == GOAL_REFERENCE)
+        question_refs = tuple(ref for ref in decision.references if ref.kind == GOAL_QUESTION_REFERENCE)
+        sources = tuple(dict.fromkeys(ref for ref in decision.references if ref.kind not in CONTROL_REFERENCES))
+        explicit_sources = tuple(ref for ref in request.context if ref.kind not in CONTROL_REFERENCES)
+        if any(ref not in origin.available_references for ref in sources + question_refs):
+            return self._feedback(request, "unobserved_goal")
+        if explicit_sources and not set(explicit_sources) <= set(sources):
+            return self._feedback(request, "missing_data", ("reference",))
+        selected_questions = tuple(ref for ref in request.context if ref.kind == GOAL_QUESTION_REFERENCE)
+        if selected_questions and (len(selected_questions) != 1 or question_refs != selected_questions):
+            return self._feedback(request, "goal_selection_required")
+        selected = tuple(ref for ref in request.context if ref.kind == GOAL_REFERENCE)
+        if selected and (len(selected) != 1 or refs != selected):
+            return self._feedback(request, "goal_selection_required")
+        if ("reference" in decision.missing_fields and not refs and not question_refs):
+            return GoalResolution()  # 03 owns observed source clarification.
+        if (not refs and not question_refs and (relation is GoalRelation.NEW or
+                          (relation is GoalRelation.CONTINUE and sources and source_selection_valid))):
+            if decision.task_shape is TaskShape.DIRECT or decision.task_shape is None:
+                return GoalResolution()
+            if decision.missing_fields:
+                return self._feedback(request, "missing_data", decision.missing_fields)
+            state = GoalState(GoalIdentity(uuid4().hex, self._owner_id, self._profile_id),
+                              conversation_id, request.request_id, decision.intent, decision.task_shape,
+                              source_references=sources)
+            try:
+                with self._transaction(write=True) as db:
+                    if source_question_id is not None:
+                        if relation is not GoalRelation.CONTINUE or not sources or not source_selection_valid:
+                            raise GoalConflict("invalid_source_answer")
+                        previous = self._source_answer(db, conversation_id, source_question_id)
+                        if previous is not None:
+                            return previous
+                    self._insert(db, state, request.request_id)
+                    if source_question_id is not None:
+                        db.execute("INSERT INTO source_answers VALUES (?, ?, ?)",
+                                   (conversation_id, source_question_id, request.request_id))
+            except GoalConflict as error:
+                return self._feedback(request, str(error))
+            return GoalResolution(state=state, source_answered_by=(
+                request.request_id if source_question_id is not None else None))
+        if relation is GoalRelation.CONTINUE and not refs and not question_refs and (
+                decision.references or "reference" in decision.missing_fields):
+            # A prior source question is not automatically a goal question.
+            return GoalResolution()
+        if relation in (None, GoalRelation.NEW):
+            if decision.missing_fields:
+                return self._feedback(request, "missing_data", decision.missing_fields)
+            return self._feedback(request, "invalid_goal_relation")
+        if len(refs) != 1 and not question_refs and (
+                not decision.missing_fields or decision.missing_fields == ("goal",)):
+            try:
+                versions = (observation.versions if observation is not None else
+                            tuple((card.reference, card.lifecycle) for card in cards))
+                return self._ask_target(request, conversation_id, relation, decision.intent,
+                                        sources, cards, versions)
+            except GoalConflict as error:
+                return self._feedback(request, str(error))
+        if decision.missing_fields:
+            return self._feedback(request, "missing_data", decision.missing_fields)
+        if len(refs) != 1 or len(question_refs) > 1:
+            return self._feedback(request, "goal_selection_required")
+        card = next((item for item in cards if item.reference == refs[0]), None)
+        if card is None:
+            return self._feedback(request, "unobserved_goal")
+        return self._apply_card(request, card, relation, decision.intent, sources=sources,
+                                question_id=question_refs[0].reference_id if question_refs else None)
+
+    def _apply_card(self, request, card, relation, intent, *, sources=(), question_id=None):
+        try:
+            with self._transaction(write=True) as db:
+                old = self._read(db, card.identity.goal_id)
+                if old.card != card:
+                    raise GoalConflict("stale_goal")
+                if question_id is not None:
+                    row = db.execute("SELECT request_id, conversation, relation, intent, sources, candidates "
+                                     "FROM goal_questions WHERE request_id=? AND conversation=? "
+                                     "AND answered_by IS NULL",
+                                     (question_id, card.conversation_id)).fetchone()
+                    if row is None:
+                        raise GoalConflict("stale_question")
+                    question = self._question_row(row)
+                    if question.relation is not relation:
+                        raise GoalConflict("question_relation_mismatch")
+                    if card.reference not in question.candidate_references:
+                        raise GoalConflict("question_candidate_changed")
+                    intent = question.intent
+                    sources = tuple(dict.fromkeys(question.source_references + sources))
+                new = _reduce(old, relation, intent, sources)
+                self._cas(db, old, new, request.request_id)
+                if question_id is not None:
+                    db.execute("UPDATE goal_questions SET answered_by=? WHERE request_id=?",
+                               (request.request_id, question_id))
+        except GoalConflict as error:
+            return self._feedback(request, str(error))
+        return GoalResolution(state=new)
+
+    def control(self, request: Request, card: GoalCard, relation: GoalRelation, *,
+                origin: RequestOrigin, conversation_id: str):
+        """Typed UI control; no semantic classification or Worker dispatch."""
+        self._scope(request, origin)
+        require_identifier(conversation_id, "conversation id")
+        if not isinstance(relation, GoalRelation) or relation not in (
+                GoalRelation.PAUSE, GoalRelation.RESUME, GoalRelation.CANCEL):
+            raise ValueError("unsupported typed control")
+        if request.ui is None or request.ui.action_id != "goal." + relation.value:
+            raise ValueError("typed control identity mismatch")
+        if not isinstance(card, GoalCard) or (card.identity.owner_id, card.identity.profile_id,
+                card.conversation_id) != (self._owner_id, self._profile_id, conversation_id):
+            raise ValueError("goal control scope mismatch")
+        if request.context != (card.reference,):
+            return self._feedback(request, "goal_selection_required")
+        return self._apply_card(request, card, relation, card.intent)
+
+    def assert_runnable(self, card: GoalCard, request: Request, *, origin: RequestOrigin):
+        """Core fence for a later execution proposal, not an effect lease or dispatcher."""
+        if not isinstance(card, GoalCard):
+            raise ValueError("goal card required")
+        state = self.read(card.identity.goal_id, card.conversation_id, request, origin=origin)
+        if state.card != card or state.lifecycle not in RUNNABLE:
+            raise GoalConflict("goal_not_runnable")
+        return state
+
+    def record_direct(self, receipt, conversation_id, *, origin: RequestOrigin):
+        """Record an accepted non-reflex short result, not a second execution path.
+
+        Caller must use the existing Core/Worker acceptance boundary first.
+        The durable record contains the actual accepted typed observation.
+        """
+        if not isinstance(receipt, Receipt):
+            raise ValueError("accepted Core receipt required")
+        auth = receipt.authorization
+        request = auth.request
+        self._scope(request, origin)
+        require_identifier(conversation_id, "conversation id")
+        if (auth.scope.owner_id, auth.scope.profile_id, auth.scope.session_id) != (
+                request.owner_id, request.profile_id, request.session_id):
+            raise ValueError("receipt scope mismatch")
+        if receipt.observed is None or not auth.capability.result_kind.accepts(receipt.observed):
+            raise ValueError("invalid receipt observation")
+        if isinstance(receipt.observed, ContextReference) and receipt.observed.kind in CONTROL_REFERENCES:
+            raise ValueError("control reference is not a result artifact")
+        ref = ContextReference("core_receipt", request.request_id)
+        artifact = (receipt.observed,) if isinstance(receipt.observed, ContextReference) else ()
+        evidence = tuple(dict.fromkeys((ref,) + receipt.result.evidence + artifact))
+        state = GoalState(GoalIdentity(uuid4().hex, self._owner_id, self._profile_id),
+                          conversation_id, request.request_id, auth.capability.capability_id,
+                          TaskShape.DIRECT, lifecycle=GoalLifecycle.SUCCEEDED,
+                          steps=(GoalStep(uuid4().hex, GoalLifecycle.SUCCEEDED, evidence),),
+                          result_reference=ref, evidence=evidence, result_value=receipt.observed,
+                          source_references=tuple(ref for ref in request.context if ref.kind not in CONTROL_REFERENCES))
+        with self._transaction(write=True) as db:
+            self._insert(db, state, request.request_id)
+        return state
+
+
+def describe_resolution(resolution: GoalResolution) -> str:
+    """Render only the Core result, never a second Brain decision or effect."""
+    if resolution.feedback is not None:
+        feedback = resolution.feedback
+        messages = {
+            "goal_selection_required": "Hangi hedefi kastediyorsun?",
+            "unobserved_goal": "Bu hedef mevcut bağlamda doğrulanmadı. Hedefi netleştirir misin?",
+            "stale_goal": "Hedef bu sırada değişti. Güncel durumunu kontrol edip tekrar belirtir misin?",
+            "terminal_goal": "Bu hedef kapanmış; yeniden etkinleştirilmedi.",
+            "invalid_pause": "Bu hedef mevcut durumunda duraklatılamıyor.",
+            "invalid_resume": "Bu hedef duraklatılmış değil.",
+            "paused_goal_requires_resume": "Hedef duraklatılmış; sürdürme talimatı gerekiyor.",
+            "duplicate_request": "Bu istek daha önce işlendi; tekrar uygulanmadı.",
+            "invalid_goal_relation": "Hedefle ilişkisi net değil. Hangi hedef ve işlem?",
+            "unknown_goal": "Hedef kaydı bulunamadı.",
+            "no_goal_to_cancel": "İptal edilecek açık hedef yok.",
+            "no_goal_to_pause": "Duraklatılabilecek hedef yok.",
+            "no_goal_to_resume": "Sürdürülecek duraklatılmış hedef yok.",
+            "no_open_goal": "Bu işlem için uygun açık hedef yok.",
+            "stale_question": "Bu hedef sorusu artık açık değil; işlem yapılmadı.",
+            "question_relation_mismatch": "Yanıt bekleyen hedef işlemiyle uyuşmadı; işlem yapılmadı.",
+            "question_candidate_changed": "Bu hedef önceki sorunun güncel adayı değil; yeni talimat ver.",
+            "invalid_source_answer": "Kaynak yanıtı doğrulanmadı; işlem yapılmadı.",
+            "goal_store_unavailable": "Hedef kayıtlarına erişilemiyor; hiçbir görev değiştirilmedi.",
+        }
+        if feedback.reason == "missing_data":
+            return "İşlem yapılmadı. Eksik bilgi: " + ", ".join(feedback.missing_fields)
+        return messages.get(feedback.reason, "Hedef değişmedi; gerekli bilgi: " +
+                            ", ".join(feedback.missing_fields))
+    if resolution.state is None:
+        raise ValueError("not a goal resolution")
+    state = resolution.state
+    labels = {
+        GoalLifecycle.CREATED: "kayıtlı, yürütme henüz başlamadı",
+        GoalLifecycle.RUNNING: "çalışıyor",
+        GoalLifecycle.WAITING: "bekliyor",
+        GoalLifecycle.PAUSED: "duraklatıldı",
+        GoalLifecycle.CANCELLED: "iptal edildi",
+        GoalLifecycle.SUCCEEDED: "kanıtla tamamlandı",
+        GoalLifecycle.PARTIAL: "kısmi sonuç",
+        GoalLifecycle.FAILED: "başarısız",
+        GoalLifecycle.UNKNOWN: "sonuç bilinmiyor",
+    }
+    return f"Hedef {state.identity.goal_id}: {labels[state.lifecycle]} (sürüm {state.version})."
