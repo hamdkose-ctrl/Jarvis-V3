@@ -85,10 +85,10 @@ class PlaybackBuffer:
                 self._clear()
             return True
 
-    def stop(self, token: Playback | None = None) -> bool:
-        """Stop playback only. None represents explicit stop of current speech."""
+    def stop(self, token: Playback) -> bool:
+        """Clear only the queue belonging to this playback generation."""
         with self._lock:
-            if self._active is None or (token is not None and token is not self._active):
+            if self._active is None or token is not self._active:
                 return False
             self._clear()
             return True
@@ -101,21 +101,15 @@ class PlaybackBuffer:
             if value:
                 self._clear()
 
-    def render(self, frames: int) -> bytes:
-        return self._render(frames, None)[0]
-
     def render_for(self, token: Playback, frames: int) -> tuple[bytes, int]:
         """Device callbacks must carry their generation; return bytes actually dequeued."""
         if not isinstance(token, Playback):
             raise ValueError('playback token required')
-        return self._render(frames, token)
-
-    def _render(self, frames: int, token: Playback | None) -> tuple[bytes, int]:
         if type(frames) is not int or frames < 0:
             raise ValueError('invalid frame count')
         out = bytearray(frames * 2)
         with self._lock:
-            if token is not None and self._active is not token:
+            if self._active is not token:
                 return bytes(out), 0
             pos = 0
             while self._chunks and pos < len(out):
@@ -129,6 +123,11 @@ class PlaybackBuffer:
             if self._finished and not self._size:
                 self._clear()
         return bytes(out), pos
+
+    @property
+    def muted(self):
+        with self._lock:
+            return self._muted
 
     @property
     def active(self):
@@ -150,7 +149,7 @@ SEDA_VOICE_ID = 'seda-tts-v0.1'
 
 
 def play(sd, pcm_chunks, rate, device, *, cut_after_ms=None, interrupt_at=None,
-         playback=None, timeout=30, clock=time.perf_counter):
+         playback=None, playback_started=None, timeout=30, clock=time.perf_counter):
     """One explicit device stream and voice generation. Abort only that stream.
     Driver-abort return is not evidence of physical acoustic silence.
     """
@@ -221,6 +220,8 @@ def play(sd, pcm_chunks, rate, device, *, cut_after_ms=None, interrupt_at=None,
             if count:
                 if metrics['first_device_handoff_ms'] is None:
                     metrics['first_device_handoff_ms'] = (clock()-started)*1000
+                    if playback_started is not None:
+                        playback_started.set()
                 metrics['handed_frames'] += count//2
         except Exception as exc:
             errors.append(type(exc).__name__)
@@ -278,7 +279,7 @@ def play(sd, pcm_chunks, rate, device, *, cut_after_ms=None, interrupt_at=None,
             outcome = 'device_stopped_unexpectedly'
         elif metrics['handed_frames']==0:
             outcome = 'no_audio'
-        elif cut_after_ms is not None or interrupt_at is not None:
+        elif cut_after_ms is not None:
             outcome = 'cut_not_exercised'
     elif outcome in {'cut', 'cut_before_audio'} and (thread.is_alive() or errors):
         # A driver abort alone is not a successful cut if the producer failed.
@@ -298,7 +299,7 @@ class VoiceOutput:
         self._buffer = PlaybackBuffer(SEDA_VOICE_ID, synthesizer.sample_rate)
         self._thread = None
         self._interrupt = None
-        self._muted = False
+        self._playing = Event()
         self._failed = Event()
 
     @classmethod
@@ -329,7 +330,11 @@ class VoiceOutput:
 
     @property
     def speaking(self):
-        return self._buffer.active is not None
+        return self._playing.is_set()
+
+    @property
+    def active(self):
+        return self._thread is not None and self._thread.is_alive()
 
     @property
     def available(self):
@@ -337,12 +342,12 @@ class VoiceOutput:
 
     @property
     def muted(self):
-        return self._muted
+        return self._buffer.muted
 
     def interrupt_current(self):
         """Signal the current playback without waiting for a later reply."""
         interrupt = self._interrupt
-        if interrupt is not None and self.speaking:
+        if interrupt is not None and self.active:
             interrupt.set()
 
     def stop(self):
@@ -358,13 +363,13 @@ class VoiceOutput:
         if value:
             self.stop()
         self._buffer.set_muted(value)
-        self._muted = value
 
     def speak(self, text):
         self.stop()
-        if self._muted or self._failed.is_set():
+        if self.muted or self._failed.is_set():
             return
         interrupt = self._interrupt = Event()
+        playing = self._playing = Event()
 
         def render():
             if interrupt.is_set():
@@ -373,12 +378,15 @@ class VoiceOutput:
                 report = play(
                     self._sd, chunks_pcm(self._synthesizer, text),
                     self._synthesizer.sample_rate, self._device, playback=self._buffer,
+                    playback_started=playing,
                     interrupt_at=lambda: time.perf_counter() if interrupt.is_set() else None,
                 )
             except Exception:
                 self._disable()
                 return
-            if report["status"] not in {"cut_not_exercised", "cut", "cut_before_audio"}:
+            finally:
+                playing.clear()
+            if report["status"] not in {"device_completed", "cut", "cut_before_audio"}:
                 self._disable()
 
         self._thread = Thread(target=render, daemon=True)

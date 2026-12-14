@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 13 Aralık 2026 · 00–06 TAMAMLANDI. 07.1–07.2 ses engelleri ve 07.5 gerçek kabul AKTİF.
+**Güncelleme:** 14 Aralık 2026 · 00–06 TAMAMLANDI. 07 dar kapsamda kapanış denetimi ve gerçek kabul AKTİF.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
@@ -44,7 +44,13 @@ Bu kart birleşmiş [#33](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/33) i�
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
 | Sıradaki | Ölçülen hoparlör referansıyla cihazda ses kesme adayını sınayıp kısa komutları etkisiz gerçek mikrofon deneyine al. |
 
-## Aktif kart — 07 dar kapsamlı kabul
+## Aktif kart — 07.2–07.4 kapanış temizliği
+
+14 Aralık · Taban #29 c7b534f. Tam SHA Windows raporu 49328891715, 268 başarılı + 1 beklenen atlama, iki çıkış 0. Kullanıcı düz/ters/çapraz denetim ve temizlik istedi. İlk işlem VoiceOutput sahibinde kuyruk, mute ve sürücü tamamlanma sınırını doğrula. DesktopSession'da mikrofon hatası sonrası yeni tur ve etkin ses durumunu karşıt testlerle incele; Core/Worker ve Memory'nin tek sahipliğini ayrı denetle. Eski araştırma notlarındaki ürün kapsamı tekrarını ayıkla. Yeni ses motoru, otomatik kesme ve 08 entegrasyonu kapsam dışı. Son değiştirilmiş adayda dar regresyonlar, temiz Windows doğrulaması ve gerçek gözlem gerekenler açık kaydı.
+
+İki bağımsız incelemede tek kalıcı geçmiş, tek Core/Worker yetkisi ve ses için salt okuma sınırı doğrulandı. Düz: aynı Tk oturumunda sesli giriş ve yazılı refleks iki ayrı istek/tek konuşma, iki gerçek saat makbuzu. Ters: makbuz Core kabulünden ve gözlenen Windows saatinden gelir; yerel mute Windows Worker'ına gitmez. Çapraz: mikrofon geçici hatadan sonra tekrar açılabilir; ses hazırlanıyor/oynatılıyor ayrılır ve Stop sürücü kuyruğu kapanana kadar etkindir; yoğunken yeni giriş kontrolleri dürüst durum gösterir. Tek mute durumu, tokene bağlı PCM okuma, geçici sağlayıcı durumu ile kalıcı yanıt sınırı, pythonw yazı girişi ve ölü sus refleksi düzeltildi. Kaynak AST karşılaştırmasında PR dosyalarını içeren anlamlı birebir mükerrer işlev yok. Fiziksel kabul ve son başın CI sonucu açık.
+
+### Önceki dilim — 07 dar kapsamlı kabul
 
 14 Aralık · Kullanıcı 07'yi düğmeyle mikrofon turu, tek konuşma ekranı, yerel sesli yanıt, elle kesme ve mute/geri açma ile sınırlamayı onayladı. Sesli güvenli ilk işlem saat/tarih okuma; Windows'a etkili yazma mevcut yazılı girişten. 21.6, geciken otomatik «Dur», kısa sesli PC komutları ve fiziksel ilk-hece anlaşılabilirliğini tek yol haritasında taşır. Dosyalar ROADMAP, VoiceInput/VoiceOutput, ortak giriş ve mevcut regresyonlar. İlk adım doğrulanmamış otomatik VAD tetikleyicisini ve sesin doğrudan yazma yetkisini kaldırmak. Normal sesli saat, elle kesme, mute/geri açma ve fresh exact Windows kanıtı güncel adayla alınacak. Birleştirme ayrı yetkidir.
 

@@ -162,7 +162,7 @@ class DeviceTests(unittest.TestCase):
         errors = []
         generated = []
 
-        def played(sd, chunks, rate, device, *, playback, interrupt_at):
+        def played(sd, chunks, rate, device, *, playback, playback_started, interrupt_at):
             generated.append(next(chunks))
             started.set()
             for _ in range(100):
@@ -203,6 +203,40 @@ class DeviceTests(unittest.TestCase):
         report = play(sd, late(), 8000, 1, timeout=2)
         self.assertEqual(report['status'], 'device_completed')
         self.assertEqual(report['handed_frames'], 160)
+
+    def test_session_distinguishes_preparation_and_driver_drain(self):
+        from unittest.mock import patch
+        from jarvis.voice_output import VoiceOutput
+
+        preparing, start_device, draining = Event(), Event(), Event()
+
+        def playback(*args, playback_started=None, interrupt_at=None, **kwargs):
+            preparing.set()
+            if start_device.wait(2) and playback_started is not None:
+                playback_started.set()
+            draining.set()
+            for _ in range(100):
+                if interrupt_at() is not None:
+                    return {"status":"cut"}
+                Event().wait(.01)
+            return {"status":"timeout"}
+
+        session = VoiceOutput(None, SimpleNamespace(sample_rate=8000), 0,
+                              on_error=lambda: self.fail("unexpected voice error"))
+        with patch("jarvis.voice_output.play", side_effect=playback):
+            session.speak("test")
+            try:
+                self.assertTrue(preparing.wait(1))
+                self.assertTrue(session.active)
+                self.assertFalse(session.speaking)
+                start_device.set()
+                self.assertTrue(draining.wait(1))
+                self.assertTrue(session.speaking)
+                session.interrupt_current()
+            finally:
+                start_device.set()
+                self.assertTrue(session.stop())
+            self.assertFalse(session.speaking)
 
     def test_session_stop_aborts_active_speech(self):
         from unittest.mock import patch

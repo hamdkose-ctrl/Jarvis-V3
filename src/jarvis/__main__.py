@@ -222,7 +222,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
     scope = TrustedScope(origin.profile_id, origin.session_id, origin.owner_id)
     worker = WindowsWorker(WindowsDevice())
     catalog = worker.catalog
-    interactive = source is RequestSource.TEXT and sys.stdin.isatty()
+    interactive = desktop is None and source is RequestSource.TEXT and sys.stdin is not None and sys.stdin.isatty()
     output = None
     if speech_model_dir is not None:
         def output_error():
@@ -232,12 +232,21 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
             print("JARVIS: " + message, file=sys.stderr, flush=True)
         output = VoiceOutput.open(speech_model_dir, speaker, on_error=output_error)
 
-    def publish(response, receipt=None, *, speak=True):
+    def publish(request, response, receipt=None, *, turn=None, speak=True):
+        memory.record_reply(conversation_id, request.request_id, response,
+                            provider_id=None if turn is None else turn.provider_id,
+                            model_id=None if turn is None else turn.model_id,
+                            created_at=datetime.now(timezone.utc))
         print("JARVIS: " + response, flush=True)
         if desktop is not None:
             desktop.reply(response, spoken_response(response, receipt) if speak else None)
         elif output is not None and speak:
             output.speak(spoken_response(response, receipt))
+
+    def request_status(message):
+        print("JARVIS: " + message, flush=True)
+        if desktop is not None:
+            desktop.request_status(message)
 
     on_working = None if desktop is None else desktop.working
     if desktop is not None:
@@ -280,13 +289,22 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     record(log, session_id, "request.received", "ok", received, request=request)
                     record(log, session_id, "reflex.matched", "ok", reflex_started,
                            finished=reflex_finished, request=request)
-                    control = Instruction(request, proposal)
-                    response, receipt = report_core_verdict(log, control, catalog, scope, received,
-                                                   worker=worker, on_working=on_working)
-                    memory.record_reply(conversation_id, request.request_id, response,
-                                        provider_id=None, model_id=None,
-                                        created_at=datetime.now(timezone.utc))
-                    publish(response, receipt)
+                    if proposal.capability_id == "voice.mute":
+                        if output is None or not output.available:
+                            response = "JARVIS ses çıkışı kullanılamıyor."
+                        else:
+                            if desktop is None:
+                                output.set_muted(True)
+                            else:
+                                desktop.set_muted(True)
+                            response = "JARVIS sesi kapatıldı."
+                        publish(request, response, speak=False)
+                    else:
+                        control = Instruction(request, proposal)
+                        response, receipt = report_core_verdict(
+                            log, control, catalog, scope, received, worker=worker, on_working=on_working,
+                        )
+                        publish(request, response, receipt)
                     continue
                 # Only answers that already existed when this turn was typed are observable.
                 context = build_context(memory, conversation_id, request, origin=request_origin,
@@ -298,7 +316,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 record(log, request.session_id, "request.received",
                        "not_processed" if route is None else "ok", received, request=request)
                 if route is None:
-                    publish(f"İstek alındı ({request.request_id}); henüz işlenemiyor.", speak=False)
+                    request_status(f"İstek alındı ({request.request_id}); henüz işlenemiyor.")
                     continue
                 try:
                     turn = asyncio.run(brain_decide(
@@ -310,7 +328,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                            request=request, error_code=error.problem.value)
                     wait = (f" Yaklaşık {error.retry_after} saniye sonra tekrar denenebilir."
                             if error.retry_after is not None else "")
-                    publish("Model yanıtı alınamadı (" + error.problem.value + ")." + wait, speak=False)
+                    request_status("Model yanıtı alınamadı (" + error.problem.value + ")." + wait)
                 except KeyboardInterrupt:
                     record(log, session_id, "model.cancelled", "cancelled", received, request=request)
                     raise
@@ -318,8 +336,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     # One bounded repair already ran; guessing further is not a decision.
                     record(log, session_id, "brain.invalid", "not_processed", received,
                            request=request, error_code="contract_mismatch")
-                    publish("Kararı sözleşmeye uymadı. Hiçbir eylem yapılmadı. "
-                            "Soruyu daha açık yazar mısınız?", speak=False)
+                    request_status("Kararı sözleşmeye uymadı. Hiçbir eylem yapılmadı. "
+                                   "Soruyu daha açık yazar mısınız?")
                 else:
                     decision = turn.decision
                     receipt = None
@@ -360,10 +378,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         )
                     else:
                         response = "Model yanıtı, işlem yürütülmedi: " + turn.reply_text
-                    memory.record_reply(conversation_id, request.request_id, response,
-                                        provider_id=turn.provider_id, model_id=turn.model_id,
-                                        created_at=datetime.now(timezone.utc))
-                    publish(response, receipt)
+                    publish(request, response, receipt, turn=turn)
         except KeyboardInterrupt:
             record(log, session_id, "application.stopped", "cancelled", started)
             print("\nJARVIS: Kapatıldı.", flush=True)

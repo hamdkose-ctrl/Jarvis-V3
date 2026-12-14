@@ -222,4 +222,4 @@ def task_preview(decision: BrainDecision) -> str:
         parts.append("argümanlar=" + ",".join(item.name for item in decision.action.arguments))
     if decision.missing_fields:
         parts.append("eksik=" + ",".join(decision.missing_fields))
-    return "Yürütülmedi: " + " ".join(parts)
+    return "Öneri: " + " ".join(parts)

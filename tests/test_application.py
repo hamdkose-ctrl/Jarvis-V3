@@ -191,13 +191,13 @@ class ApplicationTests(unittest.TestCase):
         received = [event for event in events if event["event"] == "request.received"]
         expected_ids = [event["request_id"] for event in received]
         self.assertEqual([event["status"] for event in received], ["ok"] * 3)
-        for name in ("reflex.matched", "core.verdict"):
-            selected = [event for event in events if event["event"] == name]
-            self.assertEqual([event["request_id"] for event in selected], expected_ids)
-        self.assertEqual([event["error_code"] for event in events if event["event"] == "core.verdict"],
-                         ["core.refused.unknown_capability", "core.authorized", "core.authorized"])
+        self.assertEqual([event["request_id"] for event in events if event["event"] == "reflex.matched"],
+                         expected_ids)
+        verdicts = [event for event in events if event["event"] == "core.verdict"]
+        self.assertEqual([event["request_id"] for event in verdicts], expected_ids[1:])
+        self.assertEqual([event["error_code"] for event in verdicts], ["core.authorized"] * 2)
         self.assertFalse(any(event["event"].startswith(("model.", "brain.")) for event in events))
-        self.assertEqual(result.stdout.count("Yürütülmedi:"), 1)
+        self.assertIn("JARVIS ses çıkışı kullanılamıyor.", result.stdout)
         self.assertRegex(result.stdout, r"clock.read; gözlenen=\d\d:\d\d:\d\d")
         self.assertRegex(result.stdout, r"date.read; gözlenen=\d{4}-\d\d-\d\d")
         memory = Memory(ProfilePaths(self.root))
@@ -209,7 +209,7 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual(reopened.returncode, 0, reopened.stderr)
         replies = [json.loads(line) for line in reopened.stdout.splitlines()]
         self.assertEqual([row["request_id"] for row in replies], expected_ids)
-        self.assertTrue(replies[0]["reply"].startswith("Yürütülmedi:"))
+        self.assertEqual(replies[0]["reply"], "JARVIS ses çıkışı kullanılamıyor.")
         for row in replies:
             self.assertIn("JARVIS: " + row["reply"], result.stdout)
             self.assertIsNone(row["reply_provider"])
@@ -346,7 +346,7 @@ class ApplicationTests(unittest.TestCase):
             result = text_session(ProfilePaths(self.root), 0, hub=None, route=route)
         self.assertEqual(result, 0)
         self.assertEqual(calls, ["Sesi kapatma"])
-        self.assertIn("Yürütülmedi:", stdout.getvalue())
+        self.assertIn("JARVIS ses çıkışı kullanılamıyor.", stdout.getvalue())
         self.assertIn("Anladım.", stdout.getvalue())
 
     def test_natural_read_uses_worker_receipt_instead_of_model_claim(self):
@@ -465,6 +465,32 @@ class ApplicationTests(unittest.TestCase):
         read.assert_not_called()
         write.assert_not_called()
         self.assertEqual(sum(line.startswith("JARVIS: Yürütülmedi:") for line in stdout.getvalue().splitlines()), 2)
+        self.assertFalse([e for e in self.records() if e["event"] == "worker.result"])
+
+    def test_desktop_without_stdin_separates_status_and_uses_the_single_mute_owner(self):
+        from uuid import uuid4
+        from unittest.mock import Mock
+
+        desktop = Mock()
+        def configure(text_origin, *_):
+            desktop.requests.return_value = iter(
+                text_origin.create(uuid4().hex, datetime.now(timezone.utc), text=text)
+                for text in ("Merhaba", "sus")
+            )
+        desktop.configure.side_effect = configure
+        with patch("sys.stdin", None), redirect_stdout(StringIO()), \
+                patch("jarvis.__main__.VoiceOutput.open") as audio:
+            self.assertEqual(text_session(ProfilePaths(self.root), 0, hub=None,
+                                          desktop=desktop, speech_model_dir=self.root), 0)
+        desktop.set_muted.assert_called_once_with(True)
+        self.assertIs(desktop.configure.call_args.args[2], audio.return_value)
+        memory = Memory(ProfilePaths(self.root))
+        conversation_id, = memory.conversations()
+        greeting, mute = memory.history(conversation_id)
+        self.assertIsNone(greeting.reply)
+        self.assertIn("henüz işlenemiyor", desktop.request_status.call_args.args[0])
+        self.assertEqual(mute.reply, "JARVIS sesi kapatıldı.")
+        desktop.reply.assert_called_once_with(mute.reply, None)
         self.assertFalse([e for e in self.records() if e["event"] == "worker.result"])
 
     def test_written_model_report_cannot_execute_or_store_a_success_claim(self):

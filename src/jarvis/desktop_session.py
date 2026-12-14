@@ -20,6 +20,7 @@ class DesktopSession:
         self._closed = Event()
         self._capture_stop = self._capture_ready = self._capture_thread = None
         self._busy = False
+        self._status = ""
         self._working = False
         self._audio_busy = False
         self._revision = 0
@@ -51,8 +52,16 @@ class DesktopSession:
             if spoken is not None and self._output is not None and not self._closed.is_set():
                 self._output.speak(spoken)
 
+    def set_muted(self, value):
+        with self._audio_lock:
+            if self._output is not None:
+                self._output.set_muted(value)
+
     def notice(self, text):
         self._events.put(("notice", text))
+
+    def request_status(self, text):
+        self._events.put(("request_status", text))
 
     def working(self, value):
         self._events.put(("working", value))
@@ -62,6 +71,7 @@ class DesktopSession:
             return False
         request = self._text_origin.create(uuid4().hex, datetime.now(timezone.utc), text=text)
         self._messages.append(Message(Speaker.USER, text))
+        self._status = ""
         self._busy = True
         self._requests.put(request)
         return True
@@ -101,10 +111,9 @@ class DesktopSession:
 
             def audio_control():
                 try:
-                    with self._audio_lock:
-                        self._output.set_muted(control is Control.MUTE)
+                    self.set_muted(control is Control.MUTE)
                 finally:
-                    self._events.put(("audio_done", control))
+                    self._events.put(("audio_done", None))
 
             Thread(target=audio_control, daemon=True).start()
 
@@ -127,19 +136,23 @@ class DesktopSession:
                     self._messages.append(Message(Speaker.USER, turn.request.text))
                 if turn.reply:
                     self._messages.append(Message(Speaker.JARVIS, turn.reply))
-        elif code in ("reply", "notice"):
+        elif code == "reply":
             self._messages.append(Message(Speaker.JARVIS, value))
-            if code == "reply":
+            self._busy = False
+            self._status = ""
+        elif code in ("notice", "request_status"):
+            self._status = value
+            if code == "request_status":
                 self._busy = False
         elif code == "working":
             self._working = value
         elif code in ("final", "mic_error"):
             self._capture_stop = self._capture_ready = None
             if code == "mic_error":
-                self._microphone = None
-                self._messages.append(Message(Speaker.JARVIS, "Mikrofon akışı tamamlanamadı. Yazabilirsin."))
+                self._status = "Mikrofon akışı tamamlanamadı. Tekrar deneyebilir veya yazabilirsin."
             elif value is not None and not self._closed.is_set():
                 self._messages.append(Message(Speaker.USER, value.text))
+                self._status = ""
                 self._busy = True
                 self._requests.put(value)
         elif code == "audio_done":
@@ -161,17 +174,25 @@ class DesktopSession:
                     activities.add(Activity.LISTENING)
                 else:
                     activities.add(Activity.STARTING_CAPTURE)
-            if self._output is not None and self._output.speaking:
-                activities.add(Activity.SPEAKING)
+            if self._output is not None:
+                if self._output.speaking:
+                    activities.add(Activity.SPEAKING)
+                elif self._output.active:
+                    activities.add(Activity.PREPARING_SPEECH)
             state = (tuple(self._messages), frozenset(activities), self._microphone is not None,
                      self._output is not None and self._output.available,
-                     self._output is not None and self._output.muted, self._capture_stop is not None)
+                     self._output is not None and self._output.muted, self._capture_stop is not None,
+                     self._status)
             if state != self._previous:
                 self._revision += 1
                 self.view.render(Snapshot(self._text_origin.profile_id, self._text_origin.session_id,
                                           self._revision, *state))
                 self._previous = state
         if self._closed.is_set() and not thread.is_alive():
+            if self.view is None and self.exit_code != 0:
+                from tkinter import messagebox
+
+                messagebox.showerror("JARVIS", "Konuşma oturumu başlatılamadı.", parent=self.root)
             self.root.destroy()
         else:
             self.root.after(30, self._refresh, thread)

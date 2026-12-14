@@ -11,6 +11,7 @@ class Activity(Enum):
     STARTING_CAPTURE = 'Mikrofon açılıyor'
     LISTENING = 'Dinliyor'
     THINKING = 'Düşünüyor'
+    PREPARING_SPEECH = 'Ses hazırlanıyor'
     SPEAKING = 'Konuşuyor'
     WORKING = 'Çalışıyor'
 
@@ -49,6 +50,7 @@ class Snapshot:
     speaker_available: bool = False
     muted: bool = False
     capture_open: bool = False
+    notice: str = ""
 
     def __post_init__(self):
         if not all(type(x) is str and x.strip() for x in (self.profile_id, self.session_id)):
@@ -75,16 +77,22 @@ def status_text(snapshot: Snapshot) -> str:
             labels.append('Hoparlör kullanılamıyor')
     if snapshot.muted:
         labels.append('Ses kapalı')
+    if snapshot.notice:
+        labels.append(snapshot.notice)
     return ' · '.join(labels) or 'Hazır'
+
+
+def request_available(snapshot: Snapshot) -> bool:
+    return not snapshot.capture_open and not snapshot.activities & {Activity.THINKING, Activity.WORKING}
 
 
 def control_available(snapshot: Snapshot, control: Control) -> bool:
     if control is Control.BEGIN_CAPTURE:
-        return snapshot.microphone_available and not snapshot.capture_open
+        return snapshot.microphone_available and request_available(snapshot)
     if control is Control.END_CAPTURE:
         return snapshot.capture_open
     if control is Control.STOP_SPEECH:
-        return Activity.SPEAKING in snapshot.activities
+        return bool(snapshot.activities & {Activity.PREPARING_SPEECH, Activity.SPEAKING})
     if control in (Control.MUTE, Control.UNMUTE):
         return snapshot.speaker_available
     return False
@@ -199,7 +207,7 @@ class ConversationView:
             self.history.configure(state='disabled')
             self.history.see('end')
         self.entry.state(['!disabled'])
-        self.send.state(['!disabled'])
+        self.send.state(['!disabled'] if request_available(snapshot) else ['disabled'])
         self.capture.configure(text='Konuşmayı bitir' if snapshot.capture_open else 'Konuş')
         self.mute.configure(text='Sesi aç' if snapshot.muted else 'Sesi kapat')
         for button, control in (

@@ -135,7 +135,6 @@ def capture(recognizer, sd, device, stop, *, max_seconds=30, ready=None, origin=
     frames = 0
     parts = []
     release_seen = None
-    started = clock()
     try:
         with sd.RawInputStream(device=device, samplerate=RATE, blocksize=BLOCK,
                                channels=1, dtype='int16', latency='low') as stream:

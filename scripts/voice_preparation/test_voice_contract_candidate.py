@@ -16,16 +16,16 @@ class PlaybackTests(unittest.TestCase):
     def test_buffer_backpressure_and_drain(self):
         self.assertIs(self.voice.offer(self.first,A), Offer.ACCEPTED)
         self.assertIs(self.voice.offer(self.first,B), Offer.FULL)
-        self.assertEqual(self.voice.render(2), A[:4])
+        self.assertEqual(self.voice.render_for(self.first,2)[0], A[:4])
         self.assertIs(self.voice.offer(self.first,B), Offer.ACCEPTED)
         self.assertTrue(self.voice.finish(self.first))
-        self.assertEqual(self.voice.render(5), A[4:] + B + SILENCE)
+        self.assertEqual(self.voice.render_for(self.first,5)[0], A[4:] + B + SILENCE)
         self.assertIsNone(self.voice.active)
 
     def test_interruption_discards_buffer_and_late_chunk(self):
         self.voice.offer(self.first,A)
-        self.assertTrue(self.voice.stop())
-        self.assertEqual(self.voice.render(3), SILENCE*3)
+        self.assertTrue(self.voice.stop(self.first))
+        self.assertEqual(self.voice.render_for(self.first,3)[0], SILENCE*3)
         self.assertIs(self.voice.offer(self.first,B), Offer.STALE)
 
     def test_old_completion_does_not_stop_new_answer(self):
@@ -34,7 +34,7 @@ class PlaybackTests(unittest.TestCase):
         self.voice.offer(new,B)
         self.assertFalse(self.voice.finish(self.first))
         self.assertFalse(self.voice.stop(self.first))
-        self.assertEqual(self.voice.render(3), B)
+        self.assertEqual(self.voice.render_for(new,3)[0], B)
         self.assertIs(self.voice.active,new)
 
     def test_mute_unmute_does_not_revive_audio(self):
@@ -42,7 +42,7 @@ class PlaybackTests(unittest.TestCase):
         self.voice.set_muted(True)
         self.assertIsNone(self.voice.begin('request-b','fixed-voice'))
         self.voice.set_muted(False)
-        self.assertEqual(self.voice.render(3),SILENCE*3)
+        self.assertEqual(self.voice.render_for(self.first,3)[0],SILENCE*3)
         self.assertIs(self.voice.offer(self.first,A),Offer.STALE)
         new = self.voice.begin('request-b','fixed-voice')
         self.assertIs(self.voice.offer(new,B),Offer.ACCEPTED)
@@ -67,7 +67,7 @@ class PlaybackTests(unittest.TestCase):
             finally:
                 proceed.set()
             self.assertEqual(f.result(2),(Offer.STALE,False))
-        self.assertEqual(self.voice.render(3),B)
+        self.assertEqual(self.voice.render_for(new,3)[0],B)
 
     def test_other_owner_token_is_rejected(self):
         other = PlaybackBuffer('fixed-voice',1000,5)
@@ -75,10 +75,10 @@ class PlaybackTests(unittest.TestCase):
         self.assertIs(self.voice.offer(foreign,A),Offer.STALE)
 
     def test_missing_token_never_owns_idle_buffer(self):
-        self.voice.stop()
+        self.voice.stop(self.first)
         self.assertIs(self.voice.offer(None,A),Offer.STALE)
         self.assertFalse(self.voice.finish(None))
-        self.assertEqual(self.voice.render(3),SILENCE*3)
+        self.assertEqual(self.voice.render_for(self.first,3)[0],SILENCE*3)
 
     def test_bad_and_oversized_pcm(self):
         for value in (b'',b'\x01',b'\0'*12):

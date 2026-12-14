@@ -91,7 +91,8 @@ class TkViewTests(unittest.TestCase):
     def test_controls_are_typed_and_do_not_mutate_state(self):
         self.view.render(snapshot(microphone_available=True, speaker_available=True, activities=frozenset({Activity.WORKING, Activity.SPEAKING})))
         self.view.capture.invoke(); self.view.stop.invoke(); self.view.mute.invoke()
-        self.assertEqual(self.controls,[Control.BEGIN_CAPTURE, Control.STOP_SPEECH, Control.MUTE])
+        self.assertEqual(self.controls,[Control.STOP_SPEECH, Control.MUTE])
+        self.assertTrue(self.view.send.instate(['disabled']))
         self.assertFalse(self.view.binding.snapshot.muted)
         self.assertIn('Çalışıyor', self.view.status.cget('text'))
         self.view.render(snapshot(revision=1,microphone_available=True, speaker_available=True, muted=True,capture_open=True))
@@ -125,6 +126,19 @@ class TkViewTests(unittest.TestCase):
         self.assertIn('Çalışıyor',self.view.status.cget('text'))
 
 class DesktopFlowTests(unittest.TestCase):
+    def test_temporary_capture_failure_keeps_microphone_available_for_retry(self):
+        from threading import Event
+        from unittest.mock import Mock
+        from jarvis.desktop_session import DesktopSession
+
+        desktop = DesktopSession(Mock())
+        microphone = desktop._microphone = object()
+        desktop._capture_stop, desktop._capture_ready = Event(), Event()
+        desktop._consume("mic_error", None)
+        self.assertIs(desktop._microphone, microphone)
+        self.assertIsNone(desktop._capture_stop)
+        self.assertTrue(desktop._requests.empty())
+
     def test_stop_button_dispatches_before_a_pending_reply_can_take_the_audio_lock(self):
         from unittest.mock import Mock
         from jarvis.desktop_session import DesktopSession
@@ -216,7 +230,11 @@ class DesktopFlowTests(unittest.TestCase):
                     elif observed == ["pressed"] and Activity.LISTENING in view.binding.snapshot.activities:
                         view.capture.invoke()
                         observed.append("released")
-                    elif "clock.read; gözlenen=" in view.history.get("1.0", "end"):
+                    elif observed == ["pressed", "released"] and "clock.read; gözlenen=" in view.history.get("1.0", "end"):
+                        view.entry.insert(0, "Saat kaç?")
+                        view.send.invoke()
+                        observed.append("typed")
+                    elif view.history.get("1.0", "end").count("clock.read; gözlenen=") == 2:
                         observed.append(view.history.get("1.0", "end"))
                         root.after_cancel(deadline)
                         desktop.close()
@@ -231,14 +249,18 @@ class DesktopFlowTests(unittest.TestCase):
                 self.assertEqual(desktop.run(lambda ui: text_session(
                     profile, 0, hub=None, route=route, desktop=ui, voice_model_dir=Path(folder))), 0)
 
-            self.assertEqual(observed[:2], ["pressed", "released"])
-            self.assertEqual(len(observed), 3)
-            self.assertEqual(observed[2].count(text), 1)
-            self.assertEqual(observed[2].count("clock.read; gözlenen="), 1)
+            self.assertEqual(observed[:3], ["pressed", "released", "typed"])
+            self.assertEqual(len(observed), 4)
+            self.assertEqual(observed[3].count(text), 1)
+            self.assertEqual(observed[3].count("clock.read; gözlenen="), 2)
             memory = Memory(profile)
-            turn, = memory.history(memory.conversations()[0])
-            self.assertEqual(calls, [(turn.request.request_id, RequestSource.VOICE)])
-            self.assertIn(turn.reply, observed[2])
+            conversation_id, = memory.conversations()
+            voice, typed = memory.history(conversation_id)
+            self.assertEqual(calls, [(voice.request.request_id, RequestSource.VOICE)])
+            self.assertIs(typed.request.source, RequestSource.TEXT)
+            self.assertEqual(voice.request.session_id, typed.request.session_id)
+            self.assertIn(voice.reply, observed[3])
+            self.assertIn(typed.reply, observed[3])
 
     def test_desktop_sends_clock_to_shared_session_and_renders_receipt(self):
         import tkinter as tk
