@@ -151,7 +151,10 @@ def _reference(value):
 
 
 def _references(value):
-    return _array(value, _reference)
+    try:
+        return _array(value, _reference)
+    except ValueError:
+        raise ValueError('references: her öğe yalnız "kind" ve "reference_id" içermeli.') from None
 
 
 def _value(value):
@@ -228,6 +231,12 @@ def decode_brain_decision(raw: str, *, request: Request, hub: CapabilityHub,
     )
     known = _available(request, available_references)
     check_references(decision.references, known)
+    if decision.kind is DecisionKind.TASK and decision.relation in (
+            GoalRelation.PAUSE, GoalRelation.RESUME, GoalRelation.CANCEL):
+        targets = sum(ref.kind == "goal" for ref in decision.references)
+        missing_goal = "goal" in decision.missing_fields
+        if not ((targets == 1 and not missing_goal) or (targets == 0 and missing_goal)):
+            raise ValueError('Tek gözlenen goal referansı ya da missing_fields=["goal"] gerekli.')
     if decision.domain_id is not None or decision.expert_id is not None:
         if not any((decision.domain_id is None or card.domain_id == decision.domain_id)
                    and (decision.expert_id is None or card.expert_id == decision.expert_id)

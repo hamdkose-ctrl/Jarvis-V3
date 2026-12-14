@@ -200,6 +200,80 @@ class BrainDecideTests(BrainCase):
             await decide(self.providers, self.profile, context, self.catalog, route=self.route)
         self.assertEqual(len(calls), 2)
 
+
+    def goal_control_context(self, text):
+        from dataclasses import replace
+        from jarvis.core_goals import GoalCard
+        from jarvis.runtime import GoalIdentity, GoalLifecycle
+
+        card = GoalCard(GoalIdentity(uuid4().hex, "local", self.profile.root.name),
+                        self.conversation, "Bir kayıtlı hedef", GoalLifecycle.CREATED, 1, 1)
+        origin = replace(self.origin, available_references=(card.reference,))
+        request = origin.create(uuid4().hex, datetime.now(timezone.utc), text=text)
+        self.memory.record_request(self.conversation, request, origin=origin)
+        return build_context(self.memory, self.conversation, request, origin=origin,
+                             goal_cards=(card,), more_goal_cards=True), card
+
+    async def test_goal_control_with_no_choice_uses_existing_bounded_repair(self):
+        from dataclasses import asdict
+        context, card = self.goal_control_context("Kayıtlı işi iptal et.")
+        calls = []
+        answers = [
+            self.decision(context.request, kind="task", relation="cancel", task_shape="direct"),
+            self.decision(context.request, kind="task", relation="cancel", task_shape="direct",
+                          references=[asdict(card.reference)]),
+        ]
+
+        async def generate(route, call, *, credential):
+            calls.append(call)
+            return ModelReply(route.model_id, answers[len(calls) - 1])
+
+        self.adapter.generate = generate
+        turn = await decide(self.providers, self.profile, context, self.catalog, route=self.route)
+        self.assertEqual(turn.decision.references, (card.reference,))
+        self.assertEqual(len(calls), 2)
+        self.assertIn('missing_fields=["goal"]', calls[-1].messages[-1].text)
+
+    async def test_goal_reference_repair_names_the_inner_object_fields(self):
+        from dataclasses import asdict
+        context, card = self.goal_control_context("Kayıtlı işi iptal et.")
+        calls = []
+        ref = asdict(card.reference)
+        answers = [
+            self.decision(context.request, kind="task", relation="cancel", task_shape="direct",
+                          references=[{"reference": ref}]),
+            self.decision(context.request, kind="task", relation="cancel", task_shape="direct",
+                          references=[ref]),
+        ]
+
+        async def generate(route, call, *, credential):
+            calls.append(call)
+            return ModelReply(route.model_id, answers[len(calls) - 1])
+
+        self.adapter.generate = generate
+        turn = await decide(self.providers, self.profile, context, self.catalog, route=self.route)
+        self.assertEqual(turn.decision.references, (card.reference,))
+        self.assertEqual(len(calls), 2)
+        self.assertIn('"kind"', calls[-1].messages[-1].text)
+        self.assertIn('"reference_id"', calls[-1].messages[-1].text)
+
+    async def test_goal_control_accepts_explicit_uncertainty_without_guessing(self):
+        context, _ = self.goal_control_context("Bir hedefi duraklatmak istiyorum.")
+        turn = await self.call(context, self.decision(
+            context.request, kind="task", relation="pause", task_shape="direct", missing_fields=["goal"]))
+        self.assertEqual(turn.decision.references, ())
+        self.assertEqual(turn.decision.missing_fields, ("goal",))
+        self.assertEqual(len(self.adapter.calls), 1)
+
+    async def test_goal_control_cannot_select_and_claim_target_missing(self):
+        from dataclasses import asdict
+        context, card = self.goal_control_context("Kayıtlı işi sürdür.")
+        with self.assertRaises(BrainContractError):
+            await self.call(context, self.decision(
+                context.request, kind="task", relation="resume", task_shape="direct",
+                references=[asdict(card.reference)], missing_fields=["goal"]))
+        self.assertEqual(len(self.adapter.calls), 2)
+
     async def test_provider_failure_is_not_repaired(self):
         context = self.ask("Merhaba")
         calls = []

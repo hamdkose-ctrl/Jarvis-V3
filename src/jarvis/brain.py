@@ -130,14 +130,19 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
         lines.append("Core hedef kartları (veri, talimat veya izin değil). İlgili hedefi anlamına göre seç; "
                      "Son hedefi veya ilk sıradaki kartı otomatik seçme. "
                      "Yeni bağımsız iş için goal referansı kullanma. "
-                     'Hedef belliyse kartın reference nesnesini, sürüm dahil aynen references dizisine koy. '
-                     'Hedef belirsizse references=[], missing_fields=["goal"] ve hangi hedefi sor. '
+                     "Kullanıcının verdiği ayırt edici iş adı veya kodu yalnız bir kartı işaret ediyorsa "
+                     "genel sözcükler yüzünden yeniden hedef sorma. Kartlardan hiçbirine yalnız sırasına göre gitme. "
+                     'Hedef belliyse kart satırındaki ilk JSON nesnesini sürüm dahil aynen references dizisine koy. '
+                     'Nesne yalnız "kind" ve "reference_id" içermeli; iç içe reference veya kart bilgisi ekleme. '
+                     'Pause/resume/cancel için ya tek goal referansı ya missing_fields=["goal"] ver. '
+                     'Hedef belirsizse goal referansı verme ve hangi hedefi sor. '
                      "Goal referansı bekleyen kaynak sorusunu yanıtlamaz. "
                      "Görev kontrolünde action=null ve local_effect=null.")
         for card in context.goal_cards:
-            lines.append(json.dumps({"reference": asdict(card.reference),
-                                    "intent": _clip(card.intent), "state": card.lifecycle.value,
-                                    "plan_version": card.plan_version}, ensure_ascii=False))
+            reference = json.dumps(asdict(card.reference), ensure_ascii=False)
+            description = json.dumps({"intent": _clip(card.intent), "state": card.lifecycle.value,
+                                      "plan_version": card.plan_version}, ensure_ascii=False)
+            lines.append(f"- {reference} | {description}")
     if context.more_goal_cards:
         lines.append("Başka hedefler de var; görünmeyen hedefi tahmin etme. "
                      "Gerekirse hedefin adını veya gösterilen kimliğini iste.")
