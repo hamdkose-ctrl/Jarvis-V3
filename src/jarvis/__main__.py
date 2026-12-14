@@ -10,7 +10,9 @@ import sqlite3
 import sys
 import warnings
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timezone
+from functools import partial
+from pathlib import Path
 from time import perf_counter
 from uuid import uuid4
 
@@ -31,6 +33,10 @@ from .provider_catalog import provider_hub
 from .provider_http import valid_bearer, valid_cloudflare_account
 from .reflex import propose_reflex
 from .request import RequestOrigin, RequestSource, UIInput
+from .voice_input import (
+    FinalSpeech, VoiceInputError, microphone_finals, request_from_final,
+)
+from .voice_output import VoiceOutput
 from .runtime import Correlation, EventStatus, RuntimeEvent, RuntimeProblem
 
 
@@ -102,26 +108,33 @@ async def run_windows_step(verdict, worker, scope):
         timer.cancel()
 
 
-def report_core_verdict(log, decision, catalog, scope, received, *, worker, instruction=None):
+def report_core_verdict(log, decision, catalog, scope, received, *, worker, instruction=None,
+                        on_working=None):
     verdict = permission_apply(decision, catalog, scope, instruction=instruction)
     record(log, decision.request.session_id, "core.verdict", "ok", received,
            request=decision.request, error_code=core_reason(verdict))
-    accepted = False
+    receipt = None
     if not isinstance(verdict, Authorization):
         response = core_describe(verdict)
     else:
         waiting_started = perf_counter()
         try:
+            if on_working is not None:
+                on_working(True)
             step, started, finished = asyncio.run(run_windows_step(verdict, worker, scope))
         except KeyboardInterrupt:
             record(log, decision.request.session_id, "worker.cancelled", "cancelled",
                    waiting_started, request=decision.request)
             print("JARVIS: Bekleme durdu. Windows işleminin sonucu doğrulanmadı.", flush=True)
             raise
-        accepted = isinstance(step, Receipt)
-        record(log, decision.request.session_id, "worker.result", "ok" if accepted else "error",
+        finally:
+            if on_working is not None:
+                on_working(False)
+        if isinstance(step, Receipt):
+            receipt = step
+        record(log, decision.request.session_id, "worker.result", "ok" if receipt else "error",
                started, finished=finished, request=decision.request,
-               error_code=None if accepted else "worker.unverified")
+               error_code=None if receipt else "worker.unverified")
         response = step_describe(step)
     if isinstance(verdict, Refused) and verdict.reason is Refusal.MISSING_DATA:
         response = response.rstrip(".") + ". Netleştirir misin?"
@@ -129,7 +142,29 @@ def report_core_verdict(log, decision, catalog, scope, received, *, worker, inst
         preview = task_preview(decision)
         if preview:
             response += " " + preview
-    return response, accepted
+    return response, receipt
+
+
+def spoken_response(response, receipt):
+    """Use observed values to speak normally while retaining the terminal receipt."""
+    if receipt is None:
+        return response
+    capability = receipt.authorization.capability.capability_id
+    if capability == "clock.read":
+        observed = time.fromisoformat(receipt.observed)
+        return f"Saat {observed.hour} {observed.minute:02d}."
+    if capability == "date.read":
+        observed = date.fromisoformat(receipt.observed)
+        months = ("Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
+                  "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık")
+        return f"Bugün {observed.day} {months[observed.month - 1]} {observed.year}."
+    if capability in ("pc.set_volume", "pc.set_brightness"):
+        subject = "Ses" if capability == "pc.set_volume" else "Ekran parlaklığı"
+        return f"{subject} yüzde {receipt.observed}."
+    if capability in ("pc.open_app", "pc.close_app"):
+        app = receipt.authorization.proposal.arguments[0].value.capitalize()
+        return f"{app} {'açık' if receipt.observed else 'kapalı'}."
+    return "İşlem tamamlandı."
 
 
 def control_proposal(capability_id, value):
@@ -158,34 +193,74 @@ def run_local_control(profile, started, proposal):
         record(log, origin.session_id, "application.started", "ok", started)
         record(log, origin.session_id, "request.received", "ok", started, request=request)
         try:
-            response, accepted = report_core_verdict(
+            response, receipt = report_core_verdict(
                 log, Instruction(request, proposal), worker.catalog, scope, started, worker=worker,
             )
         except KeyboardInterrupt:
             record(log, origin.session_id, "application.stopped", "cancelled", started)
             raise
         print("JARVIS: " + response, flush=True)
-        record(log, origin.session_id, "application.stopped", "ok" if accepted else "error", started,
-               error_code=None if accepted else "control.unverified")
-    return 0 if accepted else 1
+        record(log, origin.session_id, "application.stopped", "ok" if receipt else "error", started,
+               error_code=None if receipt else "control.unverified")
+    return 0 if receipt else 1
 
 
 def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
-                 allow_alternative=False, task_class=None, conversation_id=None) -> int:
+                 allow_alternative=False, task_class=None, conversation_id=None,
+                 voice_model_dir=None, microphone=None, speech_model_dir=None, speaker=None,
+                 desktop=None) -> int:
     memory = Memory(profile)
     if conversation_id is not None:
         memory.require_conversation(conversation_id)
     profile.log_dir.mkdir(parents=True, exist_ok=True)
     session_id = uuid4().hex
     # The local OS user's actual profile and text adapter define ingress scope.
-    origin = RequestOrigin(session_id, "local", profile.root.name, RequestSource.TEXT)
+    source = RequestSource.VOICE if voice_model_dir is not None else RequestSource.TEXT
+    text_origin = RequestOrigin(session_id, "local", profile.root.name, RequestSource.TEXT)
+    voice_origin = RequestOrigin(session_id, "local", profile.root.name, RequestSource.VOICE)
+    origin = voice_origin if source is RequestSource.VOICE else text_origin
     scope = TrustedScope(origin.profile_id, origin.session_id, origin.owner_id)
     worker = WindowsWorker(WindowsDevice())
     catalog = worker.catalog
-    interactive = sys.stdin.isatty()
+    interactive = desktop is None and source is RequestSource.TEXT and sys.stdin is not None and sys.stdin.isatty()
+    output = None
+    if speech_model_dir is not None:
+        def output_error():
+            message = "Ses çıkışı kullanılamıyor. Yanıtlar ekranda devam edecek."
+            if desktop is not None:
+                desktop.notice(message)
+            print("JARVIS: " + message, file=sys.stderr, flush=True)
+        output = VoiceOutput.open(speech_model_dir, speaker, on_error=output_error)
+
+    def publish(request, response, receipt=None, *, turn=None, speak=True):
+        memory.record_reply(conversation_id, request.request_id, response,
+                            provider_id=None if turn is None else turn.provider_id,
+                            model_id=None if turn is None else turn.model_id,
+                            created_at=datetime.now(timezone.utc))
+        print("JARVIS: " + response, flush=True)
+        if desktop is not None:
+            desktop.reply(response, spoken_response(response, receipt) if speak else None)
+        elif output is not None and speak:
+            output.speak(spoken_response(response, receipt))
+
+    def request_status(message):
+        print("JARVIS: " + message, flush=True)
+        if desktop is not None:
+            desktop.request_status(message)
+
+    on_working = None if desktop is None else desktop.working
+    if desktop is not None:
+        desktop.configure(text_origin, voice_origin, output, voice_model_dir, microphone,
+                          () if conversation_id is None else memory.history(conversation_id))
+        requests = desktop.requests()
+    elif source is RequestSource.VOICE:
+        requests = microphone_finals(origin, voice_model_dir, microphone, output=output)
+    else:
+        requests = (origin.create(uuid4().hex, datetime.now(timezone.utc), text=line.removesuffix("\n"))
+                    for line in sys.stdin if line.strip())
     with (profile.log_dir / "events.jsonl").open("a", encoding="utf-8") as log:
         record(log, session_id, "application.started", "ok", started)
-        print("JARVIS: Yazılı giriş açık. " + (
+        print(("JARVIS: Sesli giriş açık. " if source is RequestSource.VOICE else "JARVIS: Yazılı giriş açık. ") + (
             "Model seçilmedi. Kesin saat, tarih ve ses komutları etkin." if route is None
             else f"Model denemesi: {route.provider_id}/{route.model_id}. "
                  "Yalnız doğrulanabilen yerel işlemler yürütülür."), flush=True)
@@ -197,20 +272,15 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
             print(f"JARVIS: Ücretsiz alternatifler sırayla izinli: {names}. "
                   "İstek içeriği bu sağlayıcıya gönderilebilir; özel veri kullanma.", flush=True)
         try:
-            for line in sys.stdin:
+            for item in requests:
                 received = perf_counter()
-                if not line.strip():
-                    continue
-                # The existing local OS-user profile is the only input scope.
-                # This label is not remote identity or permission verification.
-                request = origin.create(
-                    request_id=uuid4().hex, created_at=datetime.now(timezone.utc),
-                    text=line.removesuffix("\n"),
-                )
+                captured = type(item) is FinalSpeech and voice_model_dir is not None
+                request = request_from_final(item, voice_origin) if captured else item
+                request_origin = voice_origin if request.source is RequestSource.VOICE else text_origin
                 if conversation_id is None:
                     conversation_id = memory.create_conversation(request.created_at)
                     print(f"JARVIS: Konuşma: {conversation_id}", flush=True)
-                memory.record_request(conversation_id, request, origin=origin)
+                memory.record_request(conversation_id, request, origin=request_origin)
                 # A context-free protocol command cannot consume a pending question.
                 reflex_started = perf_counter()
                 proposal = propose_reflex(request)
@@ -219,23 +289,34 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     record(log, session_id, "request.received", "ok", received, request=request)
                     record(log, session_id, "reflex.matched", "ok", reflex_started,
                            finished=reflex_finished, request=request)
-                    control = Instruction(request, proposal)
-                    response, _ = report_core_verdict(log, control, catalog, scope, received,
-                                                   worker=worker)
-                    memory.record_reply(conversation_id, request.request_id, response,
-                                        provider_id=None, model_id=None,
-                                        created_at=datetime.now(timezone.utc))
-                    print("JARVIS: " + response, flush=True)
+                    if proposal.capability_id == "voice.mute":
+                        if output is None or not output.available:
+                            response = "JARVIS ses çıkışı kullanılamıyor."
+                        else:
+                            if desktop is None:
+                                output.set_muted(True)
+                            else:
+                                desktop.set_muted(True)
+                            response = "JARVIS sesi kapatıldı."
+                        publish(request, response, speak=False)
+                    else:
+                        control = Instruction(request, proposal)
+                        response, receipt = report_core_verdict(
+                            log, control, catalog, scope, received, worker=worker, on_working=on_working,
+                        )
+                        publish(request, response, receipt)
                     continue
                 # Only answers that already existed when this turn was typed are observable.
-                context = build_context(memory, conversation_id, request, origin=origin,
+                context = build_context(memory, conversation_id, request, origin=request_origin,
                                         history_limit=MAX_HISTORY, observe_outputs=True)
                 request = context.request
-                local_console = Instruction(request, local_console=True) if interactive else None
+                # Windows writes remain on the local text surface for this release.
+                local_text = request.source is RequestSource.TEXT and (interactive or desktop is not None)
+                ingress = Instruction(request, local_direct=True) if local_text else None
                 record(log, request.session_id, "request.received",
                        "not_processed" if route is None else "ok", received, request=request)
                 if route is None:
-                    print(f"JARVIS: İstek alındı ({request.request_id}); henüz işlenemiyor.", flush=True)
+                    request_status(f"İstek alındı ({request.request_id}); henüz işlenemiyor.")
                     continue
                 try:
                     turn = asyncio.run(brain_decide(
@@ -247,7 +328,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                            request=request, error_code=error.problem.value)
                     wait = (f" Yaklaşık {error.retry_after} saniye sonra tekrar denenebilir."
                             if error.retry_after is not None else "")
-                    print("JARVIS: Model yanıtı alınamadı (" + error.problem.value + ")." + wait, flush=True)
+                    request_status("Model yanıtı alınamadı (" + error.problem.value + ")." + wait)
                 except KeyboardInterrupt:
                     record(log, session_id, "model.cancelled", "cancelled", received, request=request)
                     raise
@@ -255,10 +336,11 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     # One bounded repair already ran; guessing further is not a decision.
                     record(log, session_id, "brain.invalid", "not_processed", received,
                            request=request, error_code="contract_mismatch")
-                    print("JARVIS: Kararı sözleşmeye uymadı; hiçbir eylem yapılmadı. "
-                          "Soruyu daha açık yazar mısınız?", flush=True)
+                    request_status("Kararı sözleşmeye uymadı. Hiçbir eylem yapılmadı. "
+                                   "Soruyu daha açık yazar mısınız?")
                 else:
                     decision = turn.decision
+                    receipt = None
                     record(log, session_id, "brain.decided", "ok", received, request=request)
                     pending = context.open_question
                     unresolved = False
@@ -289,25 +371,30 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         )
                         instruction = read_instruction(request, decision.action)
                         if instruction is None and (turn.provider_id, turn.model_id) == _WINDOWS_DIRECT_ENGINE:
-                            instruction = local_console
-                        response, _ = report_core_verdict(
-                            log, decision, catalog, scoped, received, worker=worker, instruction=instruction,
+                            instruction = ingress
+                        response, receipt = report_core_verdict(
+                            log, decision, catalog, scoped, received, worker=worker,
+                            instruction=instruction, on_working=on_working,
                         )
                     else:
                         response = "Model yanıtı, işlem yürütülmedi: " + turn.reply_text
-                    memory.record_reply(conversation_id, request.request_id, response,
-                                        provider_id=turn.provider_id, model_id=turn.model_id,
-                                        created_at=datetime.now(timezone.utc))
-                    print("JARVIS: " + response, flush=True)
+                    publish(request, response, receipt, turn=turn)
         except KeyboardInterrupt:
             record(log, session_id, "application.stopped", "cancelled", started)
             print("\nJARVIS: Kapatıldı.", flush=True)
             return 130
+        except VoiceInputError as error:
+            record(log, session_id, "application.failed", "error", started, error_code="voice.input_failed")
+            print(f"JARVIS: {error}", file=sys.stderr, flush=True)
+            return 1
         except (OSError, ValueError, sqlite3.Error):
             # No raw exception text, paths, or user input in diagnostics.
             record(log, session_id, "application.failed", "error", started,
                    error_code="session_io_error")
             raise
+        finally:
+            if output is not None:
+                output.stop()
         record(log, session_id, "application.stopped", "ok", started)
         print("JARVIS: Kapatıldı.", flush=True)
         return 0
@@ -367,6 +454,11 @@ def main() -> int:
         route.provider_id for route in routes if route.access is ModelAccess.FREE_REMOTE
     }), help="Free hesap anahtarını yerel profilde şifreli sakla.")
     parser.add_argument("--resume-conversation", help="Yerel konuşmayı kimliğiyle yeniden aç.")
+    parser.add_argument("--voice-model-dir", type=Path, help="Yerel SEDA modeliyle mikrofon girişi.")
+    parser.add_argument("--microphone", type=int, help="Açıkça seçilen yerel mikrofon numarası.")
+    parser.add_argument("--speech-model-dir", type=Path, help="Yanıtları seçilen yerel SEDA TTS sesiyle oku.")
+    parser.add_argument("--speaker", type=int, help="Açıkça seçilen yerel çıkış aygıtı numarası.")
+    parser.add_argument("--desktop", action="store_true", help="Yerel JARVIS konuşma ekranını aç.")
     memory_action = parser.add_mutually_exclusive_group()
     memory_action.add_argument("--list-conversations", action="store_true", help="Yerel konuşma kimliklerini listele.")
     memory_action.add_argument("--show-conversation", metavar="ID", help="Seçilen yerel konuşmanın son 20 kaydını göster.")
@@ -402,6 +494,20 @@ def main() -> int:
     managing_memory = (args.list_conversations or args.show_conversation is not None
                        or args.set_preference is not None or args.list_preferences
                        or args.delete_preference is not None)
+    if args.microphone is not None and (args.voice_model_dir is None or args.microphone < 0):
+        parser.error("Mikrofon seçimi geçerli bir ses modeli dizini gerektirir.")
+    if args.speaker is not None and (args.speech_model_dir is None or args.speaker < 0):
+        parser.error("Hoparlör seçimi yerel TTS modeli gerektirir.")
+    if args.speech_model_dir is not None and (
+            args.voice_model_dir is None or not args.speech_model_dir.is_dir()):
+        parser.error("Sesli yanıt için mikrofon girişi ve yerel TTS modeli gerekli.")
+    if args.voice_model_dir is not None and (
+            managing_memory or control is not None or args.configure_free is not None
+            or route is None or not args.voice_model_dir.is_dir()
+            or not (args.desktop or sys.stdin.isatty())):
+        parser.error("Sesli giriş için yerel model dizini, Brain rotası ve etkileşimli terminal veya konuşma ekranı gerekli.")
+    if args.desktop and (managing_memory or control is not None or args.configure_free is not None):
+        parser.error("Konuşma ekranı, profil yönetimi ve tekil tipli kontrolle birlikte açılamaz.")
     if managing_memory and (args.resume_conversation is not None or route is not None
                             or args.configure_free is not None or args.allow_free_alternative):
         parser.error("Yerel hafıza yönetimi ayrı işlemdir.")
@@ -457,9 +563,23 @@ def main() -> int:
                         return 1
                     print("JARVIS: Tercih silindi.")
                 return 0
-            return text_session(profile, started, hub=hub, route=route,
-                                allow_alternative=args.allow_free_alternative, task_class=task_class,
-                                conversation_id=args.resume_conversation)
+            session = partial(
+                text_session, profile, started, hub=hub, route=route,
+                allow_alternative=args.allow_free_alternative, task_class=task_class,
+                conversation_id=args.resume_conversation, voice_model_dir=args.voice_model_dir,
+                microphone=args.microphone, speech_model_dir=args.speech_model_dir,
+                speaker=args.speaker,
+            )
+            if args.desktop:
+                import tkinter as tk
+                from .desktop_session import DesktopSession
+
+                try:
+                    return DesktopSession(tk.Tk()).run(lambda desktop: session(desktop=desktop))
+                except tk.TclError:
+                    print("JARVIS: Konuşma ekranı açılamadı.", file=sys.stderr, flush=True)
+                    return 1
+            return session()
     except ProfileInUse:
         print("JARVIS: Bu profil zaten açık.", file=sys.stderr, flush=True)
         return 2

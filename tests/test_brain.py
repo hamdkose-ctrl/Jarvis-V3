@@ -221,6 +221,6 @@ class BrainDecideTests(BrainCase):
             action={"capability_id": "files.open",
                     "arguments": [{"name": "target", "value": "a.txt"}]}))
         preview = task_preview(turn.decision)
-        self.assertIn("Yürütülmedi", preview)
+        self.assertIn("Öneri:", preview)
         self.assertIn("files.open", preview)
         self.assertNotIn("açıldı", preview)
