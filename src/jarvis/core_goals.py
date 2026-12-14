@@ -4,8 +4,10 @@ Brain proposes a relation and selects a versioned, observed reference. Core alon
 reduces state. No scheduling, external effects, language routing or Memory writes.
 """
 
+from collections import Counter
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field, replace
+from heapq import nlargest
 import json
 import re
 import sqlite3
@@ -451,19 +453,33 @@ class GoalCore:
             if not terms:
                 return cards, more
 
-            def match(goal_id, intent):
-                if goal_id in terms:
-                    return len(terms) + 1
-                return len(terms & _goal_terms(intent)) if isinstance(intent, str) else 0
-
-            # A single read snapshot keeps the ranked and default cards on the same versions.
-            db.create_function("goal_match", 2, match, deterministic=True)
+            # Count shared terms within this conversation only. Rank by the rarest
+            # shared term first, so any number of common words cannot hide a named goal.
+            frequencies = Counter()
+            matches = []
             rows = db.execute(
-                "SELECT id, conversation, version, state, "
-                "goal_match(id, json_extract(state, '$.intent')) AS score "
-                f"FROM goals WHERE conversation=? ORDER BY score DESC, {terminal_order}, id LIMIT ?",
-                (conversation_id, *terminal, MAX_CARDS)).fetchall()
-            matched = tuple(self._row(row[:4]).card for row in rows if row[4] > 0)
+                "SELECT id, json_extract(state, '$.intent'), json_extract(state, '$.lifecycle') "
+                "FROM goals WHERE conversation=? ORDER BY id", (conversation_id,))
+            for goal_id, intent, lifecycle in rows:
+                shared = terms & _goal_terms(intent) if isinstance(intent, str) else frozenset()
+                exact_id = goal_id in terms
+                if exact_id or shared:
+                    frequencies.update(shared)
+                    matches.append((goal_id, exact_id, shared, lifecycle not in terminal))
+
+            def rank(item):
+                _, exact_id, shared, open_goal = item
+                return exact_id, tuple(sorted(-frequencies[term] for term in shared)), open_goal
+
+            ranked = tuple(item[0] for item in nlargest(MAX_CARDS, matches, key=rank))
+            if not ranked:
+                return cards, more
+            marks = ",".join("?" for _ in ranked)
+            rows = db.execute(
+                "SELECT id, conversation, version, state FROM goals WHERE conversation=? "
+                f"AND id IN ({marks})", (conversation_id, *ranked))
+            by_id = {row[0]: self._row(row).card for row in rows}
+            matched = tuple(by_id[goal_id] for goal_id in ranked)
             return tuple(dict.fromkeys(matched + cards))[:MAX_CARDS], more
 
     def cards(self, conversation_id, request: Request, *, origin: RequestOrigin, offset=0):

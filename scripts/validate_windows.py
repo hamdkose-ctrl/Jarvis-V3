@@ -34,6 +34,7 @@ REQUIRED_TESTS = frozenset({
     "test_core_goals.GoalTests.test_ingress_reconciles_committed_source_answer_before_brain",
     "test_core_goals.GoalTests.test_long_source_answer_creates_goal_only_after_source_validation",
     "test_core_goals.GoalTests.test_no_last_goal_guess_and_feedback_bound_to_request",
+    "test_core_goals.GoalTests.test_overflow_distinctive_goal_name_beats_common_words",
     "test_core_goals.GoalTests.test_overflow_target_remains_answerable_after_clarification",
     "test_core_goals.GoalTests.test_overflow_text_retrieves_literal_title_without_selecting_for_brain",
     "test_core_goals.GoalTests.test_pending_target_question_rejects_new_and_changed_candidates",

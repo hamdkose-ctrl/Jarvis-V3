@@ -591,6 +591,39 @@ class GoalTests(unittest.TestCase):
 
 
 
+
+    def test_overflow_distinctive_goal_name_beats_common_words(self):
+        from jarvis.__main__ import text_session
+        self.conv = Memory(self.profile).create_conversation(datetime.now(timezone.utc))
+        for index in range(MAX_CARDS + 1):
+            self.create(f"Rapor kontrolü taslak kayıt {index}")
+        rest, _ = self.core.card_page(self.conv, self.request(), origin=self.origin, offset=MAX_CARDS)
+        outside, = rest
+        target = self.propose(outside, GoalRelation.CHANGE,
+                              text="ZQ891 elektrik giderlerini karşılaştıran tablo").state
+        others, _ = self.core.card_page(self.conv, self.request(), origin=self.origin)
+        self.assertNotIn(target.card, others)
+
+        async def decide(_hub, _profile, context, catalog, **kwargs):
+            self.assertLessEqual(len(context.goal_cards), MAX_CARDS)
+            self.assertIn(target.card.reference, context.goal_references,
+                          "Common report words must not hide the unique ZQ891 goal.")
+            self.assertIn(target.card.reference.reference_id, system_prompt(catalog, context))
+            decision = self.decision(context.request, GoalRelation.CANCEL,
+                                     refs=(target.card.reference,), shape=TaskShape.DIRECT)
+            return BrainTurn(decision, 0, "test", "test")
+
+        with patch("sys.stdin", io.StringIO("ZQ891 rapor kontrolü işini iptal et\n")), \
+                patch("jarvis.__main__.brain_decide", decide), redirect_stdout(io.StringIO()):
+            self.assertEqual(text_session(
+                self.profile, perf_counter(), hub=object(), conversation_id=self.conv,
+                route=SimpleNamespace(provider_id="test", model_id="test")), 0)
+        self.assertEqual(self.core.read(target.identity.goal_id, self.conv, self.request(),
+                                       origin=self.origin).lifecycle, GoalLifecycle.CANCELLED)
+        for other in others:
+            self.assertEqual(self.core.read(other.identity.goal_id, self.conv, self.request(),
+                                           origin=self.origin).card, other)
+
     def test_overflow_target_remains_answerable_after_clarification(self):
         from jarvis.__main__ import text_session
         memory = Memory(self.profile)
