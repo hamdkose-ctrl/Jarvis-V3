@@ -26,9 +26,15 @@ from jarvis.provider import (ModelAccess, ModelRoute, ModelReply, OutputMode, Mo
                              ProviderBinding, ProviderHub)
 from jarvis.memory import Memory
 from jarvis.wire import encode_message
-from jarvis.request import RequestOrigin, RequestSource
-from jarvis.runtime import Correlation, GoalLifecycle
+from jarvis.request import ContextReference, RequestOrigin, RequestSource
+from jarvis.runtime import Correlation, EffectState, GoalLifecycle, ResultStatus
 from jarvis.worker import NotAuthorized, Receipt, WorkerResult, execute
+
+def fixture_observation(auth, correlation, value):
+    return WorkerResult(correlation, auth.capability.capability_id, ResultStatus.SUCCEEDED,
+                        EffectState.NONE, value=value,
+                        evidence=(ContextReference("fixture_read", correlation.attempt_id),),
+                        arguments=auth.proposal.arguments)
 
 
 class CorePlanningTests(unittest.TestCase):
@@ -78,6 +84,68 @@ class CorePlanningTests(unittest.TestCase):
     def install(self, proposal, request, origin=None, **kwargs):
         return self.core.install_plan(proposal, request, self.conv,
                                       origin=origin or self.origin, catalog=self.catalog(), **kwargs)
+
+
+    def test_stage08_record_survives_plan_schema_upgrade(self):
+        from contextlib import closing
+        import sqlite3
+
+        request, state = self.new()
+        path = self.profile.data_dir / "goals.sqlite3"
+        with closing(sqlite3.connect(path)) as db, db:
+            (raw,) = db.execute("SELECT state FROM goals WHERE id=?", (state.identity.goal_id,)).fetchone()
+            payload = json.loads(raw)
+            payload.pop("plan")
+            payload.pop("last_request_id")
+            db.execute("UPDATE goals SET state=? WHERE id=?", (json.dumps(payload), state.identity.goal_id))
+            db.execute("PRAGMA user_version = 3")
+        reopened = GoalCore(self.profile)
+        self.assertEqual(reopened.read(state.identity.goal_id, self.conv, request, origin=self.origin), state)
+        installed = reopened.install_plan(self.candidate(request, state), request, self.conv,
+                                          origin=self.origin, catalog=self.catalog())
+        self.assertEqual(installed.identity, state.identity)
+        self.assertEqual(installed.original_request_id, request.request_id)
+        with closing(sqlite3.connect(path)) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
+        self.assertEqual(GoalCore(self.profile).read(state.identity.goal_id, self.conv, request,
+                                                     origin=self.origin), installed)
+
+    def test_production_read_worker_and_stale_plan_fence(self):
+        from jarvis.windows_device import WindowsDevice
+        from jarvis.windows_worker import WindowsWorker
+
+        worker = WindowsWorker(WindowsDevice())
+        catalog = worker.catalog
+        request, state = self.new()
+        first = PlanStep(uuid4().hex, ActionProposal("clock.read", (Argument("zone", "local"),)),
+                         "Saati oku", "Yerel saat gözlendi")
+        second = PlanStep(uuid4().hex, ActionProposal("date.read", (Argument("zone", "local"),)),
+                          "Tarihi oku", "Yerel tarih gözlendi", dependencies=(first.step_id,))
+        installed = self.core.install_plan(self.candidate(request, state, (first, second)), request,
+                                          self.conv, origin=self.origin, catalog=catalog)
+
+        def authorize_step(step, plan):
+            trace = Correlation.from_request(request, goal=plan.identity, plan_version=plan.plan_version,
+                                            step_id=step.step_id, attempt_id=uuid4().hex)
+            return self.core.authorize_plan_step(trace, request, self.conv,
+                                                 origin=self.origin, catalog=catalog)
+
+        def perform(auth):
+            return asyncio.run(execute(auth, worker.registry, auth.scope, verifiers=worker.verifiers,
+                revalidate_plan=lambda candidate: self.core.revalidate_plan_authorization(
+                    candidate, self.conv, origin=self.origin, catalog=catalog)))
+
+        receipt = perform(authorize_step(first, installed))
+        self.assertIsInstance(receipt, Receipt)
+        self.assertRegex(receipt.observed, r"^\d{2}:\d{2}:\d{2}$")
+        self.assertEqual(receipt.result.correlation, receipt.authorization.correlation)
+        recorded = self.core.record_plan_receipt(receipt, self.conv, origin=self.origin, catalog=catalog)
+        self.assertTrue(set(receipt.result.evidence) <= set(recorded.steps[0].evidence))
+        old = authorize_step(second, recorded)
+        self.change(recorded)
+        with patch.object(worker, "run", wraps=worker.run) as dispatch:
+            self.assertIsInstance(perform(old), NotAuthorized)
+        dispatch.assert_not_called()
 
     def test_plan_is_persisted_in_existing_goal_and_preview_has_no_completion(self):
         request, state = self.new()
@@ -208,7 +276,7 @@ class CorePlanningTests(unittest.TestCase):
                     return False
                 return bool(evidence) and int(source.read_text(encoding="utf-8")) == observed
 
-            async def run(self, authorization):
+            async def run(self, authorization, *, correlation):
                 action = authorization.proposal
                 calls.append(action.capability_id)
                 if action.capability_id == "test.read":
@@ -217,9 +285,18 @@ class CorePlanningTests(unittest.TestCase):
                     observed = action.arguments[0].value * 2
                 else:
                     observed = f"Sonuç: {action.arguments[0].value}"
-                return WorkerResult(action.capability_id, authorization.request.request_id,
-                                    action.arguments, observed)
+                return fixture_observation(authorization, correlation, observed)
         workers = {c.capability_id: ActualWorker() for c in capabilities}
+        def verify(auth, result):
+            key = auth.capability.capability_id
+            if key == "test.read":
+                expected = int(source.read_text(encoding="utf-8"))
+            elif key == "test.calculate":
+                expected = auth.proposal.arguments[0].value * 2
+            else:
+                expected = f"Sonuç: {auth.proposal.arguments[0].value}"
+            return result.value == expected
+        verifiers = dict.fromkeys(workers, verify)
         def correlation(step, current, req):
             return Correlation.from_request(req, goal=current.identity, plan_version=current.plan_version,
                                             step_id=step.step_id, attempt_id=uuid4().hex)
@@ -227,7 +304,7 @@ class CorePlanningTests(unittest.TestCase):
             return self.core.authorize_plan_step(correlation(step, current, req), req, self.conv,
                                                  origin=origin, catalog=catalog)
         def perform(auth, origin):
-            return asyncio.run(execute(auth, workers, auth.scope, revalidate_plan=lambda candidate:
+            return asyncio.run(execute(auth, workers, auth.scope, verifiers=verifiers, revalidate_plan=lambda candidate:
                 self.core.revalidate_plan_authorization(candidate, self.conv, origin=origin, catalog=catalog)))
         def accept(receipt, origin):
             return self.core.record_plan_receipt(receipt, self.conv, origin=origin, catalog=catalog)
@@ -236,7 +313,7 @@ class CorePlanningTests(unittest.TestCase):
         read_auth = authorize_step(read, installed, request, self.origin)
         self.assertIsInstance(read_auth, Authorization)
         self.assertIsInstance(authorize_step(independent, installed, request, self.origin), Authorization)
-        self.assertIsInstance(asyncio.run(execute(read_auth, workers, read_auth.scope)), NotAuthorized)
+        self.assertIsInstance(asyncio.run(execute(read_auth, workers, read_auth.scope, verifiers=verifiers)), NotAuthorized)
         self.assertEqual(calls, [])
         receipt = perform(read_auth, self.origin)
         self.assertIsInstance(receipt, Receipt)
@@ -300,9 +377,8 @@ class CorePlanningTests(unittest.TestCase):
         installed = self.install(self.candidate(request, state, (first, second)), request)
         calls = []
         class Reader:
-            async def run(self, auth):
-                return WorkerResult(auth.capability.capability_id, auth.request.request_id,
-                                    auth.proposal.arguments, source.read_text(encoding="utf-8"))
+            async def run(self, auth, *, correlation):
+                return fixture_observation(auth, correlation, source.read_text(encoding="utf-8"))
             def verify_observation(self, auth, observed, evidence):
                 calls.append(auth.proposal.capability_id)
                 return bool(evidence) and source.read_text(encoding="utf-8") == observed
@@ -312,8 +388,10 @@ class CorePlanningTests(unittest.TestCase):
                     plan_version=installed.plan_version, step_id=step.step_id, attempt_id=uuid4().hex)
             auth = self.core.authorize_plan_step(corr, request, self.conv,
                                                 origin=self.origin, catalog=catalog)
-            receipt = asyncio.run(execute(auth, registry, auth.scope, revalidate_plan=lambda candidate:
-                self.core.revalidate_plan_authorization(candidate, self.conv, origin=self.origin, catalog=catalog)))
+            receipt = asyncio.run(execute(auth, registry, auth.scope,
+                verifiers={"clock.read": lambda auth, result: result.value == source.read_text(encoding="utf-8")},
+                revalidate_plan=lambda candidate:
+                    self.core.revalidate_plan_authorization(candidate, self.conv, origin=self.origin, catalog=catalog)))
             installed = self.core.record_plan_receipt(receipt, self.conv, origin=self.origin, catalog=catalog)
         source.write_text("changed", encoding="utf-8")
         next_request, revised, origin = self.change(installed)
@@ -332,10 +410,10 @@ class CorePlanningTests(unittest.TestCase):
                                         step_id=step.step_id, attempt_id=uuid4().hex)
         auth = self.core.authorize_plan_step(trace, request, self.conv, origin=self.origin, catalog=catalog)
         class Reader:
-            async def run(self, auth):
-                return WorkerResult(auth.capability.capability_id, auth.request.request_id,
-                                    auth.proposal.arguments, "12:00")
+            async def run(self, auth, *, correlation):
+                return fixture_observation(auth, correlation, "12:00")
         receipt = asyncio.run(execute(auth, {"clock.read": Reader()}, auth.scope,
+            verifiers={"clock.read": lambda auth, result: result.value == "12:00"},
             revalidate_plan=lambda candidate: self.core.revalidate_plan_authorization(
                 candidate, self.conv, origin=self.origin, catalog=catalog)))
         observed = self.core.record_plan_receipt(receipt, self.conv, origin=self.origin, catalog=catalog)
@@ -376,9 +454,8 @@ class CorePlanningTests(unittest.TestCase):
         installed = self.install(self.candidate(request, state, (read, multiply)), request)
         verified = []
         class Reader:
-            async def run(self, auth):
-                return WorkerResult(auth.capability.capability_id, auth.request.request_id,
-                                    auth.proposal.arguments, int(source.read_text(encoding="utf-8")))
+            async def run(self, auth, *, correlation):
+                return fixture_observation(auth, correlation, int(source.read_text(encoding="utf-8")))
             def verify_observation(self, auth, observed, evidence):
                 verified.append(auth.proposal.capability_id)
                 return bool(evidence) and int(source.read_text(encoding="utf-8")) == observed
@@ -386,8 +463,10 @@ class CorePlanningTests(unittest.TestCase):
         trace = Correlation.from_request(request, goal=installed.identity, plan_version=installed.plan_version,
                                         step_id=read.step_id, attempt_id=uuid4().hex)
         auth = self.core.authorize_plan_step(trace, request, self.conv, origin=self.origin, catalog=catalog)
-        receipt = asyncio.run(execute(auth, workers, auth.scope, revalidate_plan=lambda candidate:
-            self.core.revalidate_plan_authorization(candidate, self.conv, origin=self.origin, catalog=catalog)))
+        receipt = asyncio.run(execute(auth, workers, auth.scope,
+            verifiers={"fixture.read": lambda auth, result: result.value == int(source.read_text(encoding="utf-8"))},
+            revalidate_plan=lambda candidate:
+                self.core.revalidate_plan_authorization(candidate, self.conv, origin=self.origin, catalog=catalog)))
         observed = self.core.record_plan_receipt(receipt, self.conv, origin=self.origin, catalog=catalog)
         revised = replace(multiply, description="Üç katını al",
                           action=ActionProposal("fixture.multiply", (Argument("factor", 3),)))

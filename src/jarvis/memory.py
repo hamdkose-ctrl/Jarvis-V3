@@ -30,8 +30,9 @@ class HistoryTurn:
                 raise ValueError("reply metadata without reply")
         else:
             require_text(self.reply, "reply")
-            require_text(self.reply_provider, "reply provider")
-            require_text(self.reply_model, "reply model")
+            if self.reply_provider is not None or self.reply_model is not None:
+                require_text(self.reply_provider, "reply provider")
+                require_text(self.reply_model, "reply model")
             require_utc(self.reply_at)
             if self.reply_at < self.request.created_at:
                 raise ValueError("reply precedes request")
@@ -190,7 +191,8 @@ class Memory:
         return HistoryTurn(request, row["reply"], row["reply_provider"], row["reply_model"],
                            None if row["reply_at"] is None else datetime.fromisoformat(row["reply_at"]))
 
-    def record_request(self, conversation_id: str, request: Request, *, origin: RequestOrigin):
+    def record_request(self, conversation_id: str, request: Request, *, origin: RequestOrigin) -> bool:
+        """Atomically record first delivery; exact replays may not enter the session again."""
         if not isinstance(origin, RequestOrigin):
             raise ValueError("trusted request origin required")
         origin.check(request)
@@ -202,7 +204,7 @@ class Memory:
             if previous is not None:
                 if previous["conversation_id"] != conversation_id or self._turn(previous).request != request:
                     raise ValueError("conflicting historical request")
-                return
+                return False
             db.execute("""INSERT INTO turns
                 (conversation_id, request_id, session_id, source, created_at, text, ui_action, references_json)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
@@ -210,9 +212,10 @@ class Memory:
                  request.created_at.isoformat(), request.text,
                  None if request.ui is None else request.ui.action_id,
                  json.dumps([[ref.kind, ref.reference_id] for ref in request.context], ensure_ascii=True)))
+        return True
 
     def record_reply(self, conversation_id: str, request_id: str, text: str, *,
-                     provider_id: str, model_id: str, created_at: datetime):
+                     provider_id: str | None, model_id: str | None, created_at: datetime):
         require_identifier(request_id, "request id")
         with self._transaction(write=True) as db:
             self._conversation(db, conversation_id)
@@ -295,9 +298,10 @@ class Memory:
                                  ORDER BY sequence DESC LIMIT ?""", (conversation_id, limit)).fetchall()
             return tuple(self._turn(row) for row in reversed(rows))
 
-    def context_data(self, conversation_id: str, request: Request, *, limit=20):
-        """Read a single historical snapshot strictly before the persisted current turn."""
+    def context_data(self, conversation_id: str, request: Request, *, limit=20, question_limit):
+        """Read history, preferences and pending reference sources in one transaction."""
         limit = self._limit(limit)
+        question_limit = self._limit(question_limit)
         if not isinstance(request, Request) or request.owner_id != "local" or request.profile_id != self._profile_id:
             raise ValueError("memory request scope mismatch")
         with self._transaction() as db:
@@ -309,7 +313,28 @@ class Memory:
             rows = db.execute("""SELECT * FROM turns WHERE conversation_id=? AND sequence<?
                                  ORDER BY sequence DESC LIMIT ?""",
                               (conversation_id, current["sequence"], limit)).fetchall()
-            return tuple(self._turn(row) for row in reversed(rows)), self._preferences(db)
+            pending = db.execute(
+                """SELECT q.*, t.sequence AS turn_sequence, t.created_at AS question_created_at
+                   FROM questions q JOIN turns t
+                   ON q.conversation_id=t.conversation_id AND q.request_id=t.request_id
+                   WHERE q.conversation_id=? AND q.answered_by IS NULL AND t.sequence<?
+                   ORDER BY q.sequence DESC LIMIT 1""",
+                (conversation_id, current["sequence"])).fetchone()
+            question = None if pending is None else self._question(pending)
+            sources = ()
+            if question is not None and question.reference_kind == "last_output":
+                # Reconstruct the same bounded window that existed when the question
+                # request arrived. A reply added afterwards is not an original candidate.
+                preceding = db.execute(
+                    """SELECT * FROM turns WHERE conversation_id=? AND sequence<?
+                       ORDER BY sequence DESC LIMIT ?""",
+                    (conversation_id, pending["turn_sequence"], question_limit)).fetchall()
+                cutoff = datetime.fromisoformat(pending["question_created_at"])
+                sources = tuple(turn for row in reversed(preceding)
+                                if (turn := self._turn(row)).reply_at is not None
+                                and turn.reply_at <= cutoff)
+            return (tuple(self._turn(row) for row in reversed(rows)),
+                    self._preferences(db), question, sources)
 
     def set_preference(self, key: str, value: str, *, updated_at: datetime) -> Preference:
         require_text(key, "preference key")

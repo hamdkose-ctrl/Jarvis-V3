@@ -12,6 +12,7 @@ from enum import StrEnum
 
 class DataSource(StrEnum):
     USER = "user"
+    MODEL = "model"
     EXTERNAL_DOCUMENT = "external_document"
     WEB = "web"
     MESSAGE = "message"
@@ -86,21 +87,23 @@ def evaluate(payloads, *, scope_profile: str, target_profile: str | None,
         if item.source is DataSource.SECRET or contains_secret(item.text):
             return DataPolicy(False, DataExit.NONE,
                               "Bu içerik sır taşıyor; hiçbir yere gönderilmez.")
-        if item.source is DataSource.PROFILE_RECORD and item.profile_id != scope_profile:
+        if ((item.source is DataSource.PROFILE_RECORD or item.profile_id is not None)
+                and item.profile_id != scope_profile):
             return DataPolicy(False, DataExit.OTHER_PROFILE,
                               "Başka profilin kaydı bu profil için kaynak olamaz.")
+    if target_profile is not None and target_profile != scope_profile:
+        return DataPolicy(False, DataExit.OTHER_PROFILE,
+                          "Başka profile veri çıkışı bu profilin yetkisi dışında.")
     if external_recipient and not explicit_user_instruction:
         return DataPolicy(False, DataExit.OUTSIDE,
                           "Dış alıcıya gönderim yalnız kullanıcının açık talimatıyla olur.",
                           asks_user=True)
     if any(item.source is not DataSource.USER for item in items) and external_recipient:
         return DataPolicy(False, DataExit.OUTSIDE,
-                          "Dış belge/web/mesaj içeriği dışarıya aynen gönderilmez.",
+                          "Model, dış kaynak veya profil içeriği kullanıcı sözü olarak dışarıya gönderilmez.",
                           asks_user=True)
     if external_recipient:
         return DataPolicy(True, DataExit.OUTSIDE, "Kullanıcı talimatı dış alıcıya gidiyor.")
-    if target_profile is not None and target_profile != scope_profile:
-        return DataPolicy(True, DataExit.OTHER_PROFILE, "Başka profile veri çıkışı.")
     return DataPolicy(True, DataExit.SAME_PROFILE, "Profil içinde kalır.")
 
 

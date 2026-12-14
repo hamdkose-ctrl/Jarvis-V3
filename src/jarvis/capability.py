@@ -53,11 +53,22 @@ class ArgumentSpec:
     kind: ValueKind
     required: bool = True
     reference_kind: str | None = None
+    requires_request_percent: bool = False
+    literal_ids: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         require_text(self.name, "argument name")
         if not isinstance(self.kind, ValueKind) or type(self.required) is not bool:
             raise ValueError("invalid argument specification")
+        if (type(self.requires_request_percent) is not bool
+                or (self.requires_request_percent and self.kind is not ValueKind.INTEGER)):
+            raise ValueError("request percentage requires an integer argument")
+        if type(self.literal_ids) is not tuple or (self.literal_ids and (
+                self.kind is not ValueKind.TEXT or any(
+                    type(name) is not str or not name.isascii() or not name.isalnum()
+                    or name.casefold() != name for name in self.literal_ids)
+                or len(set(self.literal_ids)) != len(self.literal_ids))):
+            raise ValueError("literal identifiers must be unique canonical text")
         if self.reference_kind is not None:
             require_text(self.reference_kind, "reference kind")
             if self.kind is not ValueKind.REFERENCE:
@@ -67,11 +78,29 @@ class ArgumentSpec:
         if not isinstance(arg, Argument) or arg.name != self.name:
             return False
         value = arg.value
-        return self.kind.accepts(value) and (
+        return self.kind.accepts(value) and (not self.literal_ids or value in self.literal_ids) and (
             self.reference_kind is None or (
                 isinstance(value, ContextReference) and value.kind == self.reference_kind
             )
         )
+
+
+    def literal_identity(self, text: str) -> str | None:
+        # Match only data identities from the capability, never action/intent words.
+        normalized = text.casefold()
+        found = []
+        def word(char):
+            return char.isalnum() or char == "_"
+        for identifier in self.literal_ids:
+            cursor = 0
+            while (at := normalized.find(identifier, cursor)) != -1:
+                end = at + len(identifier)
+                if (at == 0 or not word(normalized[at - 1])) and (
+                        end == len(normalized) or not word(normalized[end])):
+                    found.append(identifier)
+                    break
+                cursor = end
+        return found[0] if len(found) == 1 else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +113,9 @@ class Capability:
     arguments: tuple[ArgumentSpec, ...]
     result_kind: ValueKind
     effect_kind: EffectKind
+    allow_direct_local_text: bool = False
+    local_level_labels: tuple[str, ...] = ()
+    local_level_subject: str | None = None
 
     def __post_init__(self) -> None:
         for name, value in (("capability id", self.capability_id),
@@ -95,6 +127,19 @@ class Capability:
                 or not isinstance(self.result_kind, ValueKind)
                 or not isinstance(self.effect_kind, EffectKind)):
             raise ValueError("invalid capability metadata")
+        if type(self.allow_direct_local_text) is not bool or (
+                self.allow_direct_local_text and (
+                    self.effect_kind is not EffectKind.LOCAL_CHANGE or self.support is not Support.SUPPORTED
+                    or len(self.arguments) != 1 or not (
+                        self.arguments[0].requires_request_percent or self.arguments[0].literal_ids))):
+            raise ValueError("direct local text requires explicit supported argument data")
+        direct_level = self.allow_direct_local_text and self.arguments[0].requires_request_percent
+        if (type(self.local_level_labels) is not tuple or bool(self.local_level_labels) != direct_level
+                or any(type(name) is not str or not name.isalpha() for name in self.local_level_labels)):
+            raise ValueError("direct level requires catalog device labels")
+        if (direct_level and self.local_level_subject not in ("screen", "audio")
+                or not direct_level and self.local_level_subject is not None):
+            raise ValueError("direct level requires a catalog subject")
         if type(self.arguments) is not tuple or not all(
                 isinstance(item, ArgumentSpec) for item in self.arguments):
             raise ValueError("invalid argument schema")

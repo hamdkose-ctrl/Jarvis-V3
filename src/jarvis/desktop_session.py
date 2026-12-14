@@ -1,0 +1,222 @@
+"""Tk input and presentation for the existing JARVIS session."""
+
+from collections import deque
+from datetime import datetime, timezone
+from queue import Queue, SimpleQueue
+from threading import Event, RLock, Thread
+from uuid import uuid4
+
+from .conversation_view import Activity, Control, ConversationView, Message, Snapshot, Speaker
+from .voice_input import VoiceInputError, capture, open_microphone
+
+
+class DesktopSession:
+    def __init__(self, root):
+        self.root = root
+        self._requests = Queue()
+        self._events = SimpleQueue()
+        self._messages = deque(maxlen=40)
+        self._audio_lock = RLock()
+        self._closed = Event()
+        self._capture_stop = self._capture_ready = self._capture_thread = None
+        self._busy = False
+        self._status = ""
+        self._working = False
+        self._audio_busy = False
+        self._revision = 0
+        self._previous = None
+        self._voice_origin = self._text_origin = None
+        self._microphone = self._output = None
+        self.view = None
+        self.exit_code = 1
+
+    def configure(self, text_origin, voice_origin, output, voice_model_dir, microphone, history):
+        mic = None
+        if voice_model_dir is not None:
+            try:
+                mic = open_microphone(voice_model_dir, microphone)
+            except VoiceInputError:
+                self.notice("Mikrofon kullanılamıyor. Yazılı giriş açık.")
+        self._events.put(("ready", (text_origin, voice_origin, output, mic, tuple(history))))
+
+    def requests(self):
+        while not self._closed.is_set():
+            request = self._requests.get()
+            if request is None or self._closed.is_set():
+                return
+            yield request
+
+    def reply(self, response, spoken):
+        self._events.put(("reply", response))
+        with self._audio_lock:
+            if spoken is not None and self._output is not None and not self._closed.is_set():
+                self._output.speak(spoken)
+
+    def set_muted(self, value):
+        with self._audio_lock:
+            if self._output is not None:
+                self._output.set_muted(value)
+
+    def notice(self, text):
+        self._events.put(("notice", text))
+
+    def request_status(self, text):
+        self._events.put(("request_status", text))
+
+    def working(self, value):
+        self._events.put(("working", value))
+
+    def _submit(self, text):
+        if self._closed.is_set() or self._busy or self._capture_stop is not None:
+            return False
+        request = self._text_origin.create(uuid4().hex, datetime.now(timezone.utc), text=text)
+        self._messages.append(Message(Speaker.USER, text))
+        self._status = ""
+        self._busy = True
+        self._requests.put(request)
+        return True
+
+    def _capture(self, stop, ready):
+        rec, sd, device = self._microphone
+        try:
+            with self._audio_lock:
+                if self._output is not None and not self._output.stop():
+                    raise VoiceInputError("Önceki ses akışı kapanmadı.")
+            if self._closed.is_set() or stop.is_set():
+                self._events.put(("final", None))
+                return
+            final, _ = capture(rec, sd, device, stop, ready=ready, origin=self._voice_origin)
+            self._events.put(("final", final))
+        except (OSError, ValueError, RuntimeError, sd.PortAudioError):
+            self._events.put(("mic_error", None))
+
+    def _control(self, control):
+        if self._closed.is_set() or not isinstance(control, Control):
+            return
+        if control is Control.BEGIN_CAPTURE:
+            if self._microphone is None or self._busy or self._capture_stop is not None:
+                return
+            self._capture_stop, self._capture_ready = Event(), Event()
+            self._capture_thread = Thread(target=self._capture, daemon=True,
+                                          args=(self._capture_stop, self._capture_ready))
+            self._capture_thread.start()
+        elif control is Control.END_CAPTURE:
+            if self._capture_stop is not None:
+                self._capture_stop.set()
+        elif control is Control.STOP_SPEECH:
+            if self._output is not None:
+                self._output.interrupt_current()
+        elif self._output is not None and not self._audio_busy:
+            self._audio_busy = True
+
+            def audio_control():
+                try:
+                    self.set_muted(control is Control.MUTE)
+                finally:
+                    self._events.put(("audio_done", None))
+
+            Thread(target=audio_control, daemon=True).start()
+
+    def close(self):
+        self._closed.set()
+        if self._capture_stop is not None:
+            self._capture_stop.set()
+        self._requests.put(None)
+
+    def _consume(self, code, value):
+        if code == "ready":
+            self._text_origin, self._voice_origin, self._output, self._microphone, history = value
+            self.view = ConversationView(
+                self.root, profile_id=self._text_origin.profile_id, session_id=self._text_origin.session_id,
+                submit=self._submit, control=self._control,
+            )
+            self.view.frame.pack(fill="both", expand=True)
+            for turn in history:
+                if turn.request.text:
+                    self._messages.append(Message(Speaker.USER, turn.request.text))
+                if turn.reply:
+                    self._messages.append(Message(Speaker.JARVIS, turn.reply))
+        elif code == "reply":
+            self._messages.append(Message(Speaker.JARVIS, value))
+            self._busy = False
+            self._status = ""
+        elif code in ("notice", "request_status"):
+            self._status = value
+            if code == "request_status":
+                self._busy = False
+        elif code == "working":
+            self._working = value
+        elif code in ("final", "mic_error"):
+            self._capture_stop = self._capture_ready = None
+            if code == "mic_error":
+                self._status = "Mikrofon akışı tamamlanamadı. Tekrar deneyebilir veya yazabilirsin."
+            elif value is not None and not self._closed.is_set():
+                self._messages.append(Message(Speaker.USER, value.text))
+                self._status = ""
+                self._busy = True
+                self._requests.put(value)
+        elif code == "audio_done":
+            self._audio_busy = False
+
+    def _refresh(self, thread):
+        while not self._events.empty():
+            self._consume(*self._events.get_nowait())
+        if self.view is not None:
+            activities = set()
+            if self._working:
+                activities.add(Activity.WORKING)
+            elif self._busy:
+                activities.add(Activity.THINKING)
+            if self._capture_stop is not None:
+                if self._capture_stop.is_set():
+                    activities.add(Activity.THINKING)
+                elif self._capture_ready.is_set():
+                    activities.add(Activity.LISTENING)
+                else:
+                    activities.add(Activity.STARTING_CAPTURE)
+            if self._output is not None:
+                if self._output.speaking:
+                    activities.add(Activity.SPEAKING)
+                elif self._output.active:
+                    activities.add(Activity.PREPARING_SPEECH)
+            state = (tuple(self._messages), frozenset(activities), self._microphone is not None,
+                     self._output is not None and self._output.available,
+                     self._output is not None and self._output.muted, self._capture_stop is not None,
+                     self._status)
+            if state != self._previous:
+                self._revision += 1
+                self.view.render(Snapshot(self._text_origin.profile_id, self._text_origin.session_id,
+                                          self._revision, *state))
+                self._previous = state
+        if self._closed.is_set() and not thread.is_alive():
+            if self.view is None and self.exit_code != 0:
+                from tkinter import messagebox
+
+                messagebox.showerror("JARVIS", "Konuşma oturumu başlatılamadı.", parent=self.root)
+            self.root.destroy()
+        else:
+            self.root.after(30, self._refresh, thread)
+
+    def run(self, session):
+        def work():
+            try:
+                self.exit_code = session(self)
+            except Exception:
+                self.notice("Oturum tamamlanamadı.")
+            finally:
+                self._closed.set()
+
+        thread = Thread(target=work)
+        self.root.title("JARVIS")
+        self.root.minsize(650, 460)
+        self.root.protocol("WM_DELETE_WINDOW", self.close)
+        thread.start()
+        self._refresh(thread)
+        self.root.mainloop()
+        self.close()
+        thread.join()
+        if self._capture_thread is not None:
+            self._capture_thread.join(timeout=2)
+            if self._capture_thread.is_alive():
+                return 1
+        return self.exit_code

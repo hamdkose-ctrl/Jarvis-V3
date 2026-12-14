@@ -164,7 +164,7 @@ def validate_catalog(proposal: PlanProposal, hub: CapabilityHub, *,
         require_text(expected_expert_id, "expected expert id")
     if expected_domain_id is not None:
         require_text(expected_domain_id, "expected domain id")
-    available_references = tuple(ref for ref in available_references if ref.kind != "goal")
+    available_references = tuple(ref for ref in available_references if ref.kind not in ("goal", "goal_question"))
     for step in proposal.steps:
         capability = hub.get(step.action.capability_id)
         if expected_expert_id is not None and capability.expert_id != expected_expert_id:
