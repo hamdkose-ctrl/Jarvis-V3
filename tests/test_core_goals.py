@@ -399,6 +399,38 @@ class GoalTests(unittest.TestCase):
         self.assertEqual(core.resolve(replay, self.conv, origin=origin, cards=cards).feedback.reason,
                          "stale_question")
 
+    def test_large_observation_scans_once_and_decodes_only_final_cards(self):
+        goals = [self.create(f"Ortak rapor ZQ{i:03d}") for i in range(MAX_CARDS + 1)]
+        target = max(goals, key=lambda goal: goal.identity.goal_id)
+        request = self.request(target.intent)
+        statements = []
+        decoded = []
+        from contextlib import contextmanager
+        transaction, read_row = self.core._transaction, self.core._row
+
+        @contextmanager
+        def traced_transaction(*args, **kwargs):
+            with transaction(*args, **kwargs) as db:
+                db.set_trace_callback(statements.append)
+                yield db
+
+        def traced_row(row):
+            decoded.append(row[0])
+            return read_row(row)
+
+        with patch.object(self.core, "_transaction", traced_transaction), \
+                patch.object(self.core, "_row", traced_row):
+            observation = self.core.observe(self.conv, request, origin=self.origin)
+        self.assertTrue(observation.more)
+        self.assertEqual(observation.cards[0].reference, target.card.reference)
+        self.assertEqual(dict(observation.versions),
+                         {goal.card.reference: goal.lifecycle for goal in goals})
+        reads = [sql for sql in statements if "FROM goals " in sql]
+        with self.subTest("one metadata scan and one bounded card fetch"):
+            self.assertEqual(len(reads), 2, reads)
+        with self.subTest("each delivered card is decoded just once"):
+            self.assertCountEqual(decoded, [card.identity.goal_id for card in observation.cards])
+
     def test_bounded_goal_pages_do_not_hide_remaining_goals(self):
         created = [self.create(str(index)) for index in range(MAX_CARDS + 2)]
         request = self.request()
