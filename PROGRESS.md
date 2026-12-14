@@ -44,7 +44,9 @@ Bu kart birleşmiş [#33](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/33) i�
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
 | Sıradaki | Ölçülen hoparlör referansıyla cihazda ses kesme adayını sınayıp kısa komutları etkisiz gerçek mikrofon deneyine al. |
 
-## Aktif kart — 07.1/07.2 gerçek ses doğrulaması
+## Duraklatılan kart — 07.1/07.2 gerçek ses doğrulaması
+
+14 Aralık · Kullanıcı ses çalışmalarını duraklattı ve 08'e geçmek istedi. 07 kabulü açık, 08 üretim entegrasyonu için önkoşul. 08 hazırlığı salt okunur denetlendi: #27 `7fe241e1ae3966bb840b9fdb003a08b18ec90b9c` üzerinde 24 hedef yaşam döngüsü testi Windows'ta geçti. Güncel main ve 07 taslağıyla yapılan ayrı birleştirme simülasyonlarının her ikisi de PROGRESS.md, ortak doğrulayıcı, uygulama girişi, Brain ve Context'te çakışma gösterdi. Tek hedef, tek Core yazarı, iki bağımsız hedef, restart ve iptal çiti taslakta sınandı; canlı model ve birleşik Worker zinciri açık. #27 ve #29 değişmedi.
 
 Taban #29 `e4ba52b97db897598a2cda5ffb510176343ca3dc`. Tek ekran ve ortak oturum 07.3–07.4 adayında. Windows Actions 49123261116 bu SHA'da 265 başarılı, 1 beklenen atlama, iki çıkış 0. Takılma düzeltmesi VoiceOutput sahibinde, yerel `62f92df975c84169732d84fd33e08a6ed7e06178`. Aynı başta kilitli yerel Windows 266 başarılı, 1 beklenen atlama, iki çıkış 0. Kullanıcı izole yerel profilde yazılı saat sorgusunun doğrulanmış makbuzunu hoparlörden dinledi. İlk kelime tam duyuldu, takılma yoktu (tek gerçek koşu PASS). Bu koşuda sesle kesme devre dışıydı.
 
