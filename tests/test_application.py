@@ -150,8 +150,10 @@ class ApplicationTests(unittest.TestCase):
             writes.append((key, target, value))
             current = Level(target, value)
 
+        from jarvis.plan_model import PlanUnavailable
         with tempfile.TemporaryDirectory() as root, patch("sys.stdin", stdin), \
                 redirect_stdout(stdout), patch("jarvis.__main__.brain_decide", answer), \
+                patch("jarvis.__main__.propose_plan", side_effect=PlanUnavailable("fixture_no_planner")), \
                 patch("jarvis.__main__.WindowsDevice") as canonical:
             canonical.return_value.read_level.side_effect = lambda _: current
             canonical.return_value.write_level.side_effect = change

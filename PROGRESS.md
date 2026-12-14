@@ -1,6 +1,6 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 14 Aralık 2026 · 00–06 TAMAMLANDI. 07 dar teslimi birleşti, 08 hedef ve yaşam döngüsü AKTİF.
+**Güncelleme:** 14 Aralık 2026 · 08 birleşti. 09 planlama ve Core sürüm çiti AKTİF.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
@@ -37,14 +37,22 @@ Bu kart birleşmiş [#33](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/33) i�
 
 | Alan | Gerçek durum |
 |---|---|
-| Aktif aşama | 08 — Hedef ve yaşam döngüsü |
-| Aktif alt görev | 08.1–08.2 ortak giriş, kalıcı hedef ve doğru hedef kartı. |
-| Tamamlanan | 00–06 tamamlandı. 07 dar teslimi #29 ile birleşti; kalan ses kabulü 21.6'da. |
+| Aktif aşama | 09 — Planlama |
+| Aktif alt görev | 09.1–09.5 mevcut plan taslağını 08’in son sözleşmesiyle uzlaştır ve doğrula. |
+| Tamamlanan | 00–06 tamamlandı. 07 dar teslimi #29 ile birleşti; kalan ses kabulü 21.6'da. 08 #27 ile birleşti. |
 | Kapsam sınırı | Windows araçları ve gerçek cihaz gözlemi 06, aktif hedef 08, gelişmiş hafıza 12, gerçek mesaj gönderimi 16 kapsamındadır. |
 | Teknoloji | CPython 3.14 x64 normal GIL, uv 0.13.13, SQLite 3.50.4 rollback (WAL kapalı), asyncio. |
-| Sıradaki | #27’nin birleşik adayında gerçek Türkçe hedef kabulü ve tek Windows CI. |
+| Sıradaki | #25’i 08 sonrası main ile uzlaştır, dar planlama ve 08 regresyonlarını çalıştır. |
 
-## Aktif kart — 08.1 ortak giriş ve kalıcı hedef
+## Aktif kart — 09 planlama
+
+14 Aralık · Kullanıcı 09'a geçilmesini istedi. 08, #27 ile main 82f042822871c1534b31d8cdfbb750858314c01c üzerinde kapandı; doğrulanmış üretim ağacı baa7919a600f2e3834cd7838319fa09e7c6fbc49 ile aynı. Windows acceptance 49378204135 (306 başarılı, bir beklenen atlama, çıkışlar 0), iki canlı 9/9 koşu ve bağımsız kod denetimi. 09 için mevcut #25 taslağı a87c366 korundu. İlk işlem güncel ana dalla tek entegrasyon.
+
+Basit doğrudan işlem mevcut tek Brain/Core/Worker yolunda; sıradan batch ve bağımlı plan aynı GoalState ve Core CAS ile tutulur. Eski hedef ve plan sürümü, yanlış sahip, iptal, tekrar ve geç sonuç reddedilir. Kayıtlı sınırda salt okunur adım ve doğrulanabilir kanıt; Scheduler/concurrency 10, etki günlüğü 11. Uygulama, Core/Worker, plan modeli ve test sınırları ayrılır. Son adayda gerçek dosya→hesap→çıktı, döngü reddi, plan revizyonu ve tek Windows Actions kabulü. Araştırma eşlemesi ROADMAP altında; doğrulanmamış dış araştırma kabul kanıtı değildir.
+
+**09 uyarlama doğrulaması:** Tek GoalState ve Core yetkilendirme/makbuz zinciri korundu; 08 kayıtları yükseltmede kalıyor ve bağımsız eylem planlayıcıya gönderilmiyor. Eski plan sürümü Worker çağrısından önce reddediliyor; yeniden kullanılan salt-okuma kanıtı kayıtlı alan doğrulayıcısı tarafından tekrar gözleniyor. Yerel Windows paketi: 331 koşum, 330 başarılı, 1 beklenen atlama. Mevcut gerçek Windows saat Worker'ı plan adımı olarak doğrulandı, eski tarih adımı çağrılmadı. Canlı yapay dosya denemesi 7/7: bağımlı adımlar ve revizyon, ilk okumayı koruma, eski adımı reddetme, 63 çıktısı ve tek okuma. Döngü/ilgisiz bağımlılık ve bağımsız aday testleri yerelde geçti. Bu aşamada plan teklifi ve doğrulanmış salt-okuma kabulü var; üretimde zamanlayıcı veya otomatik plan yürütme yok. Güncel exact Windows Actions ve bağımsız denetim açık.
+
+## Tarihî kayıt — 08.1 ortak giriş ve kalıcı hedef
 
 14 Aralık · Kullanıcı 08'i başlattı. Tek Codex Goal 08.1–08.5. Doğrulanmış temel: #29 dar ses teslimi main `27a26fc2527fa1df08d20672519c08a6c4c4d356`, kabul ağacı `7d12510` ile aynı, Windows CI 49331899589 ve cihaz kanıtı #29'da. Otomatik kesme, kısa sesli Windows komutları ve ilk-hece tekrar kabulü 21.6'da açık. 08 taslağı #27 `7fe241e`; yerel seçili hedef düzeltmesi `20b6833` ve 25 dar test başarılı.
 

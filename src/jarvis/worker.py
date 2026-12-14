@@ -15,6 +15,18 @@ class Worker(Protocol):
         ...
 
 
+@runtime_checkable
+class ObservationVerifier(Protocol):
+    """Optional developer-owned domain check for an existing read-only observation.
+
+    Must inspect the same authorized source, return exact True only for still
+    valid evidence and never modify the source or dispatch the planned action.
+    """
+    def verify_observation(self, authorization: Authorization, observed: object,
+                           evidence: tuple) -> bool:
+        ...
+
+
 @dataclass(frozen=True, slots=True)
 class NotAuthorized:
     detail: str
@@ -23,7 +35,7 @@ class NotAuthorized:
 type Step = Receipt | Mismatch | NotAuthorized
 
 
-async def execute(verdict: object, workers, scope: TrustedScope, *, verifiers=None) -> Step:
+async def execute(verdict: object, workers, scope: TrustedScope, *, verifiers=None, revalidate_plan=None) -> Step:
     """Dispatch only with a Core verdict and an existing domain verifier."""
     if not isinstance(verdict, Authorization):
         return NotAuthorized("Core yetki vermedi; hiçbir Worker çağrılmadı.")
@@ -38,7 +50,12 @@ async def execute(verdict: object, workers, scope: TrustedScope, *, verifiers=No
     verify = verifiers.get(capability_id) if hasattr(verifiers, "get") else None
     if not callable(verify):
         return NotAuthorized("Bu yetenek için kayıtlı alan doğrulayıcısı yok.")
-    correlation = Correlation.from_request(verdict.request, attempt_id=uuid4().hex)
+    correlation = verdict.correlation
+    if correlation is not None:
+        if not callable(revalidate_plan) or revalidate_plan(verdict) is not True:
+            return NotAuthorized("Plan artık geçerli değil; hiçbir Worker çağrılmadı.")
+    else:
+        correlation = Correlation.from_request(verdict.request, attempt_id=uuid4().hex)
     try:
         result = await worker.run(verdict, correlation=correlation)
     except Exception:

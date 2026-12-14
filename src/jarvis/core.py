@@ -118,6 +118,7 @@ class Authorization:
     scope: TrustedScope = field(repr=False)
     risk: Risk
     argument_payloads: tuple[tuple[str, Payload], ...] = field(default=(), repr=False)
+    correlation: Correlation | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,6 +168,8 @@ def accept_result(authorization: Authorization, expected: Correlation, result: o
             request.request_id, request.session_id, request.owner_id, request.profile_id
     ) or expected.attempt_id is None:
         return Mismatch("Yürütme kimliği yetkiyle eşleşmiyor.")
+    if authorization.correlation is not None and authorization.correlation != expected:
+        return Mismatch("Plan yürütme kimliği yetkiyle eşleşmiyor.")
     if not isinstance(result, WorkerResult):
         return Mismatch("Worker sonucu tipli değil.")
     if not result.matches_execution(expected, authorization.proposal):

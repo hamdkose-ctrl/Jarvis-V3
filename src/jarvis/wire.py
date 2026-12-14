@@ -17,12 +17,13 @@ from .decision import (
     ActionProposal, Argument, BrainDecision, DecisionKind, ExpertProposal,
     GoalRelation, LocalEffect, TaskShape,
 )
+from .planning import PlanProposal, PlanStep, StepInput, validate_catalog
 from .request import (
     ContextReference, Request, RequestOrigin, RequestSource, UIInput, check_references,
     require_references, require_utc,
 )
 from .runtime import (
-    Correlation, EffectState, EventStatus, GoalIdentity, Progress, ResultStatus,
+    Correlation, EffectState, EventStatus, GoalIdentity, GoalLifecycle, Progress, ResultStatus,
     ModelDiagnostic, ModelUsage, RuntimeEvent, RuntimeProblem, WorkerResult,
 )
 
@@ -32,6 +33,7 @@ _MESSAGE_KINDS = {
     Request: "request",
     BrainDecision: "brain_decision",
     ExpertProposal: "expert_proposal",
+    PlanProposal: "plan_proposal",
     WorkerResult: "worker_result",
     RuntimeEvent: "runtime_event",
     CapabilityCard: "capability_card",
@@ -39,7 +41,7 @@ _MESSAGE_KINDS = {
 }
 _RECORD_TYPES = frozenset((*_MESSAGE_KINDS, ContextReference, UIInput, Argument,
                           ActionProposal, ArgumentSpec, Correlation, GoalIdentity,
-                          RuntimeProblem, Progress, ModelDiagnostic, ModelUsage))
+                          RuntimeProblem, Progress, ModelDiagnostic, ModelUsage, PlanStep, StepInput))
 
 
 def _encode(value):
@@ -264,6 +266,58 @@ def decode_expert_proposal(raw: str, *, request: Request, hub: CapabilityHub,
     entry = _validate_action(proposal.action, hub, known)
     if entry.expert_id != proposal.expert_id:
         raise ValueError("capability owner mismatch")
+    return proposal
+
+
+def _plan_step(value):
+    return _record(PlanStep, value, action=_action,
+                   dependencies=lambda items: _array(items, lambda item: item),
+                   inputs=lambda items: _array(items, lambda item: _record(StepInput, item)),
+                   resources=lambda items: _array(items, lambda item: item))
+
+
+def decode_plan_record(value) -> PlanProposal:
+    """Strict record decoding for Core-owned persisted state; never authorizes work."""
+    return _record(PlanProposal, value,
+                   goal=lambda data: _record(GoalIdentity, data),
+                   shape=lambda data: _enum(TaskShape, data),
+                   steps=lambda items: _array(items, _plan_step))
+
+
+def decode_plan_proposal(raw: str, *, request: Request, goal: GoalIdentity,
+                         version: int, plan_version: int, lifecycle: GoalLifecycle,
+                         shape: TaskShape, hub: CapabilityHub,
+                         expected_expert_id: str | None = None,
+                         expected_domain_id: str | None = None,
+                         available_references: tuple[ContextReference, ...] = ()) -> PlanProposal:
+    """Decode against caller-owned snapshot and shape; never install or dispatch.
+
+    A model can omit echoed identity metadata. If supplied, it must match the
+    trusted request and snapshot exactly; only the typed steps are its proposal.
+    """
+    if (not isinstance(request, Request) or not isinstance(goal, GoalIdentity)
+            or type(version) is not int or type(plan_version) is not int
+            or not isinstance(shape, TaskShape) or not isinstance(hub, CapabilityHub)):
+        raise ValueError("trusted plan context required")
+    payload = _payload(raw, "plan_proposal")
+    if type(payload) is not dict or "steps" not in payload:
+        raise ValueError("invalid plan payload")
+    bound = {"goal": _encode(goal), "base_version": version,
+             "base_plan_version": plan_version, "request_id": request.request_id,
+             "shape": shape.value}
+    if set(payload) - (bound.keys() | {"steps"}):
+        raise ValueError("unexpected plan fields")
+    for key, expected in bound.items():
+        if key in payload and (type(payload[key]) is not type(expected)
+                               or payload[key] != expected):
+            raise ValueError("plan correlation mismatch")
+    proposal = decode_plan_record({**bound, "steps": payload["steps"]})
+    if not proposal.matches_snapshot(goal, version, plan_version, lifecycle, request):
+        raise ValueError("plan snapshot mismatch")
+    validate_catalog(proposal, hub,
+                     available_references=_available(request, available_references),
+                     expected_expert_id=expected_expert_id,
+                     expected_domain_id=expected_domain_id)
     return proposal
 
 

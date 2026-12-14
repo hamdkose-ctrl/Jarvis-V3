@@ -293,6 +293,7 @@ class GoalTests(unittest.TestCase):
 
     def test_current_text_ingress_uses_one_decision_per_turn_and_keeps_two_goals(self):
         from jarvis.__main__ import text_session
+        from jarvis.plan_model import PlanUnavailable
         calls = []
         async def decide(_hub, _profile, context, _catalog, **kwargs):
             calls.append(context)
@@ -318,6 +319,7 @@ class GoalTests(unittest.TestCase):
         output = io.StringIO()
         with patch("sys.stdin", io.StringIO(commands)), \
                 patch("jarvis.__main__.brain_decide", decide), \
+                patch("jarvis.__main__.propose_plan", side_effect=PlanUnavailable("fixture_no_planner")), \
                 patch("jarvis.__main__.run_windows_step") as worker, redirect_stdout(output):
             code = text_session(self.profile, perf_counter(), hub=object(),
                                 route=SimpleNamespace(provider_id="test", model_id="test"))

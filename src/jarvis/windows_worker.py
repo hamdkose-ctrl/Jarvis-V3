@@ -90,7 +90,7 @@ def _valid_windows(windows, path):
 
 class WindowsWorker:
     catalog = Catalog(CapabilityHub(_CAPABILITIES), tuple(
-        CatalogEntry(c.capability_id, c.capability_id, c.summary) for c in _CAPABILITIES))
+        CatalogEntry(c.capability_id, c.capability_id, c.summary) for c in _CAPABILITIES), read_input=read_instruction)
 
     def __init__(self, device: WindowsDevice):
         self.device = device
