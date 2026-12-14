@@ -10,6 +10,9 @@
 - Güncel ana dal mevcut 10 taslağında uzlaştırıldı. Tek Scheduler ortak oturuma, tek Core/Worker üzerinden salt okumalar için bağlandı. Alan doğrulayıcısı olmadan adım başlatılmaz. Eski plan sonucu, iptal, tek başlatma ve fiziksel kaynak ayrımı korunur.
 - Açık: Üretim masaüstü yerel etkilerinin güvenilir girdi ve kaynakla bağlanması, gerçek kapasite/ses/UI ve bağımsız inceleme. Dosya etkisi sadece geçici testte. Eski hazırlık kanıtları güncel kabul değildir.
 
+- 10.5: Gerçek oturumda pencere kapanışının işi beklediği ve duraklatılmış sürücü dönüşündeki DEVAM sinyalinin kaybolduğu iki ayrı RED testte görüldü. Pencere hemen kapanıyor, arka plan işi normal tamamlanıyor. Aynı sürücü sonrasında yalnız yeni Core sürümü bir kez değerlendirilir. Odaklı Windows doğrulaması: 59/59. Fiziksel mikrofon ve canlı masaüstü kabulü yapılmadı.
+- 10.4 sıradaki: Windows RAM/CPU ve NVML GPU/VRAM okumalarını yerelde ölç; örnek maliyetini ve üretim yolunun gerçek talep bağını ayrı doğrula. Donanım örneği üretim kabulü değil; çıplak saat/tarih çağrılarına kurmaca kota/VRAM gereksinimi eklenmeyecek.
+
 ### Önceki 10 hazırlık kayıtları — 13 Aralık 2026
 
 - #28 taslak; #25 `a87c36689b7397aa6046d99043d9fb06357c825e` normal iki ebeveynli merge `dd6272f39f081f1ba302e86e9620129be71b670c` ile 10 dalına alındı. 09'un domain doğrulayıcısı, canlı plan ölçümü ve ortak yetki kontrolü korundu. Main/diğer dallar değiştirilmedi; 06–09 kabul önkoşulu.

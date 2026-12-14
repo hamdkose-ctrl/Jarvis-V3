@@ -123,6 +123,12 @@ class DesktopSession:
             self._capture_stop.set()
         self._requests.put(None)
 
+    def _detach(self):
+        # End UI input and close the window immediately. The application
+        # thread still owns its scheduler drain after mainloop returns.
+        self.close()
+        self.root.destroy()
+
     def _consume(self, code, value):
         if code == "ready":
             self._text_origin, self._voice_origin, self._output, self._microphone, history = value
@@ -209,7 +215,7 @@ class DesktopSession:
         thread = Thread(target=work)
         self.root.title("JARVIS")
         self.root.minsize(650, 460)
-        self.root.protocol("WM_DELETE_WINDOW", self.close)
+        self.root.protocol("WM_DELETE_WINDOW", self._detach)
         thread.start()
         self._refresh(thread)
         self.root.mainloop()

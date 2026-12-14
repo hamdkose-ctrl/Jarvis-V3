@@ -7,17 +7,75 @@ import unittest
 from contextlib import redirect_stdout
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import Event
 from time import perf_counter
 from unittest.mock import patch
 from uuid import uuid4
 
 from jarvis.__main__ import text_session
 from jarvis.credentials import ProfileSecrets
+from jarvis.desktop_session import DesktopSession
 from jarvis.memory import Memory
 from jarvis.paths import ProfilePaths
 from jarvis.provider import (ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding,
                              ProviderError, ProviderHub, ProviderProblem)
 from jarvis.request import RequestOrigin, RequestSource
+
+
+class DesktopSessionTests(unittest.TestCase):
+    def test_window_closes_while_pending_work_is_still_draining(self):
+        started, draining, release, completed = (Event() for _ in range(4))
+
+        class Root:
+            visible = True
+            def title(self, _title):
+                pass
+
+            def minsize(self, *_size):
+                pass
+
+            def protocol(self, _name, close):
+                self.close_window = close
+
+            def after(self, *_args):
+                pass
+
+            def destroy(self):
+                self.visible = False
+
+            def mainloop(self):
+                try:
+                    self.assert_window_close()
+                except BaseException as error:
+                    self.error = error
+                finally:
+                    release.set()
+
+        root = Root()
+
+        def assert_window_close():
+            self.assertTrue(started.wait(3))
+            root.close_window()
+            self.assertTrue(draining.wait(3))
+            self.assertFalse(completed.is_set())
+            self.assertFalse(root.visible, "window stays visible until background work finishes")
+
+        def session(ui):
+            started.set()
+            for _ in ui.requests():
+                raise AssertionError("no user request expected")
+            draining.set()
+            if not release.wait(3):
+                return 1
+            completed.set()
+            return 0
+
+        root.assert_window_close = assert_window_close
+        root.error = None
+        self.assertEqual(DesktopSession(root).run(session), 0)
+        if root.error is not None:
+            raise root.error
+        self.assertTrue(completed.is_set())
 
 
 class TextSessionTests(unittest.TestCase):

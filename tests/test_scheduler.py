@@ -6,7 +6,7 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 import tempfile
-from threading import Barrier
+from threading import Barrier, Event
 import unittest
 from uuid import uuid4
 
@@ -23,7 +23,7 @@ from jarvis.resource_probe import (ResourceSnapshot, WindowsResourceProbe, Nvidi
                                    _available_cpu, _NvmlMemory, _NvmlUtilization)
 from jarvis.runtime import Correlation, EffectState, GoalIdentity, GoalLifecycle, ResultStatus
 from jarvis.scheduler import (
-    CanonicalScheduler, CapacityDemand, ReservationBook, candidate_current, ready_candidates,
+    CanonicalScheduler, CapacityDemand, ReservationBook, SchedulerSession, candidate_current, ready_candidates,
 )
 
 
@@ -576,6 +576,48 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(changed)
         self.assertEqual(final.lifecycle, GoalLifecycle.SUCCEEDED)
         self.assertEqual(self.count["read_a"], 1)
+
+    async def test_session_keeps_resume_sent_during_paused_driver_exit(self):
+        request, state = self.plan("read_a")
+        reports = []
+        session = SchedulerSession(self.core, catalog=self.catalog, workers=self.workers,
+                                   verifiers=self.verifiers, report=reports.append)
+        entered, inspect_paused, returning_paused, retire = (Event() for _ in range(4))
+        run = session._scheduler.run_ready_reads
+
+        async def hold_paused_return(*args, **kwargs):
+            entered.set()
+            if not await asyncio.to_thread(inspect_paused.wait, 3):
+                raise AssertionError("test did not allow the scheduler to inspect Core")
+            result = await run(*args, **kwargs)
+            if result.lifecycle is GoalLifecycle.PAUSED:
+                returning_paused.set()
+                if not await asyncio.to_thread(retire.wait, 3):
+                    raise AssertionError("test did not retire the paused driver")
+            return result
+
+        session._scheduler.run_ready_reads = hold_paused_return
+        self.gate.set()
+        try:
+            session.submit(state, request, self.conv, origin=self.origin)
+            self.assertTrue(await asyncio.to_thread(entered.wait, 3))
+            paused = self.control(state, GoalRelation.PAUSE)
+            session.submit(paused, request, self.conv, origin=self.origin)
+            inspect_paused.set()
+            self.assertTrue(await asyncio.to_thread(returning_paused.wait, 3))
+            resumed = self.control(paused, GoalRelation.RESUME)
+            resume_request = self.origin.create(uuid4().hex, datetime.now(timezone.utc), text="Devam")
+            session.submit(resumed, resume_request, self.conv, origin=self.origin)
+            session.submit(resumed, resume_request, self.conv, origin=self.origin)
+        finally:
+            inspect_paused.set()
+            retire.set()
+            await asyncio.to_thread(session.close)
+        final = self.current(request, state)
+        self.assertEqual(final.lifecycle, GoalLifecycle.SUCCEEDED)
+        self.assertEqual(final.steps[0].observed, "read_a")
+        self.assertEqual(self.count["read_a"], 1)
+        self.assertEqual(len(reports), 1)
 
     async def test_ready_driver_runs_independent_steps_without_manual_rescan(self):
         request, state = self.plan("read_a", "read_b")

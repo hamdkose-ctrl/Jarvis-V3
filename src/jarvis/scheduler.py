@@ -629,7 +629,7 @@ class SchedulerSession:
     def submit(self, state, request, conversation_id, *, origin):
         plan = state.current_plan
         for key in tuple(self._pending):
-            if self._pending[key].done():
+            if self._pending[key][1].done():
                 self._pending.pop(key)
         if plan is None or state.lifecycle not in RUNNABLE:
             if state.lifecycle is not GoalLifecycle.PAUSED:
@@ -639,16 +639,28 @@ class SchedulerSession:
         if plan.request_id == request.request_id:
             self._bindings[state.identity] = (key, request, conversation_id, origin)
         binding = self._bindings.get(state.identity)
-        if binding is None or binding[0] != key or key in self._pending:
+        if binding is None or binding[0] != key:
             return
         if not any(self._workers.get(step.action.capability_id) is not None and
                    callable(self._verifiers.get(step.action.capability_id)) for step in plan.steps):
             return
+        submitted_version, previous = self._pending.get(key, (0, None))
+        if state.version <= submitted_version:
+            return
         self._start()
-        self._pending[key] = asyncio.run_coroutine_threadsafe(self._drive(binding), self._loop)
+        future = asyncio.run_coroutine_threadsafe(
+            self._drive(binding, state.version, previous), self._loop)
+        self._pending[key] = (state.version, future)
 
-    async def _drive(self, binding):
+    async def _drive(self, binding, submitted_version, previous):
         (goal, plan_version), request, conversation_id, origin = binding
+        if previous is not None:
+            # A resume can arrive after the old driver read PAUSED but before
+            # it returned. Keep that wake, without running a second driver.
+            observed = await asyncio.wrap_future(previous)
+            if observed is not None and (observed.plan_version != plan_version
+                                         or observed.version >= submitted_version):
+                return observed
         try:
             result = await self._scheduler.run_ready_reads(
                 goal, request, conversation_id, origin=origin, catalog=self._catalog,
@@ -659,17 +671,17 @@ class SchedulerSession:
         except (OSError, ValueError):
             self._report("Planın sonucu doğrulanamadı.")
             return
-        if result.plan_version != plan_version:
-            return
-        if result.lifecycle in (GoalLifecycle.SUCCEEDED, GoalLifecycle.PARTIAL, GoalLifecycle.FAILED,
-                                GoalLifecycle.UNKNOWN):
+        if result.plan_version == plan_version and result.lifecycle in (
+                GoalLifecycle.SUCCEEDED, GoalLifecycle.PARTIAL, GoalLifecycle.FAILED, GoalLifecycle.UNKNOWN):
             self._report(f"Plan: {result.progress.completed}/{result.progress.total} adım doğrulandı.")
+
+        return result
 
     def close(self):
         if self._loop is None:
             return
         try:
-            for future in tuple(self._pending.values()):
+            for _, future in tuple(self._pending.values()):
                 try:
                     future.result()
                 except Exception:
