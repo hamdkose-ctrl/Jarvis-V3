@@ -179,6 +179,30 @@ class CorePlanningTests(unittest.TestCase):
                 self.assertIsInstance(verdict, Refused)
                 self.assertIs(verdict.reason, Refusal.SCOPE_MISMATCH)
 
+    def test_integer_plan_authorization_requires_exact_argument_type(self):
+        self.hub = CapabilityHub((Capability(
+            "fixture.multiply", "fixture", "fixture", "Test integer",
+            Support.SUPPORTED, (ArgumentSpec("factor", ValueKind.INTEGER),),
+            ValueKind.INTEGER, EffectKind.READ_ONLY),))
+        catalog = self.catalog()
+        request, state = self.new()
+        action = ActionProposal("fixture.multiply", (Argument("factor", 1),))
+        step = PlanStep(uuid4().hex, action, "Calculate", "Integer result")
+        plan = self.install(self.candidate(request, state, (step,)), request)
+        trace = Correlation.from_request(request, goal=plan.identity, plan_version=plan.plan_version,
+                                        step_id=step.step_id, attempt_id=uuid4().hex)
+        auth = self.core.authorize_plan_step(trace, request, self.conv,
+                                             origin=self.origin, catalog=catalog)
+        self.assertIsInstance(auth, Authorization)
+        self.assertTrue(self.core.revalidate_plan_authorization(auth, self.conv,
+                                                                 origin=self.origin, catalog=catalog))
+        for wrong_type in (True, 1.0):
+            with self.subTest(kind=type(wrong_type).__name__):
+                changed = replace(auth, proposal=replace(action, arguments=(Argument("factor", wrong_type),)))
+                self.assertFalse(self.core.revalidate_plan_authorization(
+                    changed, self.conv, origin=self.origin, catalog=catalog))
+        self.assertEqual(self.core.read(plan.identity.goal_id, self.conv, request, origin=self.origin), plan)
+
     def test_production_read_worker_and_stale_plan_fence(self):
         from jarvis.windows_device import WindowsDevice
         from jarvis.windows_worker import WindowsWorker

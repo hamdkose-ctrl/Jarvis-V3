@@ -1001,6 +1001,9 @@ class GoalCore:
         self._scope(request, origin)
         self._check_plan_correlation(state, auth.correlation, conversation_id, request)
         action = self._bound_plan_action(state, auth.correlation, origin)
+        # Dataclass equality alone treats distinct scalar types as equal.
+        if not action.matches_arguments(auth.proposal.arguments):
+            raise GoalConflict("plan_authorization_mismatch")
         # Recompute the canonical verdict for the fresh bound action; correlation
         # alone cannot authorize a call, and the common Core validates it once.
         verdict = self._plan_verdict(request, action, origin, catalog)
