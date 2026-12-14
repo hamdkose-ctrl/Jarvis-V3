@@ -697,6 +697,110 @@ class GoalTests(unittest.TestCase):
             self.assertIn("İptal edilecek açık hedef yok.", out.getvalue())
             self.assertEqual(self.core.questions(self.conv, self.request(), origin=self.origin), ())
 
+
+    def test_replayed_short_request_reaches_worker_only_once(self):
+        from unittest.mock import Mock
+        from jarvis.__main__ import text_session
+        from jarvis.decision import LocalEffect
+        from jarvis.windows_device import Level
+
+        desktop = Mock()
+        delivered = []
+        model_calls = []
+
+        def configure(origin, *_args):
+            delivered.append(origin.create(uuid4().hex, datetime.now(timezone.utc),
+                                           text="Ekranın parlaklığını yüzde 48 yapar mısın?"))
+        desktop.configure.side_effect = configure
+        desktop.requests.side_effect = lambda: iter((delivered[0], delivered[0]))
+
+        async def decide(_hub, _profile, context, _catalog, **kwargs):
+            model_calls.append(context.request.request_id)
+            return BrainTurn(BrainDecision(
+                context.request, DecisionKind.TASK, "Kullanıcı ekran parlaklığını 48 yapmamı istiyor.",
+                GoalRelation.NEW, domain_id="pc", task_shape=TaskShape.DIRECT,
+                action=ActionProposal("pc.set_brightness", (Argument("level", 48),)),
+                local_effect=LocalEffect("screen", "set", 48),
+            ), 0, "gemini", "gemini-3.5-flash-lite")
+
+        failed = None
+        with patch("jarvis.__main__.WindowsDevice") as device, \
+                patch("jarvis.__main__.brain_decide", decide), redirect_stdout(io.StringIO()):
+            instance = device.return_value
+            instance.read_level.side_effect = [Level("test-screen", 20), Level("test-screen", 48)] * 2
+            try:
+                result = text_session(
+                    self.profile, perf_counter(), hub=object(), desktop=desktop,
+                    route=SimpleNamespace(provider_id="gemini", model_id="gemini-3.5-flash-lite"))
+            except ValueError as error:
+                failed = error
+        instance.write_level.assert_called_once_with("pc.set_brightness", "test-screen", 48)
+        self.assertIsNone(failed)
+        self.assertEqual(result, 0)
+        self.assertEqual(model_calls, [delivered[0].request_id])
+        desktop.reply.assert_called_once()
+        memory = Memory(self.profile)
+        conversation, = memory.conversations()
+        turn, = memory.history(conversation)
+        self.assertEqual(turn.request.request_id, delivered[0].request_id)
+        card, = self.core.cards(conversation, self.request(), origin=self.origin)
+        self.assertEqual(card.lifecycle, GoalLifecycle.SUCCEEDED)
+
+    def test_goal_question_uses_versions_seen_before_brain_decides(self):
+        from jarvis.__main__ import text_session
+        self.conv = Memory(self.profile).create_conversation(datetime.now(timezone.utc))
+        first = self.create("Piyasa raporu")
+        second = self.create("Dosya araştırması")
+        during = []
+
+        async def decide(_hub, _profile, context, _catalog, **kwargs):
+            request = context.request
+            if not during:
+                self.assertIn(first.card, context.goal_cards)
+                revised = self.propose(first.card, GoalRelation.CHANGE, text="Yeni piyasa kapsamı").state
+                during.append(revised)
+                decision = self.decision(request, GoalRelation.CANCEL,
+                                         missing=("goal",), shape=TaskShape.DIRECT)
+            else:
+                question, = context.goal_questions
+                self.assertIn(during[0].card, context.goal_cards)
+                decision = self.decision(request, GoalRelation.CANCEL,
+                                         refs=(question.reference, during[0].card.reference),
+                                         shape=TaskShape.DIRECT)
+            return BrainTurn(decision, 0, "test", "test")
+
+        out = io.StringIO()
+        with patch("sys.stdin", io.StringIO("Bir hedefi iptal etmek istiyorum\nPiyasa olanı\n")), \
+                patch("jarvis.__main__.brain_decide", decide), redirect_stdout(out):
+            self.assertEqual(text_session(
+                self.profile, perf_counter(), hub=object(), conversation_id=self.conv,
+                route=SimpleNamespace(provider_id="test", model_id="test")), 0)
+        revised, = during
+        self.assertEqual(self.core.read(first.identity.goal_id, self.conv, self.request(),
+                                       origin=self.origin), revised)
+        self.assertEqual(self.core.read(second.identity.goal_id, self.conv, self.request(),
+                                       origin=self.origin), second)
+        question, = self.core.questions(self.conv, self.request(), origin=self.origin)
+        self.assertIn(first.card.reference, question.candidate_references)
+        self.assertNotIn(revised.card.reference, question.candidate_references)
+        self.assertIn("önceki sorunun güncel adayı değil", out.getvalue())
+
+    def test_concurrent_request_delivery_has_one_memory_claim(self):
+        conversation = Memory(self.profile).create_conversation(datetime.now(timezone.utc))
+        request = self.request()
+        barrier = threading.Barrier(2)
+
+        def claim():
+            memory = Memory(self.profile)
+            barrier.wait(timeout=5)
+            return memory.record_request(conversation, request, origin=self.origin)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            jobs = [pool.submit(claim) for _ in range(2)]
+            results = [job.result(timeout=10) for job in jobs]
+        self.assertCountEqual(results, [True, False])
+        self.assertFalse(Memory(self.profile).record_request(conversation, request, origin=self.origin))
+
     def test_ingress_reconciles_committed_source_answer_before_brain(self):
         from jarvis.__main__ import text_session
         memory = Memory(self.profile)

@@ -287,7 +287,10 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 if conversation_id is None:
                     conversation_id = memory.create_conversation(request.created_at)
                     print(f"JARVIS: Konuşma: {conversation_id}", flush=True)
-                memory.record_request(conversation_id, request, origin=request_origin)
+                if not memory.record_request(conversation_id, request, origin=request_origin):
+                    record(log, session_id, "request.replayed", "not_processed", received,
+                           request=request, error_code="request.duplicate")
+                    continue
                 # A context-free protocol command cannot consume a pending question.
                 reflex_started = perf_counter()
                 proposal = propose_reflex(request)
@@ -314,6 +317,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         publish(request, response, receipt)
                     continue
                 cards, more, questions, goal_store_failed = (), False, (), False
+                goal_observation = None
                 if route is not None:
                     try:
                         # Reconcile a committed Core answer before the model sees the old question.
@@ -326,8 +330,9 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             memory.answer_question(conversation_id, pending.request_id,
                                                    answered_by=committed.source_answered_by)
                             pending = memory.open_question(conversation_id)
-                        cards, more = goal_core.relevant_cards(conversation_id, request, origin=request_origin)
-                        questions = goal_core.questions(conversation_id, request, origin=request_origin)
+                        goal_observation = goal_core.observe(conversation_id, request, origin=request_origin)
+                        cards, more, questions = (goal_observation.cards, goal_observation.more,
+                                                  goal_observation.questions)
                     except GoalStorageError:
                         cards, more, questions = (), False, ()
                         goal_store_failed = True
@@ -388,6 +393,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             decision, conversation_id, origin=goal_origin, cards=context.goal_cards,
                             source_selection_valid=source_valid,
                             source_question_id=pending.request_id if source_answer else None,
+                            observation=goal_observation,
                         )
                     except GoalStorageError:
                         goal_resolution = GoalResolution(feedback=BrainFeedback(

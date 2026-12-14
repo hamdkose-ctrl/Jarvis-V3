@@ -184,6 +184,18 @@ class GoalQuestion:
 
 
 @dataclass(frozen=True, slots=True)
+class GoalObservation:
+    """Local, request-bound version view; only the bounded cards and questions reach Brain."""
+
+    request: Request = field(repr=False)
+    conversation_id: str
+    cards: tuple[GoalCard, ...] = field(default=(), repr=False)
+    more: bool = False
+    questions: tuple[GoalQuestion, ...] = field(default=(), repr=False)
+    versions: tuple[tuple[ContextReference, GoalLifecycle], ...] = field(default=(), repr=False)
+
+
+@dataclass(frozen=True, slots=True)
 class GoalResolution:
     """Exactly one of state or feedback; neither means normal non-goal flow."""
     state: GoalState | None = None
@@ -422,65 +434,81 @@ class GoalCore:
             raise ValueError("invalid goal page offset")
         if not self._path.exists():
             return (), False
+        with self._transaction() as db:
+            return self._read_cards(db, conversation_id, request, offset=offset, find_related=find_related)
+
+    def observe(self, conversation_id, request: Request, *, origin: RequestOrigin) -> GoalObservation:
+        self._scope(request, origin)
+        require_identifier(conversation_id, "conversation id")
+        if not self._path.exists():
+            return GoalObservation(request, conversation_id)
+        with self._transaction() as db:
+            cards, more = self._read_cards(db, conversation_id, request, find_related=True)
+            questions = self._read_questions(db, conversation_id)
+            # This includes off-page versions without exposing off-page cards to Brain.
+            versions = (self._read_versions(db, conversation_id) if more else
+                        tuple((card.reference, card.lifecycle) for card in cards))
+            return GoalObservation(request, conversation_id, cards, more, questions, versions)
+
+    def _read_cards(self, db, conversation_id, request, *, offset=0, find_related=False):
         terminal = tuple(sorted(item.value for item in TERMINAL))
         terminal_order = "json_extract(state, '$.lifecycle') IN (" + ",".join("?" for _ in terminal) + ")"
-        with self._transaction() as db:
-            rows = db.execute(
-                "SELECT id, conversation, version, state FROM goals WHERE conversation=? "
-                f"ORDER BY {terminal_order}, id LIMIT ? OFFSET ?",
-                (conversation_id, *terminal, MAX_CARDS + 1, offset)).fetchall()
-            cards = tuple(self._row(row).card for row in rows[:MAX_CARDS])
-            more = len(rows) > MAX_CARDS
+        rows = db.execute(
+            "SELECT id, conversation, version, state FROM goals WHERE conversation=? "
+            f"ORDER BY {terminal_order}, id LIMIT ? OFFSET ?",
+            (conversation_id, *terminal, MAX_CARDS + 1, offset)).fetchall()
+        cards = tuple(self._row(row).card for row in rows[:MAX_CARDS])
+        more = len(rows) > MAX_CARDS
 
-            # A trusted typed selection can name a card outside the current page.
-            selected = tuple(ref for ref in request.context if ref.kind == GOAL_REFERENCE)
-            if len(selected) == 1:
-                if any(card.reference == selected[0] for card in cards):
-                    return cards, more
-                goal_id, separator, _ = selected[0].reference_id.partition(":")
-                if separator:
-                    require_identifier(goal_id, "selected goal id")
-                    row = db.execute("SELECT id, conversation, version, state FROM goals "
-                                     "WHERE id=? AND conversation=?", (goal_id, conversation_id)).fetchone()
-                    if row is not None:
-                        card = self._row(row).card
-                        if card.reference == selected[0]:
-                            return (card,) + cards[:MAX_CARDS - 1], more or len(cards) == MAX_CARDS
-
-            if not find_related or not more or request.text is None:
+        # A trusted typed selection can name a card outside the current page.
+        selected = tuple(ref for ref in request.context if ref.kind == GOAL_REFERENCE)
+        if len(selected) == 1:
+            if any(card.reference == selected[0] for card in cards):
                 return cards, more
-            terms = _goal_terms(request.text)
-            if not terms:
-                return cards, more
+            goal_id, separator, _ = selected[0].reference_id.partition(":")
+            if separator:
+                require_identifier(goal_id, "selected goal id")
+                row = db.execute("SELECT id, conversation, version, state FROM goals "
+                                 "WHERE id=? AND conversation=?", (goal_id, conversation_id)).fetchone()
+                if row is not None:
+                    card = self._row(row).card
+                    if card.reference == selected[0]:
+                        return (card,) + cards[:MAX_CARDS - 1], more or len(cards) == MAX_CARDS
 
-            # Count shared terms within this conversation only. Rank by the rarest
-            # shared term first, so any number of common words cannot hide a named goal.
-            frequencies = Counter()
-            matches = []
-            rows = db.execute(
-                "SELECT id, json_extract(state, '$.intent'), json_extract(state, '$.lifecycle') "
-                "FROM goals WHERE conversation=? ORDER BY id", (conversation_id,))
-            for goal_id, intent, lifecycle in rows:
-                shared = terms & _goal_terms(intent) if isinstance(intent, str) else frozenset()
-                exact_id = goal_id in terms
-                if exact_id or shared:
-                    frequencies.update(shared)
-                    matches.append((goal_id, exact_id, shared, lifecycle not in terminal))
+        if not find_related or not more or request.text is None:
+            return cards, more
+        terms = _goal_terms(request.text)
+        if not terms:
+            return cards, more
 
-            def rank(item):
-                _, exact_id, shared, open_goal = item
-                return exact_id, tuple(sorted(-frequencies[term] for term in shared)), open_goal
+        # Count shared terms within this conversation only. Rank by the rarest
+        # shared term first, so any number of common words cannot hide a named goal.
+        frequencies = Counter()
+        matches = []
+        rows = db.execute(
+            "SELECT id, json_extract(state, '$.intent'), json_extract(state, '$.lifecycle') "
+            "FROM goals WHERE conversation=? ORDER BY id", (conversation_id,))
+        for goal_id, intent, lifecycle in rows:
+            shared = terms & _goal_terms(intent) if isinstance(intent, str) else frozenset()
+            exact_id = goal_id in terms
+            if exact_id or shared:
+                frequencies.update(shared)
+                matches.append((goal_id, exact_id, shared, lifecycle not in terminal))
 
-            ranked = tuple(item[0] for item in nlargest(MAX_CARDS, matches, key=rank))
-            if not ranked:
-                return cards, more
-            marks = ",".join("?" for _ in ranked)
-            rows = db.execute(
-                "SELECT id, conversation, version, state FROM goals WHERE conversation=? "
-                f"AND id IN ({marks})", (conversation_id, *ranked))
-            by_id = {row[0]: self._row(row).card for row in rows}
-            matched = tuple(by_id[goal_id] for goal_id in ranked)
-            return tuple(dict.fromkeys(matched + cards))[:MAX_CARDS], more
+        def rank(item):
+            _, exact_id, shared, open_goal = item
+            return exact_id, tuple(sorted(-frequencies[term] for term in shared)), open_goal
+
+        ranked = tuple(item[0] for item in nlargest(MAX_CARDS, matches, key=rank))
+        if not ranked:
+            return cards, more
+        marks = ",".join("?" for _ in ranked)
+        rows = db.execute(
+            "SELECT id, conversation, version, state FROM goals WHERE conversation=? "
+            f"AND id IN ({marks})", (conversation_id, *ranked))
+        by_id = {row[0]: self._row(row).card for row in rows}
+        matched = tuple(by_id[goal_id] for goal_id in ranked)
+        return tuple(dict.fromkeys(matched + cards))[:MAX_CARDS], more
 
     def cards(self, conversation_id, request: Request, *, origin: RequestOrigin, offset=0):
         return self.card_page(conversation_id, request, origin=origin, offset=offset)[0]
@@ -503,12 +531,29 @@ class GoalCore:
         if not self._path.exists():
             return ()
         with self._transaction() as db:
-            rows = db.execute("SELECT request_id, conversation, relation, intent, sources, candidates "
-                              "FROM goal_questions WHERE conversation=? AND answered_by IS NULL "
-                              "ORDER BY rowid DESC LIMIT ?", (conversation_id, MAX_CARDS))
-            return tuple(self._question_row(row) for row in rows)
+            return self._read_questions(db, conversation_id)
 
-    def _ask_target(self, request, conversation_id, relation, intent, sources, cards):
+    def _read_questions(self, db, conversation_id):
+        rows = db.execute("SELECT request_id, conversation, relation, intent, sources, candidates "
+                          "FROM goal_questions WHERE conversation=? AND answered_by IS NULL "
+                          "ORDER BY rowid DESC LIMIT ?", (conversation_id, MAX_CARDS))
+        return tuple(self._question_row(row) for row in rows)
+
+    @staticmethod
+    def _read_versions(db, conversation_id):
+        rows = db.execute("SELECT id, version, json_extract(state, '$.lifecycle') "
+                          "FROM goals WHERE conversation=? ORDER BY id", (conversation_id,))
+        versions = []
+        for goal_id, version, lifecycle in rows:
+            try:
+                lifecycle = GoalLifecycle(lifecycle)
+                require_identifier(goal_id, "candidate goal id")
+            except ValueError:
+                raise GoalStorageError("invalid goal candidate") from None
+            versions.append((ContextReference(GOAL_REFERENCE, f"{goal_id}:{version}"), lifecycle))
+        return tuple(versions)
+
+    def _ask_target(self, request, conversation_id, relation, intent, sources, cards, versions):
         from dataclasses import asdict
         question = GoalQuestion(conversation_id, request.request_id, relation, intent, sources)
         with self._transaction(write=True) as db:
@@ -521,20 +566,9 @@ class GoalCore:
                     raise GoalConflict("duplicate_request")
                 return self._feedback(request, "goal_selection_required")
 
-            # Freeze eligible identities and versions, including targets outside the Brain page.
-            # A later answer still must reference an observed card with that unchanged version.
-            rows = db.execute(
-                "SELECT id, version, json_extract(state, '$.lifecycle') "
-                "FROM goals WHERE conversation=? ORDER BY id", (conversation_id,))
-            eligible = []
-            for goal_id, version, lifecycle in rows:
-                try:
-                    lifecycle = GoalLifecycle(lifecycle)
-                    require_identifier(goal_id, "candidate goal id")
-                except ValueError:
-                    raise GoalStorageError("invalid goal candidate") from None
-                if _lifecycle_problem(lifecycle, relation) is None:
-                    eligible.append(ContextReference(GOAL_REFERENCE, f"{goal_id}:{version}"))
+            # Keep the versions observed before the Brain call, never read newer ones here.
+            eligible = tuple(ref for ref, lifecycle in versions
+                             if _lifecycle_problem(lifecycle, relation) is None)
             if not eligible:
                 reasons = {
                     GoalRelation.CANCEL: "no_goal_to_cancel",
@@ -592,7 +626,7 @@ class GoalCore:
 
     def resolve(self, decision: BrainDecision, conversation_id, *, origin: RequestOrigin,
                 cards: tuple[GoalCard, ...], source_selection_valid=True,
-                source_question_id=None) -> GoalResolution:
+                source_question_id=None, observation: GoalObservation | None = None) -> GoalResolution:
         """Consume an already-decoded decision exactly once; never reclassify it."""
         if not isinstance(decision, BrainDecision):
             raise ValueError("trusted decision envelope required")
@@ -604,6 +638,10 @@ class GoalCore:
                 (self._owner_id, self._profile_id, conversation_id)
                 and c.reference in origin.available_references for c in cards):
             raise ValueError("untrusted goal cards")
+        if observation is not None and (not isinstance(observation, GoalObservation)
+                or (observation.request, observation.conversation_id, observation.cards)
+                != (request, conversation_id, cards)):
+            raise ValueError("goal observation scope mismatch")
         if type(source_selection_valid) is not bool:
             raise ValueError("invalid source selection verdict")
         if source_question_id is not None:
@@ -665,7 +703,10 @@ class GoalCore:
         if len(refs) != 1 and not question_refs and (
                 not decision.missing_fields or decision.missing_fields == ("goal",)):
             try:
-                return self._ask_target(request, conversation_id, relation, decision.intent, sources, cards)
+                versions = (observation.versions if observation is not None else
+                            tuple((card.reference, card.lifecycle) for card in cards))
+                return self._ask_target(request, conversation_id, relation, decision.intent,
+                                        sources, cards, versions)
             except GoalConflict as error:
                 return self._feedback(request, str(error))
         if decision.missing_fields:

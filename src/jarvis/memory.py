@@ -191,7 +191,8 @@ class Memory:
         return HistoryTurn(request, row["reply"], row["reply_provider"], row["reply_model"],
                            None if row["reply_at"] is None else datetime.fromisoformat(row["reply_at"]))
 
-    def record_request(self, conversation_id: str, request: Request, *, origin: RequestOrigin):
+    def record_request(self, conversation_id: str, request: Request, *, origin: RequestOrigin) -> bool:
+        """Atomically record first delivery; exact replays may not enter the session again."""
         if not isinstance(origin, RequestOrigin):
             raise ValueError("trusted request origin required")
         origin.check(request)
@@ -203,7 +204,7 @@ class Memory:
             if previous is not None:
                 if previous["conversation_id"] != conversation_id or self._turn(previous).request != request:
                     raise ValueError("conflicting historical request")
-                return
+                return False
             db.execute("""INSERT INTO turns
                 (conversation_id, request_id, session_id, source, created_at, text, ui_action, references_json)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
@@ -211,6 +212,7 @@ class Memory:
                  request.created_at.isoformat(), request.text,
                  None if request.ui is None else request.ui.action_id,
                  json.dumps([[ref.kind, ref.reference_id] for ref in request.context], ensure_ascii=True)))
+        return True
 
     def record_reply(self, conversation_id: str, request_id: str, text: str, *,
                      provider_id: str | None, model_id: str | None, created_at: datetime):
