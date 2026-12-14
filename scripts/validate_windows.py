@@ -37,6 +37,7 @@ REQUIRED_TESTS = frozenset({
     "test_core_goals.GoalTests.test_source_identity_survives_restart_and_revision",
     "test_core_goals.GoalTests.test_target_question_survives_restart_and_only_exact_answer_consumes",
     "test_core_goals.GoalTests.test_bounded_goal_pages_do_not_hide_remaining_goals",
+    "test_core_goals.GoalTests.test_explicit_target_survives_a_full_page_of_literal_matches",
     "test_core_goals.GoalTests.test_reference_receipt_roundtrips_as_typed_result",
     "test_core_goals.GoalTests.test_long_source_answer_creates_goal_only_after_source_validation",
     "test_core_goals.GoalTests.test_text_ingress_keeps_goal_question_across_restart_and_independent_chat",

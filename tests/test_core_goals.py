@@ -377,6 +377,23 @@ class GoalTests(unittest.TestCase):
         self.assertEqual(self.propose(target, GoalRelation.CANCEL).state.lifecycle,
                          GoalLifecycle.CANCELLED)
 
+    def test_explicit_target_survives_a_full_page_of_literal_matches(self):
+        others = tuple(self.create(f"Arşiv {i:02d}") for i in range(MAX_CARDS))
+        target = self.create("Seçili takvim")
+        phrase = "Şunları listele: " + ", ".join(other.intent for other in others)
+        origin = replace(self.origin, available_references=(target.card.reference,))
+        request = origin.create(uuid4().hex, datetime.now(timezone.utc), text=phrase,
+                                context=(target.card.reference,))
+        cards, more = self.core.relevant_cards(self.conv, request, origin=origin)
+        self.assertTrue(more)
+        self.assertEqual(len(cards), MAX_CARDS)
+        self.assertIn(target.card, cards)
+        observed = replace(origin, available_references=tuple(card.reference for card in cards))
+        decision = self.decision(request, GoalRelation.CANCEL, refs=(target.card.reference,))
+        result = self.core.resolve(decision, self.conv, origin=observed, cards=cards)
+        self.assertEqual(result.state.lifecycle, GoalLifecycle.CANCELLED)
+        self.assertEqual(self.core.read(others[0].identity.goal_id, self.conv, request, origin=observed), others[0])
+
     def test_reference_receipt_roundtrips_as_typed_result(self):
         ref = ContextReference("artifact", uuid4().hex)
         capability = Capability("record.read", "records", "records", "Read",

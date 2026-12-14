@@ -431,7 +431,8 @@ class GoalCore:
     def relevant_cards(self, conversation_id, request: Request, *, origin: RequestOrigin):
         """Literal goal-title candidates supplement the first page, never decide meaning."""
         cards, more = self.card_page(conversation_id, request, origin=origin)
-        if not more or request.text is None:
+        if (not more or request.text is None
+                or any(card.reference in request.context for card in cards)):
             return cards, more
         with self._transaction() as db:
             # Prefer actual titles explicitly present in the user text. No command words,
