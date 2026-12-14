@@ -7,7 +7,9 @@ reduces state. No scheduling, external effects, language routing or Memory write
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field, replace
 import json
+import re
 import sqlite3
+import unicodedata
 from uuid import uuid4
 
 from .core import Receipt
@@ -247,21 +249,35 @@ def _decode(raw):
         raise GoalStorageError("invalid persisted goal") from None
 
 
+def _lifecycle_problem(lifecycle: GoalLifecycle, relation: GoalRelation) -> str | None:
+    if lifecycle in TERMINAL:
+        return "terminal_goal"
+    if relation is GoalRelation.PAUSE and lifecycle not in (
+            GoalLifecycle.CREATED, GoalLifecycle.RUNNING, GoalLifecycle.WAITING):
+        return "invalid_pause"
+    if relation is GoalRelation.RESUME and lifecycle is not GoalLifecycle.PAUSED:
+        return "invalid_resume"
+    if relation is GoalRelation.CONTINUE and lifecycle is GoalLifecycle.PAUSED:
+        return "paused_goal_requires_resume"
+    return None
+
+
+def _goal_terms(text: str) -> frozenset[str]:
+    normalized = unicodedata.normalize("NFKC", text).casefold().replace("\u0307", "")
+    return frozenset(re.findall(r"[^\W_]+", normalized))
+
+
 def _reduce(state: GoalState, relation: GoalRelation, intent: str, sources=()) -> GoalState:
     """Pure lifecycle reducer. A plan revision invalidates every older proposal."""
-    if state.lifecycle in TERMINAL:
-        raise GoalConflict("terminal_goal")
+    if problem := _lifecycle_problem(state.lifecycle, relation):
+        raise GoalConflict(problem)
     next_state = state.lifecycle
     plan_version = state.plan_version
     new_intent = state.intent
     source_refs = state.source_references
     if relation is GoalRelation.PAUSE:
-        if next_state not in (GoalLifecycle.CREATED, GoalLifecycle.RUNNING, GoalLifecycle.WAITING):
-            raise GoalConflict("invalid_pause")
         next_state = GoalLifecycle.PAUSED
     elif relation is GoalRelation.RESUME:
-        if next_state is not GoalLifecycle.PAUSED:
-            raise GoalConflict("invalid_resume")
         next_state = GoalLifecycle.CREATED
     elif relation is GoalRelation.CANCEL:
         next_state = GoalLifecycle.CANCELLED
@@ -272,8 +288,6 @@ def _reduce(state: GoalState, relation: GoalRelation, intent: str, sources=()) -
         if sources:
             source_refs = tuple(dict.fromkeys(source_refs + sources)) if relation is GoalRelation.ADD else sources
     elif relation is GoalRelation.CONTINUE:
-        if next_state is GoalLifecycle.PAUSED:
-            raise GoalConflict("paused_goal_requires_resume")
         combined = tuple(dict.fromkeys(source_refs + sources))
         if combined != source_refs:
             source_refs = combined
@@ -391,32 +405,36 @@ class GoalCore:
             raise GoalConflict("stale_goal")
         db.execute("INSERT INTO mutations VALUES (?, ?)", (request_id, old.identity.goal_id))
 
-    def card_page(self, conversation_id, request: Request, *, origin: RequestOrigin, offset=0,
-                  literal=None):
+    def card_page(self, conversation_id, request: Request, *, origin: RequestOrigin, offset=0):
         """Bounded typed paging. Open goals first; order is never a target selection."""
+        return self._load_cards(conversation_id, request, origin, offset=offset)
+
+    def relevant_cards(self, conversation_id, request: Request, *, origin: RequestOrigin):
+        """Surface possible targets from the entire conversation, never decide meaning."""
+        return self._load_cards(conversation_id, request, origin, find_related=True)
+
+    def _load_cards(self, conversation_id, request, origin, *, offset=0, find_related=False):
         self._scope(request, origin)
         require_identifier(conversation_id, "conversation id")
         if type(offset) is not int or offset < 0:
             raise ValueError("invalid goal page offset")
-        if literal is not None:
-            require_text(literal, "literal goal title")
         if not self._path.exists():
             return (), False
+        terminal = tuple(sorted(item.value for item in TERMINAL))
+        terminal_order = "json_extract(state, '$.lifecycle') IN (" + ",".join("?" for _ in terminal) + ")"
         with self._transaction() as db:
-            terminal = tuple(sorted(item.value for item in TERMINAL))
-            marks = ",".join("?" for _ in terminal)
-            # Literal data lookup only; never interpret commands or choose a target.
-            predicate = "" if literal is None else " AND instr(json_extract(state, '$.intent'), ?) > 0"
-            args = (conversation_id,) if literal is None else (conversation_id, literal)
             rows = db.execute(
-                "SELECT id, conversation, version, state FROM goals WHERE conversation=? " + predicate +
-                f" ORDER BY json_extract(state, '$.lifecycle') IN ({marks}), id LIMIT ? OFFSET ?",
-                (*args, *terminal, MAX_CARDS + 1, offset)).fetchall()
+                "SELECT id, conversation, version, state FROM goals WHERE conversation=? "
+                f"ORDER BY {terminal_order}, id LIMIT ? OFFSET ?",
+                (conversation_id, *terminal, MAX_CARDS + 1, offset)).fetchall()
             cards = tuple(self._row(row).card for row in rows[:MAX_CARDS])
             more = len(rows) > MAX_CARDS
+
             # A trusted typed selection can name a card outside the current page.
             selected = tuple(ref for ref in request.context if ref.kind == GOAL_REFERENCE)
-            if len(selected) == 1 and selected[0] not in tuple(c.reference for c in cards):
+            if len(selected) == 1:
+                if any(card.reference == selected[0] for card in cards):
+                    return cards, more
                 goal_id, separator, _ = selected[0].reference_id.partition(":")
                 if separator:
                     require_identifier(goal_id, "selected goal id")
@@ -425,26 +443,28 @@ class GoalCore:
                     if row is not None:
                         card = self._row(row).card
                         if card.reference == selected[0]:
-                            more = more or len(cards) == MAX_CARDS
-                            cards = (card,) + cards[:MAX_CARDS - 1]
-            return cards, more
+                            return (card,) + cards[:MAX_CARDS - 1], more or len(cards) == MAX_CARDS
 
-    def relevant_cards(self, conversation_id, request: Request, *, origin: RequestOrigin):
-        """Literal goal-title candidates supplement the first page, never decide meaning."""
-        cards, more = self.card_page(conversation_id, request, origin=origin)
-        if (not more or request.text is None
-                or any(card.reference in request.context for card in cards)):
-            return cards, more
-        with self._transaction() as db:
-            # Prefer actual titles explicitly present in the user text. No command words,
-            # normalization rules, semantic ranking or implicit selection.
+            if not find_related or not more or request.text is None:
+                return cards, more
+            terms = _goal_terms(request.text)
+            if not terms:
+                return cards, more
+
+            def match(goal_id, intent):
+                if goal_id in terms:
+                    return len(terms) + 1
+                return len(terms & _goal_terms(intent)) if isinstance(intent, str) else 0
+
+            # A single read snapshot keeps the ranked and default cards on the same versions.
+            db.create_function("goal_match", 2, match, deterministic=True)
             rows = db.execute(
-                "SELECT id, conversation, version, state FROM goals WHERE conversation=? "
-                "AND instr(?, json_extract(state, '$.intent')) > 0 "
-                "ORDER BY id LIMIT ?", (conversation_id, request.text, MAX_CARDS + 1)).fetchall()
-            matched = tuple(self._row(row).card for row in rows[:MAX_CARDS])
-        combined = tuple(dict.fromkeys(matched + cards))
-        return combined[:MAX_CARDS], more or len(rows) > MAX_CARDS
+                "SELECT id, conversation, version, state, "
+                "goal_match(id, json_extract(state, '$.intent')) AS score "
+                f"FROM goals WHERE conversation=? ORDER BY score DESC, {terminal_order}, id LIMIT ?",
+                (conversation_id, *terminal, MAX_CARDS)).fetchall()
+            matched = tuple(self._row(row[:4]).card for row in rows if row[4] > 0)
+            return tuple(dict.fromkeys(matched + cards))[:MAX_CARDS], more
 
     def cards(self, conversation_id, request: Request, *, origin: RequestOrigin, offset=0):
         return self.card_page(conversation_id, request, origin=origin, offset=offset)[0]
@@ -474,19 +494,46 @@ class GoalCore:
 
     def _ask_target(self, request, conversation_id, relation, intent, sources, cards):
         from dataclasses import asdict
-        question = GoalQuestion(conversation_id, request.request_id, relation, intent, sources,
-                                tuple(card.reference for card in cards))
+        question = GoalQuestion(conversation_id, request.request_id, relation, intent, sources)
         with self._transaction(write=True) as db:
             self._no_duplicate(db, request.request_id, allow_question=True)
             row = db.execute("SELECT request_id, conversation, relation, intent, sources, candidates, answered_by "
                              "FROM goal_questions WHERE request_id=?", (question.request_id,)).fetchone()
-            if row is None:
-                db.execute("INSERT INTO goal_questions VALUES (?, ?, ?, ?, ?, ?, NULL)",
-                           (question.request_id, conversation_id, relation.value, intent,
-                            json.dumps([asdict(ref) for ref in sources], ensure_ascii=True),
-                            json.dumps([asdict(ref) for ref in question.candidate_references], ensure_ascii=True)))
-            elif row[-1] is not None or self._question_row(row[:-1]) != question:
-                raise GoalConflict("duplicate_request")
+            if row is not None:
+                if (row[-1] is not None
+                        or replace(self._question_row(row[:-1]), candidate_references=()) != question):
+                    raise GoalConflict("duplicate_request")
+                return self._feedback(request, "goal_selection_required")
+
+            # Freeze eligible identities and versions, including targets outside the Brain page.
+            # A later answer still must reference an observed card with that unchanged version.
+            rows = db.execute(
+                "SELECT id, version, json_extract(state, '$.lifecycle') "
+                "FROM goals WHERE conversation=? ORDER BY id", (conversation_id,))
+            eligible = []
+            for goal_id, version, lifecycle in rows:
+                try:
+                    lifecycle = GoalLifecycle(lifecycle)
+                    require_identifier(goal_id, "candidate goal id")
+                except ValueError:
+                    raise GoalStorageError("invalid goal candidate") from None
+                if _lifecycle_problem(lifecycle, relation) is None:
+                    eligible.append(ContextReference(GOAL_REFERENCE, f"{goal_id}:{version}"))
+            if not eligible:
+                reasons = {
+                    GoalRelation.CANCEL: "no_goal_to_cancel",
+                    GoalRelation.PAUSE: "no_goal_to_pause",
+                    GoalRelation.RESUME: "no_goal_to_resume",
+                }
+                return self._feedback(request, reasons.get(relation, "no_open_goal"))
+
+            eligible_refs = set(eligible)
+            visible = tuple(card.reference for card in cards if card.reference in eligible_refs)
+            candidates = tuple(dict.fromkeys((*visible, *eligible)))
+            db.execute("INSERT INTO goal_questions VALUES (?, ?, ?, ?, ?, ?, NULL)",
+                       (question.request_id, conversation_id, relation.value, intent,
+                        json.dumps([asdict(ref) for ref in sources], ensure_ascii=True),
+                        json.dumps([asdict(ref) for ref in candidates], ensure_ascii=True)))
         return self._feedback(request, "goal_selection_required")
 
     def read(self, goal_id, conversation_id, request: Request, *, origin: RequestOrigin):
@@ -718,6 +765,10 @@ def describe_resolution(resolution: GoalResolution) -> str:
             "duplicate_request": "Bu istek daha önce işlendi; tekrar uygulanmadı.",
             "invalid_goal_relation": "Hedefle ilişkisi net değil. Hangi hedef ve işlem?",
             "unknown_goal": "Hedef kaydı bulunamadı.",
+            "no_goal_to_cancel": "İptal edilecek açık hedef yok.",
+            "no_goal_to_pause": "Duraklatılabilecek hedef yok.",
+            "no_goal_to_resume": "Sürdürülecek duraklatılmış hedef yok.",
+            "no_open_goal": "Bu işlem için uygun açık hedef yok.",
             "stale_question": "Bu hedef sorusu artık açık değil; işlem yapılmadı.",
             "question_relation_mismatch": "Yanıt bekleyen hedef işlemiyle uyuşmadı; işlem yapılmadı.",
             "question_candidate_changed": "Bu hedef önceki sorunun güncel adayı değil; yeni talimat ver.",

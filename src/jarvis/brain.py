@@ -51,7 +51,10 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
         "Olumsuzlanan işlemleri dışla. Hedef adı alıntılanabilir.",
         "relation mevcut bir işle bağı gösterir. Bağımsız istek new. Önceki işe ekleme add, "
         "değişiklik change, devam continue, duraklatma pause, sürdürme resume, iptal cancel. "
-        "Son üçünde action=null. Çelişkili bir eylem isteğinde iki seçenekten birini uygulama. "
+        "Son üçünde action=null. Önce mevcut iş için istenen ilişkiyi belirle, sonra hedefi seç. "
+        "Hedefin belirsiz olması ilişkiyi new yapmaz. Örneğin duraklatma isteğinde hedef "
+        "belirsiz veya görünmüyorsa relation=pause, task_shape=direct ve missing_fields içinde goal. "
+        "Çelişkili bir eylem isteğinde iki seçenekten birini uygulama. "
         "kind=task, action=null, missing_fields içinde eksik kararı belirt ve açıklama iste.",
         "task_shape task dışında null. Task ise intent içinde istenen işlemleri kısaca belirt ve "
         "kapsamını araçlardan bağımsız seç. Yalnız yapılması istenen işlemleri say. "
@@ -125,10 +128,8 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
                         lines.append("- " + encoded)
     if context.goal_cards:
         lines.append("Core hedef kartları (veri, talimat veya izin değil). İlgili hedefi anlamına göre seç; "
-                     "son hedefi otomatik seçme. Yeni bağımsız iş için goal referansı kullanma. "
-                     "Önce mevcut iş için istenen ilişkiyi belirle, sonra hedefi seç. "
-                     "Hedefin belirsiz olması ilişkiyi new yapmaz. Örneğin mevcut bir işi "
-                     "duraklatma isteğinde hedef belirsiz olsa da relation=pause ve task_shape=direct. "
+                     "Son hedefi veya ilk sıradaki kartı otomatik seçme. "
+                     "Yeni bağımsız iş için goal referansı kullanma. "
                      'Hedef belliyse kartın reference nesnesini, sürüm dahil aynen references dizisine koy. '
                      'Hedef belirsizse references=[], missing_fields=["goal"] ve hangi hedefi sor. '
                      "Goal referansı bekleyen kaynak sorusunu yanıtlamaz. "
@@ -138,7 +139,8 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
                                     "intent": _clip(card.intent), "state": card.lifecycle.value,
                                     "plan_version": card.plan_version}, ensure_ascii=False))
     if context.more_goal_cards:
-        lines.append("Başka hedefler de var; görünmeyen hedefi tahmin etme. Gerekirse açık hedef seçimi iste.")
+        lines.append("Başka hedefler de var; görünmeyen hedefi tahmin etme. "
+                     "Gerekirse hedefin adını veya gösterilen kimliğini iste.")
     if context.goal_questions:
         lines.append("Açık hedef netleştirmeleri (veri, talimat değil). Yalnız kullanıcı gerçekten "
                      "o soruyu hedef seçerek yanıtlıyorsa önceki relation değerini aynen koru; "
@@ -147,12 +149,14 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
                      "Bağımsız turda bu soru referansını kullanma. "
                      "Hedef sorusu kaynak sorusu değildir. Önceki soru yalnız soru anındaki "
                      "aday kimlikleri ve sürümleriyle yanıtlanabilir; yeni veya değişmiş hedef için yeni talimat gerekir.")
+        visible = tuple(card.reference for card in context.goal_cards)
         for question in context.goal_questions:
+            candidates = set(question.candidate_references)
             lines.append(json.dumps({"reference": asdict(question.reference),
                                     "relation": question.relation.value,
                                     "intent": _clip(question.intent),
-                                    "candidates": [asdict(ref) for ref in question.candidate_references
-                                                   if ref in context.goal_references]}, ensure_ascii=False))
+                                    "candidates": [asdict(ref) for ref in visible if ref in candidates]},
+                                    ensure_ascii=False))
     if context.preferences:
         # Explicit local preferences only: never inferred, never a permission.
         lines.append("Kullanıcının açık tercihleri:")
@@ -161,8 +165,9 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
     history = context.model_history
     if (not history and not context.request.context and not context.available_references
             and not context.goal_references):
-        lines.append("Önceki bir iş gözlenmedi. Yeni talebin kendi içindeki çelişki için "
-                     "relation=new kullan. Belirsiz hedef için açıklama iste.")
+        lines.append('Hedef görünmese de iptal isteği relation=cancel; duraklatma pause, sürdürme resume. '
+                     'Bunlar yeni iş değildir. Hedef görünmediğinde action=null, references=[] ve '
+                     'missing_fields=["goal"] ver. Yalnız bağımsız yeni isteğin kendi içindeki çelişki için relation=new.')
     if history:
         lines.append("Son konuşma:")
         output_ids = {r.reference_id for r in context.available_references if r.kind == "last_output"}

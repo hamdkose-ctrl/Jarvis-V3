@@ -590,6 +590,80 @@ class GoalTests(unittest.TestCase):
                                        origin=origin).lifecycle, GoalLifecycle.CREATED)
 
 
+
+    def test_overflow_target_remains_answerable_after_clarification(self):
+        from jarvis.__main__ import text_session
+        memory = Memory(self.profile)
+        self.conv = memory.create_conversation(datetime.now(timezone.utc))
+        for index in range(MAX_CARDS + 1):
+            self.create(f"Kullanıcı Q{index:03d} için ayrıntılı kıyaslamalı rapor hazırlanmasını istiyor.")
+        first, _ = self.core.card_page(self.conv, self.request(), origin=self.origin)
+        rest, _ = self.core.card_page(self.conv, self.request(), origin=self.origin, offset=MAX_CARDS)
+        target, = rest
+        name = target.intent.split()[1]
+        calls = []
+
+        async def decide(_hub, _profile, context, catalog, **kwargs):
+            calls.append(context)
+            if len(calls) == 1:
+                self.assertNotIn(target, context.goal_cards)
+                decision = self.decision(context.request, GoalRelation.CANCEL,
+                                         missing=("goal",), shape=TaskShape.DIRECT)
+            else:
+                question, = context.goal_questions
+                self.assertIn(target, context.goal_cards)
+                self.assertIn(target.reference.reference_id, system_prompt(catalog, context))
+                decision = self.decision(context.request, GoalRelation.CANCEL,
+                                         refs=(question.reference, target.reference), shape=TaskShape.DIRECT)
+            return BrainTurn(decision, 0, "test", "test")
+
+        out = io.StringIO()
+        for utterance in ("Onu iptal et", name.lower() + " raporu olan"):
+            with patch("sys.stdin", io.StringIO(utterance + "\n")), \
+                    patch("jarvis.__main__.brain_decide", decide), redirect_stdout(out):
+                self.assertEqual(text_session(
+                    self.profile, perf_counter(), hub=object(), conversation_id=self.conv,
+                    route=SimpleNamespace(provider_id="test", model_id="test")), 0)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(self.core.questions(self.conv, self.request(), origin=self.origin), ())
+        self.assertEqual(self.core.read(target.identity.goal_id, self.conv, self.request(),
+                                       origin=self.origin).lifecycle, GoalLifecycle.CANCELLED)
+        for card in first:
+            self.assertEqual(self.core.read(card.identity.goal_id, self.conv, self.request(),
+                                           origin=self.origin).card, card)
+        # The displayed bare ID can retrieve even a target whose words don't overlap.
+        request = self.request(target.identity.goal_id)
+        with patch.object(self.core, "_transaction", wraps=self.core._transaction) as snapshot:
+            related, _ = self.core.relevant_cards(self.conv, request, origin=self.origin)
+        self.assertIn(target.identity, tuple(card.identity for card in related))
+        snapshot.assert_called_once_with()
+
+    def test_cancel_without_open_goals_leaves_no_unanswerable_question(self):
+        from jarvis.__main__ import text_session
+        memory = Memory(self.profile)
+        self.conv = memory.create_conversation(datetime.now(timezone.utc))
+
+        async def decide(_hub, _profile, context, catalog, **kwargs):
+            self.assertFalse(context.goal_questions)
+            if not context.goal_cards:
+                self.assertIn("Hedef görünmese de iptal isteği relation=cancel", system_prompt(catalog, context))
+            return BrainTurn(self.decision(context.request, GoalRelation.CANCEL,
+                                           missing=("goal",), shape=TaskShape.DIRECT),
+                             0, "test", "test")
+
+        for has_closed_history in (False, True):
+            if has_closed_history:
+                goal = self.create("Önceki rapor")
+                self.propose(goal.card, GoalRelation.CANCEL)
+            out = io.StringIO()
+            with patch("sys.stdin", io.StringIO("Bekleyen işi iptal et\n")), \
+                    patch("jarvis.__main__.brain_decide", decide), redirect_stdout(out):
+                self.assertEqual(text_session(
+                    self.profile, perf_counter(), hub=object(), conversation_id=self.conv,
+                    route=SimpleNamespace(provider_id="test", model_id="test")), 0)
+            self.assertIn("İptal edilecek açık hedef yok.", out.getvalue())
+            self.assertEqual(self.core.questions(self.conv, self.request(), origin=self.origin), ())
+
     def test_ingress_reconciles_committed_source_answer_before_brain(self):
         from jarvis.__main__ import text_session
         memory = Memory(self.profile)

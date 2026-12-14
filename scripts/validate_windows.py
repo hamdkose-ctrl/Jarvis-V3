@@ -22,6 +22,7 @@ PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
     "test_core_goals.GoalTests.test_bounded_goal_pages_do_not_hide_remaining_goals",
+    "test_core_goals.GoalTests.test_cancel_without_open_goals_leaves_no_unanswerable_question",
     "test_core_goals.GoalTests.test_concurrent_mutations_have_one_winner_and_no_lost_update",
     "test_core_goals.GoalTests.test_corrupt_and_foreign_store_fail_closed",
     "test_core_goals.GoalTests.test_current_text_ingress_uses_one_decision_per_turn_and_keeps_two_goals",
@@ -33,6 +34,7 @@ REQUIRED_TESTS = frozenset({
     "test_core_goals.GoalTests.test_ingress_reconciles_committed_source_answer_before_brain",
     "test_core_goals.GoalTests.test_long_source_answer_creates_goal_only_after_source_validation",
     "test_core_goals.GoalTests.test_no_last_goal_guess_and_feedback_bound_to_request",
+    "test_core_goals.GoalTests.test_overflow_target_remains_answerable_after_clarification",
     "test_core_goals.GoalTests.test_overflow_text_retrieves_literal_title_without_selecting_for_brain",
     "test_core_goals.GoalTests.test_pending_target_question_rejects_new_and_changed_candidates",
     "test_core_goals.GoalTests.test_reference_receipt_roundtrips_as_typed_result",
