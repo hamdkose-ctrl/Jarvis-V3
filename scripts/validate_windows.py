@@ -21,6 +21,10 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_semantic_pair.SemanticPairTests.test_model_proposal_bound_to_real_sources_without_truth_claim",
+    "test_semantic_pair.SemanticPairTests.test_wrong_coordinate_quote_and_stale_digest_rejected",
+    "test_semantic_pair.SemanticPairTests.test_unreadable_and_duplicate_sources_not_distinct_evidence",
+    "test_semantic_pair.SemanticPairTests.test_schema_and_budget_are_explicit",
     "test_file_documents.FileDocumentTests.test_native_read_rejects_live_writer_and_reads_after_release",
     "test_file_delivery.FileDeliveryTests.test_unresolved_to_readable_has_recovery_not_invented_add",
     "test_file_changes.FileChangeTests.test_forged_change_kind_and_cross_folder_rename_rejected",
