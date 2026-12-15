@@ -10,7 +10,9 @@ from pathlib import Path
 import json
 import socket
 import sys
-from tempfile import TemporaryDirectory
+from contextlib import contextmanager
+from uuid import uuid4
+import shutil
 
 from windows_job_probe import run_job, JobFailure
 
@@ -18,6 +20,7 @@ from windows_job_probe import run_job, JobFailure
 _CHILD = """
 from pathlib import Path
 import json
+import errno
 import os
 import socket
 import sys
@@ -29,7 +32,8 @@ for name, mode in (("private_read_denied", "rb"), ("private_write_denied", "r+b"
         with private.open(mode):
             result[name] = False
     except OSError as exc:
-        result[name] = getattr(exc, "winerror", None) == 5
+        result[name] = (getattr(exc, "winerror", None) == 5
+                        or (getattr(exc, "winerror", None) is None and exc.errno == errno.EACCES))
 with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as client:
     client.settimeout(2)
     try:
@@ -41,6 +45,19 @@ with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as client:
 result["secret_environment_absent"] = "JARVIS_PROBE_SECRET" not in os.environ
 Path("result.json").write_text(json.dumps(result), encoding="utf-8")
 """
+
+
+@contextmanager
+def _fixture_directory(root):
+    # Python 3.13+ on Windows treats mkdir mode 0700 specially. Do not
+    # use mkdtemp/TemporaryDirectory here: preserve the explicitly
+    # provisioned parent's inherited access, without changing any ACL.
+    folder = root / ("jarvis-probe-" + uuid4().hex)
+    folder.mkdir(mode=0o777)
+    try:
+        yield folder
+    finally:
+        shutil.rmtree(folder)
 
 
 def run_probe(profile, executable, approved_root, private_root, *, memory_bytes, timeout_ms):
@@ -57,8 +74,7 @@ def run_probe(profile, executable, approved_root, private_root, *, memory_bytes,
     # No user data: create new isolated synthetic fixture directories.
     import os
     from unittest.mock import patch
-    with TemporaryDirectory(dir=approved_root) as permitted, TemporaryDirectory(dir=private_root) as protected:
-        allowed, denied = Path(permitted), Path(protected)
+    with _fixture_directory(approved_root) as allowed, _fixture_directory(private_root) as denied:
         (allowed / "approved.txt").write_bytes(b"public fixture")
         sentinel = denied / "private.txt"
         sentinel.write_bytes(b"private fixture")
