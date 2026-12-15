@@ -10,6 +10,8 @@
 
 ## 12 aktif kartı — #31
 
+- D12-003/004 karşıtları: Açık kayıt sorusunda mevcut seçim + soruda geçen tam ve tek kayıt adı birlikte gerekli. Eski soru, ilgisiz şehir, belirsiz etiket ve gözlenmemiş kimlik kişisel değer olarak gösterilmez. Sınıflandırma bildirilmezse tek onarım sonrası serbest metin yayınlanmaz. Model açıkça ama yanlış biçimde normal sohbet sınıflandırması yaparsa serbest metin için mutlak doğruluk garantisi yok; D12-004'ün bu parçası açık. Genel niyet yorumlayıcısı/kelime listesi eklenmedi.
+
 - Açık bellek sorusu: Qwen önce olmayan renk kodunu uydurdu. Artık Brain'in kayıt sorusu olarak belirlediği sohbet yalnız seçilen mevcut kayıtları gösterir; kayıt yoksa tahmin yerine kayıt bulunmadığını belirtir. Tek karar akışı, mevcut aday seçimi, ek eylem/yetki yok. Gerçek Qwen 7B, aynı yapay Türkçe soru: silme öncesi doğru kayıt; silme sonrası kayıt yok; silinen değer modele tekrar verilmedi. Modelin yanlış dış türünü mevcut tek onarım düzeltti. Bu tek uçtan uca örnek genel niyet doğruluğu iddiası değildir. Dar testler ve 424 yerel Windows denemesi: 423 geçti, 1 beklenen atlama. Güncel Actions ve bağımsız fark denetimi kapanıştan önce.
 
 - D12-001 bağımsız denetim devamı: Yerel geniş hafıza açıkken ilgisiz renk kaydı yanlış seçildi. Karşıt senaryo eski sürümde 4 cevabını kaybetti; düzeltmeden sonra kaynak unutulunca geniş hafıza görmeden üretilen ilk cevap geri geldi, yeniden açılan oturumun sonraki model çağrısına eski renk girmedi. Bu test gerçek text_session ve SQLite, kontrollü yerel sağlayıcı kullanır. İlk cevabın kendi kaynağı silinirse o cevap da kalkar; eski zenginleştirilmiş cevaba bağlı türevler korunmaz. Tek Memory, ek model çağrısı yok. Gerçek Qwen ve güncel CI kanıtı ayrı değerlendirilir.

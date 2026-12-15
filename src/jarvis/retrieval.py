@@ -19,10 +19,22 @@ def literal_contains(query: str, *fields: str) -> bool:
     return any(needle in normalized(field) for field in fields)
 
 
-def terms(text: str, *, minimum_length: int = 2) -> frozenset[str]:
+def words(text: str) -> tuple[str, ...]:
     value = normalized(text)
-    return frozenset(word for word in "".join(c if c.isalnum() else " " for c in value).split()
-                     if len(word) >= minimum_length)
+    return tuple("".join(c if c.isalnum() else " " for c in value).split())
+
+
+def terms(text: str, *, minimum_length: int = 2) -> frozenset[str]:
+    return frozenset(word for word in words(text) if len(word) >= minimum_length)
+
+
+def has_label(text: str, label: str) -> bool:
+    """Match the complete stored label on word boundaries; not intent recognition."""
+    needle = words(label)
+    if not needle:
+        return False
+    haystack = words(text)
+    return any(haystack[i:i + len(needle)] == needle for i in range(len(haystack) - len(needle) + 1))
 
 
 def literal_score(query_terms: frozenset[str], *fields: str) -> int:

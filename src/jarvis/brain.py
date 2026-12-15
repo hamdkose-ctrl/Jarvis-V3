@@ -17,6 +17,7 @@ from .decision import BrainDecision, DecisionKind
 from .paths import ProfilePaths
 from .provider import (MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage,
                        OutputMode, ProviderError, ProviderHub)
+from .retrieval import has_label
 from .wire import decode_brain_decision
 
 MAX_CARDS = 24
@@ -24,7 +25,8 @@ MAX_PREFERENCES = 8
 REPAIR_ECHO_LIMIT = 600
 REPAIR_PROMPT = ('Önceki yanıtın sözleşmeye uymadı ({reason}). Geçerli tek JSON nesnesi döndür. '
                  'En dış nesnede schema_version=1 ve kind="brain_decision" sabittir. '
-                 'Konuşma türünü yalnız payload.kind alanına yaz. Ek metin veya eksik alan yok.')
+                 'Konuşma türünü yalnız payload.kind alanına yaz. memory_question alanını true veya false '
+                 'olarak açıkça ver. Ek metin veya eksik alan yok.')
 
 JSON_SHAPE = (
     '{"schema_version":1,"kind":"brain_decision","payload":{'
@@ -353,17 +355,13 @@ def recall_allowed(route, allow_remote_recall, allow_alternative):
 NO_MEMORY_ANSWER = "Bu soruyu yanıtlayacak bir kayıt bulamadım."
 
 
-def memory_answer(rows) -> str:
-    """Show observed data, not an answer authored by the model that selected it."""
-    rendered = []
-    for _, kind, _, data in rows:
-        if kind == "knowledge":
-            rendered.append(f'{data["key"]}: {data["value"]}')
-        elif kind == "event":
-            rendered.append(f'Önceki sözün: «{data["text"]}»')
-        else:
-            rendered.append(f'Geri bildirim ({data["capability"]}): {data["feedback"]}')
-    return "Kayıtlarımda: " + "; ".join(rendered)
+def grounded_record(question, candidates, selected):
+    """Literal data binding after semantic classification; never a second intent router."""
+    matches = tuple(item for item in candidates if has_label(question, item.key))
+    # Old user utterances/questions and feedback aren't keyed fact answers.
+    if len(matches) == 1 and matches[0] in selected:
+        return matches[0]
+    return None
 
 
 async def decide(hub: ProviderHub, profile: ProfilePaths, context: ConversationContext,
@@ -414,10 +412,12 @@ async def decide(hub: ProviderHub, profile: ProfilePaths, context: ConversationC
                                                allow_alternative=allow_alternative, on_event=on_event)
             rows = recall_rows(selected)
         if decision.memory_question:
-            if selected is not None and rows:
+            fact = None if selected is None else grounded_record(
+                context.request.text, context.recalled_knowledge, selected.recalled_knowledge)
+            if fact is not None:
                 original_reply = OriginalReply(NO_MEMORY_ANSWER, provider_id, model_id)
-                sources = recall_sources(selected)
-                decision = replace(decision, reply=memory_answer(rows))
+                sources = (("knowledge", str(fact.version)),)
+                decision = replace(decision, reply=f"Kayıtlarımda: {_clip(fact.key)}: {_clip(fact.value)}")
             else:
                 sources = ()
                 decision = replace(decision, reply=NO_MEMORY_ANSWER)

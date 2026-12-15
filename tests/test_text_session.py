@@ -191,7 +191,7 @@ class TextSessionTests(unittest.TestCase):
     async def generate(self, route, call, *, credential):
         if route == self.primary:
             raise ProviderError(ProviderProblem.RATE_LIMITED, retry_after=60)
-        payload = dict(kind="chat", intent="sohbet", relation="new", task_shape=None,
+        payload = dict(kind="chat", intent="sohbet", relation="new", task_shape=None, memory_question=False,
                        domain_id=None, expert_id=None, references=[], missing_fields=[],
                        action=None, reply="Merhaba")
         payload.update(self.answers.pop(0))
@@ -311,7 +311,7 @@ class TextSessionTests(unittest.TestCase):
                 if kind == "decision":
                     content = dict(schema_version=1, kind="brain_decision",
                         payload=dict(kind="chat", intent="sohbet", relation="new",
-                                     task_shape=None, domain_id=None, expert_id=None,
+                                     task_shape=None, memory_question=False, domain_id=None, expert_id=None,
                                      references=[], missing_fields=[], action=None, reply=content))
                 return ModelReply(route.model_id, json.dumps(content))
 

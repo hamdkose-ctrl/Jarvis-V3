@@ -125,6 +125,7 @@ class BrainPromptTests(BrainCase):
 class BrainDecideTests(BrainCase):
     def decision(self, request, **payload):
         values = {"reply": "Anladım.", "kind": "chat", "intent": "sohbet", "relation": None,
+                  "memory_question": False,
                   "domain_id": None, "expert_id": None, "task_shape": None,
                   "references": [], "missing_fields": [], "action": None}
         values.update(payload)
@@ -217,7 +218,7 @@ class BrainDecideTests(BrainCase):
         fact = self.memory.set_knowledge("renk kodu", "ZEFIR7841", source="sentetik",
                                          updated_at=datetime.now(timezone.utc))
         for selection, expected in (("knowledge:0", True), ("knowledge:9", False), ("none", False)):
-            req = self.origin.create(uuid4().hex, datetime.now(timezone.utc), text="Kayıtlı renk kodum neydi?")
+            req = self.origin.create(uuid4().hex, datetime.now(timezone.utc), text="Kayıtlı renk kodu neydi?")
             self.memory.record_request(self.conversation, req, origin=self.origin)
             context = build_context(self.memory, self.conversation, req, origin=self.origin,
                                     include_recall=True)
@@ -250,6 +251,57 @@ class BrainDecideTests(BrainCase):
         self.assertIn("kayıt bulamadım", result.reply_text)
         self.assertNotIn("#FF5733", result.reply_text)
         self.assertEqual(len(self.adapter.calls), 1)
+
+    async def test_memory_answer_refuses_other_records_and_old_questions_after_forget(self):
+        now = datetime.now(timezone.utc)
+        fact = self.memory.set_knowledge("renk kodu", "ZEFIR7841", source="sentetik", updated_at=now)
+        self.memory.set_knowledge("şehir", "Ankara", source="sentetik şehir", updated_at=now)
+        old = self.origin.create(uuid4().hex, now, text="Kayıtlı renk kodu neydi?")
+        self.memory.record_request(self.conversation, old, origin=self.origin)
+        middle = self.origin.create(uuid4().hex, datetime.now(timezone.utc), text="İki artı iki?")
+        self.memory.record_request(self.conversation, middle, origin=self.origin)
+
+        async def ask(untrusted_selection):
+            req = self.origin.create(uuid4().hex, datetime.now(timezone.utc),
+                                     text="Kayıtlı renk kodu neydi?")
+            self.memory.record_request(self.conversation, req, origin=self.origin)
+            context = build_context(self.memory, self.conversation, req, origin=self.origin,
+                                    history_limit=1, include_recall=True)
+            self.assertIn(old.request_id, {turn.request.request_id for turn in context.recalled_events})
+            first = self.decision(req, memory_question=True, reply="Hatırlıyorum: #FF5733.")
+            calls = []
+            class Hub:
+                async def generate(self, call, **_):
+                    calls.append(call)
+                    if len(calls) == 1:
+                        return ModelReply("model", first, "local")
+                    candidates = json.loads(call.messages[1].text)["candidates"]
+                    picked = [r["id"] for r in candidates if untrusted_selection in r.values()]
+                    if not picked:
+                        raise AssertionError("the distractor must be present in the actual selector input")
+                    return ModelReply("model", json.dumps({"ids": picked}), "local")
+            return await decide(Hub(), self.profile, context, self.catalog, route=self.route)
+
+        wrong = await ask("Ankara")
+        self.assertIn("kayıt bulamadım", wrong.reply_text)
+        self.assertNotIn("Ankara", wrong.reply_text)
+        self.assertTrue(self.memory.delete_knowledge(fact.key, expected_version=fact.version))
+        for wrong_selection in ("Ankara", old.text):
+            wrong = await ask(wrong_selection)
+            self.assertIn("kayıt bulamadım", wrong.reply_text)
+            self.assertNotIn("Ankara", wrong.reply_text)
+            self.assertNotIn(old.text, wrong.reply_text)
+            self.assertNotIn("#FF5733", wrong.reply_text)
+            self.assertEqual(wrong.memory_sources, ())
+
+    async def test_missing_memory_disposition_does_not_publish_free_text(self):
+        context = self.ask("Favori kodumu hatırlıyor musun?")
+        first = json.loads(self.decision(context.request, reply="Hatırlıyorum: #FF5733."))
+        first["payload"].pop("memory_question", None)
+        self.adapter.answer = json.dumps(first)
+        with self.assertRaises(BrainContractError):
+            await decide(self.providers, self.profile, context, self.catalog, route=self.route)
+        self.assertEqual(len(self.adapter.calls), 2)
 
     async def test_task_does_not_turn_recalled_memory_into_authority_or_an_extra_call(self):
         fact = self.memory.set_knowledge("dosya", "eski hedef", source="sentetik",
