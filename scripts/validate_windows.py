@@ -30,6 +30,7 @@ REQUIRED_TESTS = frozenset({
     "test_text_session.TextSessionTests.test_memory_target_handles_turkish_inflection_and_refuses_negated_record",
     "test_text_session.TextSessionTests.test_memory_target_matches_confirmed_turkish_suffix_but_not_neighbouring_records",
     "test_text_session.TextSessionTests.test_memory_target_requires_agreement_and_finds_collisions_before_model_label",
+    "test_text_session.TextSessionTests.test_memory_matches_possessive_record_name_without_falling_back",
     "test_text_session.TextSessionTests.test_reopened_history_stays_local_but_current_session_still_reaches_brain",
     "test_brain.BrainDecideTests.test_memory_answer_refuses_other_records_and_old_questions_after_forget",
     "test_brain.BrainDecideTests.test_missing_memory_disposition_does_not_publish_free_text",

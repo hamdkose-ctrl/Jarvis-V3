@@ -60,9 +60,9 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
         "Kayıt değerini reply içinde tahmin etme; doğrulanmış kaydı JARVIS gösterecek. "
         "Bir kayıt sorusunda memory_target tek istenen bilginin adıdır: "
         '{"label":"etiketin yalın biçimi","mention":"kullanıcının sözündeki aynen alıntılanan ad"}. '
-        "Etiketi kısa yaz, olumsuzlanan veya yalnız karşılaştırılan bilgiyi seçme. "
-        '«Renk kodumu hatırlıyor musun?» için label="renk kodu", mention="Renk kodumu". '
-        '«Şehir değil, renk kodu neydi?» için label ve mention="renk kodu"; şehir değil. '
+        "Kullanıcının istediği kaydın ayırt edici tam adını yaz; tek başına bilgi türünü yazma. "
+        "Alıntı, nesneyi ayırt eden sözcükler dahil aynı kaydı göstermeli; sözcük ekleme veya çıkarma. "
+        "Olumsuzlanan veya yalnız karşılaştırılan bilgiyi seçme. "
         "Hedef net değilse veya kayıt sorusu değilse memory_target=null. "
         "Örneğin daha önce verdiği bir numarayı sorarsa, görünürde numara olmasa da memory_question=true. "
         "Normal sohbet, açıkça kurgu veya tahmin istenmesi, genel bilgi ve geçmiş işlem denetiminde "

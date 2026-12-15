@@ -327,6 +327,49 @@ class TextSessionTests(unittest.TestCase):
         self.assertIn("kayıt bulamadım", missing)
         self.assertNotIn("BARE_FIXTURE_144", missing)
 
+    def test_memory_matches_possessive_record_name_without_falling_back(self):
+        now = datetime.now(timezone.utc)
+        saved = self.memory.set_knowledge("salon perdesi rengi", "SALON_FIXTURE_921",
+                                          source="fixture-salon", updated_at=now)
+        other = self.memory.set_knowledge("mutfak perdesi rengi", "MUTFAK_FIXTURE_726",
+                                          source="fixture-kitchen", updated_at=now)
+
+        def ask(text, label, mention):
+            return self.session(text + "\n", {
+                "memory_question": True, "reply": "Tahmin",
+                "memory_target": {"label": label, "mention": mention},
+            })
+
+        question = "Salon perdesinin rengini hatırlatır mısın?"
+        mention = "Salon perdesinin rengini"
+        with self.subTest("observed full name"):
+            for label in (saved.key, "salon perdesinin rengi", mention):
+                out = ask(question, label, mention)
+                self.assertIn(saved.value, out)
+                self.assertNotIn(other.value, out)
+        with self.subTest("the complete inflection is observed despite a clipped quote"):
+            out = ask(question, saved.key, "salon perdesinin rengi")
+            self.assertIn(saved.value, out)
+            out = ask("Mutfak perdesinin rengini söyle.", saved.key, "salon perdesinin rengi")
+            self.assertIn("kayıt bulamadım", out)
+            self.assertNotIn(saved.value, out)
+        with self.subTest("a different qualifier cannot substitute for the target"):
+            out = ask(question, other.key, mention)
+            self.assertIn("kayıt bulamadım", out)
+            self.assertNotIn(other.value, out)
+        literal = self.memory.set_knowledge("salon perdesinin rengi", "COLLISION_FIXTURE_761",
+                                            source="fixture-collision", updated_at=now)
+        with self.subTest("both observed forms are ambiguous"):
+            out = ask(question, saved.key, mention)
+            self.assertIn("kayıt bulamadım", out)
+            self.assertNotIn(saved.value, out)
+            self.assertNotIn(literal.value, out)
+        self.assertTrue(self.memory.delete_knowledge(literal.key, expected_version=literal.version))
+        self.assertTrue(self.memory.delete_knowledge(saved.key, expected_version=saved.version))
+        out = ask(question, saved.key, mention)
+        self.assertIn("kayıt bulamadım", out)
+        self.assertNotIn(other.value, out)
+
     def test_memory_target_requires_agreement_and_finds_collisions_before_model_label(self):
         now = datetime.now(timezone.utc)
         flower = self.memory.set_knowledge("favori çiçek", "FLOWER_CASE_427",
