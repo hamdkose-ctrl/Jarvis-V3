@@ -39,6 +39,7 @@ class DocumentRead:
     source: SelectedFile
     digest: str
     values: tuple[SourceValue, ...]
+    limitations: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,7 +114,7 @@ def inventory(folder):
         raise FileObservationError("inventory_unavailable") from exc
 
 
-def read_document(selection, *, byte_budget):
+def read_document(selection, *, byte_budget, structured_limits=None):
     """Read exactly the selected version within a caller-supplied byte budget."""
     if not isinstance(selection, SelectedFile):
         raise FileObservationError("selection_required")
@@ -122,7 +123,8 @@ def read_document(selection, *, byte_budget):
     if selection.size > byte_budget:
         raise FileObservationError("budget_exceeded")
     suffix = selection.path.suffix.casefold()
-    if suffix not in (".txt", ".csv", ".md"):
+    structured = suffix in (".pdf", ".docx", ".xlsx") and structured_limits is not None
+    if suffix not in (".txt", ".csv", ".md") and not structured:
         raise FileObservationError("unsupported_format")
     try:
         if _observe(selection.path) != selection:
@@ -142,6 +144,10 @@ def read_document(selection, *, byte_budget):
             os.close(fd)
     except OSError as exc:
         raise FileObservationError("read_unavailable") from exc
+    if structured:
+        from .structured_documents import decode_structured
+        values, limitations = decode_structured(raw, suffix, structured_limits)
+        return DocumentRead(selection, sha256(raw).hexdigest(), values, limitations)
     try:
         text = raw.decode("utf-8-sig", errors="strict")
         if suffix == ".csv":
@@ -157,7 +163,7 @@ def read_document(selection, *, byte_budget):
     return DocumentRead(selection, sha256(raw).hexdigest(), values)
 
 
-def read_documents(selections, *, byte_budget):
+def read_documents(selections, *, byte_budget, structured_limits=None):
     """Keep source identities and per-file failures; no writes or silent skips."""
     if type(byte_budget) is not int or byte_budget < 0:
         raise FileObservationError("invalid_budget")
@@ -172,7 +178,7 @@ def read_documents(selections, *, byte_budget):
         # Charge attempted input too, even when a decoder rejects it.
         remaining -= selection.size
         try:
-            results.append(read_document(selection, byte_budget=selection.size))
+            results.append(read_document(selection, byte_budget=selection.size, structured_limits=structured_limits))
         except FileObservationError as exc:
             results.append(ReadFailure(selection, str(exc)))
     return tuple(results)

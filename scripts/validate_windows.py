@@ -21,6 +21,9 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_structured_preflight.StructuredPreflightTests.test_rejects_bad_zip_before_engine",
+    "test_structured_preflight.StructuredPreflightTests.test_rejects_expansion_and_unsafe_xml",
+    "test_structured_preflight.StructuredPreflightTests.test_explicit_limits_required",
     "test_document_analysis.DocumentAnalysisTests.test_exact_multi_file_group_totals_and_sources",
     "test_document_analysis.DocumentAnalysisTests.test_duplicate_policy_is_explicit",
     "test_document_analysis.DocumentAnalysisTests.test_invalid_rows_and_sources_are_not_success",
