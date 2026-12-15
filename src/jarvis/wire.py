@@ -93,24 +93,14 @@ def _object(value, names):
     return value
 
 
-def _strict_json(raw: str):
+def _payload(raw: str, kind: str) -> dict:
     if type(raw) is not str:
         raise ValueError("JSON text required")
     try:
-        return json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_reject_constant)
+        envelope = json.loads(raw, object_pairs_hook=_unique_object,
+                              parse_constant=_reject_constant)
     except (ValueError, RecursionError, OverflowError):
         raise ValueError("invalid JSON message") from None
-
-
-def decode_publication_check(raw: str) -> tuple[bool, bool]:
-    data = _object(_strict_json(raw), ("safe_reply", "safe_original"))
-    if any(type(value) is not bool for value in data.values()):
-        raise ValueError("publication check requires booleans")
-    return data["safe_reply"], data["safe_original"]
-
-
-def _payload(raw: str, kind: str) -> dict:
-    envelope = _strict_json(raw)
     _object(envelope, ("schema_version", "kind", "payload"))
     if (type(envelope["schema_version"]) is not int
             or envelope["schema_version"] != SCHEMA_VERSION
@@ -187,7 +177,7 @@ def _proposal_payload(raw, kind, cls, request):
     names = [item.name for item in fields(cls) if item.name != "request"]
     payload = _payload(raw, kind)
     if cls is BrainDecision and type(payload) is dict:
-        payload = {"local_effect": None, **payload}
+        payload = {"local_effect": None, "recall_context": False, **payload}
     # Correlation is the trusted caller's binding, not model evidence: an echoed id
     # is optional, and a wrong one is still rejected instead of being rewritten.
     expected = set(names)

@@ -117,6 +117,7 @@ class BrainDecision:
     reply: str | None = field(default=None, repr=False)
     local_effect: LocalEffect | None = field(default=None, repr=False)
     memory_question: bool = False
+    recall_context: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.request, Request) or self.request.text is None:
@@ -129,6 +130,9 @@ class BrainDecision:
                 or self.task_shape is not None or self.domain_id is not None or self.expert_id is not None
                 or self.references or self.action is not None or self.local_effect is not None)):
             raise ValueError("memory question requires plain chat without actions or references")
+        if type(self.recall_context) is not bool or (self.recall_context and (
+                self.kind not in (DecisionKind.CHAT, DecisionKind.EXPLANATION))):
+            raise ValueError("personalization requires a conversational reply")
         if self.relation is not None and not isinstance(self.relation, GoalRelation):
             raise ValueError("invalid goal relation")
         if self.task_shape is not None and not isinstance(self.task_shape, TaskShape):

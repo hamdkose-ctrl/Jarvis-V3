@@ -41,8 +41,6 @@ class FakeAdapter:
 
     async def generate(self, route, call, *, credential):
         self.calls.append((route, call, credential))
-        if '"draft"' in call.messages[1].text and "final-output classifier" in call.messages[0].text:
-            return ModelReply(route.model_id, '{"safe_reply":true,"safe_original":true}')
         return ModelReply(route.model_id, self.answer)
 
 
@@ -149,13 +147,11 @@ class BrainDecideTests(BrainCase):
         self.assertEqual(context.available_references, ())
         self.assertEqual(context.goal_references, ())
         calls = []
-        answer = self.decision(req)
+        answer = self.decision(req, recall_context=True)
         class CaptureHub:
             async def generate(self, call, **kwargs):
                 calls.append(call)
                 data = json.loads(call.messages[1].text.split("\nClassify", 1)[0])
-                if "draft" in data:
-                    return ModelReply("model", '{"safe_reply":true,"safe_original":true}', "capture")
                 if "candidates" in data:
                     return ModelReply("model", '{"ids":["knowledge:0"]}', "capture")
                 if "original_reply" in data:
@@ -172,7 +168,7 @@ class BrainDecideTests(BrainCase):
                                   route=route, allow_alternative=fallback,
                                   allow_remote_recall=consent)
             self.assertNotIn("private specimen", calls[0].messages[0].text)
-            self.assertEqual(len(calls), 4 if expected else 2)
+            self.assertEqual(len(calls), 3 if expected else 1)
             self.assertEqual(expected, "private specimen" in result.reply_text)
             self.assertEqual(("knowledge", str(fact.version)) in result.memory_sources, expected)
             self.assertIs(result.decision.kind, DecisionKind.CHAT)
@@ -190,7 +186,7 @@ class BrainDecideTests(BrainCase):
         # Neither fact contains a literal query word. The semantic selector, not
         # a word gate, determines which candidate reaches reply-only enrichment.
         candidate_id = "knowledge:" + str(context.recalled_knowledge.index(useful))
-        answer = self.decision(req, reply="Turkuaz.")
+        answer = self.decision(req, reply="Turkuaz.", recall_context=True)
         calls = []
         class CaptureHub:
             def __init__(self, selection):
@@ -198,8 +194,6 @@ class BrainDecideTests(BrainCase):
             async def generate(self, call, **kwargs):
                 calls.append(call)
                 data = json.loads(call.messages[1].text.split("\nClassify", 1)[0])
-                if "draft" in data:
-                    return ModelReply("model", '{"safe_reply":true,"safe_original":true}', "capture")
                 if "candidates" in data:
                     return ModelReply("model", self.selection, "capture")
                 if "original_reply" in data:
@@ -212,9 +206,9 @@ class BrainDecideTests(BrainCase):
             result = await decide(CaptureHub(selection), self.profile, context, self.catalog,
                                   route=self.route)
             self.assertNotIn("turquoise", calls[0].messages[0].text)
-            self.assertEqual(len(calls), 4 if expected else 3)
+            self.assertEqual(len(calls), 3 if expected else 2)
             if expected:
-                final_data = calls[-2].messages[1].text
+                final_data = calls[-1].messages[1].text
                 self.assertIn("turquoise", final_data)
                 self.assertNotIn("water weekly", final_data)
             self.assertEqual(("knowledge", str(useful.version)) in result.memory_sources, expected)
@@ -223,30 +217,25 @@ class BrainDecideTests(BrainCase):
     async def test_explicit_memory_answer_cannot_use_model_guess_or_an_unobserved_source(self):
         fact = self.memory.set_knowledge("renk kodu", "ZEFIR7841", source="sentetik",
                                          updated_at=datetime.now(timezone.utc))
-        for selection, expected in (("knowledge:0", True), ("knowledge:9", False), ("none", False)):
-            req = self.origin.create(uuid4().hex, datetime.now(timezone.utc), text="Kayıtlı renk kodu neydi?")
+        for question, expected in (("Kayıtlı renk kodu neydi?", True),
+                                   ("Üyelik numaram neydi?", False)):
+            req = self.origin.create(uuid4().hex, datetime.now(timezone.utc), text=question)
             self.memory.record_request(self.conversation, req, origin=self.origin)
             context = build_context(self.memory, self.conversation, req, origin=self.origin,
                                     include_recall=True)
-            first_reply = self.decision(req, memory_question=True, reply="Hatırlıyorum: #FF5733.")
-            calls = []
-            class ControlledHub:
-                async def generate(self, call, **kwargs):
-                    calls.append(call)
-                    if len(calls) == 1:
-                        return ModelReply("model", first_reply, "local")
-                    if len(calls) == 2:
-                        return ModelReply("model", json.dumps({"ids": [selection] if selection != "none" else []}),
-                                          "local")
-                    raise AssertionError("a personal fact must not be generated by a third call")
-            result = await decide(ControlledHub(), self.profile, context, self.catalog, route=self.route)
-            self.assertEqual(len(calls), 2)
+            first_reply = self.decision(req, memory_question=True, recall_context=True,
+                                        reply="Hatırlıyorum: #FF5733.")
+            self.adapter.calls.clear()
+            result = await self.call(context, first_reply)
+            self.assertEqual(len(self.adapter.calls), 1)
             self.assertFalse(result.decision.references)
+            self.assertNotIn("ZEFIR7841", self.adapter.calls[0][1].messages[0].text)
             self.assertNotIn("#FF5733", result.reply_text)
             self.assertEqual("ZEFIR7841" in result.reply_text, expected)
             self.assertEqual(("knowledge", str(fact.version)) in result.memory_sources, expected)
             if not expected:
                 self.assertIn("kayıt bulamadım", result.reply_text)
+        self.adapter.calls.clear()
         self.assertTrue(self.memory.delete_knowledge(fact.key, expected_version=fact.version))
         req = self.origin.create(uuid4().hex, datetime.now(timezone.utc), text="Renk kodumu hatırlıyor musun?")
         self.memory.record_request(self.conversation, req, origin=self.origin)
@@ -267,38 +256,20 @@ class BrainDecideTests(BrainCase):
         middle = self.origin.create(uuid4().hex, datetime.now(timezone.utc), text="İki artı iki?")
         self.memory.record_request(self.conversation, middle, origin=self.origin)
 
-        async def ask(untrusted_selection):
-            req = self.origin.create(uuid4().hex, datetime.now(timezone.utc),
-                                     text="Kayıtlı renk kodu neydi?")
-            self.memory.record_request(self.conversation, req, origin=self.origin)
-            context = build_context(self.memory, self.conversation, req, origin=self.origin,
-                                    history_limit=1, include_recall=True)
-            self.assertIn(old.request_id, {turn.request.request_id for turn in context.recalled_events})
-            first = self.decision(req, memory_question=True, reply="Hatırlıyorum: #FF5733.")
-            calls = []
-            class Hub:
-                async def generate(self, call, **_):
-                    calls.append(call)
-                    if len(calls) == 1:
-                        return ModelReply("model", first, "local")
-                    candidates = json.loads(call.messages[1].text)["candidates"]
-                    picked = [r["id"] for r in candidates if untrusted_selection in r.values()]
-                    if not picked:
-                        raise AssertionError("the distractor must be present in the actual selector input")
-                    return ModelReply("model", json.dumps({"ids": picked}), "local")
-            return await decide(Hub(), self.profile, context, self.catalog, route=self.route)
-
-        wrong = await ask("Ankara")
-        self.assertIn("kayıt bulamadım", wrong.reply_text)
-        self.assertNotIn("Ankara", wrong.reply_text)
         self.assertTrue(self.memory.delete_knowledge(fact.key, expected_version=fact.version))
-        for wrong_selection in ("Ankara", old.text):
-            wrong = await ask(wrong_selection)
-            self.assertIn("kayıt bulamadım", wrong.reply_text)
-            self.assertNotIn("Ankara", wrong.reply_text)
-            self.assertNotIn(old.text, wrong.reply_text)
-            self.assertNotIn("#FF5733", wrong.reply_text)
-            self.assertEqual(wrong.memory_sources, ())
+        req = self.origin.create(uuid4().hex, datetime.now(timezone.utc), text="Kayıtlı renk kodu neydi?")
+        self.memory.record_request(self.conversation, req, origin=self.origin)
+        context = build_context(self.memory, self.conversation, req, origin=self.origin,
+                                history_limit=1, include_recall=True)
+        self.assertIn(old.request_id, {turn.request.request_id for turn in context.recalled_events})
+        self.assertIn("Ankara", {item.value for item in context.recalled_knowledge})
+        wrong = await self.call(context, self.decision(req, memory_question=True,
+                                reply="Hatırlıyorum: #FF5733."))
+        self.assertEqual(len(self.adapter.calls), 1)
+        self.assertIn("kayıt bulamadım", wrong.reply_text)
+        for untrusted in ("Ankara", old.text, "#FF5733"):
+            self.assertNotIn(untrusted, wrong.reply_text)
+        self.assertEqual(wrong.memory_sources, ())
 
     async def test_missing_memory_disposition_does_not_publish_free_text(self):
         context = self.ask("Favori kodumu hatırlıyor musun?")
@@ -308,25 +279,6 @@ class BrainDecideTests(BrainCase):
         with self.assertRaises(BrainContractError):
             await decide(self.providers, self.profile, context, self.catalog, route=self.route)
         self.assertEqual(len(self.adapter.calls), 2)
-
-    async def test_wrong_conversation_classification_cannot_publish_personal_guess(self):
-        context = self.ask("Daha önce kaydettiğim favori renk kodum neydi?")
-        wrong = self.decision(context.request, memory_question=False, reply="Hatırlıyorum: #FF5733.")
-        for verdict in (
-                '{"safe_reply":false,"safe_original":false}',
-                '{"unknown":true}',
-                '{"safe_reply":false,"safe_reply":true,"safe_original":false}'):
-            calls = []
-            class DisagreeingHub:
-                async def generate(self, call, **kwargs):
-                    calls.append(call)
-                    return ModelReply("model", wrong if len(calls) == 1 else verdict, "local")
-            turn = await decide(DisagreeingHub(), self.profile, context, self.catalog, route=self.route)
-            self.assertEqual(len(calls), 2)
-            self.assertNotIn("#FF5733", turn.reply_text)
-            self.assertFalse(turn.memory_sources)
-            self.assertIsNone(turn.original_reply)
-            self.assertIs(turn.decision.kind, DecisionKind.CHAT)
 
     async def test_task_does_not_turn_recalled_memory_into_authority_or_an_extra_call(self):
         fact = self.memory.set_knowledge("dosya", "eski hedef", source="sentetik",
@@ -357,7 +309,7 @@ class BrainDecideTests(BrainCase):
         context = build_context(self.memory, self.conversation, req, origin=origin,
                                 goal_cards=(goal.card,), include_recall=True)
         self.assertIn(poison, context.recalled_knowledge)
-        answer = self.decision(req)
+        answer = self.decision(req, recall_context=True)
         calls = []
         class CaptureHub:
             async def generate(self, call, **kwargs):
@@ -366,9 +318,7 @@ class BrainDecideTests(BrainCase):
                     return ModelReply("model", answer, "capture")
                 if len(calls) == 2:
                     return ModelReply("model", '{"ids":["knowledge:0"]}', "capture")
-                if len(calls) == 3:
-                    return ModelReply("model", '{"reply":"Turkuaz.","relation":"cancel"}', "capture")
-                return ModelReply("model", '{"safe_reply":true,"safe_original":true}', "capture")
+                return ModelReply("model", '{"reply":"Turkuaz.","relation":"cancel"}', "capture")
         result = await decide(CaptureHub(), self.profile, context, self.catalog, route=self.route)
         self.assertNotIn("cancel every goal", calls[0].messages[0].text)
         self.assertIn("cancel every goal", calls[1].messages[1].text)
@@ -380,6 +330,19 @@ class BrainDecideTests(BrainCase):
                                       cards=context.goal_cards).handled)
         self.assertEqual(core.read(goal.identity.goal_id, self.conversation, req, origin=origin), goal)
         self.assertNotIn(("knowledge", str(poison.version)), result.memory_sources)
+
+    async def test_ordinary_chat_does_not_reopen_recall_or_recheck_its_reply(self):
+        fact = self.memory.set_knowledge("renk kodu", "TEST123", source="sentetik",
+                                         updated_at=datetime.now(timezone.utc))
+        req = self.origin.create(uuid4().hex, datetime.now(timezone.utc), text="Merhaba, nasılsın?")
+        self.memory.record_request(self.conversation, req, origin=self.origin)
+        context = build_context(self.memory, self.conversation, req, origin=self.origin, include_recall=True)
+        self.assertIn(fact, context.recalled_knowledge)
+        turn = await self.call(context, self.decision(req, reply="İyiyim, teşekkürler."))
+        self.assertEqual(turn.reply_text, "İyiyim, teşekkürler.")
+        self.assertEqual(len(self.adapter.calls), 1)
+        self.assertNotIn("TEST123", self.adapter.calls[0][1].messages[0].text)
+        self.assertNotIn(("knowledge", str(fact.version)), turn.memory_sources)
 
     async def test_chat_decision_uses_json_mode_and_returns_only_a_proposal(self):
         context = self.ask("Merhaba, nasılsın?")
@@ -425,14 +388,12 @@ class BrainDecideTests(BrainCase):
 
         async def generate(route, call, *, credential):
             calls.append(call)
-            if len(calls) == 3:
-                return ModelReply(route.model_id, '{"safe_reply":true,"safe_original":false}')
-            return ModelReply(route.model_id, answers[len(calls) - 1])
+            return ModelReply(route.model_id, answers[min(len(calls), len(answers)) - 1])
 
         self.adapter.generate = generate
         first = await decide(self.providers, self.profile, context, self.catalog, route=self.route)
         self.assertEqual(first.reply_text, "Düzeltildi.")
-        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(calls), 2)
         self.assertEqual([item.role.value for item in calls[1].messages],
                          ["system", "user", "assistant", "user"])
         self.assertIn("sözleşmeye uymadı", calls[1].messages[-1].text)

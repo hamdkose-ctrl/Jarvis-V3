@@ -191,8 +191,6 @@ class TextSessionTests(unittest.TestCase):
     async def generate(self, route, call, *, credential):
         if route == self.primary:
             raise ProviderError(ProviderProblem.RATE_LIMITED, retry_after=60)
-        if '"draft"' in call.messages[1].text and "final-output classifier" in call.messages[0].text:
-            return ModelReply(route.model_id, '{"safe_reply":true,"safe_original":true}')
         payload = dict(kind="chat", intent="sohbet", relation="new", task_shape=None, memory_question=False,
                        domain_id=None, expert_id=None, references=[], missing_fields=[],
                        action=None, reply="Merhaba")
@@ -302,9 +300,7 @@ class TextSessionTests(unittest.TestCase):
             ("decision", "4"),
             ("selector", {"ids": ["knowledge:0"]}),
             ("enrichment", {"reply": "Sonuç dört."}),
-            ("publication", {"safe_reply": True, "safe_original": True}),
             ("decision", "Bu bilgi elimde yok."),
-            ("publication", {"safe_reply": True, "safe_original": False}),
         ]
 
         class LocalModel:
@@ -315,7 +311,8 @@ class TextSessionTests(unittest.TestCase):
                 if kind == "decision":
                     content = dict(schema_version=1, kind="brain_decision",
                         payload=dict(kind="chat", intent="sohbet", relation="new",
-                                     task_shape=None, memory_question=False, domain_id=None, expert_id=None,
+                                     task_shape=None, memory_question=False, recall_context=(content == "4"),
+                                     domain_id=None, expert_id=None,
                                      references=[], missing_fields=[], action=None, reply=content))
                 return ModelReply(route.model_id, json.dumps(content))
 
@@ -338,33 +335,6 @@ class TextSessionTests(unittest.TestCase):
         self.assertEqual(expected, [])
         self.assertNotIn("turkuaz", captured[-1][1])
         self.assertNotIn("Sonuç dört.", captured[-1][1])
-
-    def test_wrong_memory_classification_never_shows_or_saves_guess(self):
-        route = ModelRoute("local-check", "brain", ModelAccess.LOCAL)
-        sent = []
-        class LocalModel:
-            async def generate(self, route, call, *, credential):
-                data = json.loads(call.messages[1].text.split("\nClassify", 1)[0])
-                sent.append(data)
-                if "draft" in data:
-                    return ModelReply(route.model_id, '{"safe_reply":false,"safe_original":false}')
-                return ModelReply(route.model_id, json.dumps(dict(schema_version=1,
-                    kind="brain_decision", payload=dict(kind="chat", intent="sohbet",
-                        relation="new", memory_question=False, task_shape=None, domain_id=None,
-                        expert_id=None, references=[], missing_fields=[], action=None,
-                        reply="Hatırlıyorum: #FF5733."))))
-
-        hub = ProviderHub((ProviderBinding(route, LocalModel(), (ModelClass.BRAIN,)),))
-        output = io.StringIO()
-        with patch("sys.stdin", io.StringIO("Kayıtlı renk kodumu hatırlıyor musun?\n")), redirect_stdout(output):
-            self.assertEqual(text_session(self.profile, perf_counter(), hub=hub, route=route,
-                                         conversation_id=self.conversation), 0)
-        self.assertEqual(len(sent), 2)
-        self.assertIn("#FF5733", sent[1]["draft"])
-        self.assertNotIn("#FF5733", output.getvalue())
-        saved = self.memory.history(self.conversation)[0].reply
-        self.assertIn("yanıtı doğrulayamadım", saved)
-        self.assertNotIn("#FF5733", saved)
 
     def test_two_independent_turns_keep_actual_provider(self):
         self.session("Merhaba\nBir renk söyle\n", {}, {"reply": "Mavi"})
