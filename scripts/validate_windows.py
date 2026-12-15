@@ -21,6 +21,18 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_web_research.BrowserReadTests.test_observed_content_once_not_navigation",
+    "test_web_research.BrowserReadTests.test_changed_or_empty_or_malformed_page_rejected",
+    "test_web_research.BrowserReadTests.test_timeout_and_cancellation_not_success",
+    "test_web_research.BrowserReadTests.test_invalid_url_and_timeout_no_read",
+    "test_web_research.EvidenceTests.test_literal_evidence_and_truncation",
+    "test_web_research.EvidenceTests.test_date_roles_are_separate_and_unknown_stays_unknown",
+    "test_web_research.EvidenceTests.test_wrong_date_and_other_page_rejected",
+    "test_web_research.VideoTests.test_exact_video_identity_and_host",
+    "test_web_research.VideoTests.test_player_buffering_and_wrong_identity_not_success",
+    "test_web_research.VideoTests.test_seek_observes_position_and_rejects_unknown",
+    "test_web_research.AnalysisTests.test_exact_arithmetic_and_zero_baseline",
+    "test_web_research.AnalysisTests.test_nonfinite_and_missing_assumption_rejected",
     "test_llama_cpp_adapter.LocalEngineTests.test_budget_includes_context_compute_and_host_mapped_weights",
     "test_llama_cpp_adapter.LocalEngineTests.test_catalog_has_only_one_local_route",
     "test_llama_cpp_adapter.LocalEngineTests.test_windows_local_listener_pid_matches_only_actual_owner",

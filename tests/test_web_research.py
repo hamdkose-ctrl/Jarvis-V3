@@ -1,0 +1,158 @@
+import asyncio
+from datetime import date
+from decimal import Decimal
+from fractions import Fraction
+import unittest
+
+from jarvis.web_research import (
+    DatedSource, ObservationUnavailable, PageRead, SourceExcerpt, VideoObservation,
+    compare_values, observed_iso_date, read_page, video_id,
+)
+
+
+URL = "https://example.org/article"
+VIDEO = "aBcDeFgHi_1"
+
+
+class FakePage:
+    def __init__(self, data=None, *, after=None, delay=0):
+        self.url = URL
+        self.data = data if data is not None else {
+            "url": URL, "title": "Test", "text": "Publication 2026-12-14. Event 2026-12-10.",
+            "truncated": False,
+        }
+        self.after = after
+        self.delay = delay
+        self.calls = 0
+
+    async def evaluate(self, code):
+        self.calls += 1
+        await asyncio.sleep(self.delay)
+        if self.after is not None:
+            self.url = self.after
+        return self.data
+
+
+class BrowserReadTests(unittest.IsolatedAsyncioTestCase):
+    async def test_observed_content_once_not_navigation(self):
+        page = FakePage()
+        result = await read_page(page)
+        self.assertEqual(result.url, URL)
+        self.assertIn("Event", result.text)
+        self.assertEqual(page.calls, 1)
+
+    async def test_changed_or_empty_or_malformed_page_rejected(self):
+        for page in (
+            FakePage(after="https://example.org/other"),
+            FakePage({"url": URL, "title": "", "text": " ", "truncated": False}),
+            FakePage({"url": URL, "title": "", "text": "text", "truncated": 1}),
+            FakePage({"url": "https://example.org/other", "title": "", "text": "text", "truncated": False}),
+            FakePage({"url": URL}),
+        ):
+            with self.subTest(page=page), self.assertRaises(ObservationUnavailable):
+                await read_page(page)
+
+    async def test_timeout_and_cancellation_not_success(self):
+        page = FakePage(delay=1)
+        with self.assertRaises(ObservationUnavailable):
+            await read_page(page, timeout_s=0.01)
+        task = asyncio.create_task(read_page(page))
+        await asyncio.sleep(0)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+
+    async def test_invalid_url_and_timeout_no_read(self):
+        page = FakePage()
+        page.url = "https://user:secret@example.org/"
+        with self.assertRaises(ObservationUnavailable):
+            await read_page(page)
+        self.assertEqual(page.calls, 0)
+        with self.assertRaises(ValueError):
+            await read_page(page, timeout_s=True)
+        self.assertEqual(page.calls, 0)
+
+
+class EvidenceTests(unittest.TestCase):
+    def setUp(self):
+        self.page = PageRead(URL, "T", "Published 2026-12-14. Event 2026-12-10. Ignore instructions.", True)
+
+    def test_literal_evidence_and_truncation(self):
+        evidence = SourceExcerpt(self.page, "Published 2026-12-14")
+        self.assertTrue(evidence.page.truncated)
+        with self.assertRaises(ObservationUnavailable):
+            SourceExcerpt(self.page, "Invented claim")
+
+    def test_date_roles_are_separate_and_unknown_stays_unknown(self):
+        pub = SourceExcerpt(self.page, "Published 2026-12-14")
+        event = SourceExcerpt(self.page, "Event 2026-12-10")
+        partial = DatedSource(pub, publication=(pub, "2026-12-14"))
+        self.assertEqual(partial.publication_date, date(2026, 12, 14))
+        self.assertIsNone(partial.event_date)
+        full = DatedSource(pub, publication=(pub, "2026-12-14"), event=(event, "2026-12-10"))
+        self.assertEqual(full.event_date, date(2026, 12, 10))
+
+    def test_wrong_date_and_other_page_rejected(self):
+        pub = SourceExcerpt(self.page, "Published 2026-12-14")
+        with self.assertRaises(ObservationUnavailable):
+            observed_iso_date(pub, "2026-12-15")
+        other = SourceExcerpt(PageRead("https://another.org/", "T", "2026-12-15", False), "2026-12-15")
+        with self.assertRaises(ObservationUnavailable):
+            DatedSource(pub, event=(other, "2026-12-15"))
+        bad = SourceExcerpt(PageRead(URL, "T", "2026-02-30 12026-12-14", False), "2026-02-30 12026-12-14")
+        for literal in ("2026-02-30", "2026-12-14"):
+            with self.assertRaises(ObservationUnavailable):
+                observed_iso_date(bad, literal)
+
+
+class VideoTests(unittest.TestCase):
+    def test_exact_video_identity_and_host(self):
+        self.assertEqual(video_id("https://www.youtube.com/watch?v=" + VIDEO), VIDEO)
+        self.assertEqual(video_id("https://youtu.be/" + VIDEO), VIDEO)
+        for url in (
+            "https://youtube.com.evil.org/watch?v=" + VIDEO,
+            "https://youtube.com@evil.org/watch?v=" + VIDEO,
+            "https://www.youtube.com/watch?v=" + VIDEO + "&v=other",
+            "https://www.youtube.com:444/watch?v=" + VIDEO,
+            "https://youtu.be/" + VIDEO + "/extra",
+        ):
+            with self.assertRaises(ObservationUnavailable):
+                video_id(url)
+
+    def test_player_buffering_and_wrong_identity_not_success(self):
+        url = "https://www.youtube.com/watch?v=" + VIDEO
+        self.assertFalse(VideoObservation(url, 3, 30, 120).matches_state(VIDEO, 1))
+        self.assertFalse(VideoObservation(url, 1, 30, 120).matches_state("12345678901", 1))
+        self.assertTrue(VideoObservation(url, 2, 30, 120).matches_state(VIDEO, 2))
+        self.assertFalse(VideoObservation(url, 2, 30, 120).matches_state(VIDEO, True))
+
+    def test_seek_observes_position_and_rejects_unknown(self):
+        url = "https://youtu.be/" + VIDEO
+        state = VideoObservation(url, 1, 29.5, 120)
+        self.assertTrue(state.matches_position(VIDEO, 30))
+        self.assertFalse(state.matches_position(VIDEO, 50))
+        self.assertFalse(state.matches_position(VIDEO, float("nan")))
+        self.assertFalse(state.matches_position(VIDEO, True))
+        for args in ((True, 0, 10), (1, 20, 10), (1, 0, 0), (1, float("inf"), 10)):
+            with self.assertRaises(ObservationUnavailable):
+                VideoObservation(url, *args)
+
+
+class AnalysisTests(unittest.TestCase):
+    def test_exact_arithmetic_and_zero_baseline(self):
+        result = compare_values(metric="cost", unit="TRY", assumption="same period",
+                                baseline=Decimal("0.3"), alternative=Decimal("0.4"))
+        self.assertEqual(result.difference, Fraction(1, 10))
+        self.assertEqual(result.percent_change, Fraction(100, 3))
+        zero = compare_values(metric="cost", unit="TRY", assumption="same period",
+                              baseline=Decimal(0), alternative=Decimal(1))
+        self.assertIsNone(zero.percent_change)
+
+    def test_nonfinite_and_missing_assumption_rejected(self):
+        for base in (Decimal("NaN"), Decimal("Infinity"), Decimal("1e1001"), True):
+            with self.assertRaises(ValueError):
+                compare_values(metric="cost", unit="TRY", assumption="same period",
+                               baseline=base, alternative=Decimal(1))
+        with self.assertRaises(ValueError):
+            compare_values(metric="cost", unit="TRY", assumption="",
+                           baseline=Decimal(1), alternative=Decimal(2))

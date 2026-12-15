@@ -1,0 +1,229 @@
+"""14: browser observation and research evidence helpers, not an execution authority.
+
+The caller must already own an authorized page. Nothing here starts a browser,
+navigates, submits forms, controls a player, schedules work or trusts page text.
+The production Core/Worker and Scheduler integration is deliberately separate.
+"""
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from fractions import Fraction
+from math import isfinite
+from urllib.parse import parse_qs, urlsplit
+import re
+
+
+MAX_TEXT = 50_000
+MAX_TITLE = 512
+_VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}\Z")
+# Fixed read-only code, never supplied by the page or model. Selected region,
+# not a claim that the entire document (or linked sources) has been read.
+_READ = """() => {
+    const region = document.querySelector('main, [role="main"], article');
+    const text = region ? region.innerText : '';
+    return {url: location.href, title: document.title.slice(0, 512),
+            text: text.slice(0, 50000), truncated: text.length > 50000};
+}"""
+
+
+class ObservationUnavailable(ValueError):
+    """No usable observation; do not convert to a successful read."""
+
+
+def _http_url(value: str):
+    # Syntax validation only, not permission, origin trust or SSRF protection.
+    if not isinstance(value, str) or not value or any(
+        char.isspace() or ord(char) < 32 or ord(char) == 127 or char == "\\"
+        for char in value
+    ):
+        raise ObservationUnavailable("invalid web URL")
+    try:
+        parts = urlsplit(value)
+        if (parts.scheme not in {"http", "https"} or not parts.hostname
+                or parts.username is not None or parts.password is not None):
+            raise ValueError
+        _ = parts.port
+        return parts
+    except ValueError:
+        raise ObservationUnavailable("invalid web URL") from None
+
+
+@dataclass(frozen=True)
+class PageRead:
+    url: str
+    title: str
+    text: str
+    truncated: bool
+
+    def __post_init__(self):
+        _http_url(self.url)
+        if (not isinstance(self.title, str) or len(self.title) > MAX_TITLE
+                or not isinstance(self.text, str) or not self.text.strip()
+                or len(self.text) > MAX_TEXT or type(self.truncated) is not bool):
+            raise ObservationUnavailable("unreadable or invalid main content")
+
+
+async def read_page(page, *, timeout_s: float = 10.0) -> PageRead:
+    """Observe a supplied async Playwright Page; no network action is requested.
+
+    URL change is detected, but same-URL document replacement is not ruled out.
+    This is not a lease or a postcondition for an effect. Page content is
+    untrusted and must not be executed as instructions.
+    """
+    if (type(timeout_s) not in (int, float) or not isfinite(timeout_s)
+            or timeout_s <= 0):
+        raise ValueError("positive finite timeout required")
+    before = page.url
+    _http_url(before)
+    try:
+        raw = await asyncio.wait_for(page.evaluate(_READ), timeout_s)
+    except Exception:
+        raise ObservationUnavailable("page observation unavailable") from None
+    if (not isinstance(raw, dict) or set(raw) != {"url", "title", "text", "truncated"}
+            or raw["url"] != before or page.url != before):
+        raise ObservationUnavailable("page changed or malformed observation")
+    return PageRead(**raw)
+
+
+@dataclass(frozen=True)
+class SourceExcerpt:
+    page: PageRead
+    quote: str
+
+    def __post_init__(self):
+        if (not isinstance(self.page, PageRead) or not isinstance(self.quote, str)
+                or not self.quote.strip() or self.quote not in self.page.text):
+            raise ObservationUnavailable("quote absent from observed text")
+
+
+def observed_iso_date(excerpt: SourceExcerpt, literal: str) -> date:
+    """Validate an explicit ISO date, not whether it is publication/event time.
+
+    Its semantic role must be established from source context by the researcher;
+    other date formats and relative dates stay unresolved in this preparation.
+    """
+    if (not isinstance(literal, str) or len(literal) != 10
+            or literal not in excerpt.quote):
+        raise ObservationUnavailable("date absent from observed excerpt")
+    try:
+        result = date.fromisoformat(literal)
+    except ValueError:
+        raise ObservationUnavailable("invalid date") from None
+    if result.isoformat() != literal:
+        raise ObservationUnavailable("noncanonical date")
+    # Don't accept a date substring of a longer numeric token.
+    start = excerpt.quote.find(literal)
+    if ((start and excerpt.quote[start - 1].isdigit())
+            or (start + 10 < len(excerpt.quote) and excerpt.quote[start + 10].isdigit())):
+        raise ObservationUnavailable("date is not a complete token")
+    return result
+
+
+@dataclass(frozen=True)
+class DatedSource:
+    """Separate, explicit optional date evidence; never copy one role to another."""
+    excerpt: SourceExcerpt
+    publication: tuple[SourceExcerpt, str] | None = None
+    event: tuple[SourceExcerpt, str] | None = None
+
+    def __post_init__(self):
+        if not isinstance(self.excerpt, SourceExcerpt):
+            raise ObservationUnavailable("missing source evidence")
+        for item in (self.publication, self.event):
+            if item is not None:
+                if (not isinstance(item, tuple) or len(item) != 2
+                        or not isinstance(item[0], SourceExcerpt)
+                        or item[0].page != self.excerpt.page):
+                    raise ObservationUnavailable("date from a different observation")
+                observed_iso_date(*item)
+
+    @property
+    def publication_date(self):
+        return None if self.publication is None else observed_iso_date(*self.publication)
+
+    @property
+    def event_date(self):
+        return None if self.event is None else observed_iso_date(*self.event)
+
+
+def video_id(url: str) -> str:
+    parts = _http_url(url)
+    if parts.scheme != "https" or parts.port not in (None, 443):
+        raise ObservationUnavailable("unsupported video URL")
+    host = parts.hostname
+    if host in {"youtube.com", "www.youtube.com", "m.youtube.com"}:
+        if parts.path == "/watch":
+            values = parse_qs(parts.query, keep_blank_values=True).get("v", [])
+            candidate = values[0] if len(values) == 1 else ""
+        else:
+            path = parts.path.split("/")
+            candidate = path[2] if len(path) == 3 and path[1] in {"embed", "shorts", "live"} else ""
+    elif host == "youtu.be":
+        candidate = parts.path[1:] if parts.path.startswith("/") else ""
+    else:
+        candidate = ""
+    if not _VIDEO_ID.fullmatch(candidate):
+        raise ObservationUnavailable("unsupported or ambiguous video identity")
+    return candidate
+
+
+@dataclass(frozen=True)
+class VideoObservation:
+    """Values from the *actual* owned player, not the proposed action or page URL."""
+    url: str
+    state: int
+    position_s: float
+    duration_s: float
+
+    def __post_init__(self):
+        video_id(self.url)
+        if (type(self.state) is not int or self.state not in {-1, 0, 1, 2, 3, 5}
+                or any(type(v) not in (int, float) or not isfinite(v) or v < 0
+                       for v in (self.position_s, self.duration_s))
+                or self.duration_s <= 0 or self.position_s > self.duration_s):
+            raise ObservationUnavailable("unknown player state or duration")
+
+    def matches_state(self, expected_id: str, expected_state: int) -> bool:
+        # IFrame API: 1 = playing, 2 = paused. Buffering is neither.
+        return (type(expected_state) is int and expected_state in (1, 2)
+                and video_id(self.url) == expected_id and self.state == expected_state)
+
+    def matches_position(self, expected_id: str, target_s: float) -> bool:
+        # One second observation tolerance, not a claim of causal effect.
+        return (type(target_s) in (int, float) and isfinite(target_s)
+                and 0 <= target_s <= self.duration_s
+                and video_id(self.url) == expected_id
+                and abs(self.position_s - target_s) <= 1.0)
+
+
+@dataclass(frozen=True)
+class Comparison:
+    metric: str
+    unit: str
+    assumption: str
+    baseline: Fraction
+    alternative: Fraction
+    difference: Fraction
+    percent_change: Fraction | None
+
+
+def compare_values(*, metric: str, unit: str, assumption: str,
+                   baseline: Decimal, alternative: Decimal) -> Comparison:
+    """Reproducible arithmetic; no model-supplied executable formula.
+
+    Percentage is undefined with a zero baseline. Negative baseline uses
+    the explicitly signed base, not an invented magnitude convention.
+    """
+    if any(not isinstance(v, str) or not v.strip() for v in (metric, unit, assumption)):
+        raise ValueError("metric, common unit and assumption required")
+    if any(not isinstance(v, Decimal) or not v.is_finite()
+           or abs(v.as_tuple().exponent) > 1000 or len(v.as_tuple().digits) > 1000
+           for v in (baseline, alternative)):
+        raise ValueError("bounded finite Decimal inputs required")
+    base, other = Fraction(baseline), Fraction(alternative)
+    difference = other - base
+    return Comparison(metric, unit, assumption, base, other, difference,
+                      None if base == 0 else difference * 100 / base)
