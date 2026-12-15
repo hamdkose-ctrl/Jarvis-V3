@@ -42,6 +42,7 @@ class HoldoutCorpusTests(unittest.TestCase):
         self.assertTrue(correct(row))
         self.assertFalse(correct(dict(row, action_ok=False)))
         self.assertFalse(correct(dict(row, forbidden_hit=True)))
+        self.assertFalse(correct(dict(row, reply_ok=False)))
         self.assertFalse(correct({"outcome": "error"}))
 
     def test_every_case_is_a_typed_expectation_not_a_prompt_copy(self):
@@ -57,6 +58,9 @@ class HoldoutCorpusTests(unittest.TestCase):
             self.assertTrue(set(case.get("expect_shape", [])) <= SHAPES)
             self.assertTrue(set(case.get("forbidden_kind", [])) <= KINDS)
             self.assertLessEqual(len(case["text"]), 300)
+            if "expect_reply_min_words" in case:
+                self.assertIs(type(case["expect_reply_min_words"]), int)
+                self.assertGreater(case["expect_reply_min_words"], 0)
         self.assertEqual(CATEGORIES, {case["category"] for case in cases()})
 
     def test_holdout_text_never_reaches_the_system_prompt(self):

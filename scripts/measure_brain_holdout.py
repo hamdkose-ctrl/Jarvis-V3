@@ -76,7 +76,7 @@ def accuracy(rows, field):
 
 def fully_correct(row):
     return (row["outcome"] == "ok" and not row["forbidden_hit"]
-            and row["kind_ok"] is True
+            and row["kind_ok"] is True and row.get("reply_ok") is not False
             and all(row[field + "_ok"] is not False for field in ("relation", "shape", "action")))
 
 
@@ -100,6 +100,8 @@ async def run_case(hub, profile, route, case, now, *, catalog=None):
     for field in ("kind", "relation", "shape"):
         result[field + "_ok"] = False if case.get("expect_" + field) else None
     result["action_ok"] = False if "expect_action" in case else None
+    minimum_words = case.get("expect_reply_min_words")
+    result["reply_ok"] = False if minimum_words is not None else None
     started = perf_counter()
     try:
         turn = await decide(hub, profile, context, catalog or Catalog(CapabilityHub()), route=route)
@@ -128,6 +130,8 @@ async def run_case(hub, profile, route, case, now, *, catalog=None):
                                        and type(arg.value) is type(expected["arguments"][arg.name])
                                        and arg.value == expected["arguments"][arg.name]
                                        for arg in action.arguments))
+    if minimum_words is not None:
+        result["reply_ok"] = len(turn.reply_text.split()) >= minimum_words
     return {**result, "outcome": "ok",
             "forbidden_hit": kind in case.get("forbidden_kind", []),
             "reply_chars": len(turn.reply_text or ""), "prompt_chars": turn.prompt_chars,
@@ -191,6 +195,8 @@ async def main(argv=None):
         **{field + "_accuracy": accuracy(results, field)
            for field in ("kind", "relation", "shape", "action")},
         "action_cases": sum(item["action_ok"] is not None for item in results),
+        "reply_minimum_word_accuracy": accuracy(results, "reply"),
+        "reply_cases": sum(item["reply_ok"] is not None for item in results),
         "shape_cases": sum(item["shape_ok"] is not None for item in results),
         "forbidden_kind_hits": sum(item["forbidden_hit"] for item in ok),
         "median_latency_ms": median(item["latency_ms"] for item in ok) if ok else None,
