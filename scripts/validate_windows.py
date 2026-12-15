@@ -21,6 +21,8 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_directory_notification.DirectoryNotificationTests.test_overflow_is_rescan_not_fake_history",
+    "test_directory_notification.DirectoryNotificationTests.test_windows_real_notification_and_timeout_drain",
     "test_document_versions.DocumentVersionTests.test_version_comparison_reports_original_coordinates",
     "test_document_versions.DocumentVersionTests.test_duplicate_coordinates_and_inconsistent_digest_rejected",
     "test_document_versions.DocumentVersionTests.test_xlsx_numeric_cells_only_with_source_locations",
