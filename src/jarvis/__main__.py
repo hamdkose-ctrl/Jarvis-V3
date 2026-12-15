@@ -271,7 +271,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                              resource_probe=WindowsResourceProbe())
     if isinstance(hub, ProviderHub) and any(isinstance(item.adapter, OllamaAdapter) for item in hub.bindings):
         hub = replace(hub, bindings=tuple(
-            replace(item, adapter=item.adapter.with_admission(plans.admit_model_load))
+            replace(item, adapter=item.adapter.with_admission(plans.acquire_model_load))
             if isinstance(item.adapter, OllamaAdapter) else item for item in hub.bindings))
     on_working = None if desktop is None else desktop.working
     if desktop is not None:
@@ -385,7 +385,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     wait = (f" Yaklaşık {error.retry_after} saniye sonra tekrar denenebilir."
                             if error.retry_after is not None else "")
                     if error.problem is ProviderProblem.LOCAL_CAPACITY:
-                        request_status("Yerel model başlatılmadı: kayıt sürüyor veya yeterli boş bellek doğrulanamadı.")
+                        request_status("Yerel model başlatılmadı: kayıt sürüyor veya yeterli kaynağın boş olduğu doğrulanamadı.")
                     else:
                         request_status("Model yanıtı alınamadı (" + error.problem.value + ")." + wait)
                 except KeyboardInterrupt:

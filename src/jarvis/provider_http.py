@@ -81,6 +81,12 @@ async def local_model_inventory(port: int, *, timeout: float) -> dict:
     return await _request_json(f"http://127.0.0.1:{port}/api/tags", None, timeout=timeout)
 
 
+async def local_model_residency(port: int, *, timeout: float) -> dict:
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise ValueError("invalid loopback port")
+    return await _request_json(f"http://127.0.0.1:{port}/api/ps", None, timeout=timeout)
+
+
 async def _request_json(url, payload, *, timeout, credential=None):
     target = urlsplit(url)
     if target.username is not None or target.password is not None or target.fragment:

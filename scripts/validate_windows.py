@@ -22,6 +22,8 @@ PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
     "test_ollama_adapter.OllamaTransportTests.test_managed_model_never_receives_prompt_when_live_ram_cannot_fit_weights",
+    "test_ollama_adapter.OllamaTransportTests.test_model_lease_survives_reply_until_release_and_reuses_measured_vram",
+    "test_ollama_adapter.OllamaTransportTests.test_cancelled_client_does_not_prove_managed_model_released",
     "test_scheduler.SchedulerReadinessTests.test_parallel_and_dependency_readiness",
     "test_scheduler.SchedulerReadinessTests.test_batch_remains_ordered",
     "test_scheduler.SchedulerReadinessTests.test_cancel_pause_revision_and_stale_scan",

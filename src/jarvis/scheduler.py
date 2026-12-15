@@ -125,6 +125,15 @@ class ReservationBook:
         if (not isinstance(correlation, Correlation) or correlation.goal is None
                 or correlation.step_id is None or correlation.attempt_id is None):
             raise ValueError("planned attempt correlation required")
+        return self._reserve(correlation, exclusive, demands, capacity, ttl_s, deadline_s)
+
+    def reserve_model(self, correlation, *, endpoint, demands, capacity, duration):
+        if (not isinstance(correlation, Correlation) or correlation.goal is not None
+                or correlation.attempt_id is None or correlation.request_id is None):
+            raise ValueError("a local model attempt requires request correlation")
+        return self._reserve(correlation, (endpoint,), demands, capacity, duration, duration)
+
+    def _reserve(self, correlation, exclusive, demands, capacity, ttl_s, deadline_s):
         if type(exclusive) is not tuple:
             raise ValueError("invalid exclusive resources")
         for key in exclusive:
@@ -139,9 +148,9 @@ class ReservationBook:
             # It continues to occupy resources until the actual worker exits.
             for entry in self._active.values():
                 old = entry.lease.correlation
-                if old.goal == correlation.goal and (
-                        old.step_id == correlation.step_id or
-                        old.attempt_id == correlation.attempt_id):
+                if (old.attempt_id == correlation.attempt_id
+                        or correlation.goal is not None and old.goal == correlation.goal
+                        and old.step_id == correlation.step_id):
                     return None
                 if keys & entry.exclusive:
                     return None
@@ -153,12 +162,6 @@ class ReservationBook:
             self._active[lease.token] = _Reservation(
                 lease, keys, need, min(now + ttl, deadline), deadline)
             return lease
-
-    def capacity_fits(self, demands, capacity) -> bool:
-        """Check the same current budget without claiming a side-effect lease."""
-        need, budget = _quantities(demands), _quantities(capacity)
-        with self._lock:
-            return self._capacity_fits(need, budget)
 
     def _capacity_fits(self, need, budget) -> bool:
         used = {}
@@ -655,19 +658,26 @@ class SchedulerSession:
         self._capture_active = False
         self._closing = False
 
-    async def admit_model_load(self, installed_bytes):
-        """Conservative RAM preflight, not a promise of daemon memory use."""
+    async def acquire_model_load(self, request, port, installed_bytes, measured_vram, timeout):
+        """Use the one resource book; the adapter releases after daemon evidence."""
         with self._capture_lock:
             if self._closing or self._capture_active:
-                return False
+                return None
         try:
-            demands = (CapacityDemand("ram_bytes", installed_bytes),)
+            demand = (CapacityDemand("ram_bytes", installed_bytes),)
+            if measured_vram:
+                demand += (CapacityDemand("vram_bytes", measured_vram),)
             capacity = await self._scheduler.capacity_now()
         except (OSError, ValueError):
-            return False
+            return None
         with self._capture_lock:
-            return (not self._closing and not self._capture_active
-                    and self._scheduler.reservations.capacity_fits(demands, capacity))
+            if self._closing or self._capture_active:
+                return None
+            book = self._scheduler.reservations
+            trace = Correlation.from_request(request, attempt_id=uuid4().hex)
+            lease = book.reserve_model(trace, endpoint=f"ollama:loopback:{port}",
+                                       demands=demand, capacity=capacity, duration=timeout)
+            return None if lease is None else lambda: book.release_after_exit(lease)
 
     def set_capture_active(self, active):
         """Only local capture lifecycle, never model output or provider waits."""

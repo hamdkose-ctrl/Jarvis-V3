@@ -26,6 +26,8 @@ class OllamaTransportTests(unittest.IsolatedAsyncioTestCase):
         self.requests = []
         self.remote = False
         self.inventory_size = 80
+        self.linger = False
+        self.resident = False
         self.reply = "Merhaba, nasıl yardımcı olabilirim?"
         self.bad_reply = False
         self.delay = False
@@ -63,7 +65,10 @@ class OllamaTransportTests(unittest.IsolatedAsyncioTestCase):
                     response["remote_host"] = "https://example.invalid"
             elif path == "/api/tags":
                 response = {"models": [{"name": self.route.model_id, "size": self.inventory_size}]}
+            elif path == "/api/ps":
+                response = {"models": [{"name": self.route.model_id, "size_vram": 32}] if self.resident else []}
             elif path == "/api/chat":
+                self.resident = self.linger
                 self.chat_started.set()
                 if self.delay:
                     # Windows Proactor sockets can report a peer closing its
@@ -101,7 +106,7 @@ class OllamaTransportTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(folder.cleanup)
         session = SchedulerSession(GoalCore(ProfilePaths(Path(folder.name) / 'test')), catalog=None, workers={}, verifiers={},
                                    report=lambda _: None, resource_probe=probe)
-        adapter = OllamaAdapter(port=self.port, timeout=10).with_admission(session.admit_model_load)
+        adapter = OllamaAdapter(port=self.port, timeout=10).with_admission(session.acquire_model_load)
         for free in (None, 79):
             probe.sample = lambda: ResourceSnapshot(free, None)
             with self.assertRaises(ProviderError) as denied:
@@ -122,6 +127,57 @@ class OllamaTransportTests(unittest.IsolatedAsyncioTestCase):
         session.set_capture_active(False)
         reply = await adapter.generate(self.route, self.call, credential=None)
         self.assertEqual(reply.text, self.reply)
+        self.assertEqual([path for path, _ in self.requests].count("/api/chat"), 1)
+
+    async def test_model_lease_survives_reply_until_release_and_reuses_measured_vram(self):
+        probe = SimpleNamespace(sample=lambda: ResourceSnapshot(500, None, 64, None))
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        session = SchedulerSession(GoalCore(ProfilePaths(Path(folder.name) / 'test')), catalog=None,
+                                   workers={}, verifiers={}, report=lambda _: None, resource_probe=probe)
+        admit = session.acquire_model_load
+        adapter = OllamaAdapter(port=self.port, timeout=10).with_admission(admit)
+        self.linger = True
+        await adapter.generate(self.route, self.call, credential=None)
+        with self.assertRaises(ProviderError) as still_loaded:
+            await adapter.generate(self.route, self.call, credential=None)
+        self.assertIs(still_loaded.exception.problem, ProviderProblem.LOCAL_CAPACITY)
+        self.assertEqual([path for path, _ in self.requests].count("/api/chat"), 1)
+        self.resident = False
+        self.linger = False
+        probe.sample = lambda: ResourceSnapshot(500, None, 31, None)
+        with self.assertRaises(ProviderError) as too_little_vram:
+            await adapter.generate(self.route, self.call, credential=None)
+        self.assertIs(too_little_vram.exception.problem, ProviderProblem.LOCAL_CAPACITY)
+        self.assertEqual([path for path, _ in self.requests].count("/api/chat"), 1)
+        probe.sample = lambda: ResourceSnapshot(500, None, 32, None)
+        reply = await adapter.generate(self.route, self.call, credential=None)
+        self.assertEqual(reply.text, self.reply)
+        self.assertEqual([path for path, _ in self.requests].count("/api/chat"), 2)
+
+    async def test_cancelled_client_does_not_prove_managed_model_released(self):
+        probe = SimpleNamespace(sample=lambda: ResourceSnapshot(500, None, 64, None))
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        session = SchedulerSession(GoalCore(ProfilePaths(Path(folder.name) / 'test')), catalog=None,
+                                   workers={}, verifiers={}, report=lambda _: None, resource_probe=probe)
+        adapter = OllamaAdapter(port=self.port, timeout=10).with_admission(session.acquire_model_load)
+        self.delay = True
+        request = asyncio.create_task(adapter.generate(self.route, self.call, credential=None))
+        try:
+            await asyncio.wait_for(self.chat_started.wait(), 3)
+            with self.assertRaises(ProviderError) as active:
+                await adapter.generate(self.route, self.call, credential=None)
+            self.assertIs(active.exception.problem, ProviderProblem.LOCAL_CAPACITY)
+        finally:
+            request.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await request
+        await asyncio.wait_for(self.disconnected.wait(), 3)
+        self.delay = False
+        with self.assertRaises(ProviderError) as unsafe_retry:
+            await adapter.generate(self.route, self.call, credential=None)
+        self.assertIs(unsafe_retry.exception.problem, ProviderProblem.LOCAL_CAPACITY)
         self.assertEqual([path for path, _ in self.requests].count("/api/chat"), 1)
 
     async def test_real_http_text_and_json_contract(self):
