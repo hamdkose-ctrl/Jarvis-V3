@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from docx import Document
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from pypdf import PdfWriter
 from pypdf.generic import DictionaryObject, NameObject, DecodedStreamObject
 
@@ -18,6 +18,8 @@ from jarvis.structured_documents import StructuredLimits
 from jarvis.docx_replacement import RunReplacement, prepare_docx_replacement
 from jarvis.file_changes import observe_folder, observe_after_change
 from jarvis.file_documents import FileObservationError
+from jarvis.workbook_conversion import prepare_csv_workbook
+from jarvis.pdf_raster import raster_pdf_page
 
 
 class RealDocumentCandidates(unittest.TestCase):
@@ -90,6 +92,39 @@ class RealDocumentCandidates(unittest.TestCase):
         self.assertEqual([(v.location, v.text) for v in result.values], [
             ("sheet:1:Satış:B3", "42"), ("sheet:1:Satış:C3:formula", "=B3*2")])
         self.assertTrue(result.limitations)
+
+    def test_real_csv_workbook_text_no_formula(self):
+        path = self.root / "source.csv"
+        raw = 'team,value\nA,=1+1\nB,0012\nC,#DIV/0!\n'.encode()
+        path.write_bytes(raw)
+        doc = read_document(select_file(path), byte_budget=len(raw))
+        change, artifact = prepare_csv_workbook(doc, observe_folder(self.root),
+            "export.xlsx", output_budget=1000000, limits=self.limits)
+        with change.output_path.open("xb") as stream:
+            stream.write(artifact.data)
+        observe_after_change(change, byte_budget=1000000)
+        book = load_workbook(change.output_path, data_only=False)
+        try:
+            cells = [book.active[f"B{row}"] for row in (2, 3, 4)]
+            self.assertEqual([cell.value for cell in cells], ["=1+1", "0012", "#DIV/0!"])
+            self.assertTrue(all(cell.data_type == "s" for cell in cells))
+        finally:
+            book.close()
+        self.assertEqual(path.read_bytes(), raw)
+
+    def test_real_pdf_raster_and_pixel_limit(self):
+        path = self.root / "raster.pdf"
+        writer = PdfWriter()
+        writer.add_blank_page(width=144, height=72)
+        writer.write(path)
+        selected = select_file(path)
+        raster = raster_pdf_page(selected, page=1, dpi=144, byte_budget=1000000,
+                                 pixel_budget=1000000, png_budget=1000000)
+        self.assertEqual((raster.width, raster.height), (288, 144))
+        self.assertEqual(raster.source_digest, sha256(path.read_bytes()).hexdigest())
+        with self.assertRaisesRegex(FileObservationError, "raster_pixel_budget_exceeded"):
+            raster_pdf_page(selected, page=1, dpi=144, byte_budget=1000000,
+                            pixel_budget=100, png_budget=1000000)
 
     def test_pdf_text_page_and_blank_page(self):
         path = self.root / "pages.pdf"
