@@ -9,11 +9,11 @@
 - Temel: main `20c9e6a524f9e74f51190a6dc68c01cf5e479d30`. Kullanıcı ayrı hazırlık PR'ı istedi. 11 (#30), 13 (#32), 14 kabul edilmeden ürün kataloğuna, Brain/Core/Worker, Scheduler veya UI'ya bağlanmaz. Ana dalın diğer aktif kayıtları aşağıda tarihsel temel olarak korunur.
 - 15.1 ilk adım: `src/jarvis/file_documents.py` gerçek seçilmiş normal dosyanın kimliği, değişim kontrolü ve tek seviyeli envanter; dosya yolu model metninden yetki kazanmaz. `tests/test_file_documents.py` gerçek geçici dosyalarla. Alan kodu hiçbir görev/yetki/izin otoritesi değildir.
 - 15.2 UTF-8 metin/Markdown ve CSV kayıt/sütun kaynakları, içerik SHA-256, katı çözümleme; PDF/DOCX/XLSX/görsel/OCR, dönüşüm, biçim ve yeniden açma henüz açık. Kütüphane/lisans/Windows tekrarlanabilirliği seçilmeden yeni bağımlılık yok.
-- 15.3 Çoklu okumada kaynak, içerik özeti ve ayrı hata; gerçek rapor, sürüm/çelişki ve hesap/tablolar açık.
+- 15.3 Çoklu okumada kaynak, içerik özeti ve ayrı hata; document_analysis.py literal kaynak araması, açık sütunlarla kesin rasyonel toplam, kaynak hücreleri, açık mükerrer politikası ve kısmi hata raporu sağlar. Boş CSV satırını kaybetmez. Sürüm/çelişki, dosyaya rapor yazımı, XLSX hesapları ve Core teslimi açık.
 - 15.4 Her yazma/taşıma/silme/geri alma açık: 11'in kalıcı effect kaydı, aynı Scheduler dosya/klasör lease'i ve Windows handle kimliği/çakışma sınırı gerekli. Bu dalda fiziksel değişiklik yürütülmez. Mevcut taşınabilir lstat/fstat kontrolü Windows reparse/TOCTOU güvenlik garantisi değildir; üretim sınırı için handle tabanlı hedef ve son doğrulama gerekir.
 - 15.5 Olay kaynağı, çıktı kimliği/yeniden açma ve tek teslim Core kabulü açık; zamanlama 17'de, Dosya Masası 21'de. Ayrı izleyici veya motor yok.
 - Araştırma: ROADMAP §5 kaynak eşlemeleri mevcut; özgün 8 Aralık defteri ve tam raporlar bu incelemede sağlanmadı. Sahte araştırma/ölçüm yok.
-- Doğrulama: mevcut Windows acceptance keşfine beş zorunlu senaryo eklendi; bu ortamda yerel Windows/gerçek cihaz testi yapılmadı. CI sonucu beklenir; üretim kabulü değildir.
+- Doğrulama: mevcut Windows acceptance keşfine dokuz zorunlu senaryo eklendi; bu ortamda yerel Windows/gerçek cihaz testi yapılmadı. CI sonucu beklenir; üretim kabulü değildir.
 - Sonraki adım: sabit güncel 11/13/14 sözleşmelerini birleştirince seçimin Core kapsamına bağlanması, gerçek Windows handle doğrulaması, belge okuyucu adayları ve gerçek sayfa/hücre fixture'ları; ardından yazma, geri alma, tek teslim. Başka dalın kartı değişmez.
 
 ## 10 aktif kartı — #28

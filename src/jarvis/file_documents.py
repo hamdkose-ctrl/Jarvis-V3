@@ -148,7 +148,7 @@ def read_document(selection, *, byte_budget):
             rows = csv.reader(io.StringIO(text, newline=""), strict=True)
             values = tuple(SourceValue(f"record:{row_no}:column:{col_no}", value)
                            for row_no, row in enumerate(rows, 1)
-                           for col_no, value in enumerate(row, 1))
+                           for col_no, value in enumerate(row or [""], 1))
         else:
             values = tuple(SourceValue(f"line:{number}", line)
                            for number, line in enumerate(text.splitlines(), 1))
