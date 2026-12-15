@@ -385,7 +385,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     wait = (f" Yaklaşık {error.retry_after} saniye sonra tekrar denenebilir."
                             if error.retry_after is not None else "")
                     if error.problem is ProviderProblem.LOCAL_CAPACITY:
-                        request_status("Yerel model başlatılmadı: kayıt sürüyor veya yeterli kaynağın boş olduğu doğrulanamadı.")
+                        request_status("Yerel model başlatılmadı: çalışma belleği doğrulanamadı, kaynak yetersiz veya kayıt sürüyor.")
                     else:
                         request_status("Model yanıtı alınamadı (" + error.problem.value + ")." + wait)
                 except KeyboardInterrupt:

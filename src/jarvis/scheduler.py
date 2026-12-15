@@ -668,19 +668,18 @@ class SchedulerSession:
         self._capture_active = False
         self._closing = False
 
-    async def acquire_model_load(self, request, port, installed_bytes, measured_vram, timeout):
-        """Use the one resource book; the adapter releases after daemon evidence."""
+    async def acquire_model_load(self, request, port, timeout, *, working_bytes):
+        """Admit a verified (RAM, VRAM) demand through the same resource book."""
+        if (type(working_bytes) is not tuple or len(working_bytes) != 2
+                or any(type(size) is not int or size <= 0 for size in working_bytes)):
+            return None
+        ram_bytes, vram_bytes = working_bytes
         with self._capture_lock:
             if self._closing or self._capture_active:
                 return None
         try:
-            if measured_vram is not None and (type(measured_vram) is not int or measured_vram < 0):
-                return None
-            # On automatic placement, admission uses measured free resources.
-            # Cold VRAM uses the model bytes as a lower bound, not a prediction
-            # of runtime buffers. Measured positive placement replaces it.
-            demand = (CapacityDemand("ram_bytes", installed_bytes),
-                      CapacityDemand("vram_bytes", measured_vram or installed_bytes),
+            demand = (CapacityDemand("ram_bytes", ram_bytes),
+                      CapacityDemand("vram_bytes", vram_bytes),
                       CapacityDemand("cpu_millicores", 1000),  # one logical core of headroom
                       CapacityDemand("gpu_millicores", 10))    # one NVML utilization quantum
             capacity = await self._scheduler.capacity_now(model_load=True)

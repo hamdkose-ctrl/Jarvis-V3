@@ -75,12 +75,6 @@ async def post_json(url: str, payload: dict, *, timeout: float,
     return await _request_json(url, payload, timeout=timeout, credential=credential)
 
 
-async def local_model_inventory(port: int, *, timeout: float) -> dict:
-    if type(port) is not int or not 1 <= port <= 65535:
-        raise ValueError("invalid loopback port")
-    return await _request_json(f"http://127.0.0.1:{port}/api/tags", None, timeout=timeout)
-
-
 async def local_model_residency(port: int, *, timeout: float) -> dict:
     if type(port) is not int or not 1 <= port <= 65535:
         raise ValueError("invalid loopback port")

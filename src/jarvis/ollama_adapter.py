@@ -12,7 +12,7 @@ from .provider import (
     ModelAccess, ModelCall, ModelReply, ModelRoute, ModelUsage, OutputMode,
     ProviderError, ProviderProblem, validated_reply,
 )
-from .provider_http import local_model_inventory, local_model_residency, post_json
+from .provider_http import local_model_residency, post_json
 
 
 @dataclass(slots=True)
@@ -31,7 +31,6 @@ class OllamaAdapter:
         self._port = port
         self._admission = admission
         self._load = None
-        self._measured_vram = {}
         self._base = f"http://127.0.0.1:{port}"
         self._timeout = timeout
 
@@ -54,11 +53,7 @@ class OllamaAdapter:
         if type(records) is not list or any(
                 type(row) is not dict or type(row.get("name")) is not str for row in records):
             return False
-        current = [row for row in records if row["name"] == load.model]
-        if current:
-            vram = current[0].get("size_vram") if len(current) == 1 else None
-            if type(vram) is int and vram >= 0:
-                self._measured_vram[load.model] = vram
+        if any(row["name"] == load.model for row in records):
             return False
         if self._load is load:
             load.release()
@@ -83,15 +78,11 @@ class OllamaAdapter:
                 if self._admission is not None:
                     if not await self._observed_exit():
                         raise ProviderError(ProviderProblem.LOCAL_CAPACITY)
-                    inventory = await local_model_inventory(self._port, timeout=self._timeout)
-                    records = inventory.get("models")
-                    matches = ([row for row in records if type(row) is dict and row.get("name") == route.model_id]
-                               if type(records) is list else [])
-                    size = matches[0].get("size") if len(matches) == 1 else None
-                    if type(size) is not int or size <= 0:
-                        raise ProviderError(ProviderProblem.UNAVAILABLE)
-                    release = await self._admission(call.request, self._port, size,
-                                                    self._measured_vram.get(route.model_id), self._timeout)
+                    # Ollama's public API does not report the RAM/VRAM demand
+                    # for this exact invocation before loading. On-disk bytes
+                    # and running-model residency do not verify that demand.
+                    release = await self._admission(call.request, self._port, self._timeout,
+                                                    working_bytes=None)
                     if not callable(release):
                         raise ProviderError(ProviderProblem.LOCAL_CAPACITY)
                     load = self._load = _ModelLoad(route.model_id, release)
