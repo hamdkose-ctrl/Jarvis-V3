@@ -21,6 +21,10 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_file_delivery.FileDeliveryTests.test_real_folder_delta_and_duplicate_notification",
+    "test_file_delivery.FileDeliveryTests.test_unresolved_entry_not_claimed_removed",
+    "test_file_delivery.FileDeliveryTests.test_replaced_folder_not_same_watch_or_restore_target",
+    "test_file_delivery.FileDeliveryTests.test_report_reopens_exact_total_and_partial_evidence",
     "test_file_changes.FileChangeTests.test_create_payload_and_reopened_output",
     "test_file_changes.FileChangeTests.test_same_volume_move_and_restore_real_identity",
     "test_file_changes.FileChangeTests.test_collisions_and_unsafe_names_never_change_files",

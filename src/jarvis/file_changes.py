@@ -43,6 +43,7 @@ class ChangeInput:
     name: str
     digest: str
     size: int
+    source_folder: FolderIdentity | None = None
 
     @property
     def output_path(self):
@@ -131,8 +132,9 @@ def prepare_relocation(source, folder, name, *, kind, byte_budget):
         raise FileObservationError("cross_volume_move_not_supported")
     if kind is ChangeKind.RENAME and source.path.parent != folder.path:
         raise FileObservationError("rename_requires_same_folder")
+    source_folder = observe_folder(source.path.parent)
     observed = content_identity(source, byte_budget=byte_budget)
-    return ChangeInput(kind, observed, folder, name, observed.digest, source.size)
+    return ChangeInput(kind, observed, folder, name, observed.digest, source.size, source_folder)
 
 
 def validate_before_change(change, *, byte_budget, data=None):
@@ -141,13 +143,15 @@ def validate_before_change(change, *, byte_budget, data=None):
         raise FileObservationError("change_required")
     _check_destination(change.destination, change.name)
     if change.kind is ChangeKind.CREATE:
-        if (change.source is not None or not isinstance(data, bytes)
+        if (change.source is not None or change.source_folder is not None or not isinstance(data, bytes)
                 or len(data) != change.size or sha256(data).hexdigest() != change.digest):
             raise FileObservationError("create_payload_changed")
         if type(byte_budget) is not int or byte_budget < len(data):
             raise FileObservationError("budget_exceeded")
     else:
-        if change.source is None or data is not None:
+        if (change.source is None or change.source_folder is None or data is not None
+                or change.source_folder.path != change.source.selection.path.parent
+                or observe_folder(change.source_folder.path) != change.source_folder):
             raise FileObservationError("relocation_source_required")
         if content_identity(change.source.selection, byte_budget=byte_budget) != change.source:
             raise FileObservationError("source_content_changed")
@@ -167,6 +171,9 @@ def observe_after_change(change, *, byte_budget):
     if output.digest != change.digest or output.selection.size != change.size:
         raise FileObservationError("output_content_mismatch")
     if change.source is not None:
+        if (change.source_folder is None or
+                observe_folder(change.source_folder.path) != change.source_folder):
+            raise FileObservationError("source_folder_changed")
         old = change.source.selection
         if (output.selection.device, output.selection.inode) != (old.device, old.inode):
             raise FileObservationError("output_identity_mismatch")
@@ -184,10 +191,13 @@ def prepare_restore(accepted, original_folder, *, byte_budget):
             or accepted.change.kind not in (ChangeKind.MOVE, ChangeKind.RENAME, ChangeKind.QUARANTINE)):
         raise FileObservationError("relocation_observation_required")
     original = accepted.change.source.selection.path
-    if not isinstance(original_folder, FolderIdentity) or original_folder.path != original.parent:
+    if (not isinstance(original_folder, FolderIdentity)
+            or original_folder.path != original.parent
+            or original_folder != accepted.change.source_folder):
         raise FileObservationError("original_folder_mismatch")
     _check_destination(original_folder, original.name)
     if content_identity(accepted.output.selection, byte_budget=byte_budget) != accepted.output:
         raise FileObservationError("restore_source_changed")
     return ChangeInput(ChangeKind.RESTORE, accepted.output, original_folder,
-                       original.name, accepted.output.digest, accepted.output.selection.size)
+                       original.name, accepted.output.digest, accepted.output.selection.size,
+                       accepted.change.destination)
