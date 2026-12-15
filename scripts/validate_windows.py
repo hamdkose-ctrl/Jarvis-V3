@@ -21,6 +21,10 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_keyed_tables.KeyedTableTests.test_real_conflict_across_reordered_columns_and_rows",
+    "test_keyed_tables.KeyedTableTests.test_duplicate_keys_are_not_silently_overwritten",
+    "test_keyed_tables.KeyedTableTests.test_unreadable_missing_and_blank_values_visible",
+    "test_keyed_tables.KeyedTableTests.test_literal_keys_and_values_not_inferred_or_normalized",
     "test_raster_workbook_boundary.RasterWorkbookBoundaryTests.test_wrong_raster_identity_and_invalid_page_rejected",
     "test_raster_workbook_boundary.RasterWorkbookBoundaryTests.test_workbook_budget_and_text_limits_before_engine",
     "test_windows_file_effects.WindowsFileEffectTests.test_native_create_move_and_restore",

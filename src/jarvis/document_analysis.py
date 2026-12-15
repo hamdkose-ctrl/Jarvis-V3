@@ -85,6 +85,20 @@ def _amount(text):
         raise ValueError("invalid_number") from exc
 
 
+def _table_columns(records, first, second):
+    header = records.get(1, {})
+    width = len(header)
+    if not width or set(header) != set(range(1, width + 1)):
+        raise ValueError("missing_header")
+    names = [header[i].text for i in range(1, width + 1)]
+    if len(set(names)) != width or any(not name for name in names):
+        raise ValueError("ambiguous_header")
+    try:
+        return width, names.index(first) + 1, names.index(second) + 1
+    except ValueError as exc:
+        raise ValueError("required_column_missing") from exc
+
+
 def group_csv(reads, *, group_column, amount_column, include_identical):
     """Group exact decimal values with evidence and explicit duplicate policy.
 
@@ -120,18 +134,7 @@ def _group_tables(reads, *, group_column, amount_column, include_identical,
             continue
         try:
             records = records_for(doc)
-            header = records.get(1, {})
-            width = len(header)
-            if not width or set(header) != set(range(1, width + 1)):
-                raise ValueError("missing_header")
-            names = [header[i].text for i in range(1, width + 1)]
-            if len(set(names)) != width or any(not name for name in names):
-                raise ValueError("ambiguous_header")
-            try:
-                group_index = names.index(group_column) + 1
-                amount_index = names.index(amount_column) + 1
-            except ValueError as exc:
-                raise ValueError("required_column_missing") from exc
+            width, group_index, amount_index = _table_columns(records, group_column, amount_column)
         except ValueError as exc:
             problems.append(RowProblem(doc.source, None, str(exc)))
             continue
@@ -209,3 +212,87 @@ def group_xlsx(reads, *, sheet_name, group_column, amount_column, include_identi
                          include_identical=include_identical, suffix=".xlsx",
                          records_for=lambda doc: _xlsx_records(doc, sheet_name),
                          numeric_only=True)
+
+
+@dataclass(frozen=True, slots=True)
+class KeyedRow:
+    key: CitedValue
+    value: CitedValue
+
+
+@dataclass(frozen=True, slots=True)
+class KeyedGroup:
+    key_kind: str
+    key: str
+    rows: tuple[KeyedRow, ...]
+
+    @property
+    def conflicting(self):
+        return len({(r.value.value.kind, r.value.value.text) for r in self.rows}) > 1
+
+
+@dataclass(frozen=True, slots=True)
+class KeyedComparison:
+    groups: tuple[KeyedGroup, ...]
+    problems: tuple[RowProblem, ...]
+    limitations: tuple[str, ...]
+
+    @property
+    def conflicts(self):
+        return tuple(group for group in self.groups if group.conflicting)
+
+    @property
+    def complete(self):
+        return not self.problems
+
+
+def compare_keyed_tables(reads, *, key_column, value_column, sheet_name=None):
+    """Combine explicitly aligned records and report differing literal values.
+
+    No version winner, semantic contradiction, unit/date normalization or
+    deduplication is inferred. All conflicting rows remain source-bearing.
+    CSV or an explicitly named XLSX sheet; mixed formats remain visible errors.
+    """
+    if (not isinstance(key_column, str) or not key_column
+            or not isinstance(value_column, str) or not value_column
+            or key_column == value_column
+            or (sheet_name is not None and (not isinstance(sheet_name, str)
+                                            or not sheet_name or ":" in sheet_name))):
+        raise ValueError("explicit_table_schema_required")
+    groups, problems, limitations = {}, [], []
+    for doc in reads:
+        if isinstance(doc, ReadFailure):
+            problems.append(RowProblem(doc.source, None, doc.reason))
+            continue
+        if not isinstance(doc, DocumentRead):
+            raise ValueError("observed_documents_required")
+        limitations.extend(doc.limitations)
+        try:
+            records = _csv_records(doc) if sheet_name is None else _xlsx_records(doc, sheet_name)
+            width, key_index, value_index = _table_columns(records, key_column, value_column)
+        except ValueError as exc:
+            problems.append(RowProblem(doc.source, None, str(exc)))
+            continue
+        for record, cells in sorted(records.items()):
+            if record == 1:
+                continue
+            if (key_index not in cells or value_index not in cells
+                    or any(col > width for col in cells)
+                    or (sheet_name is None and set(cells) != set(range(1, width + 1)))):
+                problems.append(RowProblem(doc.source, record, "ragged_record"))
+                continue
+            key, value = cells[key_index], cells[value_index]
+            if not key.text or key.kind not in ("text", "number"):
+                problems.append(RowProblem(doc.source, record, "invalid_key"))
+                continue
+            if not value.text or value.kind not in ("text", "number", "date", "boolean"):
+                problems.append(RowProblem(doc.source, record, "invalid_comparison_value"))
+                continue
+            row = KeyedRow(CitedValue(doc.source, doc.digest, key),
+                           CitedValue(doc.source, doc.digest, value))
+            groups.setdefault((key.kind, key.text), []).append(row)
+    limitations.extend(("literal_values_not_semantic_contradiction",
+                        "no_implicit_version_winner_or_unit_conversion"))
+    return KeyedComparison(tuple(KeyedGroup(kind, key, tuple(rows))
+                                 for (kind, key), rows in sorted(groups.items())),
+                           tuple(problems), tuple(dict.fromkeys(limitations)))
