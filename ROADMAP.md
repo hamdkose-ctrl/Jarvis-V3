@@ -48,7 +48,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ## 3. Tek sıra ve ilerleme
 
-**Tamamlanan aşamalar 11/31 (00–06, 08–11).**
+**Tamamlanan aşamalar 12/31 (00–06, 08–12).**
 
 | Aşama | Konu | Durum | Önceki bağımlılık | Somut kazanım |
 |---|---|---|---|---|
@@ -64,7 +64,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 | 09 | Planlama | TAMAMLANDI | 08 | Tek planlama sözleşmesi. |
 | 10 | Canonical Scheduler | TAMAMLANDI | 08–09 | Çok görevli tek motor. |
 | 11 | Kalıcı sonuç ve etkiler | TAMAMLANDI | 08–10 | Güvenilir teslim ve restart. |
-| 12 | Hafıza ve kişisel uyum | AKTİF | 03,08,11 | Kullanıcıyı tanıyan JARVIS. |
+| 12 | Hafıza ve kişisel uyum | TAMAMLANDI | 03,08,11 | Kullanıcıyı tanıyan JARVIS. |
 | 13 | Windows masaüstü uzmanı | BAŞLANMADI | 06,10–11 | Gerçek bilgisayar kontrolü. |
 | 14 | Web, YouTube, araştırma ve analiz | BAŞLANMADI | 10–13 | Araştıran ve web kullanan asistan. |
 | 15 | Dosya ve belge uzmanı | BAŞLANMADI | 11,13–14 | Gerçek belge ve dosya çalışanı. |
@@ -365,7 +365,7 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. 21.6 deney hedefleri: konuşma bit
 
 ### 12 — Hafıza ve kişisel uyum
 
-**Durum:** AKTİF — #31
+**Durum:** TAMAMLANDI — #31 ve #43; 12.4 deneyleri üretim değişikliği olmadan kapandı.
 **Bağımlılık:** 03,08,11  
 **Kazanım:** Kullanıcıyı tanıyan JARVIS.
 
@@ -384,7 +384,7 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. 21.6 deney hedefleri: konuşma bit
 
 **Gerçek kabul:** Aynı profil tercihi ve kaynaklı bilgi doğru zamanda hatırlanır; yanlış bilgi düzelir, silinmiş kaynak ve diğer profil getirilmez; açık görev yanlış hatıra ile değiştirilmez.
 
-**Kanıt / SHA:** Henüz yok.
+**Kanıt / SHA:** #31 aday `20e9e7f`, ana dal `1215719`, [Windows #49661573595](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/49661573595). #43 aday `f56ac90`, ana dal `05b3861`, [Windows #49664152289](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/49664152289). Davranış ve 12.4 deney sınırları PROGRESS.md’de.
 
 ### 13 — Windows masaüstü uzmanı
 
