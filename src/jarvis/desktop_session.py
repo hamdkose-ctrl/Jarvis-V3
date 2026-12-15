@@ -1,9 +1,10 @@
 """Tk input and presentation for the existing JARVIS session."""
 
 from collections import deque
+from concurrent.futures import Future
 from datetime import datetime, timezone
 from queue import Queue, SimpleQueue
-from threading import Event, RLock, Thread
+from threading import Event, Lock, RLock, Thread
 from uuid import uuid4
 
 from .conversation_view import Activity, Control, ConversationView, Message, Snapshot, Speaker
@@ -18,6 +19,8 @@ class DesktopSession:
         self._messages = deque(maxlen=40)
         self._audio_lock = RLock()
         self._closed = Event()
+        self._confirmation_lock = Lock()
+        self._confirmation = None
         self._capture_stop = self._capture_ready = self._capture_thread = None
         self._capture_priority = None
         self._busy = False
@@ -122,8 +125,26 @@ class DesktopSession:
 
             Thread(target=audio_control, daemon=True).start()
 
+    def confirm_plan_volume(self, level):
+        with self._confirmation_lock:
+            if self._closed.is_set() or self._confirmation is not None:
+                return False
+            decision = self._confirmation = Future()
+            self._events.put(("confirm_volume", (level, decision)))
+        return decision.result()
+
+    def _answer_confirmation(self, decision, approved):
+        with self._confirmation_lock:
+            if self._confirmation is decision:
+                self._confirmation = None
+                decision.set_result(approved is True and not self._closed.is_set())
+
     def close(self):
         self._closed.set()
+        with self._confirmation_lock:
+            decision = self._confirmation
+        if decision is not None:
+            self._answer_confirmation(decision, False)
         if self._capture_stop is not None:
             self._capture_stop.set()
         if self._capture_priority is not None:
@@ -170,6 +191,18 @@ class DesktopSession:
                 self._status = ""
                 self._busy = True
                 self._requests.put(value)
+        elif code == "confirm_volume":
+            from tkinter import TclError, messagebox
+            level, decision = value
+            approved = False
+            try:
+                if not self._closed.is_set():
+                    approved = messagebox.askyesno("JARVIS", f"Bu planda Windows sesini %{level} yapmaya izin veriyor musun?",
+                                                   default="no", parent=self.root)
+            except TclError:
+                pass  # A closed window cannot grant permission.
+            finally:
+                self._answer_confirmation(decision, approved)
         elif code == "audio_done":
             self._audio_busy = False
 

@@ -418,6 +418,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             memory.answer_question(conversation_id, pending.request_id,
                                                    answered_by=goal_resolution.source_answered_by or request.request_id)
                         state = goal_resolution.state
+                        installed = False
                         response = describe_resolution(goal_resolution)
                         if (state is not None and state.task_shape in (TaskShape.BATCH, TaskShape.LONG)
                                 and state.current_plan is None and not decision.missing_fields
@@ -435,6 +436,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                     catalog=catalog, workers=planning_workers,
                                     expected_expert_id=decision.expert_id,
                                     expected_domain_id=decision.domain_id)
+                                installed = True
                                 response = describe_resolution(GoalResolution(state=state))
                                 record(log, session_id, "plan.installed", "ok", received, request=request, goal=state)
                             except PlanUnavailable as error:
@@ -455,7 +457,13 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                "goal." + goal_resolution.feedback.reason)
                         publish(request, response, turn=turn)
                         if state is not None:
-                            plans.submit(state, request, conversation_id, origin=goal_origin)
+                            level = plans.volume_to_confirm(state, request) if installed and desktop is not None else None
+                            approved = level is not None and desktop.confirm_plan_volume(level) is True
+                            if not approved or not plans.submit_approved(
+                                    state, request, conversation_id, origin=goal_origin, approved=level):
+                                if level is not None:
+                                    plan_notice("Planlı ses değişikliğine izin verilmedi.")
+                                plans.submit(state, request, conversation_id, origin=goal_origin)
                         continue
                     unresolved = source_answer and not source_valid
                     if source_answer and source_valid and not decision.missing_fields:

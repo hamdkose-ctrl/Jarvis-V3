@@ -7,15 +7,16 @@ boundary. Expiry/revocation never proves that an underlying worker stopped.
 """
 
 import asyncio
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from math import isfinite
 from threading import Event, Lock, Thread
 from time import monotonic
 from uuid import uuid4
 
 from .core_goals import GoalConflict, GoalCore, GoalState, RUNNABLE
+from .core import Instruction
 from .decision import TaskShape
-from .request import require_text
+from .request import Request, RequestOrigin, RequestSource, require_text
 from .runtime import Correlation, GoalIdentity, GoalLifecycle
 
 
@@ -483,7 +484,8 @@ class CanonicalScheduler:
     async def run_ready(self, goal: GoalIdentity, request, conversation_id, *,
                         origin, catalog, workers, requirements, verifiers=None,
                         control_pending=lambda: False, allow_local_change=False,
-                        heartbeat_ttl=lambda auth: None, wait_control=None):
+                        heartbeat_ttl=lambda auth: None, wait_control=None,
+                        expected_plan_version=None, expected_version=None):
         """Drive one accepted plan through dependency-ready waves.
 
         requirements is a trusted adapter callback taking Authorization and
@@ -501,6 +503,9 @@ class CanonicalScheduler:
         if state.identity != goal or (state.current_plan is not None and
                 state.current_plan.request_id != request.request_id):
             raise GoalConflict("goal_scope_mismatch")
+        if ((expected_plan_version is not None and state.plan_version != expected_plan_version)
+                or (expected_version is not None and state.version != expected_version)):
+            raise GoalConflict("stale_plan_driver")
         if state.current_plan is None or state.lifecycle not in RUNNABLE:
             return state
         key = (goal, state.plan_version)
@@ -609,6 +614,16 @@ class CanonicalScheduler:
                                  return_exceptions=True)
 
 
+@dataclass(frozen=True, slots=True)
+class _SessionPlan:
+    key: tuple[GoalIdentity, int]
+    request: Request
+    conversation_id: str
+    origin: RequestOrigin
+    instruction: Instruction | None
+    revoked: Event = field(default_factory=Event)
+
+
 class SchedulerSession:
     """Own the one async Scheduler for a synchronous text/desktop session.
 
@@ -658,20 +673,59 @@ class SchedulerSession:
         self._thread.start()
         ready.wait()
 
+    def _volume_step(self, state, request):
+        from .capability import EffectKind
+        plan = state.current_plan
+        if (request.source is not RequestSource.TEXT or plan is None or plan.request_id != request.request_id
+                or state.lifecycle not in RUNNABLE):
+            return None
+        effects = tuple(step for step in plan.steps
+                        if self._catalog.hub.get(step.action.capability_id).effect_kind is not EffectKind.READ_ONLY)
+        if len(effects) != 1:
+            return None
+        step = effects[0]
+        args = step.action.arguments
+        if (step.action.capability_id != "pc.set_volume" or step.inputs or len(args) != 1
+                or args[0].name != "level" or type(args[0].value) is not int or not 0 <= args[0].value <= 100):
+            return None
+        return step
+
+    def volume_to_confirm(self, state, request):
+        step = self._volume_step(state, request)
+        return None if step is None else step.action.arguments[0].value
+
+    def submit_approved(self, state, request, conversation_id, *, origin, approved):
+        """Accept the exact number returned by a trusted local desktop prompt."""
+        step = self._volume_step(state, request)
+        binding = self._bindings.get(state.identity)
+        if (step is None or type(approved) is not int or step.action.arguments[0].value != approved
+                or binding is not None and binding.key == (state.identity, state.plan_version)):
+            return False
+        self._submit(state, request, conversation_id, origin=origin, instruction=Instruction(request, step.action))
+        return True
+
     def submit(self, state, request, conversation_id, *, origin):
+        self._submit(state, request, conversation_id, origin=origin)
+
+    def _submit(self, state, request, conversation_id, *, origin, instruction=None):
         plan = state.current_plan
         for key in tuple(self._pending):
             if self._pending[key][1].done():
                 self._pending.pop(key)
+        binding = self._bindings.get(state.identity)
         if plan is None or state.lifecycle not in RUNNABLE:
+            if binding is not None:
+                binding.revoked.set()
             if state.lifecycle is not GoalLifecycle.PAUSED:
                 self._bindings.pop(state.identity, None)
             return
         key = (state.identity, state.plan_version)
-        if plan.request_id == request.request_id:
-            self._bindings[state.identity] = (key, request, conversation_id, origin)
-        binding = self._bindings.get(state.identity)
-        if binding is None or binding[0] != key:
+        if plan.request_id == request.request_id and (binding is None or binding.key != key):
+            if binding is not None:
+                binding.revoked.set()
+            binding = _SessionPlan(key, request, conversation_id, origin, instruction)
+            self._bindings[state.identity] = binding
+        if binding is None or binding.key != key:
             return
         if not any(self._workers.get(step.action.capability_id) is not None and
                    callable(self._verifiers.get(step.action.capability_id)) for step in plan.steps):
@@ -685,7 +739,9 @@ class SchedulerSession:
         self._pending[key] = (state.version, future)
 
     async def _drive(self, binding, submitted_version, previous):
-        (goal, plan_version), request, conversation_id, origin = binding
+        goal, plan_version = binding.key
+        request, conversation_id, origin = binding.request, binding.conversation_id, binding.origin
+        instruction, revoked = binding.instruction, binding.revoked
         if previous is not None:
             # A resume can arrive after the old driver read PAUSED but before
             # it returned. Keep that wake, without running a second driver.
@@ -693,13 +749,33 @@ class SchedulerSession:
             if observed is not None and (observed.plan_version != plan_version
                                          or observed.version >= submitted_version):
                 return observed
+        catalog = self._catalog
+        allowed = instruction is not None and not revoked.is_set()
+        if allowed:
+            original = catalog.bind_input
+
+            def bind_input(candidate_request, action):
+                if (not revoked.is_set() and candidate_request == instruction.request
+                        and action.capability_id == instruction.action.capability_id
+                        and instruction.action.matches_arguments(action.arguments)):
+                    return instruction
+                return original(candidate_request, action) if original is not None else None
+
+            catalog = replace(catalog, bind_input=bind_input)
+
+        def requirements(authorization):
+            if authorization.capability.capability_id == "pc.set_volume":
+                return ("windows:output-volume",), ()
+            return (), ()
+
+        drive = self._scheduler.run_ready if allowed else self._scheduler.run_ready_reads
         try:
-            result = await self._scheduler.run_ready_reads(
-                goal, request, conversation_id, origin=origin, catalog=self._catalog,
-                workers=self._workers, verifiers=self._verifiers,
-                requirements=lambda authorization: ((), ()),
+            result = await drive(
+                goal, request, conversation_id, origin=origin, catalog=catalog,
+                workers=self._workers, verifiers=self._verifiers, requirements=requirements,
                 control_pending=lambda: not self._capture_released.is_set(),
-                wait_control=self._capture_released.wait)
+                wait_control=self._capture_released.wait, expected_plan_version=plan_version,
+                expected_version=submitted_version if allowed else None, allow_local_change=allowed)
         except GoalConflict:
             return  # A newer Core decision owns this goal now.
         except (OSError, ValueError):

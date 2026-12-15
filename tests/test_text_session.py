@@ -7,7 +7,7 @@ import unittest
 from contextlib import redirect_stdout
 from datetime import datetime, timezone
 from pathlib import Path
-from threading import Event
+from threading import Event, Thread
 from time import perf_counter
 from unittest.mock import patch
 from uuid import uuid4
@@ -24,6 +24,24 @@ from jarvis.request import RequestOrigin, RequestSource
 
 
 class DesktopSessionTests(unittest.TestCase):
+    def test_desktop_confirmation_previews_exact_volume_and_rejects_close(self):
+        ui = DesktopSession(None)
+        confirmed = []
+        ask = ui.confirm_plan_volume
+        t = Thread(target=lambda: confirmed.append(ask(26)))
+        t.start()
+        try:
+            code, details = ui._events.get(timeout=1)
+            self.assertEqual(confirmed, [], "preview itself must not approve the action")
+            with patch("tkinter.messagebox.askyesno", return_value=True) as prompt:
+                ui._consume(code, details)
+            self.assertIn("%26", prompt.call_args.args[1])
+        finally:
+            ui.close()
+            t.join(timeout=2)
+        self.assertEqual(confirmed, [True])
+        self.assertFalse(ask(26))
+
     def test_capture_priority_ends_on_final_not_on_button_release(self):
         ui = DesktopSession(None)
         transitions = []

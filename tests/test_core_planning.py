@@ -597,6 +597,72 @@ class CorePlanningTests(unittest.TestCase):
         self.assertEqual(self.core.read(revised.identity.goal_id, self.conv, next_request,
                                         origin=origin).lifecycle, GoalLifecycle.CANCELLED)
 
+    def test_desktop_plan_volume_depends_on_local_answer_and_verified_readback(self):
+        from jarvis.__main__ import text_session
+        from jarvis.desktop_session import DesktopSession
+        from jarvis.windows_device import Level
+        from jarvis.windows_worker import WindowsWorker
+
+        parent = self
+        for allow in (False, True):
+            with self.subTest(allow=allow):
+                writes, prompts, model_calls = [], [], []
+                class Device:
+                    value = 25
+
+                    def read_level(self, key):
+                        return Level("test endpoint", self.value)
+
+                    def write_level(self, key, target, value):
+                        writes.append((key, target, value))
+                        self.value = value
+
+                worker = WindowsWorker(Device())
+                route = ModelRoute("local", "controlled-plan", ModelAccess.LOCAL)
+                step = PlanStep(uuid4().hex,
+                                ActionProposal("pc.set_volume", (Argument("level", 26),)),
+                                "Windows sesini ayarla", "Düzey gözlendi")
+                clock = PlanStep(uuid4().hex, ActionProposal("clock.read", (Argument("zone", "local"),)),
+                                 "Saati oku", "Saat gözlendi")
+
+                class Provider:
+                    async def generate(self, route, call, *, credential):
+                        model_calls.append(call)
+                        if len(model_calls) == 1:
+                            decision = BrainDecision(call.request, DecisionKind.TASK, "Ses ve saat",
+                                GoalRelation.NEW, "pc", "pc", TaskShape.LONG, reply="Planı hazırlıyorum.")
+                            raw = encode_message(decision)
+                        else:
+                            raw = json.dumps({"schema_version": 1, "kind": "plan_proposal",
+                                              "payload": {"steps": [asdict(step), asdict(clock)]}})
+                        return ModelReply(route.model_id, raw)
+
+                class LocalDesktop(DesktopSession):
+                    def configure(self, text_origin, voice_origin, *_):
+                        self._text_origin = text_origin
+
+                    def requests(self):
+                        parent.assertTrue(self._submit("Önce sesi %26 yap, ardından saati söyle."))
+                        yield self._requests.get_nowait()
+
+                    def confirm_plan_volume(self, level):
+                        prompts.append((level, tuple(writes)))
+                        return allow
+
+                providers = ProviderHub((ProviderBinding(route, Provider(), (ModelClass.BRAIN,)),))
+                output = io.StringIO()
+                with redirect_stdout(output):
+                    code = text_session(self.profile, perf_counter(), hub=providers, route=route,
+                        desktop=LocalDesktop(None), catalog=worker.catalog,
+                        workers=worker.registry, verifiers=worker.verifiers)
+                self.assertEqual(code, 0)
+                self.assertEqual(prompts, [(26, ())], output.getvalue())
+                self.assertEqual(writes, [("pc.set_volume", "test endpoint", 26)] if allow else [])
+                if allow:
+                    self.assertIn("2/2", output.getvalue())
+                else:
+                    self.assertIn("izin verilmedi", output.getvalue())
+
     def test_text_ingress_real_provider_boundary_and_registered_observation_revision(self):
         """Controlled model, real Brain/wire, desktop text and gated voice, real SQLite."""
         from jarvis.__main__ import text_session

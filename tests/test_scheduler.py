@@ -479,6 +479,63 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(already_set.steps[0].observed, 26)
         self.assertEqual(len(device.writes), 1)
 
+    async def test_desktop_session_applies_only_an_approved_current_volume_step(self):
+        from jarvis.decision import Argument
+        from jarvis.windows_device import Level
+        from jarvis.windows_worker import WindowsWorker
+
+        class Device:
+            value = 25
+            writes = []
+
+            def read_level(self, key):
+                return Level("test endpoint", self.value)
+
+            def write_level(self, key, target, value):
+                self.writes.append(value)
+                self.value = value
+
+        device = Device()
+        worker = WindowsWorker(device)
+
+        def plan():
+            req = self.origin.create(uuid4().hex, datetime.now(timezone.utc), text="Sesi %26 yap")
+            state = self.core.resolve(BrainDecision(req, DecisionKind.TASK, "Ses", GoalRelation.NEW,
+                task_shape=TaskShape.LONG), self.conv, origin=self.origin, cards=()).state
+            step = PlanStep(uuid4().hex, ActionProposal("pc.set_volume", (Argument("level", 26),)),
+                            "Ses", "observed")
+            plan = PlanProposal(state.identity, state.version, TaskShape.LONG, req.request_id,
+                                steps=(step,))
+            return req, self.core.install_plan(plan, req, self.conv, origin=self.origin, catalog=worker.catalog)
+
+        async def drive(req, state, approved=None):
+            session = SchedulerSession(self.core, catalog=worker.catalog, workers=worker.registry,
+                                       verifiers=worker.verifiers, report=lambda _: None)
+            if approved is not None:
+                session.submit_approved(state, req, self.conv, origin=self.origin, approved=approved)
+            else:
+                session.submit(state, req, self.conv, origin=self.origin)
+            await asyncio.to_thread(session.close)
+
+        request, unapproved = plan()
+        await drive(request, unapproved)
+        self.assertEqual(device.writes, [])
+        request, old = plan()
+        self.cancel(old)
+        await drive(request, old, approved=26)
+        self.assertEqual(device.writes, [])
+        request, older = plan()
+        paused = self.control(older, GoalRelation.PAUSE)
+        self.control(paused, GoalRelation.RESUME)
+        await drive(request, older, approved=26)
+        self.assertEqual(device.writes, [])
+        request, current = plan()
+        await drive(request, current, approved=27)
+        self.assertEqual(device.writes, [])
+        await drive(request, current, approved=26)
+        self.assertEqual(device.writes, [26])
+        self.assertEqual(self.current(request, current).lifecycle, GoalLifecycle.SUCCEEDED)
+
     async def test_guarded_local_worker_checks_effect_once_and_observes_real_file(self):
         request, state = self.local_plan()
         path = self.root / "local-effect.txt"
