@@ -50,7 +50,9 @@ _READ = r"""() => {
     };
     // Exclude text/controls clipped completely by a non-scrolling ancestor.
     // Do not exclude ordinary below-fold content of a scrollable document.
-    const rendered = (rects, el) => [...rects].some(rect => {
+    const rendered = (rects, el) => {
+        const nonempty = [...rects].filter(r => r.width > 0 && r.height > 0);
+        return nonempty.length > 0 && nonempty.every(rect => {
         let left = rect.left, right = rect.right, top = rect.top, bottom = rect.bottom;
         for (let node = el; node; node = node.parentElement) {
             const css = getComputedStyle(node);
@@ -62,13 +64,36 @@ _READ = r"""() => {
                 top = Math.max(top, bounds.top); bottom = Math.min(bottom, bounds.bottom);
             }
         }
-        return right > left && bottom > top;
-    });
+        return right > left && bottom > top && left === rect.left && right === rect.right &&
+            top === rect.top && bottom === rect.bottom;
+        });
+    };
     const visible = (el, field = false, button = false) =>
         allowed(el, field, button) && rendered(el.getClientRects(), el.parentElement);
     const transparent = color => color === 'transparent' ||
         (/^(?:rgba|hsla)\(/.test(color) && /,\s*0(?:\.0+)?%?\s*\)$/.test(color)) ||
         /\/\s*0(?:\.0+)?%?\s*\)$/.test(color);
+    // Only solid foreground/background equality is evaluated here. Unknown
+    // compositing, overlays, gradients and images are not pixel-level evidence.
+    const unpaintedText = el => {
+        const css = getComputedStyle(el);
+        const svg = el.namespaceURI === 'http://www.w3.org/2000/svg';
+        let foreground = css.webkitTextFillColor || css.color;
+        if (svg) {
+            if (Number(css.fillOpacity) === 0 || css.fill === 'none' ||
+                    transparent(css.fill)) return true;
+            foreground = css.fill;
+        }
+        if (transparent(foreground) || parseFloat(css.fontSize) === 0) return true;
+        for (let node = el; node; node = node.parentElement) {
+            const bg = getComputedStyle(node);
+            if (bg.backgroundImage !== 'none') return false;
+            if (!transparent(bg.backgroundColor)) return foreground === bg.backgroundColor;
+        }
+        // Default opaque light canvas in the supported isolated Chromium context.
+        return foreground === 'rgb(255, 255, 255)' &&
+            getComputedStyle(document.documentElement).colorScheme === 'normal';
+    };
     const textOf = (root, limit, allowButton = false) => {
         let text = '';
         const append = value => { text += value.slice(0, Math.max(0, limit + 1 - text.length)); };
@@ -76,9 +101,7 @@ _READ = r"""() => {
             if (text.length > limit) return;
             if (node.nodeType === Node.TEXT_NODE) {
                 const parent = node.parentElement;
-                const css = getComputedStyle(parent);
-                if (!allowed(parent, false, allowButton) || transparent(css.color) ||
-                    transparent(css.webkitTextFillColor) || parseFloat(css.fontSize) === 0) return;
+                if (!allowed(parent, false, allowButton) || unpaintedText(parent)) return;
                 const range = document.createRange();
                 range.selectNodeContents(node);
                 if (rendered(range.getClientRects(), parent)) {
@@ -108,18 +131,21 @@ _READ = r"""() => {
     const primary = [...document.querySelectorAll('main, [role="main"]')].filter(el => visible(el));
     const articles = [...document.querySelectorAll('article')].filter(el => visible(el));
     const regions = primary.length ? primary : articles;
-    if (regions.length !== 1) return null;
-    const region = regions[0];
+    // A document without landmarks may still have a usable body. Do not
+    // arbitrarily select one of several competing visible main regions.
+    if (regions.length > 1) return null;
+    const region = regions[0] || document.body;
+    if (!region || !visible(region)) return null;
     const content = textOf(region, 50000);
     const anchors = [...region.querySelectorAll('a[href], a[xlink\\:href]')].filter(el => visible(el));
     const controls = [...region.querySelectorAll('input, textarea, select, button')].filter(el => visible(el, true, true));
     const labelOf = el => {
-        const name = el.getAttribute('aria-label');
-        if (name && name.trim()) return name.trim();
+        const name = (el.getAttribute('aria-label') || '').trim();
         const result = textOf(el, 513, el.matches('button'));
         if (result.truncated) return null;
         const text = result.text.trim();
-        if (text) return text;
+        if (text) return name && name !== text ? null : text;
+        if (name) return name;
         if (el.namespaceURI === 'http://www.w3.org/2000/svg') {
             return (el.querySelector(':scope > title')?.textContent || '').trim();
         }
@@ -219,7 +245,7 @@ class PageRead:
     def __post_init__(self):
         _http_url(self.url)
         if (not isinstance(self.title, str) or len(self.title) > MAX_TITLE
-                or not isinstance(self.text, str) or not self.text.strip()
+                or not isinstance(self.text, str)
                 or len(self.text) > MAX_TEXT or type(self.truncated) is not bool):
             raise ObservationUnavailable("unreadable or invalid main content")
         if (not isinstance(self.links, tuple) or len(self.links) > MAX_LINKS
@@ -229,6 +255,9 @@ class PageRead:
                 or type(self.links_truncated) is not bool
                 or type(self.fields_truncated) is not bool):
             raise ObservationUnavailable("invalid observed controls")
+        # A form-only page is observable, but never becomes source evidence.
+        if not self.text.strip() and not self.links and not self.fields:
+            raise ObservationUnavailable("no usable page observation")
 
     def exact_link(self, label: str, url: str) -> ObservedLink:
         """Resolve only a selected observed pair; this is not permission to visit."""

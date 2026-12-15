@@ -75,6 +75,20 @@ class BrowserReadTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(page.calls, 0)
 
 
+    async def test_form_only_observation_is_not_research_evidence(self):
+        page = FakePage()
+        page.data["text"] = ""
+        page.data["fields"] = [{"label": "Search", "kind": "search",
+                                "disabled": False, "read_only": False}]
+        observed = await read_page(page)
+        self.assertEqual(observed.text, "")
+        self.assertEqual(observed.fields[0].label, "Search")
+        with self.assertRaises(ObservationUnavailable):
+            SourceExcerpt(observed, "Search")
+        page.data["fields"] = []
+        with self.assertRaises(ObservationUnavailable):
+            await read_page(page)
+
     async def test_field_incompleteness_does_not_hide_valid_link(self):
         page = FakePage()
         page.data["links"] = [{"label": "Sonuç", "url": "https://example.org/result"}]

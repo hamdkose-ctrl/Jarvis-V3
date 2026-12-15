@@ -107,6 +107,32 @@ async def check(browser):
         require(observed["fields"] == [{"label": "Submit", "kind": "button",
                                        "disabled": False, "read_only": False}],
                 "visible button lost or private field returned")
+        # D14-012–017: exercise the actual DOM collector, not a mocked response.
+        await page.set_content("""<body><p>Public article</p>
+            <div style="width:20px;overflow:hidden;white-space:nowrap">
+              <span>PARTIALLY_CLIPPED_SECRET</span></div>
+            <p style="background:white;color:white">SAME_COLOR_SECRET</p>
+            <svg width="200" height="60">
+              <text x="5" y="20" fill="transparent">SVG_SECRET</text>
+              <text x="5" y="45" fill="black">Public SVG</text>
+            </svg>
+            <a href="https://jarvis.invalid/conflict" aria-label="Other">Visible</a>
+            <a href="https://jarvis.invalid/good" aria-label="Good">Good</a>
+            </body>""")
+        observed = await page.evaluate(_READ)
+        require(isinstance(observed, dict) and "Public article" in observed["text"],
+                "body fallback failed")
+        for secret in ("PARTIALLY_CLIPPED_SECRET", "SAME_COLOR_SECRET", "SVG_SECRET"):
+            require(secret not in str(observed), "unpainted text leaked")
+        require("Public SVG" in observed["text"], "visible SVG lost")
+        require(observed["links"] == [{"label": "Good", "url": "https://jarvis.invalid/good"}]
+                and observed["links_truncated"], "conflicting accessible label accepted")
+        await page.set_content('<main><input type="search" aria-label="Search"></main>')
+        observed = await page.evaluate(_READ)
+        require(isinstance(observed, dict) and not observed["text"].strip()
+                and observed["fields"] == [{"label": "Search", "kind": "search",
+                                            "disabled": False, "read_only": False}],
+                "form-only page lost")
         return round((perf_counter() - started) * 1000, 2)
     finally:
         await context.close()
