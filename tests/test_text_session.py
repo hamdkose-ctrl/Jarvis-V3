@@ -327,6 +327,33 @@ class TextSessionTests(unittest.TestCase):
         self.assertIn("kayıt bulamadım", missing)
         self.assertNotIn("BARE_FIXTURE_144", missing)
 
+    def test_memory_target_requires_agreement_and_finds_collisions_before_model_label(self):
+        now = datetime.now(timezone.utc)
+        flower = self.memory.set_knowledge("favori çiçek", "FLOWER_CASE_427",
+                                           source="fixture-flower", updated_at=now)
+        city = self.memory.set_knowledge("şehir", "CITY_CASE_856", source="fixture-city", updated_at=now)
+        def ask(message, label, mention):
+            return self.session(message + "\n", {
+                "memory_question": True, "reply": "Tahmin",
+                "memory_target": {"label": label, "mention": mention},
+            })
+        for message, mention in (("Renk kodu neydi?", "renk kodu"),
+                                 ("Favori çiçeğimi hatırlat.", "favori çiçeğimi")):
+            with self.subTest(message=message):
+                out = ask(message, "şehir", mention)
+                self.assertIn("kayıt bulamadım", out)
+                self.assertNotIn(city.value, out)
+
+        self.assertIn(flower.value, ask("Favori çiçeğimi hatırlat.", "çiçek", "favori çiçeği"))
+        other = self.memory.set_knowledge("favori çiçeği", "AMBIGUOUS_985",
+                                          source="fixture-collision", updated_at=now)
+        for label in ("favori çiçek", "favori çiçeği", "çiçek"):
+            with self.subTest(label=label):
+                out = ask("Favori çiçeğimi hatırlat.", label, "favori çiçeğimi")
+                self.assertIn("kayıt bulamadım", out)
+                self.assertNotIn(flower.value, out)
+                self.assertNotIn(other.value, out)
+
     def test_reopened_history_stays_local_but_current_session_still_reaches_brain(self):
         old_origin = RequestOrigin(uuid4().hex, "local", self.profile.root.name, RequestSource.TEXT)
         past = old_origin.create(uuid4().hex, datetime.now(timezone.utc), text="PAST_MARKER_673")

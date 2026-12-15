@@ -34,29 +34,40 @@ def contains_words(haystack: tuple[str, ...], needle: tuple[str, ...]) -> bool:
                                 for i in range(len(haystack) - len(needle) + 1))
 
 
-def matches_record_inflection(key: tuple[str, ...], label: tuple[str, ...],
-                              mention: tuple[str, ...], query: tuple[str, ...], *,
-                              quoted: bool) -> bool:
-    """Recognize a softened final Turkish noun with -I or -(I)mI, locally."""
-    if not (key and label and mention) or mention[:-1] != key[:-1]:
-        return False
-    # A bare noun label is sufficient only with a fully observed name.
-    if label[:-1] != key[:-1] and not (len(label) == 1 and quoted):
-        return False
-    noun = key[-1]
-    softened = {"ç": "c", "k": "ğ", "p": "b", "t": "d"}.get(noun[-1])
-    vowels = [letter for letter in noun if letter in "aeıioöuü"]
-    if softened is None or len(vowels) < 2:
-        return False
-    ending = dict(zip("aeıioöuü", "ıiıiuüuü"))[vowels[-1]]
-    stem = noun[:-1] + softened
-    shorter, longer = stem + ending, stem + ending + "m" + ending
-    if label[-1] not in (noun, shorter, longer) or mention[-1] not in (shorter, longer):
-        return False
-    # A partially quoted final noun may omit only the known possessive/case
-    # tail, and the complete label must still be observed in the request.
-    return quoted or (
-        mention[-1] == shorter and contains_words(query, (*key[:-1], longer)))
+_TURKISH_HIGH_VOWEL = dict(zip("aeıioöuü", "ıiıiuüuü"))
+_TURKISH_HARD_CONSONANT = dict(zip("cğbd", "çkpt"))
+
+
+def observed_record_names(query: tuple[str, ...], mention: tuple[str, ...]) -> frozenset[tuple[str, ...]]:
+    """Find literal or narrowly inflected record names, without using the model label."""
+    if not mention:
+        return frozenset()
+    observed = contains_words(query, mention)
+    names = {mention} if observed else set()
+    prefix, final = mention[:-1], mention[-1]
+    stem, vowel = final[:-1], final[-1]
+    if vowel == "m" and len(final) > 2:
+        stem, vowel = final[:-2], final[-2]
+    elif len(final) > 3 and final[-3:-1] == vowel + "m":
+        stem = final[:-3]
+    if not stem or not stem[-1].isalpha() or stem[-1] in _TURKISH_HIGH_VOWEL:
+        return frozenset(names)
+    vowels = [letter for letter in stem if letter in _TURKISH_HIGH_VOWEL]
+    if not vowels or _TURKISH_HIGH_VOWEL[vowels[-1]] != vowel:
+        return frozenset(names)
+
+    shorter, longer = stem + vowel, stem + vowel + "m" + vowel
+    hardened = _TURKISH_HARD_CONSONANT.get(stem[-1]) if len(vowels) >= 2 else None
+    if not observed and not (hardened and final == shorter
+                             and contains_words(query, (*prefix, longer))):
+        return frozenset()
+    # An unsoftened possessive is accepted only in a full multiword name;
+    # don't infer a bare unsoftened root from a possibly unrelated word.
+    if prefix or hardened:
+        names.update((*prefix, variant) for variant in (shorter, shorter + "m", longer))
+    if hardened:
+        names.add((*prefix, stem[:-1] + hardened))
+    return frozenset(names)
 
 
 def literal_score(query_terms: frozenset[str], *fields: str) -> int:

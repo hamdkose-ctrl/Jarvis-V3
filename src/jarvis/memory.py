@@ -9,7 +9,7 @@ import sqlite3
 from uuid import uuid4
 
 from .datapolicy import contains_secret
-from .retrieval import contains_words, literal_score, matches_record_inflection, terms, words
+from .retrieval import literal_score, observed_record_names, terms, words
 from .paths import ProfilePaths
 from .request import (
     ContextReference, Request, RequestOrigin, RequestSource, UIInput,
@@ -617,15 +617,13 @@ class Memory:
             raise ValueError("trusted knowledge request required")
         require_text(label, "memory label")
         require_text(mention, "memory mention")
-        label_words, mention_words = words(label), words(mention)
-        if not label_words or not mention_words:
+        label_words = words(label)
+        names = observed_record_names(words(request.text or ""), words(mention))
+        # A bare model label may corroborate a qualified, observed name but
+        # can never add that bare label as a record candidate.
+        terminals = {(name[-1],) for name in names} if len(names) > 1 else set()
+        if label_words not in names and label_words not in terminals:
             return None
-        query_words = words(request.text or "")
-        quoted = contains_words(query_words, mention_words)
-        names = {label_words, mention_words}
-        incomplete_label = len(label_words) == 1 and len(mention_words) > 1 and matches_record_inflection(
-            (*mention_words[:-1], *label_words), label_words, mention_words, query_words, quoted=quoted
-        )
         with self._transaction() as db:
             self._conversation(db, conversation_id)
             current = db.execute("SELECT * FROM turns WHERE conversation_id=? AND request_id=?",
@@ -633,26 +631,20 @@ class Memory:
             if current is None or self._turn(current).request != request:
                 raise ValueError("unknown or conflicting knowledge request")
             matched = None
-            unverified_exact = False
             for row in db.execute("SELECT * FROM knowledge WHERE updated_at<=?",
                                   (request.created_at.isoformat(),)):
                 key = words(row["key"])
-                exact = key in names
-                if incomplete_label and key == label_words:
-                    unverified_exact = True  # Never substitute a bare noun for an observed qualified name.
-                    continue
-                if not (exact and quoted) and not matches_record_inflection(
-                    key, label_words, mention_words, query_words, quoted=quoted
-                ):
-                    unverified_exact |= exact
+                if key not in names:
+                    if key in terminals:
+                        return None  # Don't fall back to a conflicting, less specific name.
                     continue
                 if matched is not None:
-                    return None  # Ambiguous, even if one record would normally rank lower.
+                    return None  # Ambiguity is independent of how the model wrote the label.
                 entry = self._knowledge(row)
                 if contains_secret(" ".join((entry.key, entry.value, entry.source))):
                     return None
                 matched = entry
-            return None if unverified_exact else matched
+            return matched
 
     def knowledge(self, *, limit=100) -> tuple[Knowledge, ...]:
         limit = self._limit(limit)
