@@ -48,6 +48,49 @@ def _office_preflight(raw, limits):
         raise FileObservationError("invalid_office_package") from exc
 
 
+def _worksheet_bounds(archive, path, remaining):
+    """Bound sparse expansion before openpyxl materializes any row.
+
+    Read the actual worksheet part chosen by the candidate reader, not its
+    untrusted dimension hint. This candidate requires explicit coordinates.
+    """
+    from defusedxml.ElementTree import iterparse
+    ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    highest_row = highest_col = row_number = previous_col = 0
+    with archive.open(path) as stream:
+        for event, node in iterparse(stream, events=("start", "end")):
+            if event == "end":
+                node.clear()
+                continue
+            if node.tag == ns + "row":
+                label = node.get("r", "")
+                if not label.isascii() or not label.isdecimal() or len(label) > 7:
+                    raise FileObservationError("invalid_xlsx_coordinates")
+                row_number = int(label)
+                if not highest_row < row_number <= 1048576:
+                    raise FileObservationError("invalid_xlsx_coordinates")
+                highest_row, previous_col = row_number, 0
+            elif node.tag == ns + "c":
+                label = node.get("r", "")
+                split = 0
+                while split < len(label) and "A" <= label[split] <= "Z":
+                    split += 1
+                digits = label[split:]
+                if (not 1 <= split <= 3 or not digits.isascii() or not digits.isdecimal()
+                        or len(digits) > 7 or int(digits) != row_number or row_number == 0):
+                    raise FileObservationError("invalid_xlsx_coordinates")
+                column = 0
+                for letter in label[:split]:
+                    column = column * 26 + ord(letter) - ord("A") + 1
+                if not previous_col < column <= 16384:
+                    raise FileObservationError("invalid_xlsx_coordinates")
+                previous_col = column
+                highest_col = max(highest_col, column)
+            if highest_row * max(1, highest_col) > remaining:
+                raise FileObservationError("cell_budget_exceeded")
+    return highest_row, highest_col
+
+
 def decode_structured(raw, suffix, limits):
     if not isinstance(limits, StructuredLimits):
         raise FileObservationError("structured_limits_required")
@@ -99,14 +142,19 @@ def decode_structured(raw, suffix, limits):
                 raise FileObservationError("safe_xml_engine_required")
             book = load_workbook(BytesIO(raw), read_only=True, data_only=False, keep_links=False)
             try:
-                visited = 0
-                for sheet_no, sheet in enumerate(book.worksheets, 1):
-                    # Do not trust a possibly false dimension in the package.
-                    sheet.reset_dimensions()
-                    for row in sheet.iter_rows():
-                        visited += len(row)
-                        if visited > limits.values:
-                            raise FileObservationError("cell_budget_exceeded")
+                remaining = limits.values
+                with ZipFile(BytesIO(raw)) as archive:
+                    bounds = []
+                    for sheet in book.worksheets:
+                        height, width = _worksheet_bounds(archive, sheet._worksheet_path, remaining)
+                        remaining -= height * max(1, width)
+                        bounds.append((height, width))
+                for sheet_no, (sheet, (height, width)) in enumerate(zip(book.worksheets, bounds), 1):
+                    if not height or not width:
+                        continue
+                    # Explicit checked bounds also prevent a lying dimension
+                    # from omitting observed cells or generating huge gaps.
+                    for row in sheet.iter_rows(min_row=1, max_row=height, min_col=1, max_col=width):
                         for cell in row:
                             if cell.value is None:
                                 continue
@@ -114,6 +162,7 @@ def decode_structured(raw, suffix, limits):
                             if cell.data_type == "f":
                                 if not isinstance(cell.value, str):
                                     limitations.append(location + ":unsupported_formula")
+                                    emit(location + ":formula", "unsupported formula", "formula")
                                     continue
                                 location += ":formula"
                             if cell.data_type == "e":

@@ -22,7 +22,7 @@ if ($LASTEXITCODE -ne 0) { throw "candidate dependency check failed" }
 $oldPythonPath = $env:PYTHONPATH
 try {
   $env:PYTHONPATH = (Resolve-Path src).Path
-  & $python -m unittest discover -s scripts/document_preparation -p "test_structured_candidates.py" -v
+  & $python -m unittest discover -s scripts/document_preparation -p "test_*.py" -v
   if ($LASTEXITCODE -ne 0) { throw "candidate tests failed" }
 } finally {
   $env:PYTHONPATH = $oldPythonPath
@@ -31,7 +31,7 @@ try {
 Keep the environment path for debugging or remove it yourself after review.
 No global Python or repo lock is modified. Missing wheels, mismatches, missing
 dependencies and failures are hard failures, not accepted skips.
-The fixture suite exercises actual PDF/DOCX/XLSX reading, DOCX run style and
+The fixture suite includes the sparse/duplicate worksheet coordinate guard and exercises actual PDF/DOCX/XLSX reading, DOCX run style and
 package retention, CSV-to-XLSX text conversion and PDF rasterization.
 Capture exact HEAD, interpreter version, wheel list, complete test counts and
 exit status. Tesseract engine and language data are separate native candidates;
