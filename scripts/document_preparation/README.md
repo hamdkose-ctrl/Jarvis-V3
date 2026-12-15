@@ -48,3 +48,5 @@ A passing fixture suite is not Windows user acceptance or parser confinement.
   budgets, restricted file access and no network; a child timeout alone does
   not establish these guarantees.
 - Exact-head Windows acceptance plus actual user PC evidence remain required.
+
+For a synthetic PDF scan, the existing OCR probe also accepts `--pdf <absolute path> --page 1 --dpi 144 --pixels 2000000 --png-bytes 2000000` instead of the image/width/height arguments. It reports the source and raster SHA-256, OCR engine and language data SHA-256, word count and normalized exact text match. The direct child timeout is not process-tree containment; only developer-created fixtures may be used before the production isolation boundary is accepted.
