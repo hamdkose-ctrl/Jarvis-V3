@@ -18,13 +18,13 @@ from time import perf_counter
 from uuid import uuid4
 
 from .paths import ProfilePaths, development_profile
-from .memory import Memory
+from .memory import HistoryTurn, Memory
 from .brain import BrainContractError, decide as brain_decide, task_preview
 from .context import MAX_HISTORY, build_context
-from .capability import ValueKind
-from .core import Authorization, Instruction, Refusal, Refused, TrustedScope, describe as core_describe
+from .capability import EffectKind, ValueKind
+from .core import Authorization, Instruction, Receipt, Refusal, Refused, TrustedScope, describe as core_describe
 from .core_goals import (
-    CONTROL_REFERENCES, BrainFeedback, GoalConflict, GoalCore, GoalResolution, GoalStorageError,
+    CONTROL_REFERENCES, TERMINAL, BrainFeedback, GoalConflict, GoalCore, GoalResolution, GoalState, GoalStorageError,
     describe_resolution,
 )
 from .decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape
@@ -33,7 +33,7 @@ from .resource_probe import WindowsResourceProbe
 from .scheduler import SchedulerSession
 from .windows_device import WindowsDevice
 from .windows_worker import WindowsWorker
-from .worker import Receipt, describe as step_describe, execute
+from .worker import describe as step_describe, execute
 from .permission import apply as permission_apply
 from .credentials import CredentialError, ProfileSecrets
 from .llama_cpp_adapter import LlamaCppAdapter
@@ -41,12 +41,12 @@ from .provider import ModelAccess, ModelClass, ProviderError, ProviderHub, Provi
 from .provider_catalog import provider_hub
 from .provider_http import valid_bearer, valid_cloudflare_account
 from .reflex import propose_reflex
-from .request import RequestOrigin, RequestSource, UIInput
+from .request import ContextReference, RequestOrigin, RequestSource, UIInput
 from .voice_input import (
     FinalSpeech, VoiceInputError, microphone_finals, request_from_final,
 )
 from .voice_output import VoiceOutput
-from .runtime import Correlation, EventStatus, RuntimeEvent, RuntimeProblem
+from .runtime import Correlation, EventStatus, GoalLifecycle, RuntimeEvent, RuntimeProblem
 
 
 _WINDOWS_WAIT_NOTICE_SECONDS = 0.5
@@ -105,25 +105,35 @@ def core_reason(verdict) -> str:
     return "core.pending_confirmation"
 
 
-async def run_windows_step(verdict, worker, scope):
+async def run_windows_step(verdict, workers, verifiers, scope, *, direct=None, request_only=False):
     # This timer only presents progress. It neither retries nor changes the effect.
     timer = asyncio.get_running_loop().call_later(
         _WINDOWS_WAIT_NOTICE_SECONDS,
         lambda: print("JARVIS: Windows yanıtını bekliyorum.", flush=True))
     started = perf_counter()
     try:
-        step = await execute(verdict, worker.registry, scope, verifiers=worker.verifiers)
-        return step, started, perf_counter()
+        if direct is None:
+            if verdict.capability.effect_kind is not EffectKind.READ_ONLY:
+                raise GoalConflict("effect_intent_required")
+            step = await execute(verdict, workers, scope, verifiers=verifiers)
+            return step, started, perf_counter(), None
+        core, conversation_id, origin = direct
+        bound = core.begin_direct(verdict, conversation_id, origin=origin, request_only=request_only)
+        step = await execute(bound, workers, scope, verifiers=verifiers,
+                             revalidate_plan=lambda auth: core.direct_current(auth, conversation_id),
+                             admit_local=lambda target: core.admit_direct(bound, conversation_id, target))
+        state = core.finish_direct(bound, conversation_id, step)
+        return step, started, perf_counter(), state
     finally:
         timer.cancel()
 
 
-def report_core_verdict(log, decision, catalog, scope, received, *, worker, instruction=None,
-                        on_working=None):
+def report_core_verdict(log, decision, catalog, scope, received, *, workers, verifiers, instruction=None,
+                        on_working=None, direct=None):
     verdict = permission_apply(decision, catalog, scope, instruction=instruction)
     record(log, decision.request.session_id, "core.verdict", "ok", received,
            request=decision.request, error_code=core_reason(verdict))
-    receipt = None
+    receipt = state = None
     if not isinstance(verdict, Authorization):
         response = core_describe(verdict)
     else:
@@ -131,7 +141,8 @@ def report_core_verdict(log, decision, catalog, scope, received, *, worker, inst
         try:
             if on_working is not None:
                 on_working(True)
-            step, started, finished = asyncio.run(run_windows_step(verdict, worker, scope))
+            step, started, finished, state = asyncio.run(run_windows_step(
+                verdict, workers, verifiers, scope, direct=direct, request_only=isinstance(decision, Instruction)))
         except KeyboardInterrupt:
             record(log, decision.request.session_id, "worker.cancelled", "cancelled",
                    waiting_started, request=decision.request)
@@ -140,19 +151,26 @@ def report_core_verdict(log, decision, catalog, scope, received, *, worker, inst
         finally:
             if on_working is not None:
                 on_working(False)
-        if isinstance(step, Receipt):
+        if isinstance(step, Receipt) and (state is None or state.lifecycle is GoalLifecycle.SUCCEEDED):
             receipt = step
         record(log, decision.request.session_id, "worker.result", "ok" if receipt else "error",
                started, finished=finished, request=decision.request,
                error_code=None if receipt else "worker.unverified")
-        response = step_describe(step)
+        if state is not None and state.lifecycle is GoalLifecycle.UNKNOWN:
+            response = "Sonuç kabul edilmedi: etki belirsiz. İşlem tekrarlanmadı."
+        elif state is not None and isinstance(state.result_value, ContextReference):
+            response = direct[0].delivery(state, workers=workers)
+        elif state is not None and isinstance(step, Receipt) and receipt is None:
+            response = "Sonuç kabul edilmedi: geçerli bir işlem kaydı yok."
+        else:
+            response = step_describe(step)
     if isinstance(verdict, Refused) and verdict.reason is Refusal.MISSING_DATA:
         response = response.rstrip(".") + ". Netleştirir misin?"
     elif not isinstance(verdict, Authorization) and isinstance(decision, BrainDecision):
         preview = task_preview(decision)
         if preview:
             response += " " + preview
-    return response, receipt
+    return response, receipt, state
 
 
 def spoken_response(response, receipt):
@@ -198,21 +216,44 @@ def run_local_control(profile, started, proposal):
                             ui=UIInput(proposal.capability_id))
     scope = TrustedScope(origin.profile_id, origin.session_id, origin.owner_id, request.request_id)
     worker = WindowsWorker(WindowsDevice())
+    core = GoalCore(profile)
+    core.recover_after_process_exit()
     profile.log_dir.mkdir(parents=True, exist_ok=True)
     with (profile.log_dir / "events.jsonl").open("a", encoding="utf-8") as log:
         record(log, origin.session_id, "application.started", "ok", started)
         record(log, origin.session_id, "request.received", "ok", started, request=request)
         try:
-            response, receipt = report_core_verdict(
-                log, Instruction(request, proposal), worker.catalog, scope, started, worker=worker,
+            response, receipt, recorded = report_core_verdict(
+                log, Instruction(request, proposal), worker.catalog, scope, started,
+                workers=worker.registry, verifiers=worker.verifiers,
+                direct=(core, request.request_id, origin),
             )
         except KeyboardInterrupt:
             record(log, origin.session_id, "application.stopped", "cancelled", started)
             raise
         print("JARVIS: " + response, flush=True)
+        if recorded is not None:
+            core.presented(recorded)
         record(log, origin.session_id, "application.stopped", "ok" if receipt else "error", started,
                error_code=None if receipt else "control.unverified")
     return 0 if receipt else 1
+
+
+def desktop_history(history, pending_results):
+    # A foreground reply may be in Memory before the first render. Let the
+    # pending Core delivery recheck its output and own that one display.
+    # An asynchronous plan's earlier preview is a distinct message.
+    pending_replies = {
+        state.last_request_id or state.original_request_id: (state.task_shape, message)
+        for state, message in pending_results
+    }
+
+    def displayed_turn(turn):
+        pending = pending_replies.get(turn.request.request_id)
+        if pending and (pending[0] is TaskShape.DIRECT or pending[1] == turn.reply):
+            return HistoryTurn(turn.request)
+        return turn
+    return tuple(displayed_turn(turn) for turn in history)
 
 
 def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
@@ -233,8 +274,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
     scope = TrustedScope(origin.profile_id, origin.session_id, origin.owner_id)
     worker = WindowsWorker(WindowsDevice())
     catalog = worker.catalog if catalog is None else catalog
-    planning_workers = worker.registry if workers is None else workers
-    planning_verifiers = (worker.verifiers if workers is None else {}) if verifiers is None else verifiers
+    registered_workers = worker.registry if workers is None else workers
+    registered_verifiers = (worker.verifiers if workers is None else {}) if verifiers is None else verifiers
     interactive = desktop is None and source is RequestSource.TEXT and sys.stdin is not None and sys.stdin.isatty()
     output = None
     if speech_model_dir is not None:
@@ -261,23 +302,42 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
         if desktop is not None:
             desktop.request_status(message)
 
-    def plan_notice(message):
+    def acknowledge(state):
+        if desktop is None:
+            goal_core.presented(state)
+        else:
+            desktop.after_render(lambda: goal_core.presented(state))
+
+    def show_notice(message, state=None):
         print("JARVIS: " + message, flush=True)
         if desktop is not None:
-            desktop.notice(message)
+            if state is None:
+                desktop.notice(message)
+            else:
+                desktop.result(message)
+        if state is not None:
+            acknowledge(state)
 
-    plans = SchedulerSession(goal_core, catalog=catalog, workers=planning_workers,
-                             verifiers=planning_verifiers, report=plan_notice,
+    def plan_notice(result):
+        if isinstance(result, GoalState):
+            show_notice(goal_core.delivery(result, workers=registered_workers), result)
+        else:
+            show_notice(result)
+
+    plans = SchedulerSession(goal_core, catalog=catalog, workers=registered_workers,
+                             verifiers=registered_verifiers, report=plan_notice,
                              resource_probe=WindowsResourceProbe())
     if isinstance(hub, ProviderHub) and any(isinstance(item.adapter, LlamaCppAdapter) for item in hub.bindings):
         hub = replace(hub, bindings=tuple(
             replace(item, adapter=item.adapter.with_admission(plans.acquire_model_load))
             if isinstance(item.adapter, LlamaCppAdapter) else item for item in hub.bindings))
     on_working = None if desktop is None else desktop.working
+    pending_results = tuple((state, goal_core.delivery(state, workers=registered_workers))
+                            for state in goal_core.pending_results(conversation_id))
     if desktop is not None:
+        history = () if conversation_id is None else memory.history(conversation_id)
         desktop.configure(text_origin, voice_origin, output, voice_model_dir, microphone,
-                          () if conversation_id is None else memory.history(conversation_id),
-                          plans.set_capture_active)
+                          desktop_history(history, pending_results), plans.set_capture_active)
         requests = desktop.requests()
     elif source is RequestSource.VOICE:
         requests = microphone_finals(origin, voice_model_dir, microphone, output=output)
@@ -298,6 +358,9 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
             print(f"JARVIS: Ücretsiz alternatifler sırayla izinli: {names}. "
                   "İstek içeriği bu sağlayıcıya gönderilebilir; özel veri kullanma.", flush=True)
         try:
+            for pending_result, message in pending_results:
+                show_notice(message, pending_result)
+            del pending_results
             for item in requests:
                 received = perf_counter()
                 captured = type(item) is FinalSpeech and voice_model_dir is not None
@@ -330,11 +393,17 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         publish(request, response, speak=False)
                     else:
                         control = Instruction(request, proposal)
-                        response, receipt = report_core_verdict(
-                            log, control, catalog, scope, received, worker=worker, on_working=on_working,
+                        response, receipt, recorded = report_core_verdict(
+                            log, control, catalog, scope, received, workers=worker.registry,
+                            verifiers=worker.verifiers, on_working=on_working,
+                            direct=(None if catalog.hub.get(proposal.capability_id).effect_kind is EffectKind.READ_ONLY
+                                    else (goal_core, conversation_id, request_origin)),
                         )
                         publish(request, response, receipt)
+                        if recorded is not None:
+                            acknowledge(recorded)
                     continue
+                recorded = None
                 cards, more, questions, goal_store_failed = (), False, (), False
                 goal_observation = None
                 if route is not None:
@@ -428,7 +497,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         state = goal_resolution.state
                         installed = False
                         response = describe_resolution(goal_resolution)
-                        if (state is not None and state.task_shape in (TaskShape.BATCH, TaskShape.LONG)
+                        if (state is not None and state.lifecycle not in TERMINAL
+                                and state.task_shape in (TaskShape.BATCH, TaskShape.LONG)
                                 and state.current_plan is None and not decision.missing_fields
                                 and request.request_id == (state.last_request_id or state.original_request_id)
                                 and decision.relation in (GoalRelation.NEW, GoalRelation.ADD, GoalRelation.CHANGE,
@@ -441,7 +511,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                     on_event=lambda event: write_event(log, event)))
                                 state = goal_core.install_plan(
                                     proposal, request, conversation_id, origin=goal_origin,
-                                    catalog=catalog, workers=planning_workers,
+                                    catalog=catalog, workers=registered_workers,
                                     expected_expert_id=decision.expert_id,
                                     expected_domain_id=decision.domain_id)
                                 installed = True
@@ -459,12 +529,16 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                 record(log, session_id, "plan.conflict", "waiting", received,
                                        request=request, error_code="plan_conflict")
                                 response = "Hedef değişti veya plan güvenle kabul edilemedi; yeni plan kurulmadı."
+                        if state is not None and state.lifecycle in TERMINAL:
+                            response = goal_core.delivery(state, workers=registered_workers)
                         record(log, session_id, "goal.resolved", "waiting" if goal_resolution.feedback else "ok",
                                received, request=request, goal=state,
                                error_code=None if goal_resolution.feedback is None else
                                "goal." + goal_resolution.feedback.reason)
                         publish(request, response, turn=turn)
                         if state is not None:
+                            if state.lifecycle in TERMINAL:
+                                acknowledge(state)
                             level = plans.volume_to_confirm(state, request) if installed and desktop is not None else None
                             approved = level is not None and desktop.confirm_plan_volume(level) is True
                             if not approved or not plans.submit_approved(
@@ -498,23 +572,21 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                        if catalog.bind_input is not None else None)
                         if instruction is None and (turn.provider_id, turn.model_id) == _WINDOWS_DIRECT_ENGINE:
                             instruction = ingress
-                        response, receipt = report_core_verdict(
-                            log, decision, catalog, scoped, received, worker=worker,
+                        response, receipt, recorded = report_core_verdict(
+                            log, decision, catalog, scoped, received,
+                            workers=registered_workers, verifiers=registered_verifiers,
                             instruction=instruction, on_working=on_working,
+                            direct=(goal_core, conversation_id, goal_origin),
                         )
-                        if receipt is not None:
-                            try:
-                                recorded = goal_core.record_direct(receipt, conversation_id, origin=goal_origin)
-                            except (GoalStorageError, GoalConflict):
-                                record(log, session_id, "goal.receipt", "error", received, request=request,
-                                       error_code="goal.receipt_not_recorded")
-                                response += " Sonuç görev geçmişine kaydedilemedi."
-                            else:
-                                record(log, session_id, "goal.receipt", "ok", received, request=request,
-                                       goal=recorded)
+                        if recorded is not None:
+                            record(log, session_id, "goal.receipt", "ok" if receipt else "error",
+                                   received, request=request, goal=recorded,
+                                   error_code=None if receipt else "worker.unverified")
                     else:
                         response = "Model yanıtı, işlem yürütülmedi: " + turn.reply_text
                     publish(request, response, receipt, turn=turn)
+                    if recorded is not None:
+                        acknowledge(recorded)
         except KeyboardInterrupt:
             record(log, session_id, "application.stopped", "cancelled", started)
             print("\nJARVIS: Kapatıldı.", flush=True)
@@ -702,6 +774,8 @@ def main() -> int:
                         return 1
                     print("JARVIS: Tercih silindi.")
                 return 0
+            # The OS profile lock proves that no previous profile process is live.
+            GoalCore(profile).recover_after_process_exit()
             session = partial(
                 text_session, profile, started, hub=hub, route=route,
                 allow_alternative=args.allow_free_alternative, task_class=task_class,

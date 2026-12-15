@@ -109,6 +109,10 @@ class CorePlanningTests(unittest.TestCase):
             payload.pop("plan")
             payload.pop("last_request_id")
             db.execute("UPDATE goals SET state=? WHERE id=?", (json.dumps(payload), state.identity.goal_id))
+            db.execute("DROP TABLE effect_journal")
+            db.execute("DROP TABLE executions")
+            db.execute("ALTER TABLE goals DROP COLUMN pending_delivery")
+            db.execute("ALTER TABLE goals DROP COLUMN request_only")
             db.execute("PRAGMA user_version = 3")
         reopened = GoalCore(self.profile)
         self.assertEqual(reopened.read(state.identity.goal_id, self.conv, request, origin=self.origin), state)
@@ -117,9 +121,30 @@ class CorePlanningTests(unittest.TestCase):
         self.assertEqual(installed.identity, state.identity)
         self.assertEqual(installed.original_request_id, request.request_id)
         with closing(sqlite3.connect(path)) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
         self.assertEqual(GoalCore(self.profile).read(state.identity.goal_id, self.conv, request,
                                                      origin=self.origin), installed)
+
+    def test_scheduler_schema_upgrade_does_not_invent_execution_history(self):
+        from contextlib import closing
+        import sqlite3
+
+        request, state = self.new()
+        installed = self.install(self.candidate(request, state), request)
+        path = self.profile.data_dir / "goals.sqlite3"
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("DROP TABLE effect_journal")
+            db.execute("DROP TABLE executions")
+            db.execute("ALTER TABLE goals DROP COLUMN pending_delivery")
+            db.execute("ALTER TABLE goals DROP COLUMN request_only")
+            db.execute("PRAGMA user_version = 4")
+        reopened = GoalCore(self.profile)
+        self.assertEqual(reopened.recover_after_process_exit(), 0)
+        args = (state.identity.goal_id, self.conv, request)
+        self.assertEqual(reopened.read(*args, origin=self.origin), installed)
+        self.assertEqual(reopened.execution_records(*args, origin=self.origin), ())
+        self.assertEqual(reopened.effect_records(*args, origin=self.origin), ())
+        self.assertEqual(reopened.pending_results(), ())
 
     def claim_for_test(self, installed, auth, origin, catalog):
         book = CanonicalScheduler(self.core).reservations
@@ -544,11 +569,13 @@ class CorePlanningTests(unittest.TestCase):
         calls = []
         class Writer:
             async def run_guarded(self, auth, admit):
-                if not admit():
+                from jarvis.core import effect_target
+                if not admit(str(path)):
                     raise RuntimeError("not admitted")
                 path.write_text("saved", encoding="utf-8")
-                return replace(fixture_observation(auth, auth.correlation, path.read_text(encoding="utf-8")),
-                               effect=EffectState.CONFIRMED)
+                result = fixture_observation(auth, auth.correlation, path.read_text(encoding="utf-8"))
+                return replace(result, effect=EffectState.CONFIRMED,
+                               evidence=result.evidence + (effect_target(auth.proposal, str(path)),))
             async def run(self, auth):
                 raise AssertionError("effect must not be rerun as read")
             def verify_observation(self, auth, observed, evidence):
@@ -758,8 +785,8 @@ class CorePlanningTests(unittest.TestCase):
                 while not self._events.empty():
                     self._consume(*self._events.get_nowait())
 
-            def notice(self, text):
-                super().notice(text)
+            def result(self, text):
+                super().result(text)
                 reported.set()
 
             def request_status(self, text):
@@ -800,4 +827,5 @@ class CorePlanningTests(unittest.TestCase):
         self.assertEqual(current.lifecycle, GoalLifecycle.SUCCEEDED)
         self.assertIn("2/2 adım doğrulandı", output.getvalue())
         self.assertIn("Önerilen plan: Oku → Üç katını al", output.getvalue())
-        self.assertNotIn("kanıtla tamamlandı", output.getvalue())
+        self.assertEqual(output.getvalue().count("kanıtla tamamlandı"), 1)
+        self.assertLess(output.getvalue().index("Önerilen plan:"), output.getvalue().index("kanıtla tamamlandı"))

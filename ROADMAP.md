@@ -62,8 +62,8 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 | 07 | Ses ve persona | DAR TESLİM BİRLEŞTİ | 06; ses olayları 01'de tanımlanan aynı girişten gider. | İlk gerçek voice-first JARVIS. |
 | 08 | Hedef ve yaşam döngüsü | TAMAMLANDI | 05–07 | Tek kalıcı görev gerçeği. |
 | 09 | Planlama | TAMAMLANDI | 08 | Tek planlama sözleşmesi. |
-| 10 | Canonical Scheduler | AKTİF | 08–09 | Çok görevli tek motor. |
-| 11 | Kalıcı sonuç ve etkiler | BAŞLANMADI | 08–10 | Güvenilir teslim ve restart. |
+| 10 | Canonical Scheduler | TAMAMLANDI | 08–09 | Çok görevli tek motor. |
+| 11 | Kalıcı sonuç ve etkiler | AKTİF | 08–10 | Güvenilir teslim ve restart. |
 | 12 | Hafıza ve kişisel uyum | BAŞLANMADI | 03,08,11 | Kullanıcıyı tanıyan JARVIS. |
 | 13 | Windows masaüstü uzmanı | BAŞLANMADI | 06,10–11 | Gerçek bilgisayar kontrolü. |
 | 14 | Web, YouTube, araştırma ve analiz | BAŞLANMADI | 10–13 | Araştıran ve web kullanan asistan. |
@@ -328,7 +328,7 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. 21.6 deney hedefleri: konuşma bit
 
 - 15 Aralık 2026 kullanıcı kararı (02.1/02.4 yerel uygulama güncellemesi): Tek isteğe bağlı Jarvis yerel Brain rotası artık llama.cpp ile ön ölçüm ve çıkarımı aynı sürümde yapar. Bu aşamada açıkça seçilen, ölçülen tek Windows/CUDA model profili desteklenir; kurulu Ollama modellerini otomatik listeleme, diğer donanım/model profilleri ve dinamik model seçimi bu teslimin parçası değildir. Ollama kurulumu silinmez; uzak rotalar değişmez. Otomatik indirme, kurulum veya uzak modele geçiş yok.
 
-**Durum:** AKTİF — #28
+**Durum:** TAMAMLANDI — #28
 **Bağımlılık:** 08–09  
 **Kazanım:** Çok görevli tek motor.
 
@@ -342,11 +342,11 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. 21.6 deney hedefleri: konuşma bit
 
 **Gerçek kabul:** Gerçek bağımsız görevler paralel; aynı PC kaynağı çakışmaz; tarama sonrası iptal, eski plan, duplicate start ve geç result testleri. Sesli iletişim sürer.
 
-**Kanıt / SHA:** Henüz yok.
+**Kanıt / SHA:** #28 · 9eea64d · Windows 49544670495 · main 20c9e6a.
 
 ### 11 — Kalıcı sonuç ve etkiler
 
-**Durum:** BAŞLANMADI  
+**Durum:** AKTİF — #30
 **Bağımlılık:** 08–10  
 **Kazanım:** Güvenilir teslim ve restart.
 
@@ -788,4 +788,4 @@ Kaynaklar:
 
 ## 6. Şu an yapılacak tek iş
 
-**04.1:** 03 kapandı (03.1 tek Memory/bağlam, 03.2 aday + referans çözümleme, 03.3 kısa katalog + literal arama, 03.4 kırpma/kaynak ayrımı/bekleyen soru; 03.5 12'ye bağlı). Sıradaki tek iş: tek semantik Brain'in gerçek yazılı girişe bağlanması — sohbet/açıklama/eylem ayrımı, hedef ilişkisi, uzman seçimi, katı JSON `BrainDecision`, hiçbir eylem yürütme. Kabul: gerçek modelle niyet/hedef ≥%95, kritik yanlış eylem önerisi 0; argüman ve çoklu komut ayrı raporlanır.
+**11 — Kalıcı sonuç ve etkiler.** Güncel adım ve kanıt PROGRESS.md içinde.

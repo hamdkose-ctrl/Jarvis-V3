@@ -45,6 +45,70 @@ class ApplicationTests(unittest.TestCase):
                 (self.root / "logs" / "events.jsonl").read_text(encoding="utf-8").splitlines()]
 
 
+    def test_control_process_exit_and_restart_delivers_once_without_reapplying(self):
+        # Only the physical endpoint is replaced. CLI, profile lock, authorization,
+        # WindowsWorker read-back, SQLite and recovery run on their normal paths.
+        child = r"""
+import os, sys
+from pathlib import Path
+from jarvis import __main__ as app
+from jarvis.windows_device import Level
+
+phase, location = sys.argv[1:]
+path = Path(location)
+class FilePanel:
+    def read_level(self, key):
+        return Level(str(path), int(path.read_text().splitlines()[-1]) if path.exists() else 10)
+    def write_level(self, key, target, value):
+        assert key in ("pc.set_brightness", "pc.set_volume") and target == str(path)
+        if phase == "before":
+            os._exit(41)
+        with path.open("a") as out:
+            out.write(str(value) + "\n")
+            out.flush()
+            os.fsync(out.fileno())
+        if phase in ("after", "reflex"):
+            os._exit(41)
+
+app.WindowsDevice = FilePanel
+sys.argv = ["jarvis"]
+if phase != "restart":
+    if phase != "reflex":
+        sys.argv.extend(["--control", "pc.set_brightness", "45"])
+    original = app.GoalCore.finish_direct
+    def finish(*args):
+        state = original(*args)
+        assert state.lifecycle.value == "succeeded"
+        os._exit(41)
+    app.GoalCore.finish_direct = finish
+raise SystemExit(app.main())
+"""
+        for phase in ("before", "after", "commit", "reflex"):
+            with self.subTest(phase=phase):
+                root = Path(self.temp.name) / phase
+                panel = root / "panel"
+                env = dict(self.env, LOCALAPPDATA=str(root))
+
+                def run(mode):
+                    return subprocess.run([sys.executable, "-c", child, mode, str(panel)],
+                                          input="Sesi 45 yap\n" if mode == "reflex" else "",
+                                          capture_output=True, encoding="utf-8",
+                                          env=env, timeout=20)
+
+                crashed = run(phase)
+                self.assertEqual(crashed.returncode, 41, crashed.stderr)
+                restarted = run("restart")
+                self.assertEqual(restarted.returncode, 0, restarted.stderr)
+                self.assertEqual(restarted.stdout.count("1/1 adım doğrulandı"), int(phase == "commit"))
+                self.assertEqual("Doğrulanan sonuç: 45." in restarted.stdout, phase == "commit")
+                self.assertEqual("sonuç bilinmiyor" in restarted.stdout, phase != "commit")
+                self.assertEqual("eşleşen güncel durum" in restarted.stdout, phase in ("after", "reflex"))
+                again = run("restart")
+                self.assertEqual(again.returncode, 0, again.stderr)
+                self.assertNotIn("adım doğrulandı", again.stdout)
+                self.assertEqual(panel.read_text().splitlines() if panel.exists() else [],
+                                 [] if phase == "before" else ["45"])
+
     def test_typed_control_clock_runs_at_real_cli_without_model(self):
         result = subprocess.run(
             self.command + ["--control", "clock.read", "local"], input="",
@@ -61,6 +125,26 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual(len({event["request_id"] for event in steps}), 1)
         self.assertTrue(all(not event["event"].startswith(("brain.", "model."))
                             for event in events))
+
+    def test_direct_unadmitted_claim_never_reports_success(self):
+        from jarvis.__main__ import main
+        from jarvis.windows_worker import WindowsWorker
+        from jarvis.windows_device import Level
+
+        async def skip_admission(worker, auth, admit):
+            # An adapter can observe the requested value without entering the effect fence.
+            return worker._perform(auth, threading.Event(), auth.correlation)
+
+        stdout = StringIO()
+        with patch.dict(os.environ, {"LOCALAPPDATA": self.temp.name}), redirect_stdout(stdout), \
+                patch("sys.argv", ["jarvis", "--control", "pc.set_brightness", "45"]), \
+                patch("jarvis.__main__.WindowsDevice") as device, \
+                patch.object(WindowsWorker, "run_guarded", skip_admission):
+            device.return_value.read_level.return_value = Level("panel", 45)
+            self.assertEqual(main(), 1)
+            device.return_value.write_level.assert_not_called()
+        self.assertNotIn("Yapıldı", stdout.getvalue())
+        self.assertEqual(self.records()[-1]["status"], "error")
 
     def test_typed_control_fails_when_windows_does_not_verify_the_effect(self):
         from jarvis.__main__ import main
@@ -319,6 +403,18 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual([e["status"] for e in events if e["event"] == "worker.result"],
                          ["ok", "error"])
         self.assertNotIn("Sesi 20 yap", stdout.getvalue() + json.dumps(events, ensure_ascii=False))
+        from jarvis.core_goals import GoalCore
+        from jarvis.request import RequestOrigin, RequestSource
+        profile = ProfilePaths(self.root)
+        memory = Memory(profile)
+        conversation, = memory.conversations()
+        request = memory.history(conversation)[0].request
+        origin = RequestOrigin(request.session_id, request.owner_id, request.profile_id, RequestSource.TEXT)
+        core = GoalCore(profile)
+        self.assertEqual(core.cards(conversation, request, origin=origin), ())
+        self.assertEqual(core.observe(conversation, request, origin=origin).cards, ())
+        effect, = core.effect_records(request.request_id, conversation, request, origin=origin)
+        self.assertIsNotNone(effect.receipt)
 
     def test_non_exact_reflex_keeps_brain_route(self):
         result = subprocess.run(
@@ -433,7 +529,9 @@ class ApplicationTests(unittest.TestCase):
         accepted = goals.read(cards[0].identity.goal_id, conv, request, origin=origin)
         self.assertEqual(accepted.lifecycle, GoalLifecycle.SUCCEEDED)
         self.assertEqual(accepted.result_value, observed)
-        self.assertEqual(accepted.result_reference.reference_id, request.request_id)
+        attempt, = goals.execution_records(accepted.identity.goal_id, conv, request, origin=origin)
+        self.assertEqual(attempt.request_id, request.request_id)
+        self.assertEqual(accepted.result_reference.reference_id, attempt.attempt_id)
         self.assertEqual({ref.kind for ref in accepted.evidence}, {"core_receipt", "windows_observation"})
         hour, minute, _ = observed.split(":")
         self.assertEqual([call.args[0] for call in output.speak.call_args_list],

@@ -24,6 +24,39 @@ from jarvis.request import RequestOrigin, RequestSource
 
 
 class DesktopSessionTests(unittest.TestCase):
+    def test_delivery_ack_follows_visible_message_even_with_full_history(self):
+        from unittest.mock import Mock
+        ui = DesktopSession(Mock())
+        ui.view = Mock()
+        ui._text_origin = RequestOrigin(uuid4().hex, "local", "p", RequestSource.TEXT)
+        seen, delivered = set(), []
+        def render(snapshot):
+            seen.update(m.text for m in snapshot.messages)
+            return True
+
+        ui.view.render.side_effect = render
+
+        def acknowledge(text):
+            self.assertIn(text, seen)
+            delivered.append(text)
+
+        messages = [str(i) for i in range(41)]
+        for text in messages:
+            ui.result(text)
+            ui.after_render(lambda text=text: acknowledge(text))
+        thread = Mock()
+        for _ in messages:
+            ui._refresh(thread)
+        self.assertEqual(delivered, messages)
+        ui.view.render.side_effect = lambda snapshot: False
+        ui.result("rejected")
+        ui.after_render(lambda: self.fail("no acknowledgement on rejected render"))
+        ui._refresh(thread)
+        ui.close()
+        ui.result("closed")
+        ui.after_render(lambda: self.fail("no acknowledgement after close"))
+        ui._refresh(thread)
+
     def test_desktop_confirmation_previews_exact_volume_and_rejects_close(self):
         ui = DesktopSession(None)
         confirmed = []
@@ -174,6 +207,49 @@ class TextSessionTests(unittest.TestCase):
                                           conversation_id=self.conversation), 0)
         self.assertEqual(self.answers, [])
         return output.getvalue()
+
+    def test_resume_renders_pending_reply_once_without_replaying_the_effect(self):
+        from unittest.mock import Mock
+        from jarvis.core_goals import GoalCore
+        from jarvis.windows_device import Level
+
+        class ClosedBeforeRender(DesktopSession):
+            def configure(self, origin, *_):
+                self._text_origin = origin
+
+            def requests(self):
+                self._submit("Sesi 45 yap")
+                yield self._requests.get_nowait()
+
+            def reply(self, response, spoken):
+                raise KeyboardInterrupt()
+
+        self.session("Bir renk söyle\n", {"reply": "Mavi"})
+        core = GoalCore(self.profile)
+        with patch("jarvis.__main__.WindowsDevice") as device, redirect_stdout(io.StringIO()):
+            instance = device.return_value
+            instance.read_level.side_effect = [Level("endpoint", 12), Level("endpoint", 45)]
+            self.assertEqual(text_session(self.profile, perf_counter(), hub=None,
+                             desktop=ClosedBeforeRender(None), conversation_id=self.conversation), 130)
+            history = self.memory.history(self.conversation)
+            self.assertIn("gözlenen=45", history[-1].reply)
+            self.assertEqual(len(core.pending_results(self.conversation)), 1)
+            desktop = DesktopSession(Mock())
+            desktop.requests = lambda: iter(())
+            self.assertEqual(text_session(self.profile, perf_counter(), hub=None,
+                             desktop=desktop, conversation_id=self.conversation), 0)
+            self.assertEqual(len(core.pending_results(self.conversation)), 1)
+            with patch("jarvis.desktop_session.ConversationView") as view:
+                view.return_value.render.return_value = True
+                desktop._refresh(Mock())
+                snapshot = view.return_value.render.call_args.args[0]
+            self.assertEqual([m.text for m in snapshot.messages[:3]],
+                             ["Bir renk söyle", history[0].reply, "Sesi 45 yap"])
+            self.assertEqual(len(snapshot.messages), 4)
+            self.assertIn("45", snapshot.messages[-1].text)
+            self.assertFalse(core.pending_results(self.conversation))
+            self.assertEqual(self.memory.history(self.conversation), history)
+            instance.write_level.assert_called_once_with("pc.set_volume", "endpoint", 45)
 
     def test_two_independent_turns_keep_actual_provider(self):
         self.session("Merhaba\nBir renk söyle\n", {}, {"reply": "Mavi"})

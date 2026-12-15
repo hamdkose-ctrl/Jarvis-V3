@@ -256,3 +256,31 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
                                  verifiers={"record.read": verify_record})
         self.assertIsInstance(rejected, Mismatch)
         self.assertEqual(worker.calls, 2)
+
+    async def test_reference_requires_openable_scoped_domain_evidence(self):
+        from hashlib import sha256
+        source = Path(self.directory.name) / "artifact.txt"
+        source.write_text("verified", encoding="utf-8")
+        reference = ContextReference("artifact", uuid4().hex)
+        capability = replace(self.capability, result_kind=ValueKind.REFERENCE)
+        catalog = Catalog(CapabilityHub((capability,)), self.catalog.entries)
+        from jarvis.core import ArtifactEvidence
+        decision = self.decision()
+        verdict = authorize(decision, catalog, self.scope,
+                            instruction=Instruction(decision.request, decision.action))
+        worker = ClockWorker(observed=reference)
+        self.assertIsInstance(await self.dispatch(verdict, worker), Mismatch)
+
+        def verify(auth, result):
+            return ArtifactEvidence(result.value, auth.request.owner_id, auth.request.profile_id,
+                                    auth.request.request_id, str(source), sha256(source.read_bytes()).hexdigest())
+
+        async def dispatch(check):
+            return await execute(verdict, {"clock.read": worker}, self.scope, verifiers={"clock.read": check})
+
+        receipt = await dispatch(verify)
+        self.assertIsInstance(receipt, Receipt)
+        self.assertEqual(receipt.artifact.version, sha256(source.read_bytes()).hexdigest())
+        self.assertIsInstance(await dispatch(lambda a, r: replace(verify(a, r), profile_id="other")), Mismatch)
+        source.unlink()
+        self.assertIsInstance(await dispatch(verify), Mismatch)

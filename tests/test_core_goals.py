@@ -216,7 +216,7 @@ class GoalTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_context(memory, self.conv, request, origin=self.origin, goal_cards=(goal.card,))
 
-    def verified_read(self, decision, catalog, read):
+    def verified_read(self, decision, catalog, read, *, source=None):
         request = decision.request
         scope = TrustedScope(request.profile_id, request.session_id, request_id=request.request_id)
 
@@ -230,11 +230,17 @@ class GoalTests(unittest.TestCase):
                 )
 
         def verify(_auth, result):
+            if source is not None and result.value == read():
+                from hashlib import sha256
+                from jarvis.core import ArtifactEvidence
+                return ArtifactEvidence(result.value, request.owner_id, request.profile_id, request.request_id,
+                                        str(source), sha256(source.read_bytes()).hexdigest())
             return (result.value == read() and
                     result.evidence == (ContextReference("test_read", result.correlation.attempt_id),))
 
         verdict = apply(decision, catalog, scope, instruction=Instruction(request, decision.action))
-        receipt = asyncio.run(execute(verdict, {"record.read": Reader()}, scope,
+        verdict = self.core.begin_direct(verdict, self.conv, origin=self.origin)
+        receipt = asyncio.run(execute(verdict, {"record.read": Reader()}, scope, revalidate_plan=lambda a: self.core.direct_current(a, self.conv),
                                       verifiers={"record.read": verify}))
         self.assertIsInstance(receipt, Receipt)
         return receipt
@@ -252,18 +258,24 @@ class GoalTests(unittest.TestCase):
         receipt = self.verified_read(decision, catalog, lambda: path.read_text(encoding="utf-8"))
         self.assertFalse(self.core.resolve(decision, self.conv, origin=self.origin, cards=()).handled)
         with self.assertRaises(ValueError):
-            self.core.record_direct(decision, self.conv, origin=self.origin)
-        result = self.core.record_direct(receipt, self.conv, origin=self.origin)
+            self.core.begin_direct(decision, self.conv, origin=self.origin)
+        result = self.core.finish_direct(receipt.authorization, self.conv, receipt)
         self.assertEqual(result.lifecycle, GoalLifecycle.SUCCEEDED)
         self.assertEqual(result.result_value, path.read_text(encoding="utf-8"))
+        history = GoalCore(self.profile).execution_records(result.identity.goal_id, self.conv,
+                                                           request, origin=self.origin)
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0].observed, result.result_value)
+        self.assertEqual(history[0].evidence, result.result_reference)
+        self.assertEqual(history[0].status.value, "accepted")
         self.assertEqual(result.progress.completed, 1)
-        self.assertEqual(result.result_reference, ContextReference("core_receipt", request.request_id))
+        self.assertEqual(result.result_reference, ContextReference("core_receipt", receipt.result.correlation.attempt_id))
         self.assertEqual(result.evidence, (result.result_reference,) + receipt.result.evidence)
         self.assertEqual(result.steps[0].evidence, result.evidence)
         self.assertEqual(GoalCore(self.profile).read(result.identity.goal_id, self.conv, self.request(),
                                                     origin=self.origin), result)
         with self.assertRaises(GoalConflict):
-            self.core.record_direct(receipt, self.conv, origin=self.origin)
+            self.core.finish_direct(receipt.authorization, self.conv, receipt)
 
     def test_explicit_goal_selection_cannot_be_overridden_by_model(self):
         first, second = self.create("Bir"), self.create("İki")
@@ -474,8 +486,10 @@ class GoalTests(unittest.TestCase):
         request = self.request("Kaydı oku")
         decision = replace(self.decision(request, shape=TaskShape.DIRECT),
                            action=ActionProposal("record.read"))
-        receipt = self.verified_read(decision, catalog, lambda: ref)
-        state = self.core.record_direct(receipt, self.conv, origin=self.origin)
+        path = self.profile.root.parent / "output.txt"
+        path.write_text("verified", encoding="utf-8")
+        receipt = self.verified_read(decision, catalog, lambda: ref, source=path)
+        state = self.core.finish_direct(receipt.authorization, self.conv, receipt)
         self.assertEqual(state.evidence, (state.result_reference,) + receipt.result.evidence + (ref,))
         self.assertEqual(GoalCore(self.profile).read(state.identity.goal_id, self.conv,
                                                     self.request(), origin=self.origin).result_value, ref)

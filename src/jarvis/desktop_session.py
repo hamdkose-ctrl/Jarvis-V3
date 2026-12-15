@@ -16,6 +16,7 @@ class DesktopSession:
         self.root = root
         self._requests = Queue()
         self._events = SimpleQueue()
+        self._after_render = deque()
         self._messages = deque(maxlen=40)
         self._audio_lock = RLock()
         self._closed = Event()
@@ -62,6 +63,13 @@ class DesktopSession:
         with self._audio_lock:
             if self._output is not None:
                 self._output.set_muted(value)
+
+    def result(self, text):
+        # Background completion never releases a foreground request.
+        self._events.put(("result", text))
+
+    def after_render(self, callback):
+        self._events.put(("after_render", callback))
 
     def notice(self, text):
         self._events.put(("notice", text))
@@ -178,6 +186,10 @@ class DesktopSession:
                     self._messages.append(Message(Speaker.USER, turn.request.text))
                 if turn.reply:
                     self._messages.append(Message(Speaker.JARVIS, turn.reply))
+        elif code == "result":
+            self._messages.append(Message(Speaker.JARVIS, value))
+        elif code == "after_render":
+            self._after_render.append(value)
         elif code == "reply":
             self._messages.append(Message(Speaker.JARVIS, value))
             self._busy = False
@@ -213,7 +225,9 @@ class DesktopSession:
             self._audio_busy = False
 
     def _refresh(self, thread):
-        while not self._events.empty():
+        # Render each durable delivery before draining the next one. A full
+        # bounded history must never evict an unseen message before its ack.
+        while not self._events.empty() and not self._after_render:
             self._consume(*self._events.get_nowait())
         if self.view is not None:
             activities = set()
@@ -239,9 +253,18 @@ class DesktopSession:
                      self._status)
             if state != self._previous:
                 self._revision += 1
-                self.view.render(Snapshot(self._text_origin.profile_id, self._text_origin.session_id,
-                                          self._revision, *state))
-                self._previous = state
+                if self.view.render(Snapshot(self._text_origin.profile_id, self._text_origin.session_id,
+                                             self._revision, *state)) is True:
+                    self._previous = state
+                else:
+                    # No delivery ack. The persisted result remains pending.
+                    self._after_render.clear()
+            while self._after_render and not self._closed.is_set():
+                callback = self._after_render.popleft()
+                try:
+                    callback()
+                except (OSError, ValueError):
+                    self.notice("Teslim bilgisi kaydedilemedi. İşlem tekrar yürütülmeyecek.")
         if self._closed.is_set() and not thread.is_alive():
             if self.view is None and self.exit_code != 0:
                 from tkinter import messagebox

@@ -5,7 +5,9 @@ trusted Request, the same Catalog every other component reads, and the profile s
 It never executes an effect; the domain owns the observation and Core accepts it.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+from hashlib import sha256
+import json
 from enum import StrEnum
 
 from .capability import Capability, EffectKind
@@ -140,12 +142,46 @@ class Refused:
 type Verdict = Authorization | PendingConfirmation | Refused
 
 
+def effect_target(action: ActionProposal, target: str) -> ContextReference:
+    """Bind the exact typed arguments to an observed endpoint without storing its raw name."""
+    require_text(target, "physical target")
+    raw = json.dumps([asdict(action), target], sort_keys=True, allow_nan=False, separators=(",", ":"))
+    return ContextReference("effect_target", sha256(raw.encode("utf-8")).hexdigest())
+
+
+@dataclass(frozen=True, slots=True)
+class ArtifactEvidence:
+    """Domain-verified output identity and provenance, not permission to open it."""
+
+    reference: ContextReference
+    owner_id: str
+    profile_id: str
+    request_id: str
+    source: str = field(repr=False)
+    version: str
+
+    def __post_init__(self):
+        if not isinstance(self.reference, ContextReference):
+            raise ValueError("artifact reference required")
+        for value, name in ((self.owner_id, "owner"), (self.profile_id, "profile"),
+                            (self.source, "source"), (self.version, "version")):
+            require_text(value, name)
+        require_identifier(self.request_id, "request id")
+
+    def matches(self, authorization, observed):
+        request = authorization.request
+        return (self.reference == observed and
+                (self.owner_id, self.profile_id, self.request_id) ==
+                (request.owner_id, request.profile_id, request.request_id))
+
+
 @dataclass(frozen=True, slots=True)
 class Receipt:
     """Core-accepted observation; the canonical result is not copied."""
 
     authorization: Authorization = field(repr=False)
     result: WorkerResult = field(repr=False)
+    artifact: ArtifactEvidence | None = field(default=None, repr=False)
 
     @property
     def observed(self):
@@ -190,6 +226,12 @@ def accept_result(authorization: Authorization, expected: Correlation, result: o
         verified = verify(authorization, result)
     except Exception:
         return Mismatch("Alan gözlemi doğrulanamadı.", result)
+    if isinstance(result.value, ContextReference):
+        if (not isinstance(verified, ArtifactEvidence)
+                or not verified.matches(authorization, result.value)
+                or result.value.kind in ("goal", "goal_question")):
+            return Mismatch("Çıktı kimliği veya kapsamı doğrulanamadı.", result)
+        return Receipt(authorization, result, verified)
     if verified is not True:
         return Mismatch("Alan gözlemi doğrulanamadı.", result)
     return Receipt(authorization, result)

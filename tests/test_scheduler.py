@@ -6,11 +6,14 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 import tempfile
+import subprocess
+import sys
 from threading import Barrier, Event
 import unittest
 from uuid import uuid4
 
-from jarvis.core import Instruction
+from jarvis.core import Instruction, ArtifactEvidence, effect_target
+from jarvis.core_goals import AttemptStatus, EffectStatus, GoalConflict, GoalResolution, describe_resolution
 from jarvis.core_goals import GoalCore, GoalState, GoalStep
 from jarvis.capability import Capability, CapabilityHub, EffectKind, Support, ValueKind
 from jarvis.catalog import Catalog, CatalogEntry
@@ -352,6 +355,293 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.current(request, state).lifecycle, GoalLifecycle.FAILED)
         self.assertFalse(self.current(request, state).steps[0].evidence)
 
+    async def test_execution_record_survives_reopen_and_matches_receipt(self):
+        request, state = self.plan("read_a")
+        task = asyncio.create_task(self.run_step(request, ready_candidates(state)[0], "read_a"))
+        try:
+            await self.wait_started("read_a")
+            reopened = GoalCore(ProfilePaths(self.root / "p"))
+            records = reopened.execution_records(state.identity.goal_id, self.conv,
+                                                  request, origin=self.origin)
+            self.assertEqual(len(records), 1)
+            self.assertEqual(records[0].status, AttemptStatus.STARTED)
+            self.assertIsNone(records[0].evidence)
+            with self.assertRaises(GoalConflict):
+                reopened.execution_records(state.identity.goal_id, uuid4().hex,
+                                           request, origin=self.origin)
+        finally:
+            self.gate.set()
+        result = await task
+        records = reopened.execution_records(state.identity.goal_id, self.conv,
+                                               request, origin=self.origin)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0].status, AttemptStatus.ACCEPTED)
+        self.assertEqual(records[0].evidence, result.steps[0].evidence[0])
+        self.assertEqual(records[0].observed, "read_a")
+        self.assertIsNone(records[0].problem)
+        self.assertEqual(self.count["read_a"], 1)
+
+    async def test_execution_record_interrupted_not_late_success(self):
+        request, state = self.plan("read_a")
+        task = asyncio.create_task(self.run_step(request, ready_candidates(state)[0], "read_a"))
+        try:
+            await self.wait_started("read_a")
+            self.cancel(self.current(request, state))
+        finally:
+            self.gate.set()
+        self.assertIsNone(await task)
+        records = self.core.execution_records(state.identity.goal_id, self.conv,
+                                                request, origin=self.origin)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0].status, AttemptStatus.INTERRUPTED)
+        self.assertIsNone(records[0].evidence)
+        self.assertEqual(records[0].problem, "attempt_interrupted")
+        self.assertEqual(self.current(request, state).lifecycle, GoalLifecycle.CANCELLED)
+
+    async def test_process_exit_before_receipt_never_retries_and_after_receipt_stays_done(self):
+        # A real child process uses the same Core, Scheduler and Worker boundary.
+        # No synthetic SQL state injection; exit bypasses normal asyncio cleanup.
+        child = """
+import asyncio, os, sys
+from pathlib import Path
+from datetime import datetime, timezone
+from jarvis.core_goals import GoalCore
+from jarvis.paths import ProfilePaths
+from jarvis.request import ContextReference, RequestOrigin, RequestSource
+from jarvis.scheduler import CanonicalScheduler, ready_candidates
+from jarvis.capability import Capability, CapabilityHub, EffectKind, Support, ValueKind
+from jarvis.catalog import Catalog, CatalogEntry
+from jarvis.core import Instruction
+from jarvis.runtime import ResultStatus, EffectState
+from jarvis.decision import BrainDecision, DecisionKind, GoalRelation, TaskShape, ActionProposal
+from jarvis.worker import WorkerResult
+
+root, conv, session, req, goal, phase = sys.argv[1:]
+core = GoalCore(ProfilePaths(Path(root) / "p"))
+origin = RequestOrigin(session, "local", "p", RequestSource.TEXT)
+request = origin.create(req, datetime.now(timezone.utc), text="Dosyalari oku")
+catalog = Catalog(CapabilityHub(tuple(
+    Capability(key, "files", "files", key, Support.SUPPORTED, (),
+               ValueKind.TEXT, EffectKind.READ_ONLY) for key in ("read_a", "read_b")
+)), tuple(CatalogEntry(key, key, "Read a fixture") for key in ("read_a", "read_b")), bind_input=Instruction)
+state = core.read(goal, conv, request, origin=origin)
+class Reader:
+    async def run(self, auth, *, correlation):
+        value = (Path(root) / "read_a").read_text(encoding="utf-8")
+        if phase == "before_receipt":
+            os._exit(42)
+        return WorkerResult(correlation, "read_a", ResultStatus.SUCCEEDED, EffectState.NONE, value,
+                            (ContextReference("file", correlation.attempt_id),))
+async def work():
+    result = await CanonicalScheduler(core).run_read_step(
+        ready_candidates(state)[0], request, conv, origin=origin, catalog=catalog,
+        workers={"read_a": Reader()}, verifiers={"read_a": lambda a,r: r.value == (Path(root) / "read_a").read_text()})
+    assert result is not None and result.lifecycle.value == "succeeded"
+    os._exit(42)
+asyncio.run(work())
+"""
+        for phase, expected in (("before_receipt", GoalLifecycle.UNKNOWN),
+                                ("after_receipt", GoalLifecycle.SUCCEEDED)):
+            request, state = self.plan("read_a")
+            proc = await asyncio.to_thread(
+                subprocess.run, [sys.executable, "-c", child, str(self.root), self.conv,
+                                 request.session_id, request.request_id,
+                                 state.identity.goal_id, phase],
+                capture_output=True, text=True, timeout=30)
+            self.assertEqual(proc.returncode, 42, proc.stderr)
+            reopened = GoalCore(ProfilePaths(self.root / "p"))
+            self.assertEqual(reopened.recover_after_process_exit(),
+                             1 if phase == "before_receipt" else 0)
+            recovered = reopened.read(state.identity.goal_id, self.conv, request,
+                                      origin=self.origin)
+            self.assertEqual(recovered.lifecycle, expected)
+            self.assertEqual(ready_candidates(recovered), ())
+            records = reopened.execution_records(state.identity.goal_id, self.conv,
+                                                 request, origin=self.origin)
+            self.assertEqual(len(records), 1)
+            self.assertEqual(records[0].status, AttemptStatus.INTERRUPTED
+                             if phase == "before_receipt" else AttemptStatus.ACCEPTED)
+            self.assertEqual(bool(records[0].evidence), phase == "after_receipt")
+            self.assertEqual(records[0].observed, "read_a" if phase == "after_receipt" else None)
+            summary = describe_resolution(GoalResolution(state=recovered))
+            if phase == "before_receipt":
+                self.assertIn("1 belirsiz", summary)
+                self.assertIn("uzlaştırma olmadan tekrarlanmaz", summary)
+                self.assertNotIn("kanıtla tamamlandı", summary)
+            else:
+                self.assertIn("1 kanıtlı", summary)
+            self.assertEqual(reopened.recover_after_process_exit(), 0)
+            self.assertEqual(reopened.read(state.identity.goal_id, self.conv, request,
+                                           origin=self.origin), recovered)
+
+    async def test_verified_artifact_is_persisted_with_goal_and_provenance(self):
+        from hashlib import sha256
+        ref = ContextReference("artifact", uuid4().hex)
+        path = self.root / "read_a"
+        old = self.catalog.hub.get("read_a")
+        capability = replace(old, result_kind=ValueKind.REFERENCE)
+        self.catalog = Catalog(CapabilityHub((capability,)), (self.catalog.entries[0],), bind_input=fixture_binding)
+
+        class Reader:
+            async def run(self, auth, *, correlation):
+                return fixture_result(auth, correlation, ref)
+
+            def inspect_artifact(self, reference):
+                if reference == ref:
+                    return str(path), sha256(path.read_bytes()).hexdigest()
+                return None
+
+        def verify(auth, result):
+            return ArtifactEvidence(result.value, auth.request.owner_id, auth.request.profile_id,
+                                    auth.request.request_id, *self.workers["read_a"].inspect_artifact(result.value))
+
+        self.verifiers = {"read_a": verify}
+        self.workers = {"read_a": Reader()}
+        request, state = self.plan("read_a")
+        result = await self.run_step(request, ready_candidates(state)[0], "read_a")
+        self.assertEqual(result.lifecycle, GoalLifecycle.SUCCEEDED)
+        reopened = GoalCore(ProfilePaths(self.root / "p"))
+        records = reopened.execution_records(state.identity.goal_id, self.conv,
+                                             request, origin=self.origin)
+        self.assertEqual(records[0].observed, ref)
+        self.assertEqual(records[0].artifact.reference, ref)
+        self.assertEqual(records[0].artifact.profile_id, "p")
+        self.assertEqual(records[0].artifact.request_id, request.request_id)
+        self.assertEqual(records[0].artifact.version, sha256(path.read_bytes()).hexdigest())
+        self.assertEqual(reopened.read(state.identity.goal_id, self.conv, request,
+                                       origin=self.origin).steps[0].observed, ref)
+        self.assertIn(str(path), reopened.delivery(result, workers=self.workers))
+        path.write_text("changed", encoding="utf-8")
+        message = reopened.delivery(result, workers=self.workers)
+        self.assertIn("açılamıyor", message)
+        self.assertNotIn(str(path), message)
+        path.unlink()
+        message = reopened.delivery(result, workers=self.workers)
+        self.assertIn("açılamıyor", message)
+        self.assertNotIn(str(path), message)
+        request, state = self.plan("read_a")
+        failed = await self.run_step(request, ready_candidates(state)[0], "read_a")
+        self.assertEqual(failed.lifecycle, GoalLifecycle.FAILED)
+        records = reopened.execution_records(state.identity.goal_id, self.conv,
+                                             request, origin=self.origin)
+        self.assertEqual(records[0].status, AttemptStatus.REJECTED)
+        self.assertIsNone(records[0].artifact)
+
+    async def test_effect_admission_crash_never_retries_uncertain_operation(self):
+        # Run the real admission, Worker, verifier and SQLite CAS in a separate process.
+        child = r"""
+import asyncio, os, sys
+from datetime import datetime, timezone
+from pathlib import Path
+from jarvis.capability import Capability, CapabilityHub, EffectKind, Support, ValueKind
+from jarvis.catalog import Catalog, CatalogEntry
+from jarvis.core import Instruction, effect_target
+from jarvis.core_goals import GoalCore
+from jarvis.paths import ProfilePaths
+from jarvis.request import ContextReference, RequestOrigin, RequestSource
+from jarvis.runtime import EffectState, ResultStatus, WorkerResult
+from jarvis.scheduler import CanonicalScheduler, ready_candidates
+from jarvis.__main__ import profile_owner
+
+root, conv, session, req, goal, phase = sys.argv[1:]
+profile = ProfilePaths(Path(root) / "p")
+path = Path(root) / phase
+origin = RequestOrigin(session, "local", "p", RequestSource.TEXT)
+request = origin.create(req, datetime.now(timezone.utc), text="Dosyalari oku")
+key = "fixture.local"
+cap = Capability(key, "files", "files", "Write fixture", Support.SUPPORTED, (),
+                 ValueKind.TEXT, EffectKind.LOCAL_CHANGE)
+catalog = Catalog(CapabilityHub((cap,)), (CatalogEntry(key, "Write", "Write fixture"),),
+                  bind_input=Instruction)
+
+class Writer:
+    async def run_guarded(self, auth, admit):
+        op = auth.correlation.attempt_id
+        assert admit(str(path))
+        if phase == "before_effect":
+            os._exit(42)
+        with path.open("a", encoding="utf-8") as output:
+            output.write(op + "\n")
+            output.flush()
+            os.fsync(output.fileno())
+        if phase == "after_effect":
+            os._exit(42)
+        return WorkerResult(auth.correlation, key, ResultStatus.SUCCEEDED, EffectState.CONFIRMED,
+                            op, (ContextReference("file", op), effect_target(auth.proposal, str(path))),
+                            arguments=auth.proposal.arguments)
+
+def verify(auth, result):
+    return (result.value == auth.correlation.attempt_id
+            and path.read_text().splitlines() == [result.value])
+
+with profile_owner(profile):
+    core = GoalCore(profile)
+    state = core.read(goal, conv, request, origin=origin)
+    if phase == "before_commit":
+        original = core._write_state
+        def crash(db, old, new):
+            original(db, old, new)
+            if new.lifecycle.value == "succeeded":
+                assert db.execute("SELECT status FROM effect_journal WHERE goal_id=?", (goal,)).fetchone() == ("confirmed",)
+                os._exit(42)
+        core._write_state = crash
+    result = asyncio.run(CanonicalScheduler(core).run_step(
+        ready_candidates(state)[0], request, conv, origin=origin, catalog=catalog,
+        workers={key: Writer()}, verifiers={key: verify}, exclusive=(str(path),), allow_local_change=True))
+    assert result.lifecycle.value == "succeeded" and phase == "after_receipt"
+    os._exit(42)
+"""
+        for phase in ("before_effect", "after_effect", "before_commit", "after_receipt"):
+            request, state = self.local_plan()
+            path = self.root / phase
+            proc = await asyncio.to_thread(
+                subprocess.run, [sys.executable, "-c", child, str(self.root), self.conv,
+                                 request.session_id, request.request_id,
+                                 state.identity.goal_id, phase],
+                capture_output=True, text=True, timeout=30)
+            self.assertEqual(proc.returncode, 42, proc.stderr)
+            reopened = GoalCore(ProfilePaths(self.root / "p"))
+            before, = reopened.effect_records(state.identity.goal_id, self.conv, request,
+                                              origin=self.origin)
+            confirmed = phase == "after_receipt"
+            self.assertEqual(before.status, EffectStatus.CONFIRMED if confirmed else EffectStatus.INTENT)
+            self.assertEqual(reopened.recover_after_process_exit(), 0 if confirmed else 1)
+            row, = reopened.effect_records(state.identity.goal_id, self.conv, request,
+                                          origin=self.origin)
+            self.assertEqual(row.operation_id, before.operation_id)
+            self.assertEqual(row.target_digest, before.target_digest)
+            self.assertEqual(row.operation_id, row.attempt_id)
+            self.assertEqual(row.status, EffectStatus.CONFIRMED if confirmed else EffectStatus.UNKNOWN)
+            self.assertEqual(bool(row.receipt), confirmed)
+            recovered = reopened.read(state.identity.goal_id, self.conv, request, origin=self.origin)
+            self.assertEqual(ready_candidates(recovered), ())
+            self.assertEqual(recovered.lifecycle, GoalLifecycle.SUCCEEDED if confirmed
+                             else GoalLifecycle.UNKNOWN)
+            attempt, = reopened.execution_records(state.identity.goal_id, self.conv, request,
+                                                 origin=self.origin)
+            self.assertEqual(attempt.status, AttemptStatus.ACCEPTED if confirmed
+                             else AttemptStatus.INTERRUPTED)
+            self.assertEqual(bool(attempt.evidence), confirmed)
+            self.assertEqual(reopened.recover_after_process_exit(), 0)
+            with self.assertRaises(GoalConflict):
+                reopened.effect_records(state.identity.goal_id, uuid4().hex, request,
+                                        origin=self.origin)
+            class Observer:
+                def observe_effect(self, operation, capability):
+                    if path.read_text().splitlines() == [operation]:
+                        return ActionProposal(capability), str(path)
+                    return None
+
+            self.assertEqual(reopened.reconcile(recovered, workers={"fixture.local": Observer()}),
+                             (row.operation_id,) if phase in ("after_effect", "before_commit") else ())
+            self.assertEqual(reopened.read(state.identity.goal_id, self.conv, request, origin=self.origin), recovered)
+            self.assertIsNone(await self.scheduler.run_step(
+                ready_candidates(state)[0], request, self.conv, origin=self.origin, catalog=self.catalog,
+                workers={}, exclusive=(str(path),), allow_local_change=True))
+            if phase == "before_effect":
+                self.assertFalse(path.exists())
+            else:
+                self.assertEqual(path.read_text(encoding="utf-8").splitlines(), [row.operation_id])
 
     async def test_timeout_storage_error_retains_resource_until_exit(self):
         from unittest.mock import patch
@@ -542,12 +832,13 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
         calls = []
         class Writer:
             async def run_guarded(self, auth, admit):
-                calls.append(admit())
+                calls.append(admit(str(path)))
                 if calls[-1] is not True:
                     raise RuntimeError("not admitted")
                 path.write_text("observed", encoding="utf-8")
-                calls.append(admit())
-                return fixture_result(auth, auth.correlation, path.read_text(encoding="utf-8"))
+                calls.append(admit(str(path)))
+                result = fixture_result(auth, auth.correlation, path.read_text(encoding="utf-8"))
+                return replace(result, evidence=result.evidence + (effect_target(auth.proposal, str(path)),))
         workers = {"fixture.local": Writer()}
         candidate = ready_candidates(state)[0]
         kwargs = dict(origin=self.origin, catalog=self.catalog, workers=workers, verifiers={"fixture.local": file_verifier(path)},
@@ -560,6 +851,88 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.lifecycle, GoalLifecycle.SUCCEEDED)
         self.assertEqual(result.steps[0].observed, "observed")
 
+    async def test_revised_unknown_step_keeps_original_operation_for_read_only_probe(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from time import perf_counter
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from jarvis.__main__ import text_session
+        from jarvis.brain import BrainTurn
+        from jarvis.memory import Memory
+
+        profile = ProfilePaths(self.root / "p")
+        self.conv = Memory(profile).create_conversation(datetime.now(timezone.utc))
+        request, state = self.local_plan()
+        path = self.root / "original"
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        class Writer:
+            async def run_guarded(self, auth, admit):
+                if not admit(str(path)):
+                    raise RuntimeError("not admitted")
+                path.write_text(auth.correlation.attempt_id)
+                entered.set()
+                await release.wait()
+                result = fixture_result(auth, auth.correlation, path.read_text())
+                return replace(result, evidence=result.evidence + (effect_target(auth.proposal, str(path)),))
+
+            def observe_effect(self, operation, capability):
+                if path.read_text() == operation:
+                    return ActionProposal(capability), str(path)
+                return None
+
+        workers = {"fixture.local": Writer()}
+        task = asyncio.create_task(self.scheduler.run_step(
+            ready_candidates(state)[0], request, self.conv, origin=self.origin, catalog=self.catalog,
+            workers=workers, verifiers={"fixture.local": file_verifier(path)},
+            allow_local_change=True, exclusive=("file:fixture",)))
+        try:
+            await asyncio.wait_for(entered.wait(), 4)
+            async def change(_hub, _profile, context, _catalog, **kwargs):
+                card, = context.goal_cards
+                return BrainTurn(BrainDecision(context.request, DecisionKind.TASK, "Değiştir",
+                                 GoalRelation.CHANGE, task_shape=TaskShape.DIRECT,
+                                 references=(card.reference,)), 0, "test", "controlled")
+
+            output = StringIO()
+            with patch("sys.stdin", StringIO("Önceki hedefi değiştir\n")), redirect_stdout(output), \
+                    patch("jarvis.__main__.brain_decide", change):
+                self.assertEqual(await asyncio.to_thread(
+                    text_session, profile, perf_counter(), hub=object(), conversation_id=self.conv,
+                    route=SimpleNamespace(provider_id="test", model_id="controlled"),
+                    workers=workers, catalog=self.catalog), 0)
+            self.assertEqual(output.getvalue().count("eşleşen güncel durum"), 1)
+            self.assertNotIn("kanıtla tamamlandı", output.getvalue())
+            revised = self.current(request, state)
+        finally:
+            release.set()
+        self.assertIsNone(await task)
+        self.assertEqual(revised.lifecycle, GoalLifecycle.UNKNOWN)
+        self.assertGreater(revised.plan_version, state.plan_version)
+        self.assertFalse(self.core.pending_results(self.conv))
+        self.assertEqual(self.current(request, state), revised)
+
+    async def test_wrong_effect_target_cannot_confirm_an_admitted_operation(self):
+        request, state = self.local_plan()
+        path = self.root / "effect"
+        class Writer:
+            async def run_guarded(self, auth, admit):
+                if not admit(str(path)):
+                    raise RuntimeError("not admitted")
+                path.write_text("actual")
+                result = fixture_result(auth, auth.correlation, path.read_text())
+                return replace(result, evidence=result.evidence + (ContextReference("effect_target", "0" * 64),))
+        result = await self.scheduler.run_step(
+            ready_candidates(state)[0], request, self.conv, origin=self.origin, catalog=self.catalog,
+            workers={"fixture.local": Writer()}, verifiers={"fixture.local": file_verifier(path)},
+            allow_local_change=True, exclusive=("file:fixture",))
+        self.assertEqual(result.lifecycle, GoalLifecycle.UNKNOWN)
+        row, = self.core.effect_records(state.identity.goal_id, self.conv, request, origin=self.origin)
+        self.assertEqual(row.status, EffectStatus.UNKNOWN)
+        self.assertIsNone(row.receipt)
+        self.assertFalse(ready_candidates(result))
+
     async def test_cancel_before_local_effect_prevents_real_write(self):
         request, state = self.local_plan()
         path = self.root / "local-effect.txt"
@@ -569,7 +942,7 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
             async def run_guarded(self, auth, admit):
                 started.set()
                 await proceed.wait()
-                calls.append(admit())
+                calls.append(admit(str(path)))
                 if calls[-1]:
                     path.write_text("unexpected", encoding="utf-8")
                 return fixture_result(auth, auth.correlation, None)
@@ -592,10 +965,11 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
         path = self.root / "auto-local.txt"
         class Writer:
             async def run_guarded(self, auth, admit):
-                if not admit():
+                if not admit(str(path)):
                     raise RuntimeError("not admitted")
                 path.write_text("saved", encoding="utf-8")
-                return fixture_result(auth, auth.correlation, path.read_text(encoding="utf-8"))
+                result = fixture_result(auth, auth.correlation, path.read_text(encoding="utf-8"))
+                return replace(result, evidence=result.evidence + (effect_target(auth.proposal, str(path)),))
         kwargs = dict(origin=self.origin, catalog=self.catalog,
                       workers={"fixture.local": Writer()}, verifiers={"fixture.local": file_verifier(path)}, requirements=lambda auth: (("file:auto",), ()))
         blocked = await self.scheduler.run_ready_reads(state.identity, request, self.conv, **kwargs)
