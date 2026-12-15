@@ -174,27 +174,18 @@ class Memory:
                     db.execute("""CREATE TABLE preferences (
                         key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL,
                         version INTEGER NOT NULL CHECK(version > 0), updated_at TEXT NOT NULL)""")
-                    db.execute("""CREATE TABLE questions (
-                        sequence INTEGER PRIMARY KEY,
-                        conversation_id TEXT NOT NULL REFERENCES conversations(id),
-                        request_id TEXT NOT NULL,
-                        reference_kind TEXT NOT NULL,
-                        asked_at TEXT NOT NULL,
-                        answered_by TEXT,
-                        UNIQUE (conversation_id, request_id))""")
-                    db.execute("PRAGMA user_version = 2")
-                elif version == 1:
-                    db.execute("""CREATE TABLE questions (
-                        sequence INTEGER PRIMARY KEY,
-                        conversation_id TEXT NOT NULL REFERENCES conversations(id),
-                        request_id TEXT NOT NULL,
-                        reference_kind TEXT NOT NULL,
-                        asked_at TEXT NOT NULL,
-                        answered_by TEXT,
-                        UNIQUE (conversation_id, request_id))""")
-                    db.execute("PRAGMA user_version = 2")
-                elif version not in (2, 3, 4, 5, 6, 7, 8):
+                elif version not in (1, 2, 3, 4, 5, 6, 7, 8):
                     raise ValueError("unsupported memory schema version")
+                if version in (0, 1):
+                    db.execute("""CREATE TABLE questions (
+                        sequence INTEGER PRIMARY KEY,
+                        conversation_id TEXT NOT NULL REFERENCES conversations(id),
+                        request_id TEXT NOT NULL,
+                        reference_kind TEXT NOT NULL,
+                        asked_at TEXT NOT NULL,
+                        answered_by TEXT,
+                        UNIQUE (conversation_id, request_id))""")
+                    db.execute("PRAGMA user_version = 2")
                 scope = db.execute("SELECT owner_id, profile_id FROM scope").fetchall()
                 if len(scope) != 1 or tuple(scope[0]) != ("local", self._profile_id):
                     raise ValueError("memory profile mismatch")
