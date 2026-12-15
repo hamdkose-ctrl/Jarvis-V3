@@ -10,9 +10,7 @@ from dataclasses import asdict, dataclass, field, replace
 from enum import StrEnum
 from heapq import nlargest
 import json
-import re
 import sqlite3
-import unicodedata
 from uuid import uuid4
 
 from .capability import Capability, EffectKind
@@ -22,6 +20,7 @@ from .decision import (ActionProposal, BrainDecision, ContractValue, DecisionKin
                        TaskShape, require_value)
 from .paths import ProfilePaths
 from .planning import PlanProposal, describe_plan, reusable_step_candidates, validate_catalog
+from .retrieval import terms as literal_terms
 from .request import (ContextReference, Request, RequestOrigin, RequestSource, require_identifier,
                       check_references, require_text, require_references)
 from .runtime import Correlation, EffectState, GoalIdentity, GoalLifecycle, Progress, ResultStatus
@@ -486,11 +485,6 @@ def _lifecycle_problem(lifecycle: GoalLifecycle, relation: GoalRelation) -> str 
     return None
 
 
-def _goal_terms(text: str) -> frozenset[str]:
-    normalized = unicodedata.normalize("NFKC", text).casefold().replace("\u0307", "")
-    return frozenset(re.findall(r"[^\W_]+", normalized))
-
-
 def _reduce(state: GoalState, relation: GoalRelation, intent: str, sources=()) -> GoalState:
     """Pure lifecycle reducer. A plan revision invalidates every older proposal."""
     if problem := _lifecycle_problem(state.lifecycle, relation):
@@ -936,12 +930,12 @@ class GoalCore:
                     if goal_id not in visible:
                         visible = [goal_id, *visible[:MAX_CARDS - 1]]
 
-        if selected_id is None and more and (terms := _goal_terms(request.text or "")):
+        if selected_id is None and more and (terms := literal_terms(request.text or "", minimum_length=1)):
             # Literal retrieval only. Brain remains responsible for selecting a target.
             frequencies = Counter()
             matches = []
             for goal_id, (_, lifecycle, intent) in metadata.items():
-                shared = terms & _goal_terms(intent) if isinstance(intent, str) else frozenset()
+                shared = terms & literal_terms(intent, minimum_length=1) if isinstance(intent, str) else frozenset()
                 exact_id = goal_id in terms
                 if exact_id or shared:
                     frequencies.update(shared)

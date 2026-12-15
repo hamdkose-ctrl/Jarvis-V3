@@ -10,7 +10,7 @@ from .request import require_text
 
 
 def normalized(text: str) -> str:
-    return unicodedata.normalize("NFKC", text).casefold()
+    return unicodedata.normalize("NFKC", text).casefold().replace("\u0307", "")
 
 
 def literal_contains(query: str, *fields: str) -> bool:
@@ -19,10 +19,10 @@ def literal_contains(query: str, *fields: str) -> bool:
     return any(needle in normalized(field) for field in fields)
 
 
-def terms(text: str) -> frozenset[str]:
+def terms(text: str, *, minimum_length: int = 2) -> frozenset[str]:
     value = normalized(text)
     return frozenset(word for word in "".join(c if c.isalnum() else " " for c in value).split()
-                     if len(word) > 1)
+                     if len(word) >= minimum_length)
 
 
 def literal_score(query_terms: frozenset[str], *fields: str) -> int:

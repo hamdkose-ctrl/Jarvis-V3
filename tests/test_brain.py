@@ -149,9 +149,12 @@ class BrainDecideTests(BrainCase):
         answer = self.decision(req)
         class CaptureHub:
             async def generate(self, call, **kwargs):
-                calls.append(call.messages[0].text)
-                if "candidates" in json.loads(call.messages[1].text.split("\nClassify", 1)[0]):
+                calls.append(call)
+                data = json.loads(call.messages[1].text.split("\nClassify", 1)[0])
+                if "candidates" in data:
                     return ModelReply("model", '{"ids":["knowledge:0"]}', "capture")
+                if "original_reply" in data:
+                    return ModelReply("model", '{"reply":"private specimen"}', "capture")
                 return ModelReply("model", answer, "capture")
         remote = ModelRoute("capture", "model", ModelAccess.FREE_REMOTE)
         for route, fallback, consent, expected in (
@@ -159,10 +162,13 @@ class BrainDecideTests(BrainCase):
                 (self.route, True, False, False),
                 (remote, False, False, False),
                 (remote, False, True, True)):
+            calls.clear()
             result = await decide(CaptureHub(), self.profile, context, self.catalog,
                                   route=route, allow_alternative=fallback,
                                   allow_remote_recall=consent)
-            self.assertEqual("private specimen" in calls[-1], expected)
+            self.assertNotIn("private specimen", calls[0].messages[0].text)
+            self.assertEqual(len(calls), 3 if expected else 1)
+            self.assertEqual(expected, "private specimen" in result.reply_text)
             self.assertEqual(("knowledge", str(fact.version)) in result.memory_sources, expected)
             self.assertIs(result.decision.kind, DecisionKind.CHAT)
 
@@ -177,7 +183,7 @@ class BrainDecideTests(BrainCase):
                                 include_recall=True)
         self.assertEqual(set(context.recalled_knowledge), {useful, unrelated})
         # Neither fact contains a literal query word. The semantic selector, not
-        # a word gate, determines which candidate reaches the decision.
+        # a word gate, determines which candidate reaches reply-only enrichment.
         candidate_id = "knowledge:" + str(context.recalled_knowledge.index(useful))
         answer = self.decision(req, reply="Turkuaz.")
         calls = []
@@ -186,18 +192,41 @@ class BrainDecideTests(BrainCase):
                 self.selection = selection
             async def generate(self, call, **kwargs):
                 calls.append(call)
-                return ModelReply("model", self.selection if len(calls) % 2 == 1 else answer, "capture")
+                data = json.loads(call.messages[1].text.split("\nClassify", 1)[0])
+                if "candidates" in data:
+                    return ModelReply("model", self.selection, "capture")
+                if "original_reply" in data:
+                    return ModelReply("model", '{"reply":"Turkuaz."}', "capture")
+                return ModelReply("model", answer, "capture")
         for selection, expected in ((json.dumps({"ids": [candidate_id]}), True),
                                     ('{"ids":["invented"]}', False),
                                     ('{"ids":[]}', False)):
+            calls.clear()
             result = await decide(CaptureHub(selection), self.profile, context, self.catalog,
                                   route=self.route)
-            prompt = calls[-1].messages[0].text
-            self.assertEqual("turquoise" in prompt, expected)
-            self.assertNotIn("water weekly", prompt)
+            self.assertNotIn("turquoise", calls[0].messages[0].text)
+            self.assertEqual(len(calls), 3 if expected else 2)
+            if expected:
+                final_data = calls[-1].messages[1].text
+                self.assertIn("turquoise", final_data)
+                self.assertNotIn("water weekly", final_data)
             self.assertEqual(("knowledge", str(useful.version)) in result.memory_sources, expected)
             self.assertEqual(result.decision.references, ())
-        self.assertEqual(len(calls), 6)
+
+    async def test_task_does_not_turn_recalled_memory_into_authority_or_an_extra_call(self):
+        fact = self.memory.set_knowledge("dosya", "eski hedef", source="sentetik",
+                                         updated_at=datetime.now(timezone.utc))
+        req = self.origin.create(uuid4().hex, datetime.now(timezone.utc), text="Şu dosyayı aç")
+        self.memory.record_request(self.conversation, req, origin=self.origin)
+        context = build_context(self.memory, self.conversation, req, origin=self.origin, include_recall=True)
+        self.assertIn(fact, context.recalled_knowledge)
+        answer = self.decision(req, kind="task", relation="new", task_shape="direct",
+                               missing_fields=["target"], reply=None)
+        result = await self.call(context, answer)
+        self.assertIs(result.decision.kind, DecisionKind.TASK)
+        self.assertEqual(len(self.adapter.calls), 1)
+        self.assertNotIn("eski hedef", self.adapter.calls[0][1].messages[0].text)
+        self.assertNotIn(("knowledge", str(fact.version)), result.memory_sources)
 
     async def test_open_goal_isolated_from_wrong_recall_and_reply_only_enrichment(self):
         core = GoalCore(self.profile)

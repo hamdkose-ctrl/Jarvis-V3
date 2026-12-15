@@ -251,6 +251,46 @@ class TextSessionTests(unittest.TestCase):
             self.assertEqual(self.memory.history(self.conversation), history)
             instance.write_level.assert_called_once_with("pc.set_volume", "endpoint", 45)
 
+    def test_forget_keeps_unrelated_chat_and_verified_windows_result(self):
+        from jarvis.brain import BrainTurn
+        from jarvis.decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape
+
+        now = datetime.now(timezone.utc)
+        fact = self.memory.set_knowledge("renk", "turkuaz", source="sentetik kart", updated_at=now)
+        origin = RequestOrigin(uuid4().hex, "local", self.profile.root.name, RequestSource.TEXT)
+        prior = origin.create(uuid4().hex, now, text="Kayıtlı renk neydi?")
+        self.memory.record_request(self.conversation, prior, origin=origin)
+        source = ("knowledge", str(fact.version))
+        self.memory.record_reply(self.conversation, prior.request_id, "turkuaz",
+            provider_id="test", model_id="test", created_at=now, memory_sources=(source,))
+
+        # Ordinary chat uses the real Brain entry and may not receive the
+        # private earlier reply as context, even after the session reopens.
+        self.session("İki artı iki kaç eder?\n", {"reply": "4"})
+
+        async def clock(hub, profile, context, catalog, *, route, **_):
+            self.assertNotIn("turkuaz", str([turn.reply for turn in context.model_history]))
+            decision = BrainDecision(context.request, DecisionKind.TASK, "Yerel saat",
+                relation=GoalRelation.NEW, task_shape=TaskShape.DIRECT,
+                action=ActionProposal("clock.read", (Argument("zone", "local"),)))
+            # Even if an adapter supplies irrelevant provenance, deterministic
+            # Core presentation is not model text or its dependency.
+            return BrainTurn(decision, 20, route.provider_id, route.model_id, (source,))
+
+        output = io.StringIO()
+        with patch("sys.stdin", io.StringIO("Yerel saati söyleyebilir misin?\n")), redirect_stdout(output), patch(
+                "jarvis.__main__.brain_decide", new=clock):
+            self.assertEqual(text_session(self.profile, perf_counter(), hub=self.hub,
+                             route=self.primary, conversation_id=self.conversation), 0)
+        self.assertIn("clock.read; gözlenen=", output.getvalue())
+        before = self.memory.history(self.conversation)
+        self.assertEqual(self.memory.delete_knowledge_source("sentetik kart"), 1)
+        after = Memory(self.profile).history(self.conversation)
+        self.assertIsNone(after[0].reply)
+        self.assertIn("4", after[1].reply)
+        self.assertEqual(after[1:], before[1:])
+        self.assertIn("clock.read; gözlenen=", after[2].reply)
+
     def test_two_independent_turns_keep_actual_provider(self):
         self.session("Merhaba\nBir renk söyle\n", {}, {"reply": "Mavi"})
         turns = self.memory.history(self.conversation)

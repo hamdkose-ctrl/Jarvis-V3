@@ -279,7 +279,8 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual([turn.reply for turn in hidden.model_history], [None, None])
         self.assertFalse(hidden.available_references)
         visible = build_context(reopened, conv, req, origin=self.origin, include_recall=True)
-        self.assertEqual([turn.reply for turn in visible.model_history], ["turkuaz", "turkuaz"])
+        self.assertEqual([turn.reply for turn in visible.model_history], [None, None])
+        self.assertIn(fact, visible.recalled_knowledge)
 
     def test_preference_recreation_rejects_old_snapshot(self):
         from jarvis.context import build_context
@@ -309,6 +310,17 @@ class MemoryTests(unittest.TestCase):
                                      created_at=when, memory_sources=prompt_memory_sources(ctx, include_recall=False))
         self.assertTrue(Memory(self.profile).delete_preference("tone:color"))
         self.assertEqual([turn.reply for turn in self.memory.history(conv)], [None, None])
+
+    def test_dotted_turkish_i_reaches_bounded_memory_candidates(self):
+        conv = self.memory.create_conversation(self.now)
+        fact = self.memory.set_knowledge("İstanbul", "kayıt", source="kent", updated_at=self.now)
+        for n in range(15):
+            self.memory.set_knowledge("özellik " + str(n), "ilgili olmayan", source="fixture",
+                                      updated_at=self.now + timedelta(seconds=n + 1))
+        request = self.origin.create(uuid4().hex, self.now + timedelta(minutes=1), text="istanbul")
+        self.memory.record_request(conv, request, origin=self.origin)
+        knowledge, _, _ = self.memory.recall(conv, request, limit=12, semantic_candidates=True)
+        self.assertIn(fact, knowledge)
 
     def test_v3_migration_preserves_knowledge(self):
         fact = self.memory.set_knowledge("plant", "value", source="source", updated_at=self.now)

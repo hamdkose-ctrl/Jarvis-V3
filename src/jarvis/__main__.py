@@ -286,11 +286,11 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
             print("JARVIS: " + message, file=sys.stderr, flush=True)
         output = VoiceOutput.open(speech_model_dir, speaker, on_error=output_error)
 
-    def publish(request, response, receipt=None, *, turn=None, speak=True):
+    def publish(request, response, receipt=None, *, turn=None, speak=True, model_text=False):
         memory.record_reply(conversation_id, request.request_id, response,
                             provider_id=None if turn is None else turn.provider_id,
                             model_id=None if turn is None else turn.model_id,
-                            memory_sources=() if turn is None else turn.memory_sources,
+                            memory_sources=turn.memory_sources if turn is not None and model_text else (),
                             created_at=datetime.now(timezone.utc))
         print("JARVIS: " + response, flush=True)
         if desktop is not None:
@@ -556,6 +556,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     if sources and not unresolved:
                         resolved = [context.resolve(ref).status.value for ref in sources]
                         print("JARVIS: Kaynak: " + ",".join(resolved), flush=True)
+                    model_text = False
                     if unresolved or ("reference" in decision.missing_fields
                                       and context.requires_user_question()):
                         if pending is None:
@@ -587,7 +588,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                    error_code=None if receipt else "worker.unverified")
                     else:
                         response = "Model yanıtı, işlem yürütülmedi: " + turn.reply_text
-                    publish(request, response, receipt, turn=turn)
+                        model_text = True
+                    publish(request, response, receipt, turn=turn, model_text=model_text)
                     if recorded is not None:
                         acknowledge(recorded)
         except KeyboardInterrupt:

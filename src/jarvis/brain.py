@@ -338,17 +338,10 @@ async def decide(hub: ProviderHub, profile: ProfilePaths, context: ConversationC
                  on_event=None, allow_remote_recall: bool = False) -> BrainTurn:
     """One authoritative decision; optional relevance and reply-only model calls."""
     allow_recall = recall_allowed(route, allow_remote_recall, allow_alternative)
-    # An open goal is controlled by the canonical decision on current input
-    # and observed Core cards, never by cross-conversation recall. Conversation
-    # can still use the latter in a reply-only phase after that decision.
-    protected_goal = context.protected_goal
-    decision_recall = allow_recall and not protected_goal
-    if not decision_recall:
-        context = context.without_private_replies()
-    if decision_recall:
-        context = await relevant_context(hub, profile, context, route=route,
-                                         allow_alternative=allow_alternative, on_event=on_event)
-    prompt = system_prompt(catalog, context, include_recall=decision_recall)
+    # Recall may enrich a response, never choose a task or reintroduce a
+    # private derivative as ordinary recent history.
+    context = context.without_private_replies()
+    prompt = system_prompt(catalog, context, include_recall=False)
     messages = [
         ModelMessage(MessageRole.SYSTEM, prompt),
         ModelMessage(MessageRole.USER, json.dumps(
@@ -377,9 +370,9 @@ async def decide(hub: ProviderHub, profile: ProfilePaths, context: ConversationC
                              ModelMessage(MessageRole.USER,
                                           REPAIR_PROMPT.format(reason=str(error)[:80]))))
             continue
-        sources = prompt_memory_sources(context, include_recall=decision_recall)
+        sources = prompt_memory_sources(context, include_recall=False)
         provider_id, model_id = reply.provider_id, reply.model_id
-        if (allow_recall and protected_goal and decision.kind in (DecisionKind.CHAT, DecisionKind.EXPLANATION)
+        if (allow_recall and decision.kind in (DecisionKind.CHAT, DecisionKind.EXPLANATION)
                 and recall_rows(context)):
             selected = await relevant_context(hub, profile, context, route=route,
                                                allow_alternative=allow_alternative, on_event=on_event)

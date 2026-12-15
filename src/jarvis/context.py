@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, replace
 
 from .candidates import Candidate, CandidateKind, CandidateSnapshot, ReferenceResolution, resolve_reference
 from .catalog import Catalog
-from .core_goals import GoalCard, GoalQuestion, MAX_CARDS, TERMINAL
+from .core_goals import GoalCard, GoalQuestion, MAX_CARDS
 from .memory import Experience, HistoryTurn, Knowledge, Memory, OpenQuestion, Preference
 from .request import ContextReference, Request, RequestOrigin, require_identifier, require_references
 
@@ -54,11 +54,6 @@ class ConversationContext:
     recalled_experiences: tuple[Experience, ...] = field(default=(), repr=False)
 
     private_replies: frozenset[str] = field(default_factory=frozenset, repr=False)
-
-    @property
-    def protected_goal(self):
-        return bool(self.goal_questions or self.more_goal_cards
-                    or any(card.lifecycle not in TERMINAL for card in self.goal_cards))
 
     def without_private_replies(self):
         if not self.private_replies:
@@ -212,8 +207,9 @@ def build_context(memory: Memory, conversation_id: str, request: Request, *,
         recall_limit=RECALL_CANDIDATE_LIMIT if include_recall else None)
     context = ConversationContext(conversation_id, request, history, preferences, candidates, catalog,
                                   question, sources, goal_cards, goal_questions, more_goal_cards, *recall, private)
-    if not include_recall or context.protected_goal:
-        context = context.without_private_replies()
+    # Do not turn a reply derived from broad recall into default history
+    # or an actionable output reference. Reselect its underlying data instead.
+    context = context.without_private_replies()
     if observe_outputs:
         # Memory is the existing trusted owner of these local output observations.
         # Preserve original question candidates independently of the recent window.

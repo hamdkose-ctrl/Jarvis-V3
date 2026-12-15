@@ -10,6 +10,11 @@
 
 ## 12 aktif kartı — #31
 
+- D12-001 — Doğrulanmış Core sonucu model sohbet metni değildir; gösterim kaydı modelin hafıza kenarlarından bağımsız. Geniş hafızadan türetilen eski model yanıtı ekran geçmişinde kalabilir fakat tekrar karar bağlamı/işlem referansı olmaz. Geniş bağlam yalnız bağımsız karar sonrası seçilmiş verilerle yanıtı zenginleştirebilir, hedef/işlem öneremez. Geçici gerçek SQLite ve salt okunur Windows saat sonucunda: kaynak unutuldu, türev cevap kalktı, bağımsız sohbet ve gerçek makbuz korundu.
+- D12-002 — GoalCore ve Memory adayları aynı literal Unicode eşlemesini kullanır; GoalCore tek karakter davranışı korunur. 15 yeni ilgisiz kayıt arasında eski İstanbul kaydı 12 aday sınırında bulundu. Semantik niyet için kelime havuzu yok.
+- P3 kapsamı — 12 örnekli sentetik yerel tarama, 100/1000/5000 satır: ortanca 1,7/12,0/57,9 ms, en yüksek 2,6/12,6/58,5 ms. Ölçüm yalnız taramadır; büyük geçmiş ve model uçtan uca gecikme garantisi değildir. Normal görev geniş hafıza seçimi için ek model çağrısı yapmaz; cevap zenginleştirme yalnız ilgili aday varsa devreye girer. Seçilmiş verinin gerçek nedensel kullanımı bilinmiyorsa olası bağımlılık güvenlik için korunur. Bilinmeyen bağımsız kopyalara unutma garantisi verilmez.
+
+
 - 15 Aralık · Codex kota duruşundan mevcut dalda tek yazanla devam. Gizli eski yanıt ve silinip yeniden yaratılan tercih karşıtları; kalıcı provenance sabit tercihe, yazma kontrolü tam sürüme bağlı. Dört zorunlu Memory testi. Tam Windows taramasında üç eski fixture farkı: 07 ekran sahte Brain parametresi ve 09/10 art arda test profilinin eski konuşmayı hatırlaması. Üretim ekran/işlem kapsamı değiştirilmedi.
 
 - 15 Aralık · 03, 08 ve 11 kabul edildi. #30 başı 57968cd, Windows 49550624245 (400 geçti, 1 beklenen atlama), merge af47eea ile ağaç farkı yok. #31 d8533ac hazırlığı eski 86f4917 tabanında, yedi dosya çakıştı. İlk fark: eski context_data iki alan bekliyor, main dört alan ve soru kaynağı istiyor. Core v5 ve Memory'nin ayrı şema sürümünü karıştırma.
