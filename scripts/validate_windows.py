@@ -21,6 +21,7 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_docx_replacement_boundary.DocxReplacementBoundaryTests.test_wrong_digest_and_duplicate_edits_rejected_before_parser",
     "test_directory_notification.DirectoryNotificationTests.test_overflow_is_rescan_not_fake_history",
     "test_directory_notification.DirectoryNotificationTests.test_windows_real_notification_and_timeout_drain",
     "test_document_versions.DocumentVersionTests.test_version_comparison_reports_original_coordinates",

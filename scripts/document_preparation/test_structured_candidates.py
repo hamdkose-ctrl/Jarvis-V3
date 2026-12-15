@@ -3,6 +3,8 @@
 No skip-on-missing: the experiment fails if its candidate packages are absent.
 """
 from pathlib import Path
+from hashlib import sha256
+from zipfile import ZipFile
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -13,6 +15,9 @@ from pypdf.generic import DictionaryObject, NameObject, DecodedStreamObject
 
 from jarvis.file_documents import read_document, select_file
 from jarvis.structured_documents import StructuredLimits
+from jarvis.docx_replacement import RunReplacement, prepare_docx_replacement
+from jarvis.file_changes import observe_folder, observe_after_change
+from jarvis.file_documents import FileObservationError
 
 
 class RealDocumentCandidates(unittest.TestCase):
@@ -37,6 +42,40 @@ class RealDocumentCandidates(unittest.TestCase):
             ("body:block:1:paragraph", "Türkçe kaynak"),
             ("body:block:2:row:1:column:1", "Değer")])
         self.assertTrue(result.limitations)
+
+    def test_docx_preserves_run_style_and_other_parts(self):
+        path = self.root / "styled.docx"
+        doc = Document()
+        paragraph = doc.add_paragraph(style="Title")
+        run = paragraph.add_run("Before")
+        run.bold = True
+        paragraph.add_run(" unchanged")
+        doc.add_table(rows=1, cols=1).cell(0, 0).text = "table"
+        doc.save(path)
+        original = path.read_bytes()
+        selection = select_file(path)
+        options = dict(expected_digest=sha256(original).hexdigest(), byte_budget=len(original),
+                       output_budget=1000000, limits=self.limits)
+        folder = observe_folder(self.root)
+        change, artifact = prepare_docx_replacement(selection,
+            (RunReplacement(1, 1, "Before", "Türkçe"),), folder, "translated.docx", **options)
+        with change.output_path.open("xb") as stream:
+            stream.write(artifact.data)
+        observe_after_change(change, byte_budget=1000000)
+        result = Document(change.output_path)
+        self.assertEqual(result.paragraphs[0].style.name, "Title")
+        self.assertTrue(result.paragraphs[0].runs[0].bold)
+        self.assertEqual(result.paragraphs[0].text, "Türkçe unchanged")
+        self.assertEqual(result.tables[0].cell(0, 0).text, "table")
+        self.assertEqual(path.read_bytes(), original)
+        with ZipFile(path) as old, ZipFile(change.output_path) as new:
+            self.assertEqual(old.namelist(), new.namelist())
+            for name in old.namelist():
+                if name != "word/document.xml":
+                    self.assertEqual(old.read(name), new.read(name))
+        with self.assertRaisesRegex(FileObservationError, "docx_expected_text_mismatch"):
+            prepare_docx_replacement(selection, (RunReplacement(1, 1, "wrong", "x"),),
+                                     folder, "other.docx", **options)
 
     def test_xlsx_sheet_cell_formula(self):
         path = self.root / "table.xlsx"
