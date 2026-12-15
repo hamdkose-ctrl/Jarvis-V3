@@ -9,15 +9,23 @@ boundary. Expiry/revocation never proves that an underlying worker stopped.
 import asyncio
 from dataclasses import dataclass, field, replace
 from math import isfinite
-from threading import Event, Lock, Thread
+from threading import Event, Lock, RLock, Thread
 from time import monotonic
 from uuid import uuid4
 
-from .core_goals import GoalConflict, GoalCore, GoalState, RUNNABLE
+from .core_goals import GoalConflict, GoalCore, GoalState, RUNNABLE, TERMINAL
 from .core import Instruction
 from .decision import TaskShape
 from .request import Request, RequestOrigin, RequestSource, require_text
 from .runtime import Correlation, GoalIdentity, GoalLifecycle
+
+
+class _PlanStartRejected(GoalConflict):
+    """A current, scoped Core snapshot proves this driver cannot start."""
+
+    def __init__(self, state, reason):
+        super().__init__(reason)
+        self.state = state
 
 
 @dataclass(frozen=True, slots=True)
@@ -509,7 +517,7 @@ class CanonicalScheduler:
                         origin, catalog, workers, requirements, verifiers=None,
                         control_pending=lambda: False, allow_local_change=False,
                         heartbeat_ttl=lambda auth: None, wait_control=None,
-                        expected_plan_version=None, expected_version=None):
+                        expected_plan_version=None, expected_version=None, reject_terminal_start=False):
         """Drive one accepted plan through dependency-ready waves.
 
         requirements is a trusted adapter callback taking Authorization and
@@ -524,11 +532,15 @@ class CanonicalScheduler:
             raise GoalConflict("goal_scope_mismatch")
         state = await asyncio.to_thread(self.core.read, goal.goal_id, conversation_id,
                                         request, origin=origin)
-        if state.identity != goal or (state.current_plan is not None and
-                state.current_plan.request_id != request.request_id):
+        if state.identity != goal:
             raise GoalConflict("goal_scope_mismatch")
-        if ((expected_plan_version is not None and state.plan_version != expected_plan_version)
-                or (expected_version is not None and state.version != expected_version)):
+        if expected_plan_version is not None and state.plan_version != expected_plan_version:
+            raise _PlanStartRejected(state, "stale_plan_driver")
+        if state.current_plan is not None and state.current_plan.request_id != request.request_id:
+            raise GoalConflict("goal_scope_mismatch")
+        if reject_terminal_start and state.lifecycle in TERMINAL:
+            raise _PlanStartRejected(state, "terminal_plan_replay")
+        if expected_version is not None and state.version != expected_version:
             raise GoalConflict("stale_plan_driver")
         if state.current_plan is None or state.lifecycle not in RUNNABLE:
             return state
@@ -662,6 +674,7 @@ class SchedulerSession:
         self._report = report
         self._bindings = {}
         self._pending = {}
+        self._plan_lock = RLock()
         self._loop = None
         self._thread = None
         self._capture_lock = Lock()
@@ -746,23 +759,26 @@ class SchedulerSession:
 
     def submit_approved(self, state, request, conversation_id, *, origin, approved):
         """Accept the exact number returned by a trusted local desktop prompt."""
-        step = self._volume_step(state, request)
-        binding = self._bindings.get(state.identity)
-        if (step is None or type(approved) is not int or step.action.arguments[0].value != approved
-                or binding is not None and binding.key == (state.identity, state.plan_version)):
-            return False
-        self._submit(state, request, conversation_id, origin=origin, instruction=Instruction(request, step.action))
-        return True
+        with self._plan_lock:
+            step = self._volume_step(state, request)
+            binding = self._bindings.get(state.identity)
+            if (self._closing or step is None or type(approved) is not int
+                    or step.action.arguments[0].value != approved
+                    or binding is not None and binding.key[1] >= state.plan_version):
+                return False
+            self._submit(state, request, conversation_id, origin=origin, instruction=Instruction(request, step.action))
+            return True
 
     def submit(self, state, request, conversation_id, *, origin, resumed=False):
-        self._submit(state, request, conversation_id, origin=origin, resumed=resumed)
+        with self._plan_lock:
+            if not self._closing:
+                self._submit(state, request, conversation_id, origin=origin, resumed=resumed)
 
     def _submit(self, state, request, conversation_id, *, origin, instruction=None, resumed=False):
         plan = state.current_plan
-        for key in tuple(self._pending):
-            if self._pending[key][1].done():
-                self._pending.pop(key)
         binding = self._bindings.get(state.identity)
+        if binding is not None and state.plan_version < binding.key[1]:
+            return  # A stale submission cannot revoke the newer live plan.
         if plan is None or state.lifecycle not in RUNNABLE:
             if binding is not None:
                 binding.revoked.set()
@@ -785,6 +801,10 @@ class SchedulerSession:
                 return
             plan = state.current_plan
             key = (state.identity, state.plan_version)
+        # A duplicate driver must not allocate or revoke a runtime binding.
+        submitted_version, previous = self._pending.get(key, (0, None))
+        if state.version <= submitted_version:
+            return
         if plan.request_id == request.request_id and (binding is None or binding.key != key):
             if binding is not None:
                 binding.revoked.set()
@@ -796,13 +816,28 @@ class SchedulerSession:
                    callable(self._verifiers.get(step.action.capability_id)) for step in plan.steps):
             self._report("Plan başlamadı: kayıtlı adımlar için yürütücü veya doğrulayıcı yok.")
             return
-        submitted_version, previous = self._pending.get(key, (0, None))
-        if state.version <= submitted_version:
-            return
         self._start()
         future = asyncio.run_coroutine_threadsafe(
             self._drive(binding, state.version, previous), self._loop)
         self._pending[key] = (state.version, future)
+        future.add_done_callback(lambda done: self._retire(binding, done))
+
+    def _retire(self, binding, future):
+        # A newer submission owns its slot, even if the old Worker has just exited.
+        error = None if future.cancelled() else future.exception()
+        result = None if future.cancelled() or error is not None else future.result()
+        goal, plan_version = binding.key
+        with self._plan_lock:
+            current = self._pending.get(binding.key)
+            if current is None or current[1] is not future:
+                return
+            self._pending.pop(binding.key)
+            if (isinstance(result, GoalState) and result.identity == goal
+                    and (result.plan_version != plan_version or result.lifecycle in TERMINAL)
+                    and self._bindings.get(goal) is binding):
+                self._bindings.pop(goal)
+        if error is not None:
+            self._report("Planın sonucu doğrulanamadı.")
 
     async def _drive(self, binding, submitted_version, previous):
         goal, plan_version = binding.key
@@ -841,7 +876,10 @@ class SchedulerSession:
                 workers=self._workers, verifiers=self._verifiers, requirements=requirements,
                 control_pending=lambda: not self._capture_released.is_set(),
                 wait_control=self._capture_released.wait, expected_plan_version=plan_version,
-                expected_version=submitted_version if allowed else None, allow_local_change=allowed)
+                expected_version=submitted_version if allowed else None, allow_local_change=allowed,
+                reject_terminal_start=True)
+        except _PlanStartRejected as rejected:
+            return rejected.state  # Retire the rejected binding without presenting a result.
         except GoalConflict:
             return  # A newer Core decision owns this goal now.
         except (OSError, ValueError):
@@ -856,22 +894,26 @@ class SchedulerSession:
         return result
 
     def close(self):
-        with self._capture_lock:
-            self._closing = True
-            loop = self._loop
+        with self._plan_lock:
+            with self._capture_lock:
+                self._closing = True
+                loop = self._loop
+            pending = tuple(self._pending.values())
             if loop is None:
+                self._bindings.clear()
                 return
         try:
-            for _, future in tuple(self._pending.values()):
+            for _, future in pending:
                 try:
                     future.result()
                 except Exception:
-                    self._report("Planın sonucu doğrulanamadı.")
+                    pass  # The completion callback reports unexpected failures once.
             asyncio.run_coroutine_threadsafe(self._scheduler.drain(), loop).result()
         finally:
             with self._capture_lock:
                 self._loop = None
                 loop.call_soon_threadsafe(loop.stop)
             self._thread.join()
-            self._pending.clear()
-            self._bindings.clear()
+            with self._plan_lock:
+                self._pending.clear()
+                self._bindings.clear()
