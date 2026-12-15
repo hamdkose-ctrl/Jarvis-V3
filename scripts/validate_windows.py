@@ -21,6 +21,9 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_web_research.BrowserReadTests.test_observed_links_and_form_labels_no_values",
+    "test_web_research.EvidenceTests.test_date_cannot_hide_boundary_or_truncation_in_quote",
+    "test_web_research.PlayerReadTests.test_read_owned_player_identity_and_actual_state",
     "test_web_research.ClaimTests.test_conflicts_and_duplicate_or_unknown_sources_remain_explicit",
     "test_web_research.ClaimTests.test_empty_assessment_is_not_success",
     "test_web_research.BrowserReadTests.test_observed_content_once_not_navigation",

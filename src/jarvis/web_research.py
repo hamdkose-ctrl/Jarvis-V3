@@ -18,14 +18,32 @@ import re
 
 MAX_TEXT = 50_000
 MAX_TITLE = 512
+MAX_LINKS = 100
+MAX_FIELDS = 100
+MAX_URL = 4096
 _VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}\Z")
 # Fixed read-only code, never supplied by the page or model. Selected region,
 # not a claim that the entire document (or linked sources) has been read.
 _READ = """() => {
     const region = document.querySelector('main, [role="main"], article');
     const text = region ? region.innerText : '';
+    const visible = el => !!el.getClientRects().length &&
+        getComputedStyle(el).visibility === 'visible';
+    const anchors = region ? [...region.querySelectorAll('a[href]')].filter(visible) : [];
+    const controls = region ? [...region.querySelectorAll('input, textarea, select, button')].filter(visible) : [];
+    const links = anchors.slice(0, 100).map(el => ({
+        label: el.innerText.trim().slice(0, 512), url: el.href
+    })).filter(el => el.label && /^https?:/.test(el.url) && el.url.length <= 4096);
+    const fields = controls.slice(0, 100).map(el => ({
+        label: (el.getAttribute('aria-label') ||
+            Array.from(el.labels || [], label => label.innerText).join(' ') ||
+            (el.tagName === 'BUTTON' ? el.innerText : '')).trim().slice(0, 512),
+        kind: el.tagName === 'INPUT' ? el.type : el.tagName.toLowerCase(),
+        disabled: el.matches(':disabled'), read_only: el.readOnly === true
+    })).filter(el => el.label);
     return {url: location.href, title: document.title.slice(0, 512),
-            text: text.slice(0, 50000), truncated: text.length > 50000};
+            text: text.slice(0, 50000), truncated: text.length > 50000,
+            links, fields, controls_truncated: anchors.length > 100 || controls.length > 100};
 }"""
 
 
@@ -35,7 +53,7 @@ class ObservationUnavailable(ValueError):
 
 def _http_url(value: str):
     # Syntax validation only, not permission, origin trust or SSRF protection.
-    if not isinstance(value, str) or not value or any(
+    if not isinstance(value, str) or not value or len(value) > MAX_URL or any(
         char.isspace() or ord(char) < 32 or ord(char) == 127 or char == "\\"
         for char in value
     ):
@@ -52,11 +70,41 @@ def _http_url(value: str):
 
 
 @dataclass(frozen=True)
+class ObservedLink:
+    label: str
+    url: str
+
+    def __post_init__(self):
+        _http_url(self.url)
+        if not isinstance(self.label, str) or not self.label.strip() or len(self.label) > MAX_TITLE:
+            raise ObservationUnavailable("invalid link label")
+
+
+@dataclass(frozen=True)
+class ObservedField:
+    """Label and type only; no input value, secret, option or form submission."""
+    label: str
+    kind: str
+    disabled: bool
+    read_only: bool
+
+    def __post_init__(self):
+        if (not isinstance(self.label, str) or not self.label.strip()
+                or len(self.label) > MAX_TITLE or not isinstance(self.kind, str)
+                or not self.kind.strip() or len(self.kind) > 32
+                or type(self.disabled) is not bool or type(self.read_only) is not bool):
+            raise ObservationUnavailable("invalid field observation")
+
+
+@dataclass(frozen=True)
 class PageRead:
     url: str
     title: str
     text: str
     truncated: bool
+    links: tuple[ObservedLink, ...] = ()
+    fields: tuple[ObservedField, ...] = ()
+    controls_truncated: bool = False
 
     def __post_init__(self):
         _http_url(self.url)
@@ -64,6 +112,21 @@ class PageRead:
                 or not isinstance(self.text, str) or not self.text.strip()
                 or len(self.text) > MAX_TEXT or type(self.truncated) is not bool):
             raise ObservationUnavailable("unreadable or invalid main content")
+        if (not isinstance(self.links, tuple) or len(self.links) > MAX_LINKS
+                or any(not isinstance(item, ObservedLink) for item in self.links)
+                or not isinstance(self.fields, tuple) or len(self.fields) > MAX_FIELDS
+                or any(not isinstance(item, ObservedField) for item in self.fields)
+                or type(self.controls_truncated) is not bool):
+            raise ObservationUnavailable("invalid observed controls")
+
+    def exact_link(self, label: str, url: str) -> ObservedLink:
+        """Resolve only a selected observed pair; this is not permission to visit."""
+        if self.controls_truncated:
+            raise ObservationUnavailable("incomplete link inventory")
+        matches = [link for link in self.links if link.label == label and link.url == url]
+        if len(matches) != 1:
+            raise ObservationUnavailable("missing or ambiguous observed link")
+        return matches[0]
 
 
 async def read_page(page, *, timeout_s: float = 10.0) -> PageRead:
@@ -81,10 +144,20 @@ async def read_page(page, *, timeout_s: float = 10.0) -> PageRead:
         raw = await asyncio.wait_for(page.evaluate(_READ), timeout_s)
     except Exception:
         raise ObservationUnavailable("page observation unavailable") from None
-    if (not isinstance(raw, dict) or set(raw) != {"url", "title", "text", "truncated"}
+    if (not isinstance(raw, dict) or set(raw) != {
+            "url", "title", "text", "truncated", "links", "fields", "controls_truncated"}
             or raw["url"] != before or page.url != before):
         raise ObservationUnavailable("page changed or malformed observation")
-    return PageRead(**raw)
+    if (not isinstance(raw["links"], list) or len(raw["links"]) > MAX_LINKS
+            or not isinstance(raw["fields"], list) or len(raw["fields"]) > MAX_FIELDS):
+        raise ObservationUnavailable("invalid controls")
+    try:
+        links = tuple(ObservedLink(**item) for item in raw["links"])
+        fields = tuple(ObservedField(**item) for item in raw["fields"])
+        return PageRead(raw["url"], raw["title"], raw["text"], raw["truncated"],
+                        links, fields, raw["controls_truncated"])
+    except (TypeError, ValueError):
+        raise ObservationUnavailable("invalid page or controls") from None
 
 
 @dataclass(frozen=True)
@@ -113,10 +186,15 @@ def observed_iso_date(excerpt: SourceExcerpt, literal: str) -> date:
         raise ObservationUnavailable("invalid date") from None
     if result.isoformat() != literal:
         raise ObservationUnavailable("noncanonical date")
-    # Don't accept a date substring of a longer numeric token.
-    start = excerpt.quote.find(literal)
-    if ((start and excerpt.quote[start - 1].isdigit())
-            or (start + 10 < len(excerpt.quote) and excerpt.quote[start + 10].isdigit())):
+    # Validate boundaries in the full observed region, not a clipped quote.
+    start = excerpt.page.text.find(excerpt.quote)
+    if excerpt.page.text.find(excerpt.quote, start + 1) != -1 or excerpt.quote.count(literal) != 1:
+        raise ObservationUnavailable("ambiguous date evidence")
+    start += excerpt.quote.index(literal)
+    text = excerpt.page.text
+    if ((start and text[start - 1].isalnum())
+            or (start + 10 < len(text) and text[start + 10].isalnum())
+            or (excerpt.page.truncated and start + 10 == len(text))):
         raise ObservationUnavailable("date is not a complete token")
     return result
 
@@ -202,12 +280,12 @@ def assess_claim(claims: tuple[ReviewedClaim, ...]) -> ClaimAssessment:
             page = claim.evidence.excerpt.page
             group = claim.editorial_group.strip().casefold()
             host = _http_url(page.url).hostname
-            if group in groups or host in hosts or page.text in texts:
-                continue
+            duplicate = group in groups or host in hosts or page.text in texts
             groups.add(group)
             hosts.add(host)
             texts.add(page.text)
-            candidates.append((value, group))
+            if not duplicate:
+                candidates.append((value, group))
     return ClaimAssessment(values, urls, tuple(candidates))
 
 
@@ -263,6 +341,39 @@ class VideoObservation:
         return (_seconds(target_s) and target_s <= self.duration_s
                 and video_id(self.url) == expected_id
                 and abs(self.position_s - target_s) <= 1.0)
+
+
+# Only the caller-owned IFrame API player JSHandle on a trusted player host.
+_READ_PLAYER = """player => {
+    const url = player.getVideoUrl();
+    const state = player.getPlayerState();
+    const position_s = player.getCurrentTime();
+    const duration_s = player.getDuration();
+    if (url !== player.getVideoUrl() || state !== player.getPlayerState()) return null;
+    return {url, state, position_s, duration_s};
+}"""
+
+
+async def read_video(player, *, expected_id: str, timeout_s: float = 10.0) -> VideoObservation:
+    """Read an existing IFrame player; no playback, seek, login or API setup.
+
+    Only a later authorized Worker can establish causal action evidence.
+    Live duration is elapsed broadcast time, not a fixed VOD seek boundary.
+    """
+    if not isinstance(expected_id, str) or not _VIDEO_ID.fullmatch(expected_id):
+        raise ObservationUnavailable("invalid expected video identity")
+    if not _seconds(timeout_s) or timeout_s <= 0:
+        raise ValueError("positive finite timeout required")
+    try:
+        raw = await asyncio.wait_for(player.evaluate(_READ_PLAYER), timeout_s)
+    except Exception:
+        raise ObservationUnavailable("player observation unavailable") from None
+    if not isinstance(raw, dict) or set(raw) != {"url", "state", "position_s", "duration_s"}:
+        raise ObservationUnavailable("player changed or unavailable")
+    result = VideoObservation(**raw)
+    if video_id(result.url) != expected_id:
+        raise ObservationUnavailable("different video")
+    return result
 
 
 @dataclass(frozen=True)
