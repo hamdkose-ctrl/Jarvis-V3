@@ -11,6 +11,7 @@ from hashlib import sha256
 from urllib.parse import quote
 
 from scripts.communication_preparation.attachment_evidence import AttachmentObservation
+from scripts.communication_preparation.mail_message import gmail_plain_message
 
 
 class EvidenceError(ValueError):
@@ -158,6 +159,17 @@ class GmailReadCandidate:
                 observations.append(MessageObservation(mid, tid, millis))
         self._account()
         return tuple(sorted(observations, key=lambda item: (item.internal_millis, item.message_id)))
+
+    def plain_message(self, message_id, *, max_bytes):
+        """Read one authorized message candidate; sender header remains untrusted data."""
+        _segment(message_id)
+        if type(max_bytes) is not int or max_bytes < 1:
+            raise EvidenceError("invalid_message_budget")
+        self._account()
+        payload = self._message(message_id, format="raw")
+        result = gmail_plain_message(payload, self._mailbox, message_id, max_bytes=max_bytes)
+        self._account()
+        return result
 
     def attachment(self, message_id, part_id, *, max_bytes):
         """Return bytes + exact source and digest, not a path.

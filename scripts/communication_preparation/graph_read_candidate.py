@@ -5,6 +5,7 @@ from hashlib import sha256
 from urllib.parse import quote, urlencode, urlsplit
 
 from scripts.communication_preparation.attachment_evidence import AttachmentObservation
+from scripts.communication_preparation.mail_message import graph_plain_message
 
 
 ORIGIN = "https://graph.microsoft.com"
@@ -50,8 +51,9 @@ class GraphReadCandidate:
         self._get = get
         self._account_id = _id(account_id)
 
-    def _read(self, url):
-        value = self._get(url, {"Prefer": PREFER})
+    def _read(self, url, *, plain=False):
+        prefer = PREFER + ', outlook.body-content-type="text"' if plain else PREFER
+        value = self._get(url, {"Prefer": prefer})
         if type(value) is not dict or "error" in value:
             raise ValueError("invalid_response")
         return value
@@ -90,6 +92,18 @@ class GraphReadCandidate:
             raise ValueError("pagination_incomplete")
         self._account()
         return tuple(sorted((mid, stamp) for mid, stamp in items.items() if left <= stamp < right))
+
+    def plain_message(self, message_id, *, max_bytes):
+        """Read a text body without rendering HTML or treating From as authority."""
+        mid = _id(message_id)
+        if type(max_bytes) is not int or max_bytes < 1:
+            raise ValueError("invalid_message_budget")
+        self._account()
+        url = ROOT + "/messages/" + quote(mid, safe="") + "?$select=id,from,subject,body"
+        payload = self._read(url, plain=True)
+        result = graph_plain_message(payload, self._account_id, mid, max_bytes=max_bytes)
+        self._account()
+        return result
 
     def attachment(self, message_id, attachment_id, *, max_bytes):
         mid, aid = _id(message_id), _id(attachment_id)
