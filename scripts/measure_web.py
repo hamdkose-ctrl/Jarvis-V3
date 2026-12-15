@@ -1,0 +1,103 @@
+"""Opt-in real Chromium DOM experiment, isolated synthetic data only.
+
+Requires an already installed Playwright and Chromium. No downloads, existing
+profile, external site, YouTube service or user data. This measures the actual
+production DOM expression, not Core/Worker, physical Windows or live research.
+"""
+import argparse
+import asyncio
+import json
+from pathlib import Path
+import subprocess
+from time import perf_counter
+
+from jarvis.web_research import _READ
+
+HTML = """<!doctype html><meta charset="utf-8">
+<base href="https://jarvis.invalid/"><title>Controlled</title>
+<article hidden>Hidden decoy</article><main>
+<p>Published 2026-12-14. Event 2026-12-10.</p>
+<a href="/result">Sonuç</a>
+<label>Şifre <input type="password" value="SYNTHETIC_SECRET"></label>
+<a hidden href="/hidden">Hidden</a></main>"""
+
+
+def require(condition, code):
+    if not condition:
+        raise RuntimeError(code)
+
+
+async def check(browser):
+    started = perf_counter()
+    context = await browser.new_context(service_workers="block", accept_downloads=False)
+    try:
+        page = await context.new_page()
+        async def abort(route):
+            await route.abort()
+        await context.route("**/*", abort)
+        await page.set_content(HTML)
+        observed = await page.evaluate(_READ)
+        require(isinstance(observed, dict), "missing DOM observation")
+        require("Published" in observed["text"] and "Hidden decoy" not in observed["text"],
+                "wrong main region")
+        require(observed["links"] == [{"label": "Sonuç", "url": "https://jarvis.invalid/result"}],
+                "wrong link inventory")
+        require(observed["fields"][0]["kind"] == "password"
+                and "SYNTHETIC_SECRET" not in str(observed), "form secret exposed")
+        require(not observed["controls_truncated"], "unexpected incomplete inventory")
+        await page.evaluate("""() => document.querySelector('main').insertAdjacentHTML(
+            'beforeend', '<a href="https://user:secret@jarvis.invalid/">Bad</a>')""")
+        observed = await page.evaluate(_READ)
+        require(observed["controls_truncated"] and len(observed["links"]) == 1,
+                "invalid link not excluded")
+        await page.evaluate("""() => document.body.insertAdjacentHTML(
+            'beforeend', '<main>Other</main>')""")
+        require(await page.evaluate(_READ) is None, "ambiguous region accepted")
+        return round((perf_counter() - started) * 1000, 2)
+    finally:
+        await context.close()
+
+
+async def measure(executable):
+    from playwright.async_api import async_playwright
+    async with async_playwright() as playwright:
+        kwargs = {"headless": True}
+        if executable:
+            kwargs["executable_path"] = executable
+        browser = await playwright.chromium.launch(**kwargs)
+        try:
+            elapsed = await check(browser)
+            return {"browser_version": browser.version, "elapsed_ms": elapsed}
+        finally:
+            await browser.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--run", action="store_true", required=True)
+    parser.add_argument("--chromium", type=Path)
+    args = parser.parse_args()
+    root = Path(__file__).resolve().parents[1]
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=root, text=True, timeout=15).strip()
+    sha = git("rev-parse", "HEAD")
+    if git("status", "--porcelain"):
+        print(json.dumps({"status": "UNMEASURED", "sha": sha, "reason": "dirty checkout"}))
+        return 2
+    try:
+        if args.chromium and not args.chromium.is_file():
+            raise FileNotFoundError("existing Chromium required")
+        result = asyncio.run(asyncio.wait_for(
+            measure(str(args.chromium.resolve()) if args.chromium else None), timeout=60))
+        if git("rev-parse", "HEAD") != sha or git("status", "--porcelain"):
+            raise RuntimeError("checkout changed")
+    except Exception as exc:
+        print(json.dumps({"status": "FAIL_OR_UNMEASURED", "sha": sha,
+                          "reason": type(exc).__name__, "scope": "synthetic DOM only"}))
+        return 1
+    print(json.dumps({"status": "PASS", "sha": sha, "scope": "synthetic DOM only", **result}))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

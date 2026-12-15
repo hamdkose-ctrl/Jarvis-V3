@@ -25,25 +25,40 @@ _VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}\Z")
 # Fixed read-only code, never supplied by the page or model. Selected region,
 # not a claim that the entire document (or linked sources) has been read.
 _READ = """() => {
-    const region = document.querySelector('main, [role="main"], article');
-    const text = region ? region.innerText : '';
     const visible = el => !!el.getClientRects().length &&
-        getComputedStyle(el).visibility === 'visible';
-    const anchors = region ? [...region.querySelectorAll('a[href]')].filter(visible) : [];
-    const controls = region ? [...region.querySelectorAll('input, textarea, select, button')].filter(visible) : [];
+        getComputedStyle(el).visibility === 'visible' &&
+        !el.closest('[hidden], [inert], [aria-hidden="true"]');
+    const primary = [...document.querySelectorAll('main, [role="main"]')].filter(visible);
+    const articles = [...document.querySelectorAll('article')].filter(visible);
+    const regions = primary.length ? primary : articles;
+    if (regions.length !== 1) return null;
+    const region = regions[0];
+    const text = region.innerText;
+    const anchors = [...region.querySelectorAll('a[href]')].filter(visible);
+    const controls = [...region.querySelectorAll('input, textarea, select, button')].filter(visible);
     const links = anchors.slice(0, 100).map(el => ({
-        label: el.innerText.trim().slice(0, 512), url: el.href
-    })).filter(el => el.label && /^https?:/.test(el.url) && el.url.length <= 4096);
+        label: (el.getAttribute('aria-label') || el.innerText).trim(), url: el.href
+    }));
     const fields = controls.slice(0, 100).map(el => ({
         label: (el.getAttribute('aria-label') ||
             Array.from(el.labels || [], label => label.innerText).join(' ') ||
-            (el.tagName === 'BUTTON' ? el.innerText : '')).trim().slice(0, 512),
+            (el.tagName === 'BUTTON' ? el.innerText : '')).trim(),
         kind: el.tagName === 'INPUT' ? el.type : el.tagName.toLowerCase(),
         disabled: el.matches(':disabled'), read_only: el.readOnly === true
-    })).filter(el => el.label);
+    }));
+    const validLink = el => {
+        try {
+            const url = new URL(el.url);
+            return el.label.length > 0 && el.label.length <= 512 && el.url.length <= 4096 &&
+                ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password;
+        } catch { return false; }
+    };
+    const validField = el => el.label.length > 0 && el.label.length <= 512;
     return {url: location.href, title: document.title.slice(0, 512),
             text: text.slice(0, 50000), truncated: text.length > 50000,
-            links, fields, controls_truncated: anchors.length > 100 || controls.length > 100};
+            links: links.filter(validLink), fields: fields.filter(validField),
+            controls_truncated: anchors.length > 100 || controls.length > 100 ||
+                links.some(el => !validLink(el)) || fields.some(el => !validField(el))};
 }"""
 
 
@@ -252,6 +267,7 @@ class ClaimAssessment:
     values: tuple[str, ...]
     source_urls: tuple[str, ...]
     reviewed_group_candidates: tuple[tuple[str, str], ...]
+    claims: tuple[ReviewedClaim, ...]
 
     @property
     def conflicting(self) -> bool:
@@ -286,7 +302,7 @@ def assess_claim(claims: tuple[ReviewedClaim, ...]) -> ClaimAssessment:
             texts.add(page.text)
             if not duplicate:
                 candidates.append((value, group))
-    return ClaimAssessment(values, urls, tuple(candidates))
+    return ClaimAssessment(values, urls, tuple(candidates), claims)
 
 
 def _seconds(value) -> bool:

@@ -152,6 +152,8 @@ class ClaimTests(unittest.TestCase):
             claim("e.example.org", "Count: 5", "5", "publisher E"),
         ))
         self.assertEqual(report.values, ("4", "5"))
+        self.assertEqual(len(report.claims), 6)
+        self.assertEqual(report.claims[-1].evidence.excerpt.quote, "Count: 5")
         self.assertTrue(report.conflicting)
         self.assertEqual(len(report.source_urls), 5)
         self.assertEqual(report.reviewed_group_candidates,
