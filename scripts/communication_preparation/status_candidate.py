@@ -2,7 +2,8 @@
 import hashlib
 import hmac
 import json
-from datetime import datetime, timezone
+
+from scripts.communication_preparation.provider_evidence import successful_object, utc_instant
 
 
 def _identity(value):
@@ -40,26 +41,26 @@ def whatsapp_status_observations(raw, signature, secret, *, business, phone, pee
         payload = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
     except (ValueError, RecursionError):
         return frozenset()
-    if type(payload) is not dict or payload.get("object") != "whatsapp_business_account":
+    if not successful_object(payload) or payload.get("object") != "whatsapp_business_account":
         return frozenset()
     entries = payload.get("entry")
     if type(entries) is not list:
         return frozenset()
     states = set()
     for entry in entries:
-        if type(entry) is not dict or entry.get("id") != business:
+        if not successful_object(entry) or entry.get("id") != business:
             continue
         changes = entry.get("changes")
         if type(changes) is not list:
             continue
         for change in changes:
-            if type(change) is not dict or change.get("field") != "messages":
+            if not successful_object(change) or change.get("field") != "messages":
                 continue
             value = change.get("value")
-            if type(value) is not dict or value.get("messaging_product") != "whatsapp":
+            if not successful_object(value) or value.get("messaging_product") != "whatsapp":
                 continue
             metadata = value.get("metadata")
-            if type(metadata) is not dict or metadata.get("phone_number_id") != phone:
+            if not successful_object(metadata) or metadata.get("phone_number_id") != phone:
                 continue
             statuses = value.get("statuses")
             if type(statuses) is not list:
@@ -69,6 +70,9 @@ def whatsapp_status_observations(raw, signature, secret, *, business, phone, pee
                         or item.get("recipient_id") != peer):
                     continue
                 state, stamp = item.get("status"), item.get("timestamp")
+                # A failed status may legitimately carry provider error details.
+                if state != "failed" and not successful_object(item):
+                    continue
                 if (type(state) is str and state in ("sent", "delivered", "read", "failed")
                         and type(stamp) is str and 1 <= len(stamp) <= 12
                         and stamp.isascii() and stamp.isdecimal()
@@ -89,15 +93,6 @@ def summarize_whatsapp_observations(states):
     return "unknown"
 
 
-def _instant(value):
-    if type(value) is not str or "T" not in value:
-        raise ValueError("invalid timestamp")
-    dt = datetime.fromisoformat(value)
-    if dt.utcoffset() is None:
-        raise ValueError("missing offset")
-    return dt.astimezone(timezone.utc)
-
-
 def outlook_sent_observation(payload, *, mailbox, observed_mailbox, immutable_id, sent_folder, not_before, not_after):
     """Inspect a read of the original immutable draft ID in the bound mailbox.
 
@@ -105,12 +100,13 @@ def outlook_sent_observation(payload, *, mailbox, observed_mailbox, immutable_id
     item is unknown, never evidence that a second send is safe.
     """
     if (not all(_identity(x) for x in (mailbox, observed_mailbox, immutable_id, sent_folder))
-            or mailbox != observed_mailbox or type(payload) is not dict
+            or mailbox != observed_mailbox or not successful_object(payload)
             or payload.get("id") != immutable_id or payload.get("parentFolderId") != sent_folder
             or payload.get("isDraft") is not False):
         return "unknown"
     try:
-        lower, upper, sent = map(_instant, (not_before, not_after, payload.get("sentDateTime")))
+        lower, upper, sent = (utc_instant(value, graph_precision=True)
+                              for value in (not_before, not_after, payload.get("sentDateTime")))
     except (ValueError, OverflowError):
         return "unknown"
     if lower <= sent <= upper:

@@ -4,8 +4,7 @@ Synthetic provider responses only. No credentials, network, sending, receipt
 acceptance, runtime state or authorization. Results are observations to compare
 with actual adapters after stages 11, 12, 14 and 15 are accepted.
 """
-from datetime import datetime, timezone
-import re
+from scripts.communication_preparation.provider_evidence import successful_object, utc_instant
 
 
 def _identity(value):
@@ -18,23 +17,23 @@ def submission_observation(provider, http_status, payload, *, expected_peer=None
     The caller must not treat this as verification of the HTTP origin, account,
     attempt, or actual recipient. Those require real authenticated observations.
     """
-    if type(http_status) is not int or (type(payload) is dict and "error" in payload):
+    if type(http_status) is not int:
         return "unknown"
     if provider == "outlook":
-        # A 202 response supplies no message identity and processing is not complete.
-        return "accepted_without_identity" if http_status == 202 else "unknown"
-    if http_status != 200 or type(payload) is not dict:
+        # Graph sendMail returns 202 with no body. None denotes an empty body.
+        return "accepted_without_identity" if http_status == 202 and payload is None else "unknown"
+    if http_status != 200 or not successful_object(payload):
         return "unknown"
     if provider == "gmail":
         if _identity(payload.get("id")) and _identity(payload.get("threadId")):
             return "submission_with_identity"
     elif provider == "telegram_bot":
         result = payload.get("result")
-        if payload.get("ok") is True and type(result) is dict:
+        if payload.get("ok") is True and successful_object(result):
             message_id = result.get("message_id")
             chat = result.get("chat")
             # Message ID is chat-scoped; zero may be an unusable scheduled ID.
-            if (type(message_id) is int and message_id > 0 and type(chat) is dict
+            if (type(message_id) is int and message_id > 0 and successful_object(chat)
                     and type(chat.get("id")) is int and type(expected_peer) is int
                     and expected_peer != 0 and chat["id"] == expected_peer):
                 return "submission_with_peer_and_identity"
@@ -42,29 +41,15 @@ def submission_observation(provider, http_status, payload, *, expected_peer=None
         contacts, messages = payload.get("contacts"), payload.get("messages")
         if (type(contacts) is list and len(contacts) == 1
                 and type(messages) is list and len(messages) == 1
-                and type(contacts[0]) is dict and type(messages[0]) is dict
+                and successful_object(contacts[0]) and successful_object(messages[0])
                 and _identity(expected_peer) and contacts[0].get("wa_id") == expected_peer
                 and _identity(messages[0].get("id"))):
             return "submission_with_peer_and_identity"
     return "unknown"
 
 
-def _instant(value):
-    # RFC3339 syntax at supported datetime precision. Reject leap seconds and
-    # sub-microsecond precision rather than silently rounding an interval.
-    pattern = (r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt](?:[01][0-9]|2[0-3]):"
-               r"[0-5][0-9]:[0-5][0-9](?:\.[0-9]{1,6})?"
-               r"(?:[Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])")
-    if type(value) is not str or re.fullmatch(pattern, value) is None:
-        raise ValueError("unsupported_rfc3339_timestamp")
-    dt = datetime.fromisoformat(value.upper())
-    if dt.utcoffset() is None:
-        raise ValueError("timestamp has no offset")
-    return dt.astimezone(timezone.utc)
-
-
 def _interval(start, end):
-    left, right = _instant(start), _instant(end)
+    left, right = utc_instant(start), utc_instant(end)
     if left >= right:
         raise ValueError("non-positive interval")
     return left, right
@@ -81,7 +66,7 @@ def google_freebusy_observation(payload, calendar_ids, start, end):
             or not all(_identity(x) for x in calendar_ids)
             or len(set(calendar_ids)) != len(calendar_ids)):
         raise ValueError("expected distinct calendar identities")
-    if type(payload) is not dict or type(payload.get("calendars")) is not dict:
+    if not successful_object(payload) or type(payload.get("calendars")) is not dict:
         return "unknown"
     calendars = payload["calendars"]
     try:
@@ -94,11 +79,10 @@ def google_freebusy_observation(payload, calendar_ids, start, end):
     conflict = False
     for identity in calendar_ids:
         item = calendars.get(identity)
-        if (type(item) is not dict or ("errors" in item and item["errors"] != [])
-                or type(item.get("busy")) is not list):
+        if not successful_object(item) or type(item.get("busy")) is not list:
             return "unknown"
         for interval in item["busy"]:
-            if type(interval) is not dict:
+            if not successful_object(interval):
                 return "unknown"
             try:
                 busy_left, busy_right = _interval(interval.get("start"), interval.get("end"))
