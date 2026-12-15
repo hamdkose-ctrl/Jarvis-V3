@@ -137,10 +137,36 @@ def prepare_relocation(source, folder, name, *, kind, byte_budget):
     return ChangeInput(kind, observed, folder, name, observed.digest, source.size, source_folder)
 
 
+def _validate_change_shape(change):
+    if (not isinstance(change, ChangeInput) or not isinstance(change.kind, ChangeKind)
+            or not isinstance(change.destination, FolderIdentity)
+            or type(change.size) is not int or change.size < 0
+            or not isinstance(change.digest, str) or len(change.digest) != 64
+            or any(c not in "0123456789abcdef" for c in change.digest)):
+        raise FileObservationError("invalid_typed_change")
+    _validate_name(change.name)
+    if change.kind is ChangeKind.CREATE:
+        if change.source is not None or change.source_folder is not None:
+            raise FileObservationError("invalid_typed_change")
+        return
+    if (not isinstance(change.source, ContentIdentity)
+            or not isinstance(change.source.selection, SelectedFile)
+            or not isinstance(change.source_folder, FolderIdentity)):
+        raise FileObservationError("invalid_typed_change")
+    old = change.source.selection
+    if (old.path.parent != change.source_folder.path
+            or old.device != change.source_folder.device
+            or old.device != change.destination.device
+            or change.digest != change.source.digest or change.size != old.size
+            or old.path == change.output_path):
+        raise FileObservationError("relocation_identity_mismatch")
+    if change.kind is ChangeKind.RENAME and change.source_folder != change.destination:
+        raise FileObservationError("rename_requires_same_folder")
+
+
 def validate_before_change(change, *, byte_budget, data=None):
     """Revalidate intent inputs; the adapter must still fence the native call."""
-    if not isinstance(change, ChangeInput):
-        raise FileObservationError("change_required")
+    _validate_change_shape(change)
     _check_destination(change.destination, change.name)
     if change.kind is ChangeKind.CREATE:
         if (change.source is not None or change.source_folder is not None or not isinstance(data, bytes)
@@ -163,8 +189,7 @@ def validate_before_change(change, *, byte_budget, data=None):
 
 def observe_after_change(change, *, byte_budget):
     """Check actual output, not proof that this attempt caused the change."""
-    if not isinstance(change, ChangeInput):
-        raise FileObservationError("change_required")
+    _validate_change_shape(change)
     if observe_folder(change.destination.path) != change.destination:
         raise FileObservationError("destination_folder_changed")
     output = content_identity(select_file(change.output_path), byte_budget=byte_budget)
@@ -190,13 +215,14 @@ def prepare_restore(accepted, original_folder, *, byte_budget):
     if (not isinstance(accepted, ChangeObservation) or accepted.change.source is None
             or accepted.change.kind not in (ChangeKind.MOVE, ChangeKind.RENAME, ChangeKind.QUARANTINE)):
         raise FileObservationError("relocation_observation_required")
+    _validate_change_shape(accepted.change)
     original = accepted.change.source.selection.path
     if (not isinstance(original_folder, FolderIdentity)
             or original_folder.path != original.parent
             or original_folder != accepted.change.source_folder):
         raise FileObservationError("original_folder_mismatch")
     _check_destination(original_folder, original.name)
-    if content_identity(accepted.output.selection, byte_budget=byte_budget) != accepted.output:
+    if observe_after_change(accepted.change, byte_budget=byte_budget) != accepted:
         raise FileObservationError("restore_source_changed")
     return ChangeInput(ChangeKind.RESTORE, accepted.output, original_folder,
                        original.name, accepted.output.digest, accepted.output.selection.size,

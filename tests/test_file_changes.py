@@ -1,11 +1,13 @@
 """Real temporary files verify intent and output; no Core acceptance claimed."""
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
 from jarvis.file_changes import (ChangeKind, observe_folder, prepare_create,
                                  prepare_relocation, prepare_restore,
-                                 validate_before_change, observe_after_change)
+                                 validate_before_change, observe_after_change,
+                                 content_identity, ChangeObservation)
 from jarvis.file_documents import FileObservationError, select_file
 
 
@@ -97,3 +99,31 @@ class FileChangeTests(unittest.TestCase):
         change.output_path.write_bytes(b"different")
         with self.assertRaises(FileObservationError):
             prepare_restore(evidence, self.from_folder, byte_budget=100)
+
+    def test_forged_change_kind_and_cross_folder_rename_rejected(self):
+        p = self.make()
+        move = prepare_relocation(select_file(p), self.to_folder, "b.txt",
+                                  kind=ChangeKind.MOVE, byte_budget=100)
+        for change, reason in ((replace(move, kind="move"), "invalid_typed_change"),
+                               (replace(move, kind=ChangeKind.RENAME), "rename_requires_same_folder")):
+            with self.subTest(reason=reason):
+                with self.assertRaisesRegex(FileObservationError, reason):
+                    validate_before_change(change, byte_budget=100)
+                with self.assertRaisesRegex(FileObservationError, reason):
+                    observe_after_change(change, byte_budget=100)
+        self.assertEqual(p.read_bytes(), b"source")
+        self.assertFalse(move.output_path.exists())
+
+    def test_restore_rejects_unrelated_output_even_with_matching_bytes(self):
+        p = self.make()
+        move = prepare_relocation(select_file(p), self.to_folder, "b.txt",
+                                  kind=ChangeKind.MOVE, byte_budget=100)
+        p.rename(move.output_path)
+        unrelated = self.dst / "unrelated.txt"
+        unrelated.write_bytes(b"source")
+        forged = ChangeObservation(move, content_identity(select_file(unrelated), byte_budget=100))
+        with self.assertRaisesRegex(FileObservationError, "restore_source_changed"):
+            prepare_restore(forged, self.from_folder, byte_budget=100)
+        self.assertFalse(p.exists())
+        self.assertEqual(unrelated.read_bytes(), b"source")
+        self.assertEqual(move.output_path.read_bytes(), b"source")
