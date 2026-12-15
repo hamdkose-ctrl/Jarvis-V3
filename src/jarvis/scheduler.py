@@ -668,7 +668,7 @@ class SchedulerSession:
         self._capture_active = False
         self._closing = False
 
-    async def acquire_model_load(self, request, port, timeout, *, working_bytes):
+    async def acquire_model_load(self, request, timeout, *, working_bytes):
         """Admit a verified (RAM, VRAM) demand through the same resource book."""
         if (type(working_bytes) is not tuple or len(working_bytes) != 2
                 or any(type(size) is not int or size <= 0 for size in working_bytes)):
@@ -690,7 +690,7 @@ class SchedulerSession:
                 return None
             book = self._scheduler.reservations
             trace = Correlation.from_request(request, attempt_id=uuid4().hex)
-            lease = book.reserve_model(trace, endpoint=f"ollama:loopback:{port}",
+            lease = book.reserve_model(trace, endpoint="local-model:cuda0",
                                        demands=demand, capacity=capacity, duration=timeout)
             return None if lease is None else lambda: book.release_after_exit(lease)
 

@@ -326,6 +326,8 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. 21.6 deney hedefleri: konuşma bit
 
 ### 10 — Canonical Scheduler
 
+- 15 Aralık 2026 kullanıcı kararı (02.1/02.4 yerel uygulama güncellemesi): Tek isteğe bağlı Jarvis yerel Brain rotası artık llama.cpp ile ön ölçüm ve çıkarımı aynı sürümde yapar. Bu aşamada açıkça seçilen, ölçülen tek Windows/CUDA model profili desteklenir; kurulu Ollama modellerini otomatik listeleme, diğer donanım/model profilleri ve dinamik model seçimi bu teslimin parçası değildir. Ollama kurulumu silinmez; uzak rotalar değişmez. Otomatik indirme, kurulum veya uzak modele geçiş yok.
+
 **Durum:** AKTİF — #28
 **Bağımlılık:** 08–09  
 **Kazanım:** Çok görevli tek motor.

@@ -36,7 +36,7 @@ from .windows_worker import WindowsWorker
 from .worker import Receipt, describe as step_describe, execute
 from .permission import apply as permission_apply
 from .credentials import CredentialError, ProfileSecrets
-from .ollama_adapter import OllamaAdapter
+from .llama_cpp_adapter import LlamaCppAdapter
 from .provider import ModelAccess, ModelClass, ProviderError, ProviderHub, ProviderProblem
 from .provider_catalog import provider_hub
 from .provider_http import valid_bearer, valid_cloudflare_account
@@ -269,10 +269,10 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
     plans = SchedulerSession(goal_core, catalog=catalog, workers=planning_workers,
                              verifiers=planning_verifiers, report=plan_notice,
                              resource_probe=WindowsResourceProbe())
-    if isinstance(hub, ProviderHub) and any(isinstance(item.adapter, OllamaAdapter) for item in hub.bindings):
+    if isinstance(hub, ProviderHub) and any(isinstance(item.adapter, LlamaCppAdapter) for item in hub.bindings):
         hub = replace(hub, bindings=tuple(
             replace(item, adapter=item.adapter.with_admission(plans.acquire_model_load))
-            if isinstance(item.adapter, OllamaAdapter) else item for item in hub.bindings))
+            if isinstance(item.adapter, LlamaCppAdapter) else item for item in hub.bindings))
     on_working = None if desktop is None else desktop.working
     if desktop is not None:
         desktop.configure(text_origin, voice_origin, output, voice_model_dir, microphone,

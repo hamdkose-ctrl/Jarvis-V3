@@ -111,3 +111,21 @@ uv run --locked --extra voice python -m jarvis --desktop --provider gemini --mod
 **Konuş** mikrofonu açar, **Konuşmayı bitir** tek son metni aynı oturuma verir. Sessizlik komut oluşturmaz. Konuşma bitmeden parçalar yürütülmez. Mikrofon sesi yerelde yazıya çevrilir; son metin seçili Brain modeline gönderilebilir. **Sesi kes**, **Sesi kapat** ve **Sesi aç** yalnız JARVIS'in sesini kontrol eder; iş ve Windows ses ayarı değişmez. Ses arızasında yazılı giriş ve doğrulanan sonuçlar çalışır. Geçmiş aynı profilde saklanır; önceki bir konuşma `--resume-conversation` ile yeniden açılır.
 
 Terminal kullanılıyorsa `--desktop` verilmez. Mikrofon Enter ile açılır ve sonraki Enter ile kapanır; `m` JARVIS'i sessize alır, `u` geri açar, `q` oturumu kapatır. `--microphone` ve `--speaker` ile yerel aygıt numarası seçilebilir. Konuşma ekranındaki **Sesi kes** düğmesi yalnız etkin JARVIS yanıtını durdurur. Sesli giriş sohbet ve desteklenen salt okunur işlemler içindir. Windows ayarları ve uygulama açma için yazılı giriş kullanılır. SEDA eğitim sesi: Ahenk TTS, CC BY 4.0.
+
+
+### İsteğe bağlı yerel model (Windows / NVIDIA)
+
+Jarvis model veya motoru yüklemez ve bu rota varsayılan değildir. İstersen doğrulanmış
+[llama.cpp b13085 Windows CUDA 13.5 paketini](https://github.com/ggml-org/llama.cpp/releases/tag/b13085)
+manuel olarak ayrı bir dizine çıkar; resmî CUDA çalışma zamanı dosyaları aynı dizinde
+hazır olmalıdır. Arşivin SHA-256 değerini sürüm sayfasıyla karşılaştır. Ollama'nın
+program veya model dizinini değiştirme.
+
+- JARVIS_LLAMA_HOME: llama-fit-params.exe ve llama-server.exe ile DLL'lerin mutlak dizini.
+- JARVIS_LLAMA_MODEL: doğrulanmış Qwen2.5-Coder 7B GGUF dosyasının mutlak yolu.
+  Ollama'da dosya zaten varsa salt okunur kullanılır; doğrulanan model SHA-256'sı
+  60e05f2100071479f596b964f89f510f057ce397ea22f2833a0cfe029bfc2463.
+- Komut: python -m jarvis --provider llama.cpp --model qwen2.5-coder:7b
+- Desteklenen bu ilk profil: llama.cpp aa16847d7, tek CUDA0, 4096 bağlam. Uyum, kapasite
+  veya ses önceliği doğrulanamazsa işlem başlamaz. Model veya bağlam sessizce değiştirilmez;
+  ağ sağlayıcıya otomatik geçilmez. Diğer yerel modeller ve CPU-only bu profilde doğrulanmadı.
