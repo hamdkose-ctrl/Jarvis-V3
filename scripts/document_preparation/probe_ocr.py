@@ -9,8 +9,8 @@ For a selected PDF page, replace --image/--width/--height with
 Run only with a developer-provisioned, trusted engine and synthetic fixture.
 No downloads, PATH executable search, model-selected commands or shell.
 Windows experiment optionally uses an explicit AppContainer profile for the
-OCR executable. PDF raster isolation is separate; isolated PDF mode is rejected
-until the renderer is also in the child process.
+OCR executable and PDF raster child. Both use the same launch boundary;
+Windows isolation remains unaccepted until the real experiment passes.
 """
 import argparse
 from hashlib import sha256
@@ -22,6 +22,7 @@ import time
 from jarvis.file_documents import read_selected_bytes, select_file
 from jarvis.ocr_evidence import parse_tsv, image_document
 from jarvis.pdf_raster import raster_pdf_page, bind_page_ocr
+from probe_codec import probe_raster
 from windows_job_probe import run_job
 from probe_staging import staging_directory, isolation_root
 
@@ -46,8 +47,6 @@ def main():
         isolation_root(args.appcontainer_profile, args.approved_root)
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
-    if args.appcontainer_profile is not None and args.pdf is not None:
-        parser.error("isolated PDF raster worker not yet accepted; use a synthetic PNG")
     path = args.image or args.pdf
     if not all(path.is_absolute() for path in (args.engine, args.tessdata, path)):
         parser.error("absolute paths required")
@@ -67,9 +66,15 @@ def main():
         if (any(n is None or n <= 0 for n in (args.page, args.dpi, args.pixels, args.png_bytes))
                 or args.width is not None or args.height is not None):
             parser.error("PDF requires page, dpi, pixels and png-bytes only")
-        raster = raster_pdf_page(selected, page=args.page, dpi=args.dpi,
-                                 byte_budget=args.bytes, pixel_budget=args.pixels,
-                                 png_budget=args.png_bytes)
+        if sys.platform == "win32":
+            raster = probe_raster(selected, page=args.page, dpi=args.dpi,
+                input_budget=args.bytes, pixel_budget=args.pixels, png_budget=args.png_bytes,
+                memory_bytes=args.memory_bytes, timeout_ms=args.timeout * 1000,
+                appcontainer_profile=args.appcontainer_profile, approved_root=args.approved_root)
+        else:
+            raster = raster_pdf_page(selected, page=args.page, dpi=args.dpi,
+                                     byte_budget=args.bytes, pixel_budget=args.pixels,
+                                     png_budget=args.png_bytes)
         image, width, height = raster.png, raster.width, raster.height
     else:
         if (any(n is None or n <= 0 for n in (args.width, args.height))

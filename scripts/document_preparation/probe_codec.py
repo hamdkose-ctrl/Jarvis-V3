@@ -15,17 +15,37 @@ import sys
 # repository source and script directory are added, never the document path.
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parents[1] / "src")]
-from codec_protocol import digest, encode_response, decode_response, ProbeProtocolError
+from codec_protocol import (digest, encode_response, decode_response,
+                            decode_raster_response, ProbeProtocolError)
 from windows_job_probe import run_job
 from probe_staging import staging_directory, isolation_root
 from jarvis.file_documents import select_file, read_selected_bytes
 from jarvis.structured_documents import StructuredLimits, decode_structured
+from jarvis.pdf_raster import PageRaster, raster_pdf_page
 
 _SUFFIXES = (".pdf", ".docx", ".xlsx")
 
 
 def child(root):
     request = json.loads((root / "request.json").read_text(encoding="utf-8"))
+    if request.get("operation") == "raster":
+        if request["suffix"] != ".pdf":
+            raise ProbeProtocolError("invalid_document_format")
+        selection = select_file(root / "input.pdf")
+        raster = raster_pdf_page(selection, page=request["page"], dpi=request["dpi"],
+            byte_budget=request["input_bytes"], pixel_budget=request["pixel_budget"],
+            png_budget=request["png_budget"])
+        if raster.source_digest != request["source_sha256"] or selection.size != request["input_bytes"]:
+            raise ProbeProtocolError("staged_source_changed")
+        with (root / "result.png").open("xb") as stream:
+            stream.write(raster.png)
+        with (root / "result.json").open("x", encoding="utf-8") as stream:
+            json.dump({"schema": 1, "source_sha256": raster.source_digest, "page": raster.page,
+                       "width": raster.width, "height": raster.height,
+                       "raster_sha256": raster.digest}, stream)
+        return
+    if request.get("operation") != "decode":
+        raise ProbeProtocolError("invalid_probe_operation")
     if request["suffix"] not in _SUFFIXES:
         raise ProbeProtocolError("invalid_document_format")
     limits = StructuredLimits(**request["limits"])
@@ -37,6 +57,50 @@ def child(root):
                                list(limitations), output_budget=request["output_budget"])
     with (root / "result.json").open("xb") as stream:
         stream.write(response)
+
+
+def _launch_child(root, *, memory_bytes, timeout_ms, appcontainer_profile):
+    exe = Path(sys.executable).absolute()
+    args = ("-I", str(Path(__file__).resolve()), "--child", str(root))
+    if sys.platform == "win32":
+        status = run_job(exe, args, cwd=root, memory_bytes=memory_bytes, timeout_ms=timeout_ms,
+                         appcontainer_profile=appcontainer_profile)
+    else:
+        # Explicit non-Windows synthetic experiment, not resource containment.
+        status = subprocess.run([str(exe), *args], cwd=root, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                timeout=timeout_ms / 1000, check=False).returncode
+    if status != 0:
+        raise ProbeProtocolError("codec_child_failed")
+
+
+def probe_raster(selection, *, page, dpi, input_budget, pixel_budget, png_budget,
+                 memory_bytes, timeout_ms, appcontainer_profile=None, approved_root=None):
+    if (selection.path.suffix.casefold() != ".pdf"
+            or any(type(n) is not int or n <= 0 for n in
+                   (page, dpi, input_budget, pixel_budget, png_budget, memory_bytes, timeout_ms))
+            or not 72 <= dpi <= 600 or timeout_ms >= 0xffffffff):
+        raise ProbeProtocolError("invalid_raster_budget")
+    isolation_root(appcontainer_profile, approved_root)
+    raw = read_selected_bytes(selection, byte_budget=input_budget)
+    identity = digest(raw)
+    with staging_directory(appcontainer_profile, approved_root) as root:
+        with (root / "input.pdf").open("xb") as stream:
+            stream.write(raw)
+        request = {"operation": "raster", "suffix": ".pdf", "input_bytes": len(raw),
+                   "source_sha256": identity, "page": page, "dpi": dpi,
+                   "pixel_budget": pixel_budget, "png_budget": png_budget}
+        with (root / "request.json").open("x", encoding="utf-8") as stream:
+            json.dump(request, stream)
+        _launch_child(root, memory_bytes=memory_bytes, timeout_ms=timeout_ms,
+                      appcontainer_profile=appcontainer_profile)
+        meta = read_selected_bytes(select_file(root / "result.json"), byte_budget=4096)
+        png = read_selected_bytes(select_file(root / "result.png"), byte_budget=png_budget)
+        width, height = decode_raster_response(meta, png, source_digest=identity, page=page,
+                                              pixel_budget=pixel_budget, png_budget=png_budget)
+        if read_selected_bytes(selection, byte_budget=input_budget) != raw:
+            raise ProbeProtocolError("original_source_changed")
+        return PageRaster(selection, identity, page, width, height, png)
 
 
 def probe(path, *, limits, input_budget, output_budget, memory_bytes, timeout_ms,
@@ -56,22 +120,12 @@ def probe(path, *, limits, input_budget, output_budget, memory_bytes, timeout_ms
     with staging_directory(appcontainer_profile, approved_root) as root:
         with (root / "input.bin").open("xb") as stream:
             stream.write(raw)
-        request = {"suffix": suffix, "limits": asdict(limits), "input_bytes": len(raw),
+        request = {"operation": "decode", "suffix": suffix, "limits": asdict(limits), "input_bytes": len(raw),
                    "source_sha256": identity, "output_budget": output_budget}
         with (root / "request.json").open("x", encoding="utf-8") as stream:
             json.dump(request, stream)
-        exe = Path(sys.executable).absolute()
-        args = ("-I", str(Path(__file__).resolve()), "--child", str(root))
-        if sys.platform == "win32":
-            status = run_job(exe, args, cwd=root, memory_bytes=memory_bytes, timeout_ms=timeout_ms,
-                             appcontainer_profile=appcontainer_profile)
-        else:
-            # Explicit non-Windows synthetic experiment, not resource containment.
-            status = subprocess.run([str(exe), *args], cwd=root, stdin=subprocess.DEVNULL,
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                    timeout=timeout_ms / 1000, check=False).returncode
-        if status != 0:
-            raise ProbeProtocolError("codec_child_failed")
+        _launch_child(root, memory_bytes=memory_bytes, timeout_ms=timeout_ms,
+                      appcontainer_profile=appcontainer_profile)
         result = root / "result.json"
         response = read_selected_bytes(select_file(result), byte_budget=output_budget)
         rows, limitations = decode_response(response, source_digest=identity,
