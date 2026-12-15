@@ -4,6 +4,18 @@
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
+## 15 hazırlık kartı — yalnız bu dal, üretim kabulü değil
+
+- Temel: main `20c9e6a524f9e74f51190a6dc68c01cf5e479d30`. Kullanıcı ayrı hazırlık PR'ı istedi. 11 (#30), 13 (#32), 14 kabul edilmeden ürün kataloğuna, Brain/Core/Worker, Scheduler veya UI'ya bağlanmaz. Ana dalın diğer aktif kayıtları aşağıda tarihsel temel olarak korunur.
+- 15.1 ilk adım: `src/jarvis/file_documents.py` gerçek seçilmiş normal dosyanın kimliği, değişim kontrolü ve tek seviyeli envanter; dosya yolu model metninden yetki kazanmaz. `tests/test_file_documents.py` gerçek geçici dosyalarla. Alan kodu hiçbir görev/yetki/izin otoritesi değildir.
+- 15.2 UTF-8 metin/Markdown ve CSV kayıt/sütun kaynakları, içerik SHA-256, katı çözümleme; PDF/DOCX/XLSX/görsel/OCR, dönüşüm, biçim ve yeniden açma henüz açık. Kütüphane/lisans/Windows tekrarlanabilirliği seçilmeden yeni bağımlılık yok.
+- 15.3 Çoklu okumada kaynak, içerik özeti ve ayrı hata; gerçek rapor, sürüm/çelişki ve hesap/tablolar açık.
+- 15.4 Her yazma/taşıma/silme/geri alma açık: 11'in kalıcı effect kaydı, aynı Scheduler dosya/klasör lease'i ve Windows handle kimliği/çakışma sınırı gerekli. Bu dalda fiziksel değişiklik yürütülmez. Mevcut taşınabilir lstat/fstat kontrolü Windows reparse/TOCTOU güvenlik garantisi değildir; üretim sınırı için handle tabanlı hedef ve son doğrulama gerekir.
+- 15.5 Olay kaynağı, çıktı kimliği/yeniden açma ve tek teslim Core kabulü açık; zamanlama 17'de, Dosya Masası 21'de. Ayrı izleyici veya motor yok.
+- Araştırma: ROADMAP §5 kaynak eşlemeleri mevcut; özgün 8 Aralık defteri ve tam raporlar bu incelemede sağlanmadı. Sahte araştırma/ölçüm yok.
+- Doğrulama: mevcut Windows acceptance keşfine beş zorunlu senaryo eklendi; bu ortamda yerel Windows/gerçek cihaz testi yapılmadı. CI sonucu beklenir; üretim kabulü değildir.
+- Sonraki adım: sabit güncel 11/13/14 sözleşmelerini birleştirince seçimin Core kapsamına bağlanması, gerçek Windows handle doğrulaması, belge okuyucu adayları ve gerçek sayfa/hücre fixture'ları; ardından yazma, geri alma, tek teslim. Başka dalın kartı değişmez.
+
 ## 10 aktif kartı — #28
 
 - 15 Aralık D10-005: bağlantı kurulur; istem ve yerel anahtar gönderilmeden Windows'ta kurulu bağlantının iki ucu ve Jarvis'in açtığı PID eşleştirilir. İstem yalnız aynı bağlantıdan çıkar, bağlantı koparsa yeniden açılmaz. Karşıt kontroller: yanlış bağlantı/PID ile sıfır HTTP yazısı; kopmada tekrar yok. Gerçek Windows Jarvis yazılı sohbeti ve süreç çıkışı tekrar geçti: boş VRAM 10931 → 6221 → 10928 MiB, tepe yerleşik 4689 MiB / commit 5379 MiB. CI ve bağımsız fark denetimi bekler.

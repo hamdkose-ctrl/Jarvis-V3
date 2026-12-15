@@ -1,0 +1,78 @@
+"""15 preparation: real temporary files, not a production acceptance test."""
+from hashlib import sha256
+from pathlib import Path
+import tempfile
+import unittest
+
+from jarvis.file_documents import (FileObservationError, ReadFailure, inventory,
+                                   read_document, read_documents, select_file)
+
+
+class FileDocumentTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+
+    def make(self, name, data):
+        path = self.root / name
+        path.write_bytes(data)
+        return path
+
+    def test_csv_cells_and_digest(self):
+        raw = 'ad,değer\r\n"iki\nsatır",12\r\n'.encode()
+        path = self.make("tablo.csv", raw)
+        result = read_document(select_file(path), byte_budget=len(raw))
+        self.assertEqual(result.digest, sha256(raw).hexdigest())
+        self.assertEqual([(v.location, v.text) for v in result.values],
+                         [("record:1:column:1", "ad"), ("record:1:column:2", "değer"),
+                          ("record:2:column:1", "iki\nsatır"), ("record:2:column:2", "12")])
+        self.assertEqual(path.read_bytes(), raw)
+
+    def test_changed_selection_rejected(self):
+        path = self.make("old.txt", b"old")
+        selected = select_file(path)
+        path.rename(self.root / "previous.txt")
+        path.write_bytes(b"new")
+        with self.assertRaisesRegex(FileObservationError, "selection_changed"):
+            read_document(selected, byte_budget=3)
+        self.assertEqual(path.read_bytes(), b"new")
+
+    def test_inventory_and_multi_file_partial_results(self):
+        raw = "Türkçe\nikinci".encode()
+        first = self.make("a.txt", raw)
+        second = self.make("b.txt", raw)
+        invalid = self.make("c.txt", b"\xff")
+        unsupported = self.make("d.pdf", b"%PDF")
+        (self.root / "subfolder").mkdir()
+        files, rejected = inventory(self.root)
+        self.assertEqual([f.path for f in files], [first, second, invalid, unsupported])
+        self.assertEqual(rejected, (("subfolder", "not_regular_file"),))
+        a, b, c, d = read_documents(files, byte_budget=sum(f.size for f in files))
+        self.assertEqual(a.digest, b.digest)
+        self.assertNotEqual(a.source.path, b.source.path)
+        self.assertEqual(a.values[1].location, "line:2")
+        self.assertIsInstance(c, ReadFailure)
+        self.assertEqual(c.reason, "unreadable_text")
+        self.assertIsInstance(d, ReadFailure)
+        self.assertEqual(d.reason, "unsupported_format")
+
+    def test_budget_and_untrusted_paths(self):
+        path = self.make("one.txt", b"1234")
+        selected = select_file(path)
+        with self.assertRaisesRegex(FileObservationError, "budget_exceeded"):
+            read_document(selected, byte_budget=3)
+        with self.assertRaisesRegex(FileObservationError, "absolute_selection_required"):
+            select_file(Path("one.txt"))
+        with self.assertRaisesRegex(FileObservationError, "not_regular_file"):
+            select_file(self.root)
+        with self.assertRaisesRegex(FileObservationError, "selection_required"):
+            read_document(path, byte_budget=4)
+        a, b = read_documents((selected, selected), byte_budget=4)
+        self.assertEqual(a.values[0].text, "1234")
+        self.assertEqual(b.reason, "budget_exceeded")
+
+    def test_bad_csv_is_not_empty_success(self):
+        path = self.make("bad.csv", b'a,"unfinished')
+        with self.assertRaisesRegex(FileObservationError, "unreadable_text"):
+            read_document(select_file(path), byte_budget=100)

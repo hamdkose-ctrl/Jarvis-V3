@@ -21,6 +21,11 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_file_documents.FileDocumentTests.test_csv_cells_and_digest",
+    "test_file_documents.FileDocumentTests.test_changed_selection_rejected",
+    "test_file_documents.FileDocumentTests.test_inventory_and_multi_file_partial_results",
+    "test_file_documents.FileDocumentTests.test_budget_and_untrusted_paths",
+    "test_file_documents.FileDocumentTests.test_bad_csv_is_not_empty_success",
     "test_llama_cpp_adapter.LocalEngineTests.test_budget_includes_context_compute_and_host_mapped_weights",
     "test_llama_cpp_adapter.LocalEngineTests.test_catalog_has_only_one_local_route",
     "test_llama_cpp_adapter.LocalEngineTests.test_windows_local_listener_pid_matches_only_actual_owner",
