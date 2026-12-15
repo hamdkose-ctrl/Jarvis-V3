@@ -25,7 +25,7 @@ _VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}\Z")
 # Fixed read-only code, never supplied by the page or model. Selected region,
 # not a claim that the entire document (or linked sources) has been read.
 _READ = r"""() => {
-    // Conservative observation, not a pixel visibility or security proof.
+    // Conservative DOM observation, not a pixel visibility or security proof.
     const concealed = el => {
         const css = getComputedStyle(el);
         return el.matches('[hidden], [inert], [aria-hidden="true"]') ||
@@ -48,24 +48,18 @@ _READ = r"""() => {
         }
         return true;
     };
-    // Exclude text/controls clipped completely by a non-scrolling ancestor.
-    // Do not exclude ordinary below-fold content of a scrollable document.
     const rendered = (rects, el) => {
         const nonempty = [...rects].filter(r => r.width > 0 && r.height > 0);
         return nonempty.length > 0 && nonempty.every(rect => {
-        let left = rect.left, right = rect.right, top = rect.top, bottom = rect.bottom;
-        for (let node = el; node; node = node.parentElement) {
-            const css = getComputedStyle(node);
-            const bounds = node.getBoundingClientRect();
-            if (['hidden', 'clip'].includes(css.overflowX)) {
-                left = Math.max(left, bounds.left); right = Math.min(right, bounds.right);
+            for (let node = el; node; node = node.parentElement) {
+                const css = getComputedStyle(node);
+                const bounds = node.getBoundingClientRect();
+                if (['hidden', 'clip'].includes(css.overflowX) &&
+                    (rect.left < bounds.left || rect.right > bounds.right)) return false;
+                if (['hidden', 'clip'].includes(css.overflowY) &&
+                    (rect.top < bounds.top || rect.bottom > bounds.bottom)) return false;
             }
-            if (['hidden', 'clip'].includes(css.overflowY)) {
-                top = Math.max(top, bounds.top); bottom = Math.min(bottom, bounds.bottom);
-            }
-        }
-        return right > left && bottom > top && left === rect.left && right === rect.right &&
-            top === rect.top && bottom === rect.bottom;
+            return true;
         });
     };
     const visible = (el, field = false, button = false) =>
@@ -73,15 +67,11 @@ _READ = r"""() => {
     const transparent = color => color === 'transparent' ||
         (/^(?:rgba|hsla)\(/.test(color) && /,\s*0(?:\.0+)?%?\s*\)$/.test(color)) ||
         /\/\s*0(?:\.0+)?%?\s*\)$/.test(color);
-    // Only solid foreground/background equality is evaluated here. Unknown
-    // compositing, overlays, gradients and images are not pixel-level evidence.
     const unpaintedText = el => {
         const css = getComputedStyle(el);
-        const svg = el.namespaceURI === 'http://www.w3.org/2000/svg';
         let foreground = css.webkitTextFillColor || css.color;
-        if (svg) {
-            if (Number(css.fillOpacity) === 0 || css.fill === 'none' ||
-                    transparent(css.fill)) return true;
+        if (el.namespaceURI === 'http://www.w3.org/2000/svg') {
+            if (Number(css.fillOpacity) === 0 || css.fill === 'none' || transparent(css.fill)) return true;
             foreground = css.fill;
         }
         if (transparent(foreground) || parseFloat(css.fontSize) === 0) return true;
@@ -90,69 +80,97 @@ _READ = r"""() => {
             if (bg.backgroundImage !== 'none') return false;
             if (!transparent(bg.backgroundColor)) return foreground === bg.backgroundColor;
         }
-        // Default opaque light canvas in the supported isolated Chromium context.
         return foreground === 'rgb(255, 255, 255)' &&
             getComputedStyle(document.documentElement).colorScheme === 'normal';
     };
+    // Use DOM text plus rendered geometry. Adjacent inline fragments that are
+    // visually contiguous can form one token; gaps and excluded content cannot.
+    // This is normalized observation, not a verbatim HTML or pixel transcript.
     const textOf = (root, limit, allowButton = false) => {
-        let text = '';
+        let text = '', previous = null, pendingSpace = false;
         const append = value => { text += value.slice(0, Math.max(0, limit + 1 - text.length)); };
+        const boundary = () => { previous = null; pendingSpace = true; };
+        const blockBoundary = () => {
+            if (text && !text.endsWith('\n')) append('\n');
+            boundary();
+        };
+        const adjacent = (a, b, direction) => a && b &&
+            Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top) &&
+            Math.abs(direction === 'rtl' ? a.left - b.right : a.right - b.left) <= 1;
         const visit = node => {
             if (text.length > limit) return;
             if (node.nodeType === Node.TEXT_NODE) {
-                const parent = node.parentElement;
-                if (!allowed(parent, false, allowButton) || unpaintedText(parent)) return;
+                const raw = node.nodeValue || '', parent = node.parentElement;
+                if (!allowed(parent, false, allowButton) || unpaintedText(parent)) { boundary(); return; }
+                const value = raw.trim();
+                if (!value) { if (raw) pendingSpace = true; return; }
                 const range = document.createRange();
-                range.selectNodeContents(node);
-                if (rendered(range.getClientRects(), parent)) {
-                    const value = (node.nodeValue || '').trim();
-                    if (!value) return;
-                    // Never join separate DOM text nodes into a new word/number/date.
-                    if (text && !/\s$/.test(text)) append(' ');
-                    append(value);
-                }
+                range.setStart(node, raw.length - raw.trimStart().length);
+                range.setEnd(node, raw.trimEnd().length);
+                const rects = [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0);
+                if (!rendered(rects, parent)) { boundary(); return; }
+                if (text && !/\s$/.test(text) && (pendingSpace || /^\s/.test(raw) ||
+                        !adjacent(previous, rects[0], getComputedStyle(parent).direction))) append(' ');
+                append(value.replace(/\s+/g, ' '));
+                previous = rects[rects.length - 1];
+                pendingSpace = /\s$/.test(raw);
                 return;
             }
-            if (node.nodeType !== Node.ELEMENT_NODE ||
-                !allowed(node, false, allowButton)) return;
-            if (node.matches('br')) { append('\n'); return; }
-            const block = !getComputedStyle(node).display.startsWith('inline') &&
+            if (node.nodeType !== Node.ELEMENT_NODE) return;
+            if (!allowed(node, false, allowButton)) { boundary(); return; }
+            if (node.matches('br')) { blockBoundary(); return; }
+            const display = getComputedStyle(node).display;
+            const block = !display.startsWith('inline') && display !== 'contents' &&
                 node.namespaceURI === 'http://www.w3.org/1999/xhtml';
-            if (block && text && !text.endsWith('\n')) append('\n');
+            if (block) blockBoundary();
             for (const child of node.childNodes) {
                 visit(child);
                 if (text.length > limit) break;
             }
-            if (block && text && !text.endsWith('\n')) append('\n');
+            if (block) blockBoundary();
         };
         visit(root);
         return {text: text.slice(0, limit), truncated: text.length > limit};
     };
-    const primary = [...document.querySelectorAll('main, [role="main"]')].filter(el => visible(el));
-    const articles = [...document.querySelectorAll('article')].filter(el => visible(el));
-    const regions = primary.length ? primary : articles;
-    // A document without landmarks may still have a usable body. Do not
-    // arbitrarily select one of several competing visible main regions.
-    if (regions.length > 1) return null;
-    const region = regions[0] || document.body;
+    const outermost = nodes => nodes.filter(el => !nodes.some(other => other !== el && other.contains(el)));
+    const primary = outermost([...document.querySelectorAll('main, [role="main"]')].filter(el => visible(el)));
+    const articles = outermost([...document.querySelectorAll('article')].filter(el => visible(el)));
+    // Nested landmarks are one region. Multiple disjoint mains are ambiguous;
+    // multiple articles without a main are a normal index/feed, observed as body.
+    if (primary.length > 1) return null;
+    const region = primary[0] || (articles.length === 1 ? articles[0] : document.body);
     if (!region || !visible(region)) return null;
     const content = textOf(region, 50000);
     const anchors = [...region.querySelectorAll('a[href], a[xlink\\:href]')].filter(el => visible(el));
     const controls = [...region.querySelectorAll('input, textarea, select, button')].filter(el => visible(el, true, true));
-    const labelOf = el => {
-        const name = (el.getAttribute('aria-label') || '').trim();
+    const visualLabel = el => {
         const result = textOf(el, 513, el.matches('button'));
         if (result.truncated) return null;
-        const text = result.text.trim();
-        if (text) return name && name !== text ? null : text;
-        if (name) return name;
-        if (el.namespaceURI === 'http://www.w3.org/2000/svg') {
-            return (el.querySelector(':scope > title')?.textContent || '').trim();
+        return result.text.trim().replace(/\s+/g, ' ');
+    };
+    const agree = names => {
+        if (names.includes(null)) return null;
+        const unique = [...new Set(names.filter(Boolean).map(x => x.trim().replace(/\s+/g, ' ')))];
+        return unique.length > 1 ? null : (unique[0] || '');
+    };
+    const accessibleLabel = el => {
+        const direct = (el.getAttribute('aria-label') || '').trim();
+        const refs = (el.getAttribute('aria-labelledby') || '').trim().split(/\s+/).filter(Boolean);
+        if (!refs.length) return direct;
+        const names = [];
+        for (const id of refs) {
+            const matches = [...document.querySelectorAll('[id]')].filter(node => node.id === id);
+            if (matches.length !== 1 || !region.contains(matches[0]) || !visible(matches[0])) return null;
+            const label = visualLabel(matches[0]);
+            if (!label) return null;
+            names.push(label);
         }
-        return '';
+        return agree([direct, names.join(' ')]);
     };
     const links = anchors.slice(0, 100).map(el => {
-        const label = labelOf(el);
+        const title = el.namespaceURI === 'http://www.w3.org/2000/svg' ?
+            (el.querySelector(':scope > title')?.textContent || '').trim() : '';
+        const label = agree([visualLabel(el), accessibleLabel(el), title]);
         try {
             const href = el.getAttribute('href') ?? el.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
             if (href === null) return null;
@@ -163,13 +181,10 @@ _READ = r"""() => {
         } catch { return null; }
     });
     const fields = controls.slice(0, 100).map(el => {
-        let label = (el.getAttribute('aria-label') || '').trim();
-        if (!label) {
-            const names = Array.from(el.labels || []).filter(node => visible(node)).map(labelOf);
-            if (names.includes(null)) return null;
-            label = names.filter(Boolean).join(' ').trim();
-        }
-        if (!label && el.tagName === 'BUTTON') label = labelOf(el);
+        const names = Array.from(el.labels || []).filter(node => region.contains(node) && visible(node)).map(visualLabel);
+        if (names.includes(null)) return null;
+        const label = agree([names.filter(Boolean).join(' '), accessibleLabel(el),
+                             el.tagName === 'BUTTON' ? visualLabel(el) : '']);
         if (!label || label.length > 512) return null;
         return {label, kind: el.tagName === 'INPUT' ? el.type : el.tagName.toLowerCase(),
                 disabled: el.matches(':disabled'), read_only: el.readOnly === true};

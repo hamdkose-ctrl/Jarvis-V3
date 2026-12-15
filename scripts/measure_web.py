@@ -81,8 +81,8 @@ async def check(browser):
         require(not observed["links_truncated"] and observed["fields_truncated"],
                 "unrelated form field invalidated link inventory")
         # D14-007–010: editable descendants, token boundaries and collapsed/clipped content.
-        await page.set_content("""<main><p>Count: <span>1</span><span>3</span></p>
-            <p><span>2026-</span><span>12-15</span></p>
+        await page.set_content("""<main><p>Count: <span>1</span><span style="margin-left:20px">3</span></p>
+            <p><span>2026-</span><span style="margin-left:20px">12-15</span></p>
             <div contenteditable="true"><span contenteditable="false">
               <a href="https://jarvis.invalid/EDIT_SECRET">EDIT_LABEL</a>
               <input aria-label="FIELD_SECRET"></span></div>
@@ -133,6 +133,30 @@ async def check(browser):
                 and observed["fields"] == [{"label": "Search", "kind": "search",
                                             "disabled": False, "read_only": False}],
                 "form-only page lost")
+        # D14-018–021: meaningful inline continuity and consistent labels/landmarks.
+        await page.set_content("""<main><p>2026-<b>12</b>-15</p>
+            <a href="https://jarvis.invalid/news">Haber<b>ler</b></a>
+            <p><span>1</span><span style="margin-left:20px">3</span></p>
+            <p><span>7</span><span hidden>0</span><span>8</span></p></main>""")
+        observed = await page.evaluate(_READ)
+        require("2026-12-15" in observed["text"] and observed["links"][0]["label"] == "Haberler",
+                "continuous formatted text split")
+        require("1 3" in observed["text"] and "7 8" in observed["text"],
+                "separated or excluded text joined")
+        await page.set_content('<main><div role="main"><p>Nested</p></div></main>')
+        observed = await page.evaluate(_READ)
+        require(isinstance(observed, dict) and "Nested" in observed["text"], "nested main rejected")
+        await page.set_content('<article>First</article><article>Second</article>')
+        observed = await page.evaluate(_READ)
+        require(isinstance(observed, dict) and "First" in observed["text"]
+                and "Second" in observed["text"], "article index rejected")
+        await page.set_content("""<main><label>Search<input aria-label="Delete"></label>
+            <label>Match<input aria-label="Match"></label><button aria-label="Wrong">Right</button>
+            <span id="label">Good</span><input aria-labelledby="label"></main>""")
+        observed = await page.evaluate(_READ)
+        require(observed["fields_truncated"] and
+                [field["label"] for field in observed["fields"]] == ["Match", "Good"],
+                "conflicting form labels accepted or valid label lost")
         return round((perf_counter() - started) * 1000, 2)
     finally:
         await context.close()
