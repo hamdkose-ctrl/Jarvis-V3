@@ -94,3 +94,20 @@ class FileDeliveryTests(unittest.TestCase):
         with self.assertRaisesRegex(FileObservationError, "destination_exists"):
             prepare_report_output(report, observe_folder(self.root), "report.json",
                                   byte_budget=100000)
+
+    def test_unresolved_to_readable_has_recovery_not_invented_add(self):
+        path = self.root / "a.txt"
+        path.mkdir()
+        folder = observe_folder(self.root)
+        previous = snapshot(folder)
+        path.rmdir()
+        path.write_bytes(b"now observable")
+        current = snapshot(folder)
+        delta = reconcile(previous, current)
+        self.assertEqual(delta.unresolved_names, ())
+        self.assertEqual(len(delta.changes), 1)
+        change = delta.changes[0]
+        self.assertIs(change.kind, ChangeType.RECOVERED)
+        self.assertIsNone(change.before)
+        self.assertEqual(change.after.path, path)
+        self.assertEqual(reconcile(current, snapshot(folder)).changes, ())

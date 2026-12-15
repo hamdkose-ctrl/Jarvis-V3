@@ -12,6 +12,7 @@ import csv
 import io
 import os
 import stat
+import sys
 
 
 class FileObservationError(ValueError):
@@ -126,6 +127,11 @@ def read_selected_bytes(selection, *, byte_budget):
     try:
         if _observe(selection.path) != selection:
             raise FileObservationError("selection_changed")
+        if sys.platform == "win32":
+            # Same native handle traversal and identity check as file effects.
+            # Import lazily: the native adapter also uses these domain types.
+            from .windows_file_effects import read_candidate
+            return read_candidate(selection)
         flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
         flags |= getattr(os, "O_NONBLOCK", 0)
         fd = os.open(selection.path, flags)

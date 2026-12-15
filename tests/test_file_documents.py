@@ -2,6 +2,7 @@
 from hashlib import sha256
 from pathlib import Path
 import tempfile
+import sys
 import unittest
 
 from jarvis.file_documents import (FileObservationError, ReadFailure, inventory,
@@ -76,3 +77,14 @@ class FileDocumentTests(unittest.TestCase):
         path = self.make("bad.csv", b'a,"unfinished')
         with self.assertRaisesRegex(FileObservationError, "unreadable_text"):
             read_document(select_file(path), byte_budget=100)
+
+    @unittest.skipUnless(sys.platform == "win32", "real Windows read handle")
+    def test_native_read_rejects_live_writer_and_reads_after_release(self):
+        path = self.make("selected.txt", b"source")
+        selected = select_file(path)
+        with path.open("r+b") as writer:
+            with self.assertRaises(FileObservationError):
+                read_document(selected, byte_budget=100)
+        observed = read_document(select_file(path), byte_budget=100)
+        self.assertEqual(observed.digest, sha256(b"source").hexdigest())
+        self.assertEqual(observed.values[0].text, "source")

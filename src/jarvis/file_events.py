@@ -23,6 +23,7 @@ class ChangeType(StrEnum):
     REMOVED = "removed"
     MODIFIED = "modified"
     REPLACED = "replaced"
+    RECOVERED = "recovered"  # first reliable observation after an unresolved entry
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,13 +55,19 @@ def reconcile(previous, current):
         raise FileObservationError("watched_folder_changed")
     old = {entry.path.name: entry for entry in previous.files}
     new = {entry.path.name: entry for entry in current.files}
-    unresolved = {name for name, _ in (*previous.rejected, *current.rejected)}
+    previously_unresolved = {name for name, _ in previous.rejected}
+    currently_unresolved = {name for name, _ in current.rejected}
+    # If an unreadable entry disappeared, report unknown history rather than
+    # manufacture a removal. A recovered regular file has a fresh observation.
+    unresolved = currently_unresolved | (previously_unresolved - new.keys())
     changes = []
     for name in sorted(old.keys() | new.keys(), key=lambda item: (item.casefold(), item)):
         if name in unresolved:
             continue
         before, after = old.get(name), new.get(name)
-        if before is None:
+        if name in previously_unresolved:
+            kind = ChangeType.RECOVERED
+        elif before is None:
             kind = ChangeType.ADDED
         elif after is None:
             kind = ChangeType.REMOVED

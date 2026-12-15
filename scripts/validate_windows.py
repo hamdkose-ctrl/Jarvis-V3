@@ -21,6 +21,8 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_file_documents.FileDocumentTests.test_native_read_rejects_live_writer_and_reads_after_release",
+    "test_file_delivery.FileDeliveryTests.test_unresolved_to_readable_has_recovery_not_invented_add",
     "test_file_changes.FileChangeTests.test_forged_change_kind_and_cross_folder_rename_rejected",
     "test_file_changes.FileChangeTests.test_restore_rejects_unrelated_output_even_with_matching_bytes",
     "test_document_analysis.DocumentAnalysisTests.test_search_partial_and_empty_input_are_not_success",

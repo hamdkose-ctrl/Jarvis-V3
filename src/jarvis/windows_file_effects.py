@@ -119,8 +119,7 @@ def _directory(api, nt, stack, path, *, add_file=False):
     return handle
 
 
-def _hash_handle(api, handle, size):
-    digest = sha256()
+def _read_chunks(api, handle, size):
     remaining = size
     while True:
         count = min(65536, remaining + 1)
@@ -132,11 +131,44 @@ def _hash_handle(api, handle, size):
             break
         if actual.value > remaining:
             raise FileObservationError("effect_source_size_changed")
-        digest.update(buffer.raw[:actual.value])
         remaining -= actual.value
+        yield buffer.raw[:actual.value]
     if remaining:
         raise FileObservationError("effect_source_size_changed")
+
+
+def _hash_handle(api, handle, size):
+    digest = sha256()
+    for chunk in _read_chunks(api, handle, size):
+        digest.update(chunk)
     return digest.hexdigest()
+
+
+def read_candidate(selection):
+    """Read the explicitly observed version through the native handle chain.
+
+    The caller has already checked the input byte budget. No authority is
+    inferred here. Hold every directory and the regular file through reading.
+    Deny concurrent write/delete access; do not reopen by pathname for bytes.
+    """
+    from .file_documents import SelectedFile
+    if not isinstance(selection, SelectedFile) or selection.size < 0:
+        raise FileObservationError("selection_required")
+    api, nt = _native()
+    with ExitStack() as stack:
+        parent = _directory(api, nt, stack, selection.path.parent)
+        source = _relative(nt, parent, selection.path.name, access=0x81,
+                           share=1, regular=True)
+        stack.callback(api.CloseHandle, source)
+        expected = selection.device, selection.inode
+        if (_id(api, source, directory=False) != expected
+                or select_file(selection.path) != selection):
+            raise FileObservationError("selection_changed")
+        raw = b"".join(_read_chunks(api, source, selection.size))
+        if (_id(api, source, directory=False) != expected
+                or select_file(selection.path) != selection):
+            raise FileObservationError("selection_changed")
+        return raw
 
 
 def _rename(api, source, destination, name):
