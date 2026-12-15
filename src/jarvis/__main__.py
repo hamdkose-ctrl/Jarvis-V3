@@ -19,7 +19,8 @@ from uuid import uuid4
 
 from .paths import ProfilePaths, development_profile
 from .memory import HistoryTurn, Memory
-from .brain import BrainContractError, decide as brain_decide, task_preview
+from .brain import BrainContractError, decide as brain_decide, recall_allowed, task_preview
+from .datapolicy import contains_secret
 from .context import MAX_HISTORY, build_context, with_recall
 from .capability import EffectKind, ValueKind
 from .core import Authorization, Instruction, Receipt, Refusal, Refused, TrustedScope, describe as core_describe
@@ -239,7 +240,19 @@ def run_local_control(profile, started, proposal):
     return 0 if receipt else 1
 
 
-def desktop_history(history, pending_results):
+def background_history(core, conversation_id, history):
+    """Read-only projection: Core still owns execution, results and delivery."""
+    turns = {turn.request.request_id: turn for turn in history}
+    results = {}
+    for state in core.presented_plan_results(conversation_id, turns):
+        request_id = state.last_request_id or state.original_request_id
+        message = describe_resolution(GoalResolution(state=state))
+        if not (turns[request_id].reply or "").startswith(message):
+            results.setdefault(request_id, []).append(message)
+    return {request_id: tuple(messages) for request_id, messages in results.items()}
+
+
+def desktop_history(history, pending_results, delivered=None):
     # A foreground reply may be in Memory before the first render. Let the
     # pending Core delivery recheck its output and own that one display.
     # An asynchronous plan's earlier preview is a distinct message.
@@ -252,7 +265,11 @@ def desktop_history(history, pending_results):
         pending = pending_replies.get(turn.request.request_id)
         if pending and (pending[0] is TaskShape.DIRECT or pending[1] == turn.reply):
             return HistoryTurn(turn.request)
-        return turn
+        results = () if delivered is None else delivered.get(turn.request.request_id, ())
+        if not results:
+            return turn
+        text = "\n".join(part for part in (turn.reply, *results) if part)
+        return replace(turn, reply=text, reply_at=turn.reply_at or turn.request.created_at)
     return tuple(displayed_turn(turn) for turn in history)
 
 
@@ -339,12 +356,24 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
             replace(item, adapter=item.adapter.with_admission(plans.acquire_model_load))
             if isinstance(item.adapter, LlamaCppAdapter) else item for item in hub.bindings))
     on_working = None if desktop is None else desktop.working
+    pending = goal_core.pending_results(conversation_id)
+    # Core keeps its goal and receipt, but forgotten turns cannot receive a plan result.
+    if conversation_id is None:
+        visible_pending = tuple(state for state in pending if
+                                desktop is None and state.task_shape is TaskShape.DIRECT)
+    else:
+        surviving_requests = memory.existing_turn_ids(conversation_id, tuple(
+            state.last_request_id or state.original_request_id for state in pending
+            if state.task_shape is not TaskShape.DIRECT))
+        visible_pending = tuple(state for state in pending if state.task_shape is TaskShape.DIRECT
+                                or (state.last_request_id or state.original_request_id) in surviving_requests)
     pending_results = tuple((state, goal_core.delivery(state, workers=registered_workers))
-                            for state in goal_core.pending_results(conversation_id))
+                            for state in visible_pending)
     if desktop is not None:
         history = () if conversation_id is None else memory.history(conversation_id)
+        delivered = background_history(goal_core, conversation_id, history) if history else {}
         desktop.configure(text_origin, voice_origin, output, voice_model_dir, microphone,
-                          desktop_history(history, pending_results), plans.set_capture_active)
+                          desktop_history(history, pending_results, delivered), plans.set_capture_active)
         requests = desktop.requests()
     elif source is RequestSource.VOICE:
         requests = microphone_finals(origin, voice_model_dir, microphone, output=output)
@@ -439,6 +468,14 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 context = build_context(memory, conversation_id, request, origin=goal_origin,
                                         history_limit=MAX_HISTORY, observe_outputs=True,
                                         goal_cards=cards, goal_questions=questions, more_goal_cards=more)
+                if recall_allowed(route, allow_remote_recall, allow_alternative) and not goal_store_failed:
+                    try:
+                        delivered = background_history(goal_core, conversation_id, context.history[-MAX_HISTORY:])
+                    except GoalStorageError:
+                        delivered = {}
+                    results = tuple((source_id, message) for source_id, items in delivered.items()
+                                    for message in items if not contains_secret(message))[-MAX_HISTORY:]
+                    context = replace(context, background_results=results)
                 request = context.request
                 goal_origin = replace(goal_origin, available_references=tuple(dict.fromkeys(
                     goal_origin.available_references + context.available_references)))
@@ -555,7 +592,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                     state, request, conversation_id, origin=goal_origin, approved=level):
                                 if level is not None:
                                     plan_notice("Planlı ses değişikliğine izin verilmedi.")
-                                plans.submit(state, request, conversation_id, origin=goal_origin)
+                                plans.submit(state, request, conversation_id, origin=goal_origin,
+                                             resumed=goal_resolution.resumed)
                         continue
                     unresolved = source_answer and not source_valid
                     if source_answer and source_valid and not decision.missing_fields:
@@ -793,7 +831,9 @@ def main() -> int:
                     for conversation_id in memory.conversations():
                         print(conversation_id)
                 elif args.show_conversation is not None:
-                    for turn in memory.history(args.show_conversation):
+                    history = memory.history(args.show_conversation)
+                    results = background_history(GoalCore(profile), args.show_conversation, history)
+                    for turn in history:
                         print(json.dumps({
                             "request_id": turn.request.request_id,
                             "session_id": turn.request.session_id,
@@ -802,6 +842,7 @@ def main() -> int:
                             "text": turn.request.text,
                             "ui_action": None if turn.request.ui is None else turn.request.ui.action_id,
                             "reply": turn.reply,
+                            "background_results": results.get(turn.request.request_id, ()),
                             "reply_provider": turn.reply_provider,
                             "reply_model": turn.reply_model,
                             "reply_at": None if turn.reply_at is None else turn.reply_at.isoformat(),
