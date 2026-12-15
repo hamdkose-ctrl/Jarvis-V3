@@ -4,6 +4,7 @@ Only explicitly selected simple body text runs, in a newly created document.
 Not a translation model, layout renderer, full-fidelity format converter,
 or permission authority. Run the parser inside the future isolated worker.
 """
+from copy import copy
 from dataclasses import dataclass
 from hashlib import sha256
 from io import BytesIO
@@ -99,7 +100,7 @@ def _rewrite(raw, edits, limits, output_budget):
             names = {member.filename.casefold() for member in members}
             if _PART not in names or "[content_types].xml" not in names:
                 raise FileObservationError("invalid_docx_package")
-            if any(name.startswith(("_xmlsignatures/", "customxml/", "word/activex/"))
+            if any(name.startswith(("_xmlsignatures/", "word/activex/"))
                    or name.endswith("origin.sigs") for name in names):
                 raise FileObservationError("signed_or_complex_docx_unsupported")
             xml = original.read(_PART)
@@ -132,7 +133,7 @@ def _rewrite(raw, edits, limits, output_budget):
             with ZipFile(result, "w") as output:
                 output.comment = original.comment
                 for member in members:
-                    output.writestr(member, changed_xml if member.filename == _PART
+                    output.writestr(copy(member), changed_xml if member.filename == _PART
                                     else original.read(member))
             data = result.getvalue()
             if len(data) > output_budget:
