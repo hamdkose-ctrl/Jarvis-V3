@@ -801,6 +801,10 @@ class SchedulerSession:
                 return
             plan = state.current_plan
             key = (state.identity, state.plan_version)
+        # A duplicate driver must not allocate or revoke a runtime binding.
+        submitted_version, previous = self._pending.get(key, (0, None))
+        if state.version <= submitted_version:
+            return
         if plan.request_id == request.request_id and (binding is None or binding.key != key):
             if binding is not None:
                 binding.revoked.set()
@@ -811,9 +815,6 @@ class SchedulerSession:
         if not any(self._workers.get(step.action.capability_id) is not None and
                    callable(self._verifiers.get(step.action.capability_id)) for step in plan.steps):
             self._report("Plan başlamadı: kayıtlı adımlar için yürütücü veya doğrulayıcı yok.")
-            return
-        submitted_version, previous = self._pending.get(key, (0, None))
-        if state.version <= submitted_version:
             return
         self._start()
         future = asyncio.run_coroutine_threadsafe(

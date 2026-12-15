@@ -1239,6 +1239,13 @@ with profile_owner(profile):
             self.assertFalse(current_binding.revoked.is_set())
             release_new.set()
             self.assertTrue(await asyncio.to_thread(new_finished.wait, 5))
+            new_key = (installed.identity, installed.plan_version)
+            async def newer_driver_retired():
+                while new_key in session._pending:
+                    await asyncio.sleep(0.01)
+            await asyncio.wait_for(newer_driver_retired(), 5)
+            self.assertIn((old.identity, old.plan_version), session._pending)
+            session.submit(old, old_request, self.conv, origin=self.origin)
             release_old.set()
             await asyncio.wait_for(idle(session), 5)
             self.assertFalse(session._bindings)
