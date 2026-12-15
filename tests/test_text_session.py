@@ -288,6 +288,45 @@ class TextSessionTests(unittest.TestCase):
         self.assertIn("kayıt bulamadım", forged)
         self.assertNotIn("VALUE_CITY_682", forged)
 
+    def test_memory_target_matches_confirmed_turkish_suffix_but_not_neighbouring_records(self):
+        now = datetime.now(timezone.utc)
+        flower = self.memory.set_knowledge("favori çiçek", "FLOWER_FIXTURE_126",
+                                           source="fixture-flower", updated_at=now)
+        self.memory.set_knowledge("bahçe çiçek", "OTHER_FIXTURE_129",
+                                  source="fixture-other", updated_at=now)
+        choice = {"memory_question": True, "reply": "Tahmin",
+                  "memory_target": {"label": "favori çiçeği", "mention": "favori çiçeğimi"}}
+        out = self.session("Sana favori çiçeğimi söylemiştim, hangisiydi?\n", choice)
+        self.assertIn(flower.value, out)
+        self.assertNotIn("OTHER_FIXTURE_129", out)
+        clipped = dict(choice, memory_target={"label": "favori çiçek", "mention": "favori çiçeği"})
+        self.assertIn(flower.value, self.session("Favori çiçeğimi hatırlat.\n", clipped))
+        unrelated = self.session("Bahçe çiçeğimi göster.\n", clipped)
+        self.assertIn("kayıt bulamadım", unrelated)
+        self.assertNotIn(flower.value, unrelated)
+        noun_only = dict(choice, memory_target={"label": "çiçek", "mention": "favori çiçeğimi"})
+        self.assertIn(flower.value, self.session("Favori çiçeğimi hatırlat.\n", noun_only))
+        bare = self.memory.set_knowledge("çiçek", "BARE_FIXTURE_143",
+                                         source="fixture-bare", updated_at=now)
+        ambiguous = self.session("Favori çiçeğimi hatırlat.\n", noun_only)
+        self.assertIn("kayıt bulamadım", ambiguous)
+        self.assertTrue(self.memory.delete_knowledge(bare.key, expected_version=bare.version))
+        collision = self.memory.set_knowledge("favori çiçeği", "COLLISION_137",
+                                              source="fixture-collision", updated_at=now)
+        ambiguous = self.session("Favori çiçeğimi hatırlatır mısın?\n", choice)
+        self.assertIn("kayıt bulamadım", ambiguous)
+        self.assertNotIn(collision.value, ambiguous)
+        self.assertIn("kayıt bulamadım", self.session("Favori çiçeğimi hatırlat.\n", clipped))
+        self.assertTrue(self.memory.delete_knowledge(collision.key, expected_version=collision.version))
+        self.assertTrue(self.memory.delete_knowledge(flower.key, expected_version=flower.version))
+        missing = self.session("Bahçe çiçeği değil, favori çiçeğimi geri söyle.\n", choice)
+        self.assertIn("kayıt bulamadım", missing)
+        self.assertNotIn("OTHER_FIXTURE_129", missing)
+        self.memory.set_knowledge("çiçek", "BARE_FIXTURE_144", source="fixture-bare", updated_at=now)
+        missing = self.session("Favori çiçeğimi hatırlat.\n", noun_only)
+        self.assertIn("kayıt bulamadım", missing)
+        self.assertNotIn("BARE_FIXTURE_144", missing)
+
     def test_reopened_history_stays_local_but_current_session_still_reaches_brain(self):
         old_origin = RequestOrigin(uuid4().hex, "local", self.profile.root.name, RequestSource.TEXT)
         past = old_origin.create(uuid4().hex, datetime.now(timezone.utc), text="PAST_MARKER_673")
