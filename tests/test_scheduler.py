@@ -751,7 +751,8 @@ with profile_owner(profile):
         request, state, catalog = setup()
         cancelled = asyncio.create_task(drive(request, state, catalog))
         try:
-            self.assertTrue(await asyncio.to_thread(first_read.wait, 1),
+            # Bound fixture startup, not production latency: CI may schedule SQLite/executor work later.
+            self.assertTrue(await asyncio.to_thread(first_read.wait, 5),
                             "guarded plan did not reach Windows observation")
             self.cancel(self.current(request, state))
         finally:

@@ -119,6 +119,13 @@ class MemoryTests(unittest.TestCase):
         migrated = Memory(self.profile)
         self.assertIsNone(migrated.open_question(conv))
         self.assertEqual([turn.request for turn in migrated.history(conv)], [self.request])
+        question = migrated.ask(conv, self.request.request_id, reference_kind="last_output", asked_at=self.now)
+        reopened = Memory(self.profile)
+        self.assertEqual(reopened.open_question(conv), question)
+        answer = self.origin.create(uuid4().hex, self.now + timedelta(seconds=1), text="Açık yanıt")
+        reopened.record_request(conv, answer, origin=self.origin)
+        reopened.answer_question(conv, self.request.request_id, answered_by=answer.request_id)
+        self.assertIsNone(Memory(self.profile).open_question(conv))
         with closing(sqlite3.connect(migrated._path)) as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 8)
 
