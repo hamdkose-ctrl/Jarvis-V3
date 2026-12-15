@@ -24,41 +24,98 @@ MAX_URL = 4096
 _VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}\Z")
 # Fixed read-only code, never supplied by the page or model. Selected region,
 # not a claim that the entire document (or linked sources) has been read.
-_READ = """() => {
-    const visible = el => !!el.getClientRects().length &&
-        getComputedStyle(el).visibility === 'visible' &&
-        !el.closest('[hidden], [inert], [aria-hidden="true"]');
+_READ = r"""() => {
+    const concealed = el => {
+        const css = getComputedStyle(el);
+        return el.matches('[hidden], [inert], [aria-hidden="true"]') ||
+            css.display === 'none' || css.visibility !== 'visible' ||
+            Number(css.opacity) === 0 || css.contentVisibility === 'hidden';
+    };
+    const visible = el => {
+        if (!el.getClientRects().length) return false;
+        for (let node = el; node; node = node.parentElement) {
+            if (concealed(node)) return false;
+        }
+        return true;
+    };
+    // Text nodes only, excluding form values/options and editable content.
+    // Preserve block boundaries and inline whitespace for literal evidence.
+    const textOf = (root, limit, allowButton = false) => {
+        let text = '';
+        const append = value => { text += value.slice(0, Math.max(0, limit + 1 - text.length)); };
+        const visit = node => {
+            if (text.length > limit) return;
+            if (node.nodeType === Node.TEXT_NODE) {
+                const range = document.createRange();
+                range.selectNodeContents(node);
+                if ([...range.getClientRects()].some(r => r.width > 0 && r.height > 0)) {
+                    append(node.nodeValue || '');
+                }
+                return;
+            }
+            if (node.nodeType !== Node.ELEMENT_NODE || concealed(node) ||
+                node.isContentEditable || node.matches('input, textarea, select, option, datalist, script, style, template, noscript, svg title, svg desc, svg defs') ||
+                (node.matches('button') && !(allowButton && node === root))) return;
+            if (node.matches('br')) { append('\n'); return; }
+            const block = !getComputedStyle(node).display.startsWith('inline') &&
+                node.namespaceURI === 'http://www.w3.org/1999/xhtml';
+            if (block && text && !text.endsWith('\n')) append('\n');
+            for (const child of node.childNodes) {
+                visit(child);
+                if (text.length > limit) break;
+            }
+            if (block && text && !text.endsWith('\n')) append('\n');
+        };
+        visit(root);
+        return {text: text.slice(0, limit), truncated: text.length > limit};
+    };
     const primary = [...document.querySelectorAll('main, [role="main"]')].filter(visible);
     const articles = [...document.querySelectorAll('article')].filter(visible);
     const regions = primary.length ? primary : articles;
     if (regions.length !== 1) return null;
     const region = regions[0];
-    const text = region.innerText;
-    const anchors = [...region.querySelectorAll('a[href]')].filter(visible);
+    const content = textOf(region, 50000);
+    const anchors = [...region.querySelectorAll('a[href], a[xlink\\:href]')].filter(visible);
     const controls = [...region.querySelectorAll('input, textarea, select, button')].filter(visible);
-    const links = anchors.slice(0, 100).map(el => ({
-        label: (el.getAttribute('aria-label') || el.innerText).trim(), url: el.href
-    }));
-    const fields = controls.slice(0, 100).map(el => ({
-        label: (el.getAttribute('aria-label') ||
-            Array.from(el.labels || [], label => label.innerText).join(' ') ||
-            (el.tagName === 'BUTTON' ? el.innerText : '')).trim(),
-        kind: el.tagName === 'INPUT' ? el.type : el.tagName.toLowerCase(),
-        disabled: el.matches(':disabled'), read_only: el.readOnly === true
-    }));
-    const validLink = el => {
-        try {
-            const url = new URL(el.url);
-            return el.label.length > 0 && el.label.length <= 512 && el.url.length <= 4096 &&
-                ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password;
-        } catch { return false; }
+    const labelOf = el => {
+        const name = el.getAttribute('aria-label');
+        if (name && name.trim()) return name.trim();
+        const result = textOf(el, 513, true);
+        if (result.truncated) return null;
+        const text = result.text.trim();
+        if (text) return text;
+        if (el.namespaceURI === 'http://www.w3.org/2000/svg') {
+            return (el.querySelector(':scope > title')?.textContent || '').trim();
+        }
+        return '';
     };
-    const validField = el => el.label.length > 0 && el.label.length <= 512;
+    const links = anchors.slice(0, 100).map(el => {
+        const label = labelOf(el);
+        try {
+            const href = el.getAttribute('href') ?? el.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
+            const url = new URL(href, document.baseURI);
+            if (!label || label.length > 512 || url.href.length > 4096 ||
+                !['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
+            return {label, url: url.href};
+        } catch { return null; }
+    });
+    const fields = controls.slice(0, 100).map(el => {
+        let label = (el.getAttribute('aria-label') || '').trim();
+        if (!label) {
+            const names = Array.from(el.labels || []).filter(visible).map(labelOf);
+            if (names.includes(null)) return null;
+            label = names.filter(Boolean).join(' ').trim();
+        }
+        if (!label && el.tagName === 'BUTTON') label = labelOf(el);
+        if (!label || label.length > 512) return null;
+        return {label, kind: el.tagName === 'INPUT' ? el.type : el.tagName.toLowerCase(),
+                disabled: el.matches(':disabled'), read_only: el.readOnly === true};
+    });
     return {url: location.href, title: document.title.slice(0, 512),
-            text: text.slice(0, 50000), truncated: text.length > 50000,
-            links: links.filter(validLink), fields: fields.filter(validField),
-            controls_truncated: anchors.length > 100 || controls.length > 100 ||
-                links.some(el => !validLink(el)) || fields.some(el => !validField(el))};
+            text: content.text, truncated: content.truncated,
+            links: links.filter(Boolean), fields: fields.filter(Boolean),
+            links_truncated: anchors.length > 100 || links.includes(null),
+            fields_truncated: controls.length > 100 || fields.includes(null)};
 }"""
 
 
@@ -119,7 +176,8 @@ class PageRead:
     truncated: bool
     links: tuple[ObservedLink, ...] = ()
     fields: tuple[ObservedField, ...] = ()
-    controls_truncated: bool = False
+    links_truncated: bool = False
+    fields_truncated: bool = False
 
     def __post_init__(self):
         _http_url(self.url)
@@ -131,12 +189,13 @@ class PageRead:
                 or any(not isinstance(item, ObservedLink) for item in self.links)
                 or not isinstance(self.fields, tuple) or len(self.fields) > MAX_FIELDS
                 or any(not isinstance(item, ObservedField) for item in self.fields)
-                or type(self.controls_truncated) is not bool):
+                or type(self.links_truncated) is not bool
+                or type(self.fields_truncated) is not bool):
             raise ObservationUnavailable("invalid observed controls")
 
     def exact_link(self, label: str, url: str) -> ObservedLink:
         """Resolve only a selected observed pair; this is not permission to visit."""
-        if self.controls_truncated:
+        if self.links_truncated:
             raise ObservationUnavailable("incomplete link inventory")
         matches = [link for link in self.links if link.label == label and link.url == url]
         if len(matches) != 1:
@@ -160,7 +219,7 @@ async def read_page(page, *, timeout_s: float = 10.0) -> PageRead:
     except Exception:
         raise ObservationUnavailable("page observation unavailable") from None
     if (not isinstance(raw, dict) or set(raw) != {
-            "url", "title", "text", "truncated", "links", "fields", "controls_truncated"}
+            "url", "title", "text", "truncated", "links", "fields", "links_truncated", "fields_truncated"}
             or raw["url"] != before or page.url != before):
         raise ObservationUnavailable("page changed or malformed observation")
     if (not isinstance(raw["links"], list) or len(raw["links"]) > MAX_LINKS
@@ -170,7 +229,7 @@ async def read_page(page, *, timeout_s: float = 10.0) -> PageRead:
         links = tuple(ObservedLink(**item) for item in raw["links"])
         fields = tuple(ObservedField(**item) for item in raw["fields"])
         return PageRead(raw["url"], raw["title"], raw["text"], raw["truncated"],
-                        links, fields, raw["controls_truncated"])
+                        links, fields, raw["links_truncated"], raw["fields_truncated"])
     except (TypeError, ValueError):
         raise ObservationUnavailable("invalid page or controls") from None
 
@@ -288,20 +347,36 @@ def assess_claim(claims: tuple[ReviewedClaim, ...]) -> ClaimAssessment:
     values = tuple(dict.fromkeys(claim.value for claim in claims))
     urls = tuple(dict.fromkeys(claim.evidence.excerpt.page.url for claim in claims))
     candidates = []
-    for value in values:
-        groups, hosts, texts = set(), set(), set()
-        for claim in claims:
-            if claim.value != value or claim.editorial_group is None:
-                continue
+    for value in sorted(values):
+        matching = [claim for claim in claims if claim.value == value]
+        # Connected duplicate components, not a greedy first-seen count.
+        # Unknown-group records may connect duplicates but never add a group.
+        parent = list(range(len(matching)))
+        def root(index):
+            while parent[index] != index:
+                parent[index] = parent[parent[index]]
+                index = parent[index]
+            return index
+        seen = {}
+        groups = {}
+        for index, claim in enumerate(matching):
             page = claim.evidence.excerpt.page
-            group = claim.editorial_group.strip().casefold()
-            host = _http_url(page.url).hostname
-            duplicate = group in groups or host in hosts or page.text in texts
-            groups.add(group)
-            hosts.add(host)
-            texts.add(page.text)
-            if not duplicate:
-                candidates.append((value, group))
+            host = _http_url(page.url).hostname.rstrip(".").casefold()
+            keys = [("host", host), ("text", page.text)]
+            if claim.editorial_group is not None:
+                group = claim.editorial_group.strip().casefold()
+                groups[index] = group
+                keys.append(("group", group))
+            for key in keys:
+                if key in seen:
+                    parent[root(index)] = root(seen[key])
+                else:
+                    seen[key] = index
+        components = {}
+        for index, group in groups.items():
+            components.setdefault(root(index), set()).add(group)
+        candidates.extend((value, group) for group in
+                          sorted(min(members) for members in components.values()))
     return ClaimAssessment(values, urls, tuple(candidates), claims)
 
 

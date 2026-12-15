@@ -44,15 +44,42 @@ async def check(browser):
                 "wrong link inventory")
         require(observed["fields"][0]["kind"] == "password"
                 and "SYNTHETIC_SECRET" not in str(observed), "form secret exposed")
-        require(not observed["controls_truncated"], "unexpected incomplete inventory")
+        require(not observed["links_truncated"] and not observed["fields_truncated"],
+                "unexpected incomplete inventory")
         await page.evaluate("""() => document.querySelector('main').insertAdjacentHTML(
             'beforeend', '<a href="https://user:secret@jarvis.invalid/">Bad</a>')""")
         observed = await page.evaluate(_READ)
-        require(observed["controls_truncated"] and len(observed["links"]) == 1,
+        require(observed["links_truncated"] and len(observed["links"]) == 1,
                 "invalid link not excluded")
         await page.evaluate("""() => document.body.insertAdjacentHTML(
             'beforeend', '<main>Other</main>')""")
         require(await page.evaluate(_READ) is None, "ambiguous region accepted")
+        # D14-001/002/004/005: real DOM counterexamples, no external content.
+        await page.set_content("""<main><p>Real report</p>
+            <p style="opacity:0">INVISIBLE_EVIDENCE</p>
+            <p aria-hidden="true">ARIA_HIDDEN</p><p inert>INERT_TEXT</p>
+            <div style="content-visibility:hidden">HIDDEN_CONTENT</div>
+            <label>Message<textarea>DEFAULT_DRAFT_SECRET</textarea></label>
+            <label>Option<select><option>PRIVATE_OPTION</option></select></label>
+            <div contenteditable="true">EDITABLE_SECRET</div>
+            <svg width="100" height="50">
+              <a href="https://jarvis.invalid/svg"><text x="5" y="20">SVG</text></a>
+            </svg>
+            <a href="https://jarvis.invalid/result">Result</a>
+            <input type="search"></main>""")
+        observed = await page.evaluate(_READ)
+        require(isinstance(observed, dict), "SVG broke observation")
+        require("Real report" in observed["text"], "visible report absent")
+        for secret in ("INVISIBLE_EVIDENCE", "ARIA_HIDDEN", "INERT_TEXT",
+                       "HIDDEN_CONTENT", "DEFAULT_DRAFT_SECRET", "PRIVATE_OPTION",
+                       "EDITABLE_SECRET"):
+            require(secret not in str(observed), "excluded content leaked")
+        require({"label": "SVG", "url": "https://jarvis.invalid/svg"} in observed["links"],
+                "SVG link absent")
+        require({"label": "Result", "url": "https://jarvis.invalid/result"} in observed["links"],
+                "valid link absent")
+        require(not observed["links_truncated"] and observed["fields_truncated"],
+                "unrelated form field invalidated link inventory")
         return round((perf_counter() - started) * 1000, 2)
     finally:
         await context.close()

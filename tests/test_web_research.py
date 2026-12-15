@@ -3,6 +3,7 @@ from datetime import date
 from decimal import Decimal
 from fractions import Fraction
 import unittest
+from itertools import permutations
 
 from jarvis.web_research import (
     DatedSource, ObservationUnavailable, PageRead, ReviewedClaim, SourceExcerpt, VideoObservation,
@@ -20,7 +21,7 @@ class FakePage:
         self.url = URL
         self.data = data if data is not None else {
             "url": URL, "title": "Test", "text": "Publication 2026-12-14. Event 2026-12-10.",
-            "truncated": False, "links": [], "fields": [], "controls_truncated": False,
+            "truncated": False, "links": [], "fields": [], "links_truncated": False, "fields_truncated": False,
         }
         self.after = after
         self.delay = delay
@@ -74,6 +75,18 @@ class BrowserReadTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(page.calls, 0)
 
 
+    async def test_field_incompleteness_does_not_hide_valid_link(self):
+        page = FakePage()
+        page.data["links"] = [{"label": "Sonuç", "url": "https://example.org/result"}]
+        page.data["fields_truncated"] = True
+        observation = await read_page(page)
+        self.assertTrue(observation.fields_truncated)
+        self.assertFalse(observation.links_truncated)
+        self.assertEqual(observation.exact_link("Sonuç", "https://example.org/result").label, "Sonuç")
+        page.data["links_truncated"] = True
+        with self.assertRaises(ObservationUnavailable):
+            (await read_page(page)).exact_link("Sonuç", "https://example.org/result")
+
     async def test_observed_links_and_form_labels_no_values(self):
         page = FakePage()
         page.data["links"] = [{"label": "Sonuç", "url": "https://example.org/result"}]
@@ -89,7 +102,7 @@ class BrowserReadTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ObservationUnavailable):
             (await read_page(page)).exact_link("Sonuç", "https://example.org/result")
         page.data["links"] = page.data["links"][:1]
-        page.data["controls_truncated"] = True
+        page.data["links_truncated"] = True
         with self.assertRaises(ObservationUnavailable):
             (await read_page(page)).exact_link("Sonuç", "https://example.org/result")
         page.data["fields"][0]["value"] = "not allowed"
@@ -158,6 +171,23 @@ class ClaimTests(unittest.TestCase):
         self.assertEqual(len(report.source_urls), 5)
         self.assertEqual(report.reviewed_group_candidates,
                          (("4", "publisher a"), ("4", "publisher d"), ("5", "publisher e")))
+
+    def test_transitive_duplicate_groups_are_order_independent(self):
+        def claim(host, content, group):
+            page = PageRead("https://" + host + "/", "T", content, False)
+            return ReviewedClaim("4", DatedSource(SourceExcerpt(page, content)), group)
+
+        records = (
+            claim("a.example.org", "Count: 4", "A"),
+            claim("b.example.org", "Count: 4", "B"),
+            claim("b.example.org", "Four reported", None),
+            claim("c.example.org", "Four reported", "C"),
+            claim("d.example.org", "Four in report", "D"),
+        )
+        for ordered in permutations(records):
+            report = assess_claim(ordered)
+            self.assertEqual(report.reviewed_group_candidates, (("4", "a"), ("4", "d")))
+            self.assertEqual(len(report.claims), 5)
 
     def test_empty_assessment_is_not_success(self):
         with self.assertRaises(ValueError):
