@@ -220,11 +220,11 @@ def build_context(memory: Memory, conversation_id: str, request: Request, *,
         raise ValueError("choose one trusted candidate source")
     if type(include_recall) is not bool:
         raise ValueError("invalid recall policy")
-    history, preferences, question, sources, recall, private = memory.context_data(
-        conversation_id, request, limit=history_limit, question_limit=MAX_HISTORY,
-        recall_limit=RECALL_CANDIDATE_LIMIT if include_recall else None)
+    history, preferences, question, sources, private = memory.context_data(
+        conversation_id, request, limit=history_limit, question_limit=MAX_HISTORY)
     context = ConversationContext(conversation_id, request, history, preferences, candidates, catalog,
-                                  question, sources, goal_cards, goal_questions, more_goal_cards, *recall, private)
+                                  question, sources, goal_cards, goal_questions, more_goal_cards,
+                                  private_replies=private)
     # Do not turn a reply derived from broad recall into default history
     # or an actionable output reference. Reselect its underlying data instead.
     context = context.without_private_replies()
@@ -242,4 +242,14 @@ def build_context(memory: Memory, conversation_id: str, request: Request, *,
         context = replace(context, candidates=candidates)
     if not set(context.goal_references) <= set(origin.available_references):
         raise ValueError("goal not observed by trusted origin")
-    return context
+    return with_recall(memory, context) if include_recall else context
+
+
+def with_recall(memory: Memory, context: ConversationContext) -> ConversationContext:
+    """Read current, bounded recall candidates without changing the decision view."""
+    recent = tuple(turn.request.request_id for turn in context.history[-MAX_HISTORY:])
+    facts, events, experiences = memory.recall(
+        context.conversation_id, context.request, exclude=recent,
+        limit=RECALL_CANDIDATE_LIMIT, semantic_candidates=True)
+    return replace(context, recalled_knowledge=facts, recalled_events=events,
+                   recalled_experiences=experiences)

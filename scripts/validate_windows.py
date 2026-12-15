@@ -33,6 +33,8 @@ REQUIRED_TESTS = frozenset({
     "test_text_session.TextSessionTests.test_memory_matches_possessive_record_name_without_falling_back",
     "test_text_session.TextSessionTests.test_memory_rejects_ambiguous_single_word_inflections",
     "test_text_session.TextSessionTests.test_preference_recall_is_local_unambiguous_and_forgettable",
+    "test_text_session.TextSessionTests.test_direct_memory_question_skips_broad_scan_even_when_allowed",
+    "test_text_session.TextSessionTests.test_on_demand_recall_respects_deletion_during_first_decision",
     "test_text_session.TextSessionTests.test_memory_resolves_possessives_and_rejects_two_spellings_in_both_directions",
     "test_text_session.TextSessionTests.test_reopened_history_stays_local_but_current_session_still_reaches_brain",
     "test_brain.BrainDecideTests.test_memory_answer_refuses_other_records_and_old_questions_after_forget",

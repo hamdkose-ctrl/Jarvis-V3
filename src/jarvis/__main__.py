@@ -19,8 +19,8 @@ from uuid import uuid4
 
 from .paths import ProfilePaths, development_profile
 from .memory import HistoryTurn, Memory
-from .brain import BrainContractError, decide as brain_decide, recall_allowed, task_preview
-from .context import MAX_HISTORY, build_context
+from .brain import BrainContractError, decide as brain_decide, task_preview
+from .context import MAX_HISTORY, build_context, with_recall
 from .capability import EffectKind, ValueKind
 from .core import Authorization, Instruction, Receipt, Refusal, Refused, TrustedScope, describe as core_describe
 from .core_goals import (
@@ -438,9 +438,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 # Memory supplies one atomic snapshot of the observed conversation sources.
                 context = build_context(memory, conversation_id, request, origin=goal_origin,
                                         history_limit=MAX_HISTORY, observe_outputs=True,
-                                        goal_cards=cards, goal_questions=questions, more_goal_cards=more,
-                                        include_recall=recall_allowed(
-                                            route, allow_remote_recall, allow_alternative))
+                                        goal_cards=cards, goal_questions=questions, more_goal_cards=more)
                 request = context.request
                 goal_origin = replace(goal_origin, available_references=tuple(dict.fromkeys(
                     goal_origin.available_references + context.available_references)))
@@ -458,6 +456,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         allow_alternative=allow_alternative, allow_remote_recall=allow_remote_recall,
                         lookup_record=lambda target: memory.match_record(
                             conversation_id, request, label=target.label, mention=target.mention),
+                        load_recall=lambda: with_recall(memory, context),
                         on_event=lambda event: write_event(log, event)))
                 except ProviderError as error:
                     record(log, session_id, "model.failed", "error", received,

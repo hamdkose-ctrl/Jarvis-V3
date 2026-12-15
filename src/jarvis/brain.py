@@ -335,7 +335,8 @@ NO_MEMORY_ANSWER = "Bu soruyu yanıtlayacak bir kayıt bulamadım."
 async def decide(hub: ProviderHub, profile: ProfilePaths, context: ConversationContext,
                  catalog: Catalog, *, route, allow_alternative: bool = False,
                  on_event=None, allow_remote_recall: bool = False,
-                 lookup_record: Callable[[MemoryTarget], Knowledge | Preference | None] | None = None) -> BrainTurn:
+                 lookup_record: Callable[[MemoryTarget], Knowledge | Preference | None] | None = None,
+                 load_recall: Callable[[], ConversationContext] | None = None) -> BrainTurn:
     """One authoritative decision; optional relevance and reply-only model calls."""
     allow_recall = recall_allowed(route, allow_remote_recall, allow_alternative)
     # Recall may enrich a response, never choose a task or reintroduce a
@@ -389,7 +390,8 @@ async def decide(hub: ProviderHub, profile: ProfilePaths, context: ConversationC
                 sources = ()
                 decision = replace(decision, reply=NO_MEMORY_ANSWER)
         elif allow_recall and decision.recall_context:
-            rows = recall_rows(context)
+            # No broad data scan for exact lookup, tasks or ordinary chat.
+            rows = recall_rows(load_recall() if load_recall is not None else context)
             selected = await relevant_rows(hub, profile, context, rows, route=route,
                                           allow_alternative=allow_alternative, on_event=on_event) if rows else ()
             if not selected:

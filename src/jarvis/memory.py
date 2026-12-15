@@ -474,7 +474,7 @@ class Memory:
                                  ORDER BY sequence DESC LIMIT ?""", (conversation_id, limit)).fetchall()
             return tuple(self._turn(row) for row in reversed(rows))
 
-    def context_data(self, conversation_id: str, request: Request, *, limit=20, question_limit, recall_limit=None):
+    def context_data(self, conversation_id: str, request: Request, *, limit=20, question_limit):
         """Read history, preferences and pending reference sources in one transaction."""
         limit = self._limit(limit)
         question_limit = self._limit(question_limit)
@@ -520,11 +520,6 @@ class Memory:
                 sources = tuple(turn for row in reversed(preceding)
                                 if (turn := self._turn(row)).reply_at is not None
                                 and turn.reply_at <= cutoff)
-            recall = ((), (), ())
-            if recall_limit is not None:
-                recall = self._recall(db, current, request,
-                                      tuple(t.request.request_id for t in history[-question_limit:]),
-                                      self._limit(recall_limit), True)
             # Restrict the ancestry search to replies visible in this snapshot.
             # A recalled old statement can belong to this very conversation.
             # An explicit preference answer has a pre-recall fallback, unlike
@@ -545,7 +540,7 @@ class Memory:
                    OR (s.kind='event' AND EXISTS (
                        SELECT 1 FROM turns t WHERE t.request_id=s.source_id AND t.conversation_id<>?))
                 """, (json.dumps(replies), conversation_id))) if replies else frozenset()
-            return tuple(history), preferences, question, sources, recall, restricted
+            return tuple(history), preferences, question, sources, restricted
 
     def set_preference(self, key: str, value: str, *, updated_at: datetime) -> Preference:
         require_text(key, "preference key")
