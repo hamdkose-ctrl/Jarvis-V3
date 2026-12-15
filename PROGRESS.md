@@ -6,6 +6,8 @@
 
 ## 10 aktif kartı — #28
 
+- 15 Aralık D10-005: bağlantı kurulur; istem ve yerel anahtar gönderilmeden Windows'ta kurulu bağlantının iki ucu ve Jarvis'in açtığı PID eşleştirilir. İstem yalnız aynı bağlantıdan çıkar, bağlantı koparsa yeniden açılmaz. Karşıt kontroller: yanlış bağlantı/PID ile sıfır HTTP yazısı; kopmada tekrar yok. Gerçek Windows Jarvis yazılı sohbeti ve süreç çıkışı tekrar geçti: boş VRAM 10931 → 6221 → 10928 MiB, tepe yerleşik 4689 MiB / commit 5379 MiB. CI ve bağımsız fark denetimi bekler.
+
 - 15 Aralık kullanıcı kararı: tek isteğe bağlı yerel rota, aynı sürümlü llama.cpp ön ölçüm ve çıkarım. Ollama kurulumuna dokunulmaz. Önce karşıt test, sonra aynı bayraklardan bütçe ve çalıştırma, canlı Scheduler rezervasyonu, süreç çıkmadan bırakmama, gerçek yerel çağrı ve geri boşalma. Bulut, ikinci Brain/Scheduler ve 11 kapsam dışı.
 - 10.4 gerçek Windows kanıtı: sabit llama.cpp b13085/aa16847d7, mevcut Qwen2.5-Coder 7B GGUF, 4096 bağlam ve tek CUDA. Jarvis yazılı girişinden Türkçe selam geçerli Brain chat yanıtı verdi; yerel süreç çıkışı doğrulandı. NVML boş VRAM 10927 → 6223 → 10931 MiB; süreç tepe yerleşik bellek 4689 MiB, tepe commit 5399 MiB. Ön hesap GPU 4724+512 MiB, RAM GGUF eşlemesi + Host 327 MiB + 1024 MiB. Bu model/ayar/donanım kanıtıdır, genel kalite veya diğer donanım kabulü değildir. Düşük/bilinmeyen kaynak ve erken bırakma karşıtları kontrollü Windows testleridir. GitHub exact-head ve bağımsız yeniden denetim bekler.
 

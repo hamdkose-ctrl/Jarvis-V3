@@ -3,6 +3,8 @@
 import asyncio
 import ctypes
 import hashlib
+import http.client
+import json
 import os
 from pathlib import Path
 import re
@@ -12,7 +14,7 @@ import struct
 import subprocess
 
 from .provider import ModelAccess, ModelUsage, OutputMode, ProviderError, ProviderProblem, validated_reply
-from .provider_http import local_engine_health, post_json
+from .provider_http import local_engine_health
 
 _MIB = 1 << 20
 _BUILD = "aa16847d7"
@@ -80,25 +82,71 @@ def _measure(fitter, server, model, env):
     return fingerprint, memory_demand(out.stdout.strip(), fingerprint[0])
 
 
-def _owns_loopback(port, pid):
-    """Verify Windows' owning PID before sending any prompt over loopback."""
+def _owns_loopback(port, pid, peer_port=None):
+    """Verify the Windows listening or exact established server-side TCP row."""
     query = ctypes.windll.iphlpapi.GetExtendedTcpTable
     size = ctypes.c_ulong()
-    if query(None, ctypes.byref(size), False, socket.AF_INET, 3, 0) != 122:
+    table_kind = 3 if peer_port is None else 5  # OWNER_PID_LISTENER / OWNER_PID_ALL
+    if query(None, ctypes.byref(size), False, socket.AF_INET, table_kind, 0) != 122:
         return False
     table = ctypes.create_string_buffer(size.value)
-    if query(table, ctypes.byref(size), False, socket.AF_INET, 3, 0) != 0:
-        return False
-    if size.value < 4:
+    if query(table, ctypes.byref(size), False, socket.AF_INET, table_kind, 0) != 0 or size.value < 4:
         return False
     count, = struct.unpack_from("<I", table)
     end = 4 + count * 24
     if end > size.value:
         return False
-    data = table.raw[4:end]
-    return any(state == 2 and socket.ntohl(address) == 0x7f000001
-               and socket.ntohs(local_port & 0xffff) == port and owner == pid
-               for state, address, local_port, _, _, owner in struct.iter_unpack("<6I", data))
+    loopback = 0x7f000001
+    for state, local, local_port, remote, remote_port, owner in struct.iter_unpack("<6I", table.raw[4:end]):
+        if (owner != pid or socket.ntohl(local) != loopback
+                or socket.ntohs(local_port & 0xffff) != port):
+            continue
+        if peer_port is None and state == 2:
+            return True
+        if (peer_port is not None and state == 5 and socket.ntohl(remote) == loopback
+                and socket.ntohs(remote_port & 0xffff) == peer_port):
+            return True
+    return False
+
+
+def _post_owned(process, port, payload, key):
+    """No application bytes leave before the connected peer is verified."""
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+    try:
+        connection.connect()
+        address, client_port = connection.sock.getsockname()
+        if (address != "127.0.0.1" or connection.sock.getpeername() != ("127.0.0.1", port)
+                or process.poll() is not None or not _owns_loopback(port, process.pid, client_port)
+                or process.poll() is not None):
+            raise ProviderError(ProviderProblem.UNAVAILABLE)
+        # Fail closed if this socket disappears: never connect a second time.
+        connection.auto_open = False
+        connection.request("POST", "/v1/chat/completions",
+                           body=json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8"),
+                           headers={"Content-Type": "application/json", "Connection": "close",
+                                    "Authorization": "Bearer " + key})
+        response = connection.getresponse()
+        if response.status != 200:
+            raise ProviderError(ProviderProblem.UNAVAILABLE)
+        limit = 4 * 1024 * 1024
+        raw = response.read(limit + 1)
+        if len(raw) > limit:
+            raise ProviderError(ProviderProblem.INVALID_RESPONSE)
+        try:
+            result = json.loads(raw)
+        except (ValueError, RecursionError):
+            raise ProviderError(ProviderProblem.INVALID_RESPONSE) from None
+        if type(result) is not dict:
+            raise ProviderError(ProviderProblem.INVALID_RESPONSE)
+        return result
+    except http.client.HTTPException:
+        raise ProviderError(ProviderProblem.UNAVAILABLE) from None
+    finally:
+        connection.close()
+
+
+async def _request_owned(process, port, payload, key):
+    return await asyncio.to_thread(_post_owned, process, port, payload, key)
 
 
 def _stop(process):
@@ -148,10 +196,7 @@ class LlamaCppAdapter:
                            for m in call.messages], "stream": False}
                 if call.output is OutputMode.JSON:
                     payload["response_format"] = {"type": "json_object"}
-                if not _owns_loopback(port, process.pid):
-                    raise ProviderError(ProviderProblem.UNAVAILABLE)
-                result = await post_json(f"http://127.0.0.1:{port}/v1/chat/completions",
-                                         payload, timeout=60, local_credential=key)
+                result = await _request_owned(process, port, payload, key)
                 return self._result(route, call, result)
         except TimeoutError:
             raise ProviderError(ProviderProblem.TIMEOUT) from None

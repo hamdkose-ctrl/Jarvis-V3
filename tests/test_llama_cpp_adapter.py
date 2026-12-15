@@ -1,5 +1,6 @@
 """10.4 local engine admission and process lifetime."""
 import asyncio
+import http.client
 import os
 import socket
 from contextlib import ExitStack
@@ -42,6 +43,52 @@ class LocalEngineTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(_owns_loopback(port, os.getpid()))
             self.assertFalse(_owns_loopback(port, 0))
 
+    @unittest.skipUnless(os.name == "nt", "Windows TCP owner table")
+    def test_established_connection_checks_exact_server_and_client_ports(self):
+        from jarvis.llama_cpp_adapter import _owns_loopback
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            server_port = listener.getsockname()[1]
+            with socket.create_connection(("127.0.0.1", server_port), timeout=2) as client:
+                accepted, _ = listener.accept()
+                with accepted:
+                    client_port = client.getsockname()[1]
+                    self.assertTrue(_owns_loopback(server_port, os.getpid(), client_port))
+                    self.assertFalse(_owns_loopback(server_port, os.getpid(), client_port ^ 1))
+                    self.assertFalse(_owns_loopback(server_port, 0, client_port))
+
+    def test_connected_owner_mismatch_sends_neither_key_nor_body(self):
+        from jarvis.llama_cpp_adapter import _post_owned
+        connection = Mock()
+        connection.sock.getsockname.return_value = ("127.0.0.1", 12345)
+        connection.sock.getpeername.return_value = ("127.0.0.1", 12346)
+        with patch("jarvis.llama_cpp_adapter.http.client.HTTPConnection", return_value=connection), patch(
+                "jarvis.llama_cpp_adapter._owns_loopback", return_value=False) as owner:
+            with self.assertRaises(ProviderError):
+                _post_owned(Mock(pid=77, poll=Mock(return_value=None)), 12346, {"synthetic": True}, "a" * 64)
+        owner.assert_called_once_with(12346, 77, 12345)
+        connection.connect.assert_called_once()
+        connection.request.assert_not_called()
+        connection.close.assert_called_once()
+
+    def test_owned_socket_disappears_without_reconnecting(self):
+        from jarvis.llama_cpp_adapter import _post_owned
+        connection = Mock()
+        connection.sock.getsockname.return_value = ("127.0.0.1", 12345)
+        connection.sock.getpeername.return_value = ("127.0.0.1", 12346)
+        def closed(*args, **kwargs):
+            self.assertFalse(connection.auto_open)
+            raise http.client.NotConnected()
+        connection.request.side_effect = closed
+        with patch("jarvis.llama_cpp_adapter.http.client.HTTPConnection", return_value=connection), patch(
+                "jarvis.llama_cpp_adapter._owns_loopback", return_value=True):
+            with self.assertRaises(ProviderError):
+                _post_owned(Mock(pid=77, poll=Mock(return_value=None)), 12346, {"synthetic": True}, "a" * 64)
+        connection.connect.assert_called_once()
+        connection.request.assert_called_once()
+        connection.close.assert_called_once()
+
     def test_catalog_has_only_one_local_route(self):
         self.assertEqual([route.provider_id for route in provider_hub().routes()
                           if route.access.value == "local"], ["llama.cpp"])
@@ -68,9 +115,8 @@ class LocalEngineTests(unittest.IsolatedAsyncioTestCase):
         self.measure = fake("_measure", Mock(return_value=((stat.st_size, stat.st_mtime_ns), (120, 100))))
         self.spawn = fake("subprocess.Popen", Mock(return_value=self.process))
         self.ready = self.context.enter_context(patch.object(LlamaCppAdapter, "_ready", AsyncMock()))
-        self.owner = fake("_owns_loopback", Mock(return_value=True))
         self.stop = fake("_stop", Mock())
-        self.http = fake("post_json", AsyncMock(return_value={"model": self.route.model_id,
+        self.http = fake("_request_owned", AsyncMock(return_value={"model": self.route.model_id,
             "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "{}"}}],
             "usage": {"prompt_tokens": 6, "completion_tokens": 2}}))
 
@@ -92,17 +138,12 @@ class LocalEngineTests(unittest.IsolatedAsyncioTestCase):
         self.spawn.assert_not_called()
         self.http.assert_not_awaited()
 
-    async def test_no_measurement_or_wrong_listener_never_gets_prompt(self):
+    async def test_no_measurement_never_starts_or_sends_prompt(self):
         self.measure.side_effect = ProviderError(ProviderProblem.LOCAL_CAPACITY)
         with self.assertRaises(ProviderError):
             await self.invoke()
         self.spawn.assert_not_called()
-        self.measure.side_effect = None
-        self.owner.return_value = False
-        with self.assertRaises(ProviderError):
-            await self.invoke()
         self.http.assert_not_awaited()
-        self.stop.assert_called_once_with(self.process)
 
     async def test_reply_does_not_free_lease_before_confirmed_process_exit(self):
         from threading import Event
@@ -126,7 +167,7 @@ class LocalEngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await task).text, "{}")
         self.assertEqual((await self.invoke()).text, "{}")
         self.assertEqual(self.spawn.call_count, 2)
-        payload = self.http.await_args.args[1]
+        payload = self.http.await_args.args[2]
         self.assertEqual(payload["response_format"], {"type": "json_object"})
         self.assertEqual(payload["messages"][0]["content"], self.call.request.text)
 

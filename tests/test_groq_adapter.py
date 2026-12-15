@@ -44,7 +44,7 @@ class GroqAdapterTests(unittest.IsolatedAsyncioTestCase):
             profile = ProfilePaths(Path(directory) / "default")
             transport = AsyncMock(return_value=self.response())
             with patch("jarvis.groq_adapter.post_json", transport), patch(
-                    "jarvis.llama_cpp_adapter.post_json", new_callable=AsyncMock) as local:
+                    "jarvis.llama_cpp_adapter._request_owned", new_callable=AsyncMock) as local:
                 with self.assertRaises(ProviderError) as error:
                     await self.hub.generate(self.call, profile=profile, provider_id="groq",
                                             model_id=self.route.model_id)

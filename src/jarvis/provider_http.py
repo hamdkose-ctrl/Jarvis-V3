@@ -69,10 +69,10 @@ def split_http_response(raw: bytes, status: bytes) -> tuple[bytes, int | None]:
 
 
 async def post_json(url: str, payload: dict, *, timeout: float,
-                    credential: str | None = None, local_credential: str | None = None) -> dict:
+                    credential: str | None = None) -> dict:
     if type(payload) is not dict:
         raise ProviderError(ProviderProblem.INVALID_RESPONSE)
-    return await _request_json(url, payload, timeout=timeout, credential=credential, local_credential=local_credential)
+    return await _request_json(url, payload, timeout=timeout, credential=credential)
 
 
 async def local_engine_health(port: int, *, timeout: float) -> dict:
@@ -81,12 +81,8 @@ async def local_engine_health(port: int, *, timeout: float) -> dict:
     return await _request_json(f"http://127.0.0.1:{port}/health", None, timeout=timeout)
 
 
-async def _request_json(url, payload, *, timeout, credential=None, local_credential=None):
+async def _request_json(url, payload, *, timeout, credential=None):
     target = urlsplit(url)
-    if local_credential is not None and (credential is not None
-            or re.fullmatch(r"[0-9a-f]{64}", local_credential) is None
-            or target.path != "/v1/chat/completions" or target.query):
-        raise ProviderError(ProviderProblem.UNAVAILABLE)
     if target.username is not None or target.password is not None or target.fragment:
         raise ProviderError(ProviderProblem.UNAVAILABLE)
     if credential is None:
@@ -107,8 +103,6 @@ async def _request_json(url, payload, *, timeout, credential=None, local_credent
     if not curl.is_absolute() or not curl.is_file():
         raise ProviderError(ProviderProblem.UNAVAILABLE)
     config = ['header = "Content-Type: application/json"']
-    if local_credential is not None:
-        config.append("header = " + _quoted("Authorization: Bearer " + local_credential))
     if credential is not None:
         header = ("x-goog-api-key: " if target.hostname == "generativelanguage.googleapis.com"
                   else "Authorization: Bearer ")
