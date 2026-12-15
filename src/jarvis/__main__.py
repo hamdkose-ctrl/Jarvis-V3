@@ -356,10 +356,19 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
             replace(item, adapter=item.adapter.with_admission(plans.acquire_model_load))
             if isinstance(item.adapter, LlamaCppAdapter) else item for item in hub.bindings))
     on_working = None if desktop is None else desktop.working
+    pending = goal_core.pending_results(conversation_id)
+    # Core keeps its goal and receipt, but forgotten turns cannot receive a plan result.
+    if conversation_id is None:
+        visible_pending = tuple(state for state in pending if
+                                desktop is None and state.task_shape is TaskShape.DIRECT)
+    else:
+        surviving_requests = memory.existing_turn_ids(conversation_id, tuple(
+            state.last_request_id or state.original_request_id for state in pending
+            if state.task_shape is not TaskShape.DIRECT))
+        visible_pending = tuple(state for state in pending if state.task_shape is TaskShape.DIRECT
+                                or (state.last_request_id or state.original_request_id) in surviving_requests)
     pending_results = tuple((state, goal_core.delivery(state, workers=registered_workers))
-                            for state in goal_core.pending_results(conversation_id)
-                            if conversation_id is not None or
-                            (desktop is None and state.task_shape is TaskShape.DIRECT))
+                            for state in visible_pending)
     if desktop is not None:
         history = () if conversation_id is None else memory.history(conversation_id)
         delivered = background_history(goal_core, conversation_id, history) if history else {}

@@ -102,6 +102,7 @@ REQUIRED_TESTS = frozenset({
     "test_brain.BrainDecideTests.test_background_result_is_not_a_reference_and_requires_recall_consent",
     "test_scheduler.SchedulerExecutionTests.test_missing_worker_leaves_plan_unstarted_with_a_notice",
     "test_scheduler.SchedulerExecutionTests.test_delivered_background_result_is_available_after_reopening_only_its_history",
+    "test_scheduler.SchedulerExecutionTests.test_reopening_never_delivers_a_forgotten_pending_plan_result",
     "test_text_session.DesktopSessionTests.test_window_closes_while_pending_work_is_still_draining",
     "test_text_session.DesktopSessionTests.test_capture_priority_ends_on_final_not_on_button_release",
     "test_scheduler.SchedulerExecutionTests.test_session_defers_plan_during_capture_then_starts_once_without_resubmit",

@@ -1276,6 +1276,56 @@ with profile_owner(profile):
         self.assertEqual(background_history(reopened, self.conv, memory.history(self.conv)), {})
         self.assertEqual(self.count["read_a"], 1)
 
+    async def test_reopening_never_delivers_a_forgotten_pending_plan_result(self):
+        import io
+        from contextlib import redirect_stdout
+        from time import perf_counter
+        from unittest.mock import patch
+
+        from jarvis.__main__ import text_session
+        from jarvis.memory import Memory
+
+        profile = ProfilePaths(self.root / "p")
+        memory = Memory(profile)
+        self.conv = memory.create_conversation(datetime.now(timezone.utc))
+        self.gate.set()
+
+        async def complete(capability):
+            request, state = self.plan(capability)
+            memory.record_request(self.conv, request, origin=self.origin)
+            result = await self.scheduler.run_ready_reads(
+                state.identity, request, self.conv, origin=self.origin, catalog=self.catalog,
+                workers=self.workers, verifiers=self.verifiers, requirements=lambda auth: ((), ()))
+            self.assertEqual(result.lifecycle, GoalLifecycle.SUCCEEDED)
+            return result
+
+        def reopen(conversation_id):
+            output = io.StringIO()
+            with patch("sys.stdin", io.StringIO()), redirect_stdout(output):
+                self.assertEqual(text_session(
+                    profile, perf_counter(), hub=None, conversation_id=conversation_id,
+                    catalog=self.catalog, workers=self.workers, verifiers=self.verifiers), 0)
+            return output.getvalue()
+
+        forgotten = await complete("read_a")
+        other = memory.create_conversation(datetime.now(timezone.utc))
+        self.assertNotIn("Doğrulanan sonuç:", await asyncio.to_thread(reopen, other))
+        self.assertIn(forgotten, self.core.pending_results(self.conv))
+        self.assertTrue(memory.forget_conversation(self.conv))
+        self.assertNotIn("Doğrulanan sonuç:", await asyncio.to_thread(reopen, self.conv))
+        self.assertIn(forgotten, self.core.pending_results(self.conv))
+
+        fresh = await complete("read_b")
+        self.assertIn(fresh, self.core.pending_results(self.conv))
+        for _ in range(21):
+            request = self.origin.create(uuid4().hex, datetime.now(timezone.utc), text="Yeni sohbet")
+            memory.record_request(self.conv, request, origin=self.origin)
+        visible = await asyncio.to_thread(reopen, self.conv)
+        self.assertIn("Doğrulanan sonuç: read_b", visible)
+        self.assertNotIn("Doğrulanan sonuç: read_a", visible)
+        self.assertNotIn("Doğrulanan sonuç:", await asyncio.to_thread(reopen, self.conv))
+        self.assertEqual(self.count, {"read_a": 1, "read_b": 1})
+
     async def test_ready_driver_runs_independent_steps_without_manual_rescan(self):
         request, state = self.plan("read_a", "read_b")
         task = asyncio.create_task(self.scheduler.run_ready_reads(
