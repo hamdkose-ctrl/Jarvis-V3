@@ -741,11 +741,9 @@ def main() -> int:
                         and args.configure_free is None)
     if default_personal:
         route = hub.route_for(ModelClass.BRAIN)
-    if route is not None and route.provider_id == "gemini" and (
-            task_class is None or args.desktop or args.voice_model_dir is not None
-            or args.resume_conversation is not None or args.allow_remote_recall):
-        parser.error("Gemini kişisel JARVIS rotası değildir; yalnız açık geliştirici denemesi.")
-    # Regular personal prompts may use Cloudflare. A user explicitly sharing saved
+    if route is not None and route.provider_id == "gemini" and args.allow_remote_recall:
+        parser.error("Gemini ile geniş hafıza paylaşımı kapalı. Bunun için başka bir rotayı açıkça seçin.")
+    # Regular personal prompts may use the configured free alternatives. A user explicitly sharing saved
     # memory must separately choose to allow the alternate destination as well.
     allow_alternative = args.allow_free_alternative or (default_personal and not args.allow_remote_recall)
     if args.allow_remote_recall and (route is None or managing_memory or args.configure_free is not None):

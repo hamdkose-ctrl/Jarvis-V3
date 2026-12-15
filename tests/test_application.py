@@ -804,11 +804,11 @@ raise SystemExit(app.main())
                                 input="Merhaba\n", capture_output=True, text=True,
                                 encoding="utf-8", timeout=20, env=self.env)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("groq/openai/gpt-oss-20b", result.stdout)
+        self.assertIn("gemini/gemini-3.5-flash-lite", result.stdout)
         self.assertIn("credential_missing", result.stdout)
 
-    def test_alternative_rejects_local_and_diagnostic_primary(self):
-        for args in (["--provider", "gemini", "--model", "gemini-3.5-flash-lite",
+    def test_alternative_rejects_routes_without_approved_alternate(self):
+        for args in (["--provider", "cloudflare", "--model", "@cf/openai/gpt-oss-20b",
                       "--task-class", "brain", "--allow-free-alternative"],
                      ["--provider", "llama.cpp", "--model", "qwen2.5-coder:7b",
                       "--allow-free-alternative"]):
