@@ -20,9 +20,11 @@ from .request import Request, RequestOrigin, RequestSource, require_text
 from .runtime import Correlation, GoalIdentity, GoalLifecycle
 
 
-class _TerminalPlanReplay(GoalConflict):
-    def __init__(self, state):
-        super().__init__("terminal_plan_replay")
+class _PlanStartRejected(GoalConflict):
+    """A current, scoped Core snapshot proves this driver cannot start."""
+
+    def __init__(self, state, reason):
+        super().__init__(reason)
         self.state = state
 
 
@@ -530,13 +532,14 @@ class CanonicalScheduler:
             raise GoalConflict("goal_scope_mismatch")
         state = await asyncio.to_thread(self.core.read, goal.goal_id, conversation_id,
                                         request, origin=origin)
-        if state.identity != goal or (state.current_plan is not None and
-                state.current_plan.request_id != request.request_id):
+        if state.identity != goal:
             raise GoalConflict("goal_scope_mismatch")
         if expected_plan_version is not None and state.plan_version != expected_plan_version:
-            raise GoalConflict("stale_plan_driver")
+            raise _PlanStartRejected(state, "stale_plan_driver")
+        if state.current_plan is not None and state.current_plan.request_id != request.request_id:
+            raise GoalConflict("goal_scope_mismatch")
         if reject_terminal_start and state.lifecycle in TERMINAL:
-            raise _TerminalPlanReplay(state)
+            raise _PlanStartRejected(state, "terminal_plan_replay")
         if expected_version is not None and state.version != expected_version:
             raise GoalConflict("stale_plan_driver")
         if state.current_plan is None or state.lifecycle not in RUNNABLE:
@@ -761,7 +764,7 @@ class SchedulerSession:
             binding = self._bindings.get(state.identity)
             if (self._closing or step is None or type(approved) is not int
                     or step.action.arguments[0].value != approved
-                    or binding is not None and binding.key == (state.identity, state.plan_version)):
+                    or binding is not None and binding.key[1] >= state.plan_version):
                 return False
             self._submit(state, request, conversation_id, origin=origin, instruction=Instruction(request, step.action))
             return True
@@ -774,6 +777,8 @@ class SchedulerSession:
     def _submit(self, state, request, conversation_id, *, origin, instruction=None, resumed=False):
         plan = state.current_plan
         binding = self._bindings.get(state.identity)
+        if binding is not None and state.plan_version < binding.key[1]:
+            return  # A stale submission cannot revoke the newer live plan.
         if plan is None or state.lifecycle not in RUNNABLE:
             if binding is not None:
                 binding.revoked.set()
@@ -826,8 +831,9 @@ class SchedulerSession:
             if current is None or current[1] is not future:
                 return
             self._pending.pop(binding.key)
-            if (isinstance(result, GoalState) and result.plan_version == plan_version
-                    and result.lifecycle in TERMINAL and self._bindings.get(goal) is binding):
+            if (isinstance(result, GoalState) and result.identity == goal
+                    and (result.plan_version != plan_version or result.lifecycle in TERMINAL)
+                    and self._bindings.get(goal) is binding):
                 self._bindings.pop(goal)
         if error is not None:
             self._report("Planın sonucu doğrulanamadı.")
@@ -871,8 +877,8 @@ class SchedulerSession:
                 wait_control=self._capture_released.wait, expected_plan_version=plan_version,
                 expected_version=submitted_version if allowed else None, allow_local_change=allowed,
                 reject_terminal_start=True)
-        except _TerminalPlanReplay as replay:
-            return replay.state  # Do not present an already delivered result again.
+        except _PlanStartRejected as rejected:
+            return rejected.state  # Retire the rejected binding without presenting a result.
         except GoalConflict:
             return  # A newer Core decision owns this goal now.
         except (OSError, ValueError):

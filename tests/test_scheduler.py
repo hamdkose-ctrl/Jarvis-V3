@@ -1183,6 +1183,79 @@ with profile_owner(profile):
         self.assertEqual(self.count["read_a"], 1)
         self.assertEqual(len(reports), 1)
 
+    async def test_session_discards_replayed_binding_after_newer_plan_finishes(self):
+        old_request, old = self.plan("read_a")
+        old_started, release_old, new_started, release_new, new_finished = (Event() for _ in range(5))
+        calls, reports = [], []
+        fixture_root = self.root
+
+        class Reader:
+            async def run(self, auth, *, correlation):
+                key = auth.capability.capability_id
+                calls.append(key)
+                if key == "read_a":
+                    old_started.set()
+                    if not await asyncio.to_thread(release_old.wait, 5):
+                        raise RuntimeError("test did not release the old worker")
+                else:
+                    new_started.set()
+                    if not await asyncio.to_thread(release_new.wait, 5):
+                        raise RuntimeError("test did not release the new worker")
+                return fixture_result(auth, correlation, (fixture_root / key).read_text(encoding="utf-8"))
+
+        def report(result):
+            reports.append(result)
+            if isinstance(result, GoalState) and result.steps[0].observed == "read_b":
+                new_finished.set()
+
+        async def idle(session):
+            while session._pending:
+                await asyncio.sleep(0.01)
+
+        session = SchedulerSession(self.core, catalog=self.catalog,
+                                   workers={key: Reader() for key in self.workers},
+                                   verifiers=self.verifiers, report=report)
+        try:
+            session.submit(old, old_request, self.conv, origin=self.origin)
+            self.assertTrue(await asyncio.to_thread(old_started.wait, 5))
+            live = self.current(old_request, old)
+            ref = live.card.reference
+            origin = replace(self.origin, available_references=(ref,))
+            request = origin.create(uuid4().hex, datetime.now(timezone.utc),
+                                    text="Diğer dosyayı oku", context=(ref,))
+            decision = BrainDecision(request, DecisionKind.TASK, "Diğer dosyayı oku", GoalRelation.CHANGE,
+                                     task_shape=TaskShape.DIRECT, references=(ref,))
+            revised = self.core.resolve(decision, self.conv, origin=origin, cards=(live.card,)).state
+            proposal = PlanProposal(revised.identity, revised.version, TaskShape.LONG,
+                                    request.request_id, revised.plan_version,
+                                    (PlanStep(uuid4().hex, ActionProposal("read_b"), "Oku", "observed"),))
+            installed = self.core.install_plan(proposal, request, self.conv, origin=origin,
+                                               catalog=self.catalog)
+            session.submit(installed, request, self.conv, origin=origin)
+            self.assertTrue(await asyncio.to_thread(new_started.wait, 5))
+            current_binding = session._bindings[old.identity]
+            session.submit(old, old_request, self.conv, origin=self.origin)
+            self.assertIs(session._bindings[old.identity], current_binding)
+            self.assertFalse(current_binding.revoked.is_set())
+            release_new.set()
+            self.assertTrue(await asyncio.to_thread(new_finished.wait, 5))
+            release_old.set()
+            await asyncio.wait_for(idle(session), 5)
+            self.assertFalse(session._bindings)
+            final = self.current(old_request, old)
+            self.assertEqual(final.lifecycle, GoalLifecycle.SUCCEEDED)
+            self.assertEqual(final.steps[0].observed, "read_b")
+
+            session.submit(old, old_request, self.conv, origin=self.origin)
+            await asyncio.wait_for(idle(session), 5)
+            self.assertEqual(calls, ["read_a", "read_b"])
+            self.assertEqual(reports, [final])
+            self.assertFalse(session._bindings, "Rejected old plan kept a runtime binding")
+        finally:
+            release_new.set()
+            release_old.set()
+            await asyncio.to_thread(session.close)
+
     async def test_session_keeps_resume_sent_during_paused_driver_exit(self):
         request, state = self.plan("read_a")
         reports = []
