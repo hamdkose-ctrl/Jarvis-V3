@@ -1,7 +1,7 @@
 """Explicit live 09 acceptance probe; synthetic data only, never a CI model call.
 
 Uses the selected existing provider, Brain, Core, catalog and Worker boundary.
-Only a known read-only fixture chain is exercised. No scheduler or external effects.
+Only a known read-only fixture chain is exercised through the canonical runtime.
 """
 import argparse
 import asyncio
@@ -17,7 +17,6 @@ from jarvis.brain import BrainContractError, decide
 from jarvis.capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
 from jarvis.catalog import Catalog, CatalogEntry
 from jarvis.context import build_context
-from jarvis.core import Authorization
 from jarvis.core_goals import GoalConflict, GoalCore, GoalResolution, describe_resolution
 from jarvis.decision import DecisionKind, GoalRelation, TaskShape
 from jarvis.memory import Memory
@@ -27,7 +26,8 @@ from jarvis.provider import ModelClass, ProviderError
 from jarvis.provider_catalog import provider_hub
 from jarvis.request import ContextReference, RequestOrigin, RequestSource
 from jarvis.runtime import Correlation, EffectState, ResultStatus
-from jarvis.worker import Receipt, WorkerResult, execute
+from jarvis.scheduler import CanonicalScheduler, ready_candidates
+from jarvis.worker import WorkerResult
 
 
 def fixture_read_input(request, action):
@@ -51,7 +51,7 @@ def fixture_catalog():
                    ValueKind.TEXT, EffectKind.READ_ONLY),
     )
     return Catalog(CapabilityHub(caps), tuple(CatalogEntry(c.capability_id, c.summary, c.summary)
-                                               for c in caps), read_input=fixture_read_input)
+                                               for c in caps), bind_input=fixture_read_input)
 
 
 def expected_chain(plan, factor):
@@ -182,18 +182,16 @@ async def run_case(provider, credential_profile, route):
                                 created_at=datetime.now(timezone.utc))
             return installed, request, origin, chain
 
+        scheduler = CanonicalScheduler(core)
         async def observe(state, request, origin, step):
-            trace = Correlation.from_request(request, goal=state.identity, plan_version=state.plan_version,
-                                            step_id=step.step_id, attempt_id=uuid4().hex)
-            verdict = core.authorize_plan_step(trace, request, conversation, origin=origin, catalog=catalog)
-            if not isinstance(verdict, Authorization):
-                raise GoalConflict("worker_not_authorized")
-            receipt = await execute(verdict, workers, verdict.scope, verifiers=verifiers,
-                revalidate_plan=lambda auth: core.revalidate_plan_authorization(
-                    auth, conversation, origin=origin, catalog=catalog))
-            if not isinstance(receipt, Receipt):
+            selected = next((c for c in ready_candidates(state) if c.step_id == step.step_id), None)
+            if selected is None:
+                raise GoalConflict("step_not_ready")
+            result = await scheduler.run_read_step(selected, request, conversation, origin=origin,
+                                                  catalog=catalog, workers=workers, verifiers=verifiers)
+            if result is None:
                 raise GoalConflict("worker_receipt_missing")
-            return core.record_plan_receipt(receipt, conversation, origin=origin, catalog=catalog)
+            return result
 
         try:
             first, request, origin, chain = await turn(

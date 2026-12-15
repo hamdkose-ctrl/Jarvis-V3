@@ -674,7 +674,7 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual(self.records(), before)
         self.assertEqual(command("--show-conversation", "0" * 32).returncode, 1)
 
-    def test_remote_selection_missing_key_is_local_error_without_ollama(self):
+    def test_remote_selection_missing_key_is_local_error_without_local_engine(self):
         result = subprocess.run(
             [*self.command, "--provider", "groq", "--model", "openai/gpt-oss-20b"],
             input="Türkçe deneme\n", capture_output=True, text=True, encoding="utf-8",
@@ -709,7 +709,7 @@ class ApplicationTests(unittest.TestCase):
 
     def test_alternative_requires_explicit_supported_primary(self):
         for args in (["--allow-free-alternative"],
-                       ["--provider", "ollama", "--model", "qwen2.5:3b", "--allow-free-alternative"]):
+                       ["--provider", "llama.cpp", "--model", "qwen2.5-coder:7b", "--allow-free-alternative"]):
             result = subprocess.run([*self.command, *args], capture_output=True,
                                     text=True, encoding="utf-8", timeout=20, env=self.env)
             self.assertEqual(result.returncode, 2)

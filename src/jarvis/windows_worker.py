@@ -3,7 +3,7 @@
 import asyncio
 from datetime import datetime
 from pathlib import Path
-from threading import Event
+from threading import Event, Lock
 from time import monotonic
 
 from .capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
@@ -90,22 +90,43 @@ def _valid_windows(windows, path):
 
 class WindowsWorker:
     catalog = Catalog(CapabilityHub(_CAPABILITIES), tuple(
-        CatalogEntry(c.capability_id, c.capability_id, c.summary) for c in _CAPABILITIES), read_input=read_instruction)
+        CatalogEntry(c.capability_id, c.capability_id, c.summary) for c in _CAPABILITIES), bind_input=read_instruction)
 
     def __init__(self, device: WindowsDevice):
         self.device = device
+        self._volume_lock = Lock()
         self.registry = {c.capability_id: self for c in self.catalog.hub.capabilities}
         self.verifiers = dict.fromkeys(self.registry, _verify)
 
     async def run(self, authorization: Authorization, *, correlation: Correlation) -> WorkerResult:
+        if authorization.correlation is not None and authorization.proposal.capability_id not in _READ_ONLY:
+            raise ValueError("planned Windows change requires live effect admission")
+        return await self._run_native(authorization, correlation)
+
+    async def run_guarded(self, authorization: Authorization, admit) -> WorkerResult:
+        if (authorization.correlation is None or not callable(admit)
+                or authorization.proposal.capability_id != "pc.set_volume"):
+            raise ValueError("unsupported guarded Windows change")
+        return await self._run_native(authorization, authorization.correlation, admit)
+
+    async def _run_native(self, authorization, correlation, admit=None):
         cancelled = Event()
+
+        def perform():
+            if authorization.proposal.capability_id == "pc.set_volume":
+                # Share physical access with direct volume controls. The live
+                # Core check then occurs after acquiring this lock and target.
+                with self._volume_lock:
+                    return self._perform(authorization, cancelled, correlation, admit)
+            return self._perform(authorization, cancelled, correlation, admit)
+
         try:
-            return await asyncio.to_thread(self._perform, authorization, cancelled, correlation)
+            return await asyncio.to_thread(perform)
         except asyncio.CancelledError:
             cancelled.set()
             raise
 
-    def _perform(self, authorization, cancelled, correlation):
+    def _perform(self, authorization, cancelled, correlation, admit=None):
         action = authorization.proposal
         key = action.capability_id
         value = action.arguments[0].value
@@ -141,6 +162,8 @@ class WindowsWorker:
                     return failure("windows_target_unverified")
                 if cancelled.is_set():
                     return failure("windows_cancelled")
+                if admit is not None and admit() is not True:
+                    return failure("windows_effect_not_admitted")
                 if before.value != value:
                     attempted = True
                     self.device.write_level(key, before.target, value)

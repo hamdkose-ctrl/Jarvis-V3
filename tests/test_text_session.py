@@ -7,17 +7,136 @@ import unittest
 from contextlib import redirect_stdout
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import Event, Thread
 from time import perf_counter
 from unittest.mock import patch
 from uuid import uuid4
 
 from jarvis.__main__ import text_session
+from jarvis.conversation_view import Control
 from jarvis.credentials import ProfileSecrets
+from jarvis.desktop_session import DesktopSession
 from jarvis.memory import Memory
 from jarvis.paths import ProfilePaths
 from jarvis.provider import (ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding,
                              ProviderError, ProviderHub, ProviderProblem)
 from jarvis.request import RequestOrigin, RequestSource
+
+
+class DesktopSessionTests(unittest.TestCase):
+    def test_desktop_confirmation_previews_exact_volume_and_rejects_close(self):
+        ui = DesktopSession(None)
+        confirmed = []
+        ask = ui.confirm_plan_volume
+        t = Thread(target=lambda: confirmed.append(ask(26)))
+        t.start()
+        try:
+            code, details = ui._events.get(timeout=1)
+            self.assertEqual(confirmed, [], "preview itself must not approve the action")
+            with patch("tkinter.messagebox.askyesno", return_value=True) as prompt:
+                ui._consume(code, details)
+            self.assertIn("%26", prompt.call_args.args[1])
+        finally:
+            ui.close()
+            t.join(timeout=2)
+        self.assertEqual(confirmed, [True])
+        self.assertFalse(ask(26))
+
+    def test_capture_priority_ends_on_final_not_on_button_release(self):
+        self._capture_priority_waits_for_stream_return(close=False)
+
+    def test_window_close_does_not_release_active_capture(self):
+        self._capture_priority_waits_for_stream_return(close=True)
+
+    def _capture_priority_waits_for_stream_return(self, *, close):
+        ui = DesktopSession(None)
+        transitions = []
+        stopping, finish = Event(), Event()
+
+        class Audio:
+            PortAudioError = OSError
+
+        def held_capture(_recognizer, _audio, _device, stop, **_):
+            if stop.wait(3):
+                stopping.set()
+            finish.wait(3)
+            return None, None
+
+        with patch("jarvis.desktop_session.open_microphone",
+                   return_value=(object(), Audio(), None)), patch(
+                       "jarvis.desktop_session.capture", side_effect=held_capture):
+            ui.configure(None, None, None, Path("controlled"), None, (), transitions.append)
+            _, (_, _, _, mic, _) = ui._events.get_nowait()
+            ui._microphone = mic  # Tk rendering is out of scope; use the real capture controls.
+            ui._control(Control.BEGIN_CAPTURE)
+            try:
+                self.assertEqual(transitions, [True])
+                if close:
+                    ui.close()
+                else:
+                    ui._control(Control.END_CAPTURE)
+                self.assertTrue(stopping.wait(3))
+                self.assertEqual(transitions, [True])
+            finally:
+                finish.set()
+                ui._capture_thread.join(timeout=3)
+            self.assertFalse(ui._capture_thread.is_alive())
+            ui._consume(*ui._events.get_nowait())
+            self.assertEqual(transitions, [True, False])
+
+    def test_window_closes_while_pending_work_is_still_draining(self):
+        started, draining, release, completed = (Event() for _ in range(4))
+
+        class Root:
+            visible = True
+            def title(self, _title):
+                pass
+
+            def minsize(self, *_size):
+                pass
+
+            def protocol(self, _name, close):
+                self.close_window = close
+
+            def after(self, *_args):
+                pass
+
+            def destroy(self):
+                self.visible = False
+
+            def mainloop(self):
+                try:
+                    self.assert_window_close()
+                except BaseException as error:
+                    self.error = error
+                finally:
+                    release.set()
+
+        root = Root()
+
+        def assert_window_close():
+            self.assertTrue(started.wait(3))
+            root.close_window()
+            self.assertTrue(draining.wait(3))
+            self.assertFalse(completed.is_set())
+            self.assertFalse(root.visible, "window stays visible until background work finishes")
+
+        def session(ui):
+            started.set()
+            for _ in ui.requests():
+                raise AssertionError("no user request expected")
+            draining.set()
+            if not release.wait(3):
+                return 1
+            completed.set()
+            return 0
+
+        root.assert_window_close = assert_window_close
+        root.error = None
+        self.assertEqual(DesktopSession(root).run(session), 0)
+        if root.error is not None:
+            raise root.error
+        self.assertTrue(completed.is_set())
 
 
 class TextSessionTests(unittest.TestCase):

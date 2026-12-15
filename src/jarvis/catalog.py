@@ -45,15 +45,15 @@ class Catalog:
     hub: CapabilityHub
     entries: tuple[CatalogEntry, ...] = ()
     # Optional developer-owned domain input binding; it cannot authorize a proposal.
-    read_input: "Callable[[Request, ActionProposal | None], Instruction | None] | None" = field(
+    bind_input: "Callable[[Request, ActionProposal | None], Instruction | None] | None" = field(
         default=None, repr=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.hub, CapabilityHub) or type(self.entries) is not tuple or not all(
                 isinstance(item, CatalogEntry) for item in self.entries):
             raise ValueError("invalid catalog")
-        if self.read_input is not None and not callable(self.read_input):
-            raise ValueError("invalid read input binding")
+        if self.bind_input is not None and not callable(self.bind_input):
+            raise ValueError("invalid domain input binding")
         ids = [item.entry_id for item in self.entries]
         if len(set(ids)) != len(ids):
             raise ValueError("duplicate catalog entry")

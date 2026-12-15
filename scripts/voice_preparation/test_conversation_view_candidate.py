@@ -1,3 +1,4 @@
+import gc
 import unittest
 from dataclasses import replace
 from jarvis.conversation_view import (
@@ -56,7 +57,7 @@ class TkViewTests(unittest.TestCase):
             self.root = tk.Tk()
         except tk.TclError as exc:
             self.skipTest(str(exc))
-        self.addCleanup(self.root.destroy)
+        self.addCleanup(self._close_view)
         self.root.withdraw()
         self.sent, self.controls = [], []
         self.accept = True
@@ -67,6 +68,13 @@ class TkViewTests(unittest.TestCase):
                                      submit=submit, control=self.controls.append)
         self.view.frame.pack()
         self.root.update_idletasks()
+
+    def _close_view(self):
+        self.root.destroy()
+        self.view = self.root = None
+        # Tcl must be collected on the creating thread, before the next
+        # case starts another worker that can trigger cyclic GC.
+        gc.collect()
 
     def test_real_widgets_render_literal_truth_and_owner_history(self):
         self.view.render(snapshot())
@@ -175,6 +183,7 @@ class DesktopFlowTests(unittest.TestCase):
         self.assertIn(Activity.THINKING, finished.activities)
 
     def test_desktop_microphone_uses_one_released_turn_and_the_same_receipt(self):
+        self.addCleanup(gc.collect)
         import tkinter as tk
         from pathlib import Path
         from tempfile import TemporaryDirectory
@@ -263,6 +272,7 @@ class DesktopFlowTests(unittest.TestCase):
             self.assertIn(typed.reply, observed[3])
 
     def test_desktop_sends_clock_to_shared_session_and_renders_receipt(self):
+        self.addCleanup(gc.collect)
         import tkinter as tk
         from pathlib import Path
         from tempfile import TemporaryDirectory

@@ -61,8 +61,8 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 | 06 | Refleks ve ilk Windows araçları | TAMAMLANDI | 05 | İlk kullanılabilir yazılı PC asistanı. |
 | 07 | Ses ve persona | DAR TESLİM BİRLEŞTİ | 06; ses olayları 01'de tanımlanan aynı girişten gider. | İlk gerçek voice-first JARVIS. |
 | 08 | Hedef ve yaşam döngüsü | TAMAMLANDI | 05–07 | Tek kalıcı görev gerçeği. |
-| 09 | Planlama | AKTİF | 08 | Tek planlama sözleşmesi. |
-| 10 | Canonical Scheduler | BAŞLANMADI | 08–09 | Çok görevli tek motor. |
+| 09 | Planlama | TAMAMLANDI | 08 | Tek planlama sözleşmesi. |
+| 10 | Canonical Scheduler | AKTİF | 08–09 | Çok görevli tek motor. |
 | 11 | Kalıcı sonuç ve etkiler | BAŞLANMADI | 08–10 | Güvenilir teslim ve restart. |
 | 12 | Hafıza ve kişisel uyum | BAŞLANMADI | 03,08,11 | Kullanıcıyı tanıyan JARVIS. |
 | 13 | Windows masaüstü uzmanı | BAŞLANMADI | 06,10–11 | Gerçek bilgisayar kontrolü. |
@@ -308,7 +308,7 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. 21.6 deney hedefleri: konuşma bit
 
 ### 09 — Planlama
 
-**Durum:** AKTİF — #25
+**Durum:** TAMAMLANDI — #25, ana dal `212337e`
 **Bağımlılık:** 08  
 **Kazanım:** Tek planlama sözleşmesi.
 
@@ -326,7 +326,9 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. 21.6 deney hedefleri: konuşma bit
 
 ### 10 — Canonical Scheduler
 
-**Durum:** BAŞLANMADI  
+- 15 Aralık 2026 kullanıcı kararı (02.1/02.4 yerel uygulama güncellemesi): Tek isteğe bağlı Jarvis yerel Brain rotası artık llama.cpp ile ön ölçüm ve çıkarımı aynı sürümde yapar. Bu aşamada açıkça seçilen, ölçülen tek Windows/CUDA model profili desteklenir; kurulu Ollama modellerini otomatik listeleme, diğer donanım/model profilleri ve dinamik model seçimi bu teslimin parçası değildir. Ollama kurulumu silinmez; uzak rotalar değişmez. Otomatik indirme, kurulum veya uzak modele geçiş yok.
+
+**Durum:** AKTİF — #28
 **Bağımlılık:** 08–09  
 **Kazanım:** Çok görevli tek motor.
 

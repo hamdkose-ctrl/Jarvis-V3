@@ -1,9 +1,10 @@
 """Tk input and presentation for the existing JARVIS session."""
 
 from collections import deque
+from concurrent.futures import Future
 from datetime import datetime, timezone
 from queue import Queue, SimpleQueue
-from threading import Event, RLock, Thread
+from threading import Event, Lock, RLock, Thread
 from uuid import uuid4
 
 from .conversation_view import Activity, Control, ConversationView, Message, Snapshot, Speaker
@@ -18,7 +19,10 @@ class DesktopSession:
         self._messages = deque(maxlen=40)
         self._audio_lock = RLock()
         self._closed = Event()
+        self._confirmation_lock = Lock()
+        self._confirmation = None
         self._capture_stop = self._capture_ready = self._capture_thread = None
+        self._capture_priority = None
         self._busy = False
         self._status = ""
         self._working = False
@@ -30,7 +34,9 @@ class DesktopSession:
         self.view = None
         self.exit_code = 1
 
-    def configure(self, text_origin, voice_origin, output, voice_model_dir, microphone, history):
+    def configure(self, text_origin, voice_origin, output, voice_model_dir, microphone, history,
+                  capture_priority=None):
+        self._capture_priority = capture_priority
         mic = None
         if voice_model_dir is not None:
             try:
@@ -78,17 +84,21 @@ class DesktopSession:
 
     def _capture(self, stop, ready):
         rec, sd, device = self._microphone
+        event = ("final", None)
         try:
             with self._audio_lock:
                 if self._output is not None and not self._output.stop():
                     raise VoiceInputError("Önceki ses akışı kapanmadı.")
-            if self._closed.is_set() or stop.is_set():
-                self._events.put(("final", None))
-                return
-            final, _ = capture(rec, sd, device, stop, ready=ready, origin=self._voice_origin)
-            self._events.put(("final", final))
+            if not self._closed.is_set() and not stop.is_set():
+                final, _ = capture(rec, sd, device, stop, ready=ready, origin=self._voice_origin)
+                event = ("final", final)
         except (OSError, ValueError, RuntimeError, sd.PortAudioError):
-            self._events.put(("mic_error", None))
+            event = ("mic_error", None)
+        finally:
+            # capture() owns the stream context; close/stop only requests exit.
+            if self._capture_priority is not None:
+                self._capture_priority(False)
+        self._events.put(event)
 
     def _control(self, control):
         if self._closed.is_set() or not isinstance(control, Control):
@@ -99,7 +109,15 @@ class DesktopSession:
             self._capture_stop, self._capture_ready = Event(), Event()
             self._capture_thread = Thread(target=self._capture, daemon=True,
                                           args=(self._capture_stop, self._capture_ready))
-            self._capture_thread.start()
+            if self._capture_priority is not None:
+                self._capture_priority(True)
+            try:
+                self._capture_thread.start()
+            except RuntimeError:
+                self._capture_thread = None
+                if self._capture_priority is not None:
+                    self._capture_priority(False)
+                self._events.put(("mic_error", None))
         elif control is Control.END_CAPTURE:
             if self._capture_stop is not None:
                 self._capture_stop.set()
@@ -117,11 +135,35 @@ class DesktopSession:
 
             Thread(target=audio_control, daemon=True).start()
 
+    def confirm_plan_volume(self, level):
+        with self._confirmation_lock:
+            if self._closed.is_set() or self._confirmation is not None:
+                return False
+            decision = self._confirmation = Future()
+            self._events.put(("confirm_volume", (level, decision)))
+        return decision.result()
+
+    def _answer_confirmation(self, decision, approved):
+        with self._confirmation_lock:
+            if self._confirmation is decision:
+                self._confirmation = None
+                decision.set_result(approved is True and not self._closed.is_set())
+
     def close(self):
         self._closed.set()
+        with self._confirmation_lock:
+            decision = self._confirmation
+        if decision is not None:
+            self._answer_confirmation(decision, False)
         if self._capture_stop is not None:
             self._capture_stop.set()
         self._requests.put(None)
+
+    def _detach(self):
+        # End UI input and close the window immediately. The application
+        # thread still owns its scheduler drain after mainloop returns.
+        self.close()
+        self.root.destroy()
 
     def _consume(self, code, value):
         if code == "ready":
@@ -155,6 +197,18 @@ class DesktopSession:
                 self._status = ""
                 self._busy = True
                 self._requests.put(value)
+        elif code == "confirm_volume":
+            from tkinter import TclError, messagebox
+            level, decision = value
+            approved = False
+            try:
+                if not self._closed.is_set():
+                    approved = messagebox.askyesno("JARVIS", f"Bu planda Windows sesini %{level} yapmaya izin veriyor musun?",
+                                                   default="no", parent=self.root)
+            except TclError:
+                pass  # A closed window cannot grant permission.
+            finally:
+                self._answer_confirmation(decision, approved)
         elif code == "audio_done":
             self._audio_busy = False
 
@@ -209,7 +263,7 @@ class DesktopSession:
         thread = Thread(target=work)
         self.root.title("JARVIS")
         self.root.minsize(650, 460)
-        self.root.protocol("WM_DELETE_WINDOW", self.close)
+        self.root.protocol("WM_DELETE_WINDOW", self._detach)
         thread.start()
         self._refresh(thread)
         self.root.mainloop()

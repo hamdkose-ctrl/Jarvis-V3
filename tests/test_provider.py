@@ -328,7 +328,7 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
         hub = provider_hub()
         brain = hub.route_for(ModelClass.BRAIN)
         self.assertEqual(brain.provider_id, "gemini")
-        local = hub.route_for(ModelClass.BRAIN, provider_id="ollama", model_id="qwen2.5:3b")
+        local = hub.route_for(ModelClass.BRAIN, provider_id="llama.cpp", model_id="qwen2.5-coder:7b")
         self.assertIs(local.access, ModelAccess.LOCAL)
         self.assertEqual(hub.alternatives_for(local, ModelClass.BRAIN), ())
         self.assertNotIn(local, hub.alternatives_for(brain, ModelClass.BRAIN))
@@ -357,7 +357,7 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             replace(self.call, task_class=ModelClass.BRAIN)
         with self.assertRaises(ProviderError):
-            hub.route_for(ModelClass.CODE, provider_id="ollama", model_id="qwen2.5:3b")
+            hub.route_for(ModelClass.CODE, provider_id="llama.cpp", model_id="qwen2.5-coder:7b")
         with self.assertRaises(ProviderError):
             hub.route_for(ModelClass.CODE, provider_id="groq")
 

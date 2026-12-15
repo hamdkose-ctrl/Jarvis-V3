@@ -29,12 +29,15 @@ from .core_goals import (
 )
 from .decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape
 from .plan_model import PlanUnavailable, propose_plan
+from .resource_probe import WindowsResourceProbe
+from .scheduler import SchedulerSession
 from .windows_device import WindowsDevice
 from .windows_worker import WindowsWorker
 from .worker import Receipt, describe as step_describe, execute
 from .permission import apply as permission_apply
 from .credentials import CredentialError, ProfileSecrets
-from .provider import ModelAccess, ModelClass, ProviderError
+from .llama_cpp_adapter import LlamaCppAdapter
+from .provider import ModelAccess, ModelClass, ProviderError, ProviderHub, ProviderProblem
 from .provider_catalog import provider_hub
 from .provider_http import valid_bearer, valid_cloudflare_account
 from .reflex import propose_reflex
@@ -215,7 +218,7 @@ def run_local_control(profile, started, proposal):
 def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                  allow_alternative=False, task_class=None, conversation_id=None,
                  voice_model_dir=None, microphone=None, speech_model_dir=None, speaker=None,
-                 desktop=None, catalog=None, workers=None) -> int:
+                 desktop=None, catalog=None, workers=None, verifiers=None) -> int:
     memory = Memory(profile)
     goal_core = GoalCore(profile)
     if conversation_id is not None:
@@ -231,6 +234,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
     worker = WindowsWorker(WindowsDevice())
     catalog = worker.catalog if catalog is None else catalog
     planning_workers = worker.registry if workers is None else workers
+    planning_verifiers = (worker.verifiers if workers is None else {}) if verifiers is None else verifiers
     interactive = desktop is None and source is RequestSource.TEXT and sys.stdin is not None and sys.stdin.isatty()
     output = None
     if speech_model_dir is not None:
@@ -257,10 +261,23 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
         if desktop is not None:
             desktop.request_status(message)
 
+    def plan_notice(message):
+        print("JARVIS: " + message, flush=True)
+        if desktop is not None:
+            desktop.notice(message)
+
+    plans = SchedulerSession(goal_core, catalog=catalog, workers=planning_workers,
+                             verifiers=planning_verifiers, report=plan_notice,
+                             resource_probe=WindowsResourceProbe())
+    if isinstance(hub, ProviderHub) and any(isinstance(item.adapter, LlamaCppAdapter) for item in hub.bindings):
+        hub = replace(hub, bindings=tuple(
+            replace(item, adapter=item.adapter.with_admission(plans.acquire_model_load))
+            if isinstance(item.adapter, LlamaCppAdapter) else item for item in hub.bindings))
     on_working = None if desktop is None else desktop.working
     if desktop is not None:
         desktop.configure(text_origin, voice_origin, output, voice_model_dir, microphone,
-                          () if conversation_id is None else memory.history(conversation_id))
+                          () if conversation_id is None else memory.history(conversation_id),
+                          plans.set_capture_active)
         requests = desktop.requests()
     elif source is RequestSource.VOICE:
         requests = microphone_finals(origin, voice_model_dir, microphone, output=output)
@@ -367,7 +384,10 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                            request=request, error_code=error.problem.value)
                     wait = (f" Yaklaşık {error.retry_after} saniye sonra tekrar denenebilir."
                             if error.retry_after is not None else "")
-                    request_status("Model yanıtı alınamadı (" + error.problem.value + ")." + wait)
+                    if error.problem is ProviderProblem.LOCAL_CAPACITY:
+                        request_status("Yerel model başlatılmadı: çalışma belleği doğrulanamadı, kaynak yetersiz veya kayıt sürüyor.")
+                    else:
+                        request_status("Model yanıtı alınamadı (" + error.problem.value + ")." + wait)
                 except KeyboardInterrupt:
                     record(log, session_id, "model.cancelled", "cancelled", received, request=request)
                     raise
@@ -406,6 +426,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             memory.answer_question(conversation_id, pending.request_id,
                                                    answered_by=goal_resolution.source_answered_by or request.request_id)
                         state = goal_resolution.state
+                        installed = False
                         response = describe_resolution(goal_resolution)
                         if (state is not None and state.task_shape in (TaskShape.BATCH, TaskShape.LONG)
                                 and state.current_plan is None and not decision.missing_fields
@@ -423,6 +444,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                     catalog=catalog, workers=planning_workers,
                                     expected_expert_id=decision.expert_id,
                                     expected_domain_id=decision.domain_id)
+                                installed = True
                                 response = describe_resolution(GoalResolution(state=state))
                                 record(log, session_id, "plan.installed", "ok", received, request=request, goal=state)
                             except PlanUnavailable as error:
@@ -442,6 +464,14 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                error_code=None if goal_resolution.feedback is None else
                                "goal." + goal_resolution.feedback.reason)
                         publish(request, response, turn=turn)
+                        if state is not None:
+                            level = plans.volume_to_confirm(state, request) if installed and desktop is not None else None
+                            approved = level is not None and desktop.confirm_plan_volume(level) is True
+                            if not approved or not plans.submit_approved(
+                                    state, request, conversation_id, origin=goal_origin, approved=level):
+                                if level is not None:
+                                    plan_notice("Planlı ses değişikliğine izin verilmedi.")
+                                plans.submit(state, request, conversation_id, origin=goal_origin)
                         continue
                     unresolved = source_answer and not source_valid
                     if source_answer and source_valid and not decision.missing_fields:
@@ -464,8 +494,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             available_references=tuple(dict.fromkeys(
                                 context.selected_references + context.available_references)),
                         )
-                        instruction = (catalog.read_input(request, decision.action)
-                                       if catalog.read_input is not None else None)
+                        instruction = (catalog.bind_input(request, decision.action)
+                                       if catalog.bind_input is not None else None)
                         if instruction is None and (turn.provider_id, turn.model_id) == _WINDOWS_DIRECT_ENGINE:
                             instruction = ingress
                         response, receipt = report_core_verdict(
@@ -499,8 +529,11 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                    error_code="session_io_error")
             raise
         finally:
-            if output is not None:
-                output.stop()
+            try:
+                plans.close()
+            finally:
+                if output is not None:
+                    output.stop()
         record(log, session_id, "application.stopped", "ok", started)
         print("JARVIS: Kapatıldı.", flush=True)
         return 0
