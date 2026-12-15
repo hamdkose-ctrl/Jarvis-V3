@@ -25,6 +25,7 @@ REQUIRED_TESTS = frozenset({
     "test_brain.BrainDecideTests.test_task_does_not_turn_recalled_memory_into_authority_or_an_extra_call",
     "test_text_session.TextSessionTests.test_forget_keeps_unrelated_chat_and_verified_windows_result",
     "test_text_session.TextSessionTests.test_forget_with_local_recall_restores_original_and_excludes_forgotten_fact",
+    "test_brain.BrainDecideTests.test_explicit_memory_answer_cannot_use_model_guess_or_an_unobserved_source",
     "test_memory.MemoryTests.test_original_reply_keeps_its_own_source_and_loses_removed_derivatives",
     "test_memory.MemoryTests.test_preference_recreation_rejects_old_snapshot",
     "test_memory.MemoryTests.test_forgetting_preference_removes_replies_across_revisions",

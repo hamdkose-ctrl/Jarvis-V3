@@ -116,6 +116,7 @@ class BrainDecision:
     # acknowledgement. It is presentation bound to this decision, never an effect.
     reply: str | None = field(default=None, repr=False)
     local_effect: LocalEffect | None = field(default=None, repr=False)
+    memory_question: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.request, Request) or self.request.text is None:
@@ -123,6 +124,11 @@ class BrainDecision:
         if not isinstance(self.kind, DecisionKind):
             raise ValueError("invalid decision kind")
         require_text(self.intent, "intent")
+        if type(self.memory_question) is not bool or (self.memory_question and (
+                self.kind is not DecisionKind.CHAT or self.relation not in (None, GoalRelation.NEW)
+                or self.task_shape is not None or self.domain_id is not None or self.expert_id is not None
+                or self.references or self.action is not None or self.local_effect is not None)):
+            raise ValueError("memory question requires plain chat without actions or references")
         if self.relation is not None and not isinstance(self.relation, GoalRelation):
             raise ValueError("invalid goal relation")
         if self.task_shape is not None and not isinstance(self.task_shape, TaskShape):

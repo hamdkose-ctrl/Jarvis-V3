@@ -176,8 +176,8 @@ def _proposal_payload(raw, kind, cls, request):
         raise ValueError("trusted request required")
     names = [item.name for item in fields(cls) if item.name != "request"]
     payload = _payload(raw, kind)
-    if cls is BrainDecision and type(payload) is dict and "local_effect" not in payload:
-        payload = {**payload, "local_effect": None}
+    if cls is BrainDecision and type(payload) is dict:
+        payload = {"local_effect": None, "memory_question": False, **payload}
     # Correlation is the trusted caller's binding, not model evidence: an echoed id
     # is optional, and a wrong one is still rejected instead of being rewritten.
     expected = set(names)
