@@ -240,7 +240,7 @@ class GoalTests(unittest.TestCase):
 
         verdict = apply(decision, catalog, scope, instruction=Instruction(request, decision.action))
         verdict = self.core.begin_direct(verdict, self.conv, origin=self.origin)
-        receipt = asyncio.run(execute(verdict, {"record.read": Reader()}, scope, revalidate_plan=lambda a: a is verdict,
+        receipt = asyncio.run(execute(verdict, {"record.read": Reader()}, scope, revalidate_plan=lambda a: self.core.direct_current(a, self.conv),
                                       verifiers={"record.read": verify}))
         self.assertIsInstance(receipt, Receipt)
         return receipt

@@ -510,11 +510,15 @@ asyncio.run(work())
         self.assertEqual(records[0].artifact.version, sha256(path.read_bytes()).hexdigest())
         self.assertEqual(reopened.read(state.identity.goal_id, self.conv, request,
                                        origin=self.origin).steps[0].observed, ref)
-        self.assertTrue(reopened.artifacts_available(result, workers=self.workers))
+        self.assertIn(str(path), reopened.delivery(result, workers=self.workers))
         path.write_text("changed", encoding="utf-8")
-        self.assertFalse(reopened.artifacts_available(result, workers=self.workers))
+        message = reopened.delivery(result, workers=self.workers)
+        self.assertIn("açılamıyor", message)
+        self.assertNotIn(str(path), message)
         path.unlink()
-        self.assertFalse(reopened.artifacts_available(result, workers=self.workers))
+        message = reopened.delivery(result, workers=self.workers)
+        self.assertIn("açılamıyor", message)
+        self.assertNotIn(str(path), message)
         request, state = self.plan("read_a")
         failed = await self.run_step(request, ready_candidates(state)[0], "read_a")
         self.assertEqual(failed.lifecycle, GoalLifecycle.FAILED)
@@ -848,6 +852,17 @@ with profile_owner(profile):
         self.assertEqual(result.steps[0].observed, "observed")
 
     async def test_revised_unknown_step_keeps_original_operation_for_read_only_probe(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from time import perf_counter
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from jarvis.__main__ import text_session
+        from jarvis.brain import BrainTurn
+        from jarvis.memory import Memory
+
+        profile = ProfilePaths(self.root / "p")
+        self.conv = Memory(profile).create_conversation(datetime.now(timezone.utc))
         request, state = self.local_plan()
         path = self.root / "original"
         entered, release = asyncio.Event(), asyncio.Event()
@@ -874,13 +889,28 @@ with profile_owner(profile):
             allow_local_change=True, exclusive=("file:fixture",)))
         try:
             await asyncio.wait_for(entered.wait(), 4)
-            revised = self.control(self.current(request, state), GoalRelation.CHANGE)
+            async def change(_hub, _profile, context, _catalog, **kwargs):
+                card, = context.goal_cards
+                return BrainTurn(BrainDecision(context.request, DecisionKind.TASK, "Değiştir",
+                                 GoalRelation.CHANGE, task_shape=TaskShape.DIRECT,
+                                 references=(card.reference,)), 0, "test", "controlled")
+
+            output = StringIO()
+            with patch("sys.stdin", StringIO("Önceki hedefi değiştir\n")), redirect_stdout(output), \
+                    patch("jarvis.__main__.brain_decide", change):
+                self.assertEqual(await asyncio.to_thread(
+                    text_session, profile, perf_counter(), hub=object(), conversation_id=self.conv,
+                    route=SimpleNamespace(provider_id="test", model_id="controlled"),
+                    workers=workers, catalog=self.catalog), 0)
+            self.assertEqual(output.getvalue().count("eşleşen güncel durum"), 1)
+            self.assertNotIn("kanıtla tamamlandı", output.getvalue())
+            revised = self.current(request, state)
         finally:
             release.set()
         self.assertIsNone(await task)
         self.assertEqual(revised.lifecycle, GoalLifecycle.UNKNOWN)
         self.assertGreater(revised.plan_version, state.plan_version)
-        self.assertEqual(self.core.reconcile(revised, workers=workers), (path.read_text(),))
+        self.assertFalse(self.core.pending_results(self.conv))
         self.assertEqual(self.current(request, state), revised)
 
     async def test_wrong_effect_target_cannot_confirm_an_admitted_operation(self):

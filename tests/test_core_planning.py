@@ -112,6 +112,7 @@ class CorePlanningTests(unittest.TestCase):
             db.execute("DROP TABLE effect_journal")
             db.execute("DROP TABLE executions")
             db.execute("ALTER TABLE goals DROP COLUMN pending_delivery")
+            db.execute("ALTER TABLE goals DROP COLUMN request_only")
             db.execute("PRAGMA user_version = 3")
         reopened = GoalCore(self.profile)
         self.assertEqual(reopened.read(state.identity.goal_id, self.conv, request, origin=self.origin), state)
@@ -123,6 +124,27 @@ class CorePlanningTests(unittest.TestCase):
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
         self.assertEqual(GoalCore(self.profile).read(state.identity.goal_id, self.conv, request,
                                                      origin=self.origin), installed)
+
+    def test_scheduler_schema_upgrade_does_not_invent_execution_history(self):
+        from contextlib import closing
+        import sqlite3
+
+        request, state = self.new()
+        installed = self.install(self.candidate(request, state), request)
+        path = self.profile.data_dir / "goals.sqlite3"
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("DROP TABLE effect_journal")
+            db.execute("DROP TABLE executions")
+            db.execute("ALTER TABLE goals DROP COLUMN pending_delivery")
+            db.execute("ALTER TABLE goals DROP COLUMN request_only")
+            db.execute("PRAGMA user_version = 4")
+        reopened = GoalCore(self.profile)
+        self.assertEqual(reopened.recover_after_process_exit(), 0)
+        args = (state.identity.goal_id, self.conv, request)
+        self.assertEqual(reopened.read(*args, origin=self.origin), installed)
+        self.assertEqual(reopened.execution_records(*args, origin=self.origin), ())
+        self.assertEqual(reopened.effect_records(*args, origin=self.origin), ())
+        self.assertEqual(reopened.pending_results(), ())
 
     def claim_for_test(self, installed, auth, origin, catalog):
         book = CanonicalScheduler(self.core).reservations

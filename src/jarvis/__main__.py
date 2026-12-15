@@ -41,7 +41,7 @@ from .provider import ModelAccess, ModelClass, ProviderError, ProviderHub, Provi
 from .provider_catalog import provider_hub
 from .provider_http import valid_bearer, valid_cloudflare_account
 from .reflex import propose_reflex
-from .request import RequestOrigin, RequestSource, UIInput
+from .request import ContextReference, RequestOrigin, RequestSource, UIInput
 from .voice_input import (
     FinalSpeech, VoiceInputError, microphone_finals, request_from_final,
 )
@@ -105,7 +105,7 @@ def core_reason(verdict) -> str:
     return "core.pending_confirmation"
 
 
-async def run_windows_step(verdict, workers, verifiers, scope, *, direct=None):
+async def run_windows_step(verdict, workers, verifiers, scope, *, direct=None, request_only=False):
     # This timer only presents progress. It neither retries nor changes the effect.
     timer = asyncio.get_running_loop().call_later(
         _WINDOWS_WAIT_NOTICE_SECONDS,
@@ -118,7 +118,7 @@ async def run_windows_step(verdict, workers, verifiers, scope, *, direct=None):
             step = await execute(verdict, workers, scope, verifiers=verifiers)
             return step, started, perf_counter(), None
         core, conversation_id, origin = direct
-        bound = core.begin_direct(verdict, conversation_id, origin=origin)
+        bound = core.begin_direct(verdict, conversation_id, origin=origin, request_only=request_only)
         step = await execute(bound, workers, scope, verifiers=verifiers,
                              revalidate_plan=lambda auth: core.direct_current(auth, conversation_id),
                              admit_local=lambda target: core.admit_direct(bound, conversation_id, target))
@@ -142,7 +142,7 @@ def report_core_verdict(log, decision, catalog, scope, received, *, workers, ver
             if on_working is not None:
                 on_working(True)
             step, started, finished, state = asyncio.run(run_windows_step(
-                verdict, workers, verifiers, scope, direct=direct))
+                verdict, workers, verifiers, scope, direct=direct, request_only=isinstance(decision, Instruction)))
         except KeyboardInterrupt:
             record(log, decision.request.session_id, "worker.cancelled", "cancelled",
                    waiting_started, request=decision.request)
@@ -158,6 +158,8 @@ def report_core_verdict(log, decision, catalog, scope, received, *, workers, ver
                error_code=None if receipt else "worker.unverified")
         if state is not None and state.lifecycle is GoalLifecycle.UNKNOWN:
             response = "Sonuç kabul edilmedi: etki belirsiz. İşlem tekrarlanmadı."
+        elif state is not None and isinstance(state.result_value, ContextReference):
+            response = direct[0].delivery(state, workers=workers)
         elif state is not None and isinstance(step, Receipt) and receipt is None:
             response = "Sonuç kabul edilmedi: geçerli bir işlem kaydı yok."
         else:
@@ -292,13 +294,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
     def plan_notice(message):
         state = message if isinstance(message, GoalState) else None
         if state is not None:
-            message = describe_resolution(GoalResolution(state=state))
-            if not goal_core.artifacts_available(state, workers=registered_workers):
-                message += " Kaydedilen çıktı şu anda aynı sürümle açılamıyor."
-            if state.lifecycle is GoalLifecycle.UNKNOWN:
-                matches = goal_core.reconcile(state, workers=registered_workers)
-                if matches:
-                    message += " Salt okunur kontrolde hedefle eşleşen güncel durum görüldü. İşlem makbuzu eksik."
+            message = goal_core.delivery(state, workers=registered_workers)
         print("JARVIS: " + message, flush=True)
         if desktop is not None:
             if state is None:
@@ -478,7 +474,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         state = goal_resolution.state
                         installed = False
                         response = describe_resolution(goal_resolution)
-                        if (state is not None and state.task_shape in (TaskShape.BATCH, TaskShape.LONG)
+                        if (state is not None and state.lifecycle not in TERMINAL
+                                and state.task_shape in (TaskShape.BATCH, TaskShape.LONG)
                                 and state.current_plan is None and not decision.missing_fields
                                 and request.request_id == (state.last_request_id or state.original_request_id)
                                 and decision.relation in (GoalRelation.NEW, GoalRelation.ADD, GoalRelation.CHANGE,
@@ -509,6 +506,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                 record(log, session_id, "plan.conflict", "waiting", received,
                                        request=request, error_code="plan_conflict")
                                 response = "Hedef değişti veya plan güvenle kabul edilemedi; yeni plan kurulmadı."
+                        if state is not None and state.lifecycle in TERMINAL:
+                            response = goal_core.delivery(state, workers=registered_workers)
                         record(log, session_id, "goal.resolved", "waiting" if goal_resolution.feedback else "ok",
                                received, request=request, goal=state,
                                error_code=None if goal_resolution.feedback is None else

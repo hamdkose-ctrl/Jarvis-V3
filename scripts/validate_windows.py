@@ -100,6 +100,7 @@ REQUIRED_TESTS = frozenset({
     "test_core_planning.CorePlanningTests.test_batch_order_and_read_only_scope_are_enforced_before_worker",
     "test_core_planning.CorePlanningTests.test_production_read_worker_and_stale_plan_fence",
     "test_core_planning.CorePlanningTests.test_stage08_record_survives_plan_schema_upgrade",
+    "test_core_planning.CorePlanningTests.test_scheduler_schema_upgrade_does_not_invent_execution_history",
     "test_core_planning.CorePlanningTests.test_revision_drops_stale_source_and_does_not_keep_unverified_dependents",
     "test_core_planning.CorePlanningTests.test_revision_verifier_cannot_commit_over_concurrent_cancel",
     "test_core_planning.CorePlanningTests.test_text_ingress_real_provider_boundary_and_registered_observation_revision",

@@ -603,6 +603,7 @@ class GoalCore:
                         _create_attempt_table(db)
                         _create_effect_table(db)
                         db.execute("ALTER TABLE goals ADD COLUMN pending_delivery INTEGER NOT NULL DEFAULT 0")
+                        db.execute("ALTER TABLE goals ADD COLUMN request_only INTEGER NOT NULL DEFAULT 0")
                         db.execute(f"PRAGMA user_version = {_SCHEMA}")
                     yield db
                     db.commit()
@@ -633,10 +634,10 @@ class GoalCore:
                     "SELECT 1 FROM goal_questions WHERE request_id=?", (request_id,)).fetchone())):
             raise GoalConflict("duplicate_request")
 
-    def _insert(self, db, state, request_id):
+    def _insert(self, db, state, request_id, *, request_only=False):
         self._no_duplicate(db, request_id)
-        db.execute("INSERT INTO goals(id,conversation,version,state) VALUES (?, ?, ?, ?)",
-                   (state.identity.goal_id, state.conversation_id, state.version, _encode(state)))
+        db.execute("INSERT INTO goals(id,conversation,version,state,request_only) VALUES (?, ?, ?, ?, ?)",
+                   (state.identity.goal_id, state.conversation_id, state.version, _encode(state), int(request_only)))
         db.execute("INSERT INTO mutations VALUES (?, ?)", (request_id, state.identity.goal_id))
 
     def _cas(self, db, old, new, request_id):
@@ -884,7 +885,7 @@ class GoalCore:
         terminal = tuple(sorted(item.value for item in TERMINAL))
         terminal_order = "json_extract(state, '$.lifecycle') IN (" + ",".join("?" for _ in terminal) + ")"
         rows = db.execute(
-            "SELECT id, conversation, version, state FROM goals WHERE conversation=? "
+            "SELECT id, conversation, version, state FROM goals WHERE request_only=0 AND conversation=? "
             f"ORDER BY {terminal_order}, id LIMIT ? OFFSET ?",
             (conversation_id, *terminal, MAX_CARDS + 1, offset)).fetchall()
         cards = tuple(self._row(row).card for row in rows[:MAX_CARDS])
@@ -899,7 +900,7 @@ class GoalCore:
             if separator:
                 require_identifier(goal_id, "selected goal id")
                 row = db.execute("SELECT id, conversation, version, state FROM goals "
-                                 "WHERE id=? AND conversation=?", (goal_id, conversation_id)).fetchone()
+                                 "WHERE request_only=0 AND id=? AND conversation=?", (goal_id, conversation_id)).fetchone()
                 if row is not None:
                     card = self._row(row).card
                     if card.reference == selected[0]:
@@ -914,7 +915,7 @@ class GoalCore:
             goal_id: (version, lifecycle, intent)
             for goal_id, version, lifecycle, intent in db.execute(
                 "SELECT id, version, json_extract(state, '$.lifecycle'), "
-                "json_extract(state, '$.intent') FROM goals WHERE conversation=? ORDER BY id",
+                "json_extract(state, '$.intent') FROM goals WHERE request_only=0 AND conversation=? ORDER BY id",
                 (conversation_id,))
         }
         terminal = {item.value for item in TERMINAL}
@@ -957,7 +958,7 @@ class GoalCore:
         if visible:
             marks = ",".join("?" for _ in visible)
             rows = db.execute(
-                "SELECT id, conversation, version, state FROM goals WHERE conversation=? "
+                "SELECT id, conversation, version, state FROM goals WHERE request_only=0 AND conversation=? "
                 f"AND id IN ({marks})", (conversation_id, *visible))
             by_id = {row[0]: self._row(row).card for row in rows}
             cards = tuple(by_id[goal_id] for goal_id in visible)
@@ -1620,7 +1621,7 @@ class GoalCore:
                           if s.step_id == step.step_id else s for s in old.steps)
             return self._commit_steps(db, old, steps)
 
-    def begin_direct(self, auth, conversation_id, *, origin):
+    def begin_direct(self, auth, conversation_id, *, origin, request_only=False):
         """Bind a short call to its Request before dispatch, without creating a plan."""
         if (not isinstance(auth, Authorization) or auth.correlation is not None
                 or not auth.scope.matches(auth.request) or auth.risk not in (Risk.READ, Risk.LOCAL_CHANGE)
@@ -1631,7 +1632,9 @@ class GoalCore:
         request = auth.request
         self._scope(request, origin)
         require_identifier(conversation_id, "conversation id")
-        identity = GoalIdentity(request.request_id, self._owner_id, self._profile_id)
+        # Typed/reflex mutations need recovery evidence but must never become Brain cards.
+        identity = GoalIdentity(request.request_id if request_only else uuid4().hex,
+                                self._owner_id, self._profile_id)
         trace = Correlation.from_request(request, goal=identity, plan_version=1,
                                          step_id=uuid4().hex, attempt_id=uuid4().hex)
         step = GoalStep(trace.step_id, GoalLifecycle.RUNNING, attempt_id=trace.attempt_id,
@@ -1641,7 +1644,7 @@ class GoalCore:
                           source_references=tuple(ref for ref in request.context
                                                   if ref.kind not in CONTROL_REFERENCES))
         with self._transaction(write=True) as db:
-            self._insert(db, state, request.request_id)
+            self._insert(db, state, request.request_id, request_only=request_only)
             self._start_record(db, trace, auth.capability.capability_id,
                                direct_binding=effect_target(auth.proposal, trace.session_id).reference_id)
         return replace(auth, correlation=trace)
@@ -1701,11 +1704,11 @@ class GoalCore:
             self._write_state(db, old, new)
             return new
 
-    def artifacts_available(self, state, *, workers):
+    def artifact_sources(self, state, *, workers):
         """Re-open through the registered domain, never by trusting a stored path as permission."""
         outputs = [step for step in state.steps if isinstance(step.observed, ContextReference)]
         if not outputs:
-            return True
+            return ()
         checks = []
         with self._transaction() as db:
             if self._read(db, state.identity.goal_id) != state:
@@ -1716,21 +1719,33 @@ class GoalCore:
                                  (state.identity.goal_id, step.step_id, step.evidence[0].reference_id,
                                   AttemptStatus.ACCEPTED)).fetchone()
                 if row is None:
-                    return False
+                    return None
                 artifact = _artifact_from_json(row[2])
                 if (artifact is None or artifact.reference != step.observed
                         or (artifact.owner_id, artifact.profile_id, artifact.request_id) !=
                         (self._owner_id, self._profile_id, row[1])):
-                    return False
+                    return None
                 checks.append((workers.get(row[0]), artifact))
         for worker, artifact in checks:
             inspect = getattr(worker, "inspect_artifact", None)
             try:
                 if not callable(inspect) or inspect(artifact.reference) != (artifact.source, artifact.version):
-                    return False
+                    return None
             except (OSError, ValueError):
-                return False
-        return True
+                return None
+        return tuple(artifact.source for _, artifact in checks)
+
+    def delivery(self, state, *, workers):
+        """One verified presentation for foreground, background and recovered results."""
+        message = describe_resolution(GoalResolution(state=state))
+        sources = self.artifact_sources(state, workers=workers)
+        if sources is None:
+            message += " Kaydedilen çıktı şu anda aynı sürümle açılamıyor."
+        elif sources:
+            message += " Doğrulanmış çıktı: " + ", ".join(sources)
+        if state.lifecycle is GoalLifecycle.UNKNOWN and self.reconcile(state, workers=workers):
+            message += " Salt okunur kontrolde hedefle eşleşen güncel durum görüldü. İşlem makbuzu eksik."
+        return message
 
     def reconcile(self, state, *, workers):
         """Observe unknown targets without dispatching or turning a match into a receipt.
@@ -1826,11 +1841,9 @@ def describe_resolution(resolution: GoalResolution) -> str:
     summary = f"Hedef {state.identity.goal_id}: {labels[state.lifecycle]} (sürüm {state.version})."
     if state.steps:
         values = [step.observed for step in state.steps if step.lifecycle is GoalLifecycle.SUCCEEDED
-                  and step.observed is not None]
+                  and step.observed is not None and not isinstance(step.observed, ContextReference)]
         if values:
-            summary += " Doğrulanan sonuç: " + ", ".join(
-                value.reference_id if isinstance(value, ContextReference) else str(value)
-                for value in values) + "."
+            summary += " Doğrulanan sonuç: " + ", ".join(map(str, values)) + "."
         counts = tuple((label, sum(step.lifecycle is lifecycle for step in state.steps))
                        for lifecycle, label in (
                            (GoalLifecycle.SUCCEEDED, "kanıtlı"),

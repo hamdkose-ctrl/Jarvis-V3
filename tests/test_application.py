@@ -403,6 +403,18 @@ raise SystemExit(app.main())
         self.assertEqual([e["status"] for e in events if e["event"] == "worker.result"],
                          ["ok", "error"])
         self.assertNotIn("Sesi 20 yap", stdout.getvalue() + json.dumps(events, ensure_ascii=False))
+        from jarvis.core_goals import GoalCore
+        from jarvis.request import RequestOrigin, RequestSource
+        profile = ProfilePaths(self.root)
+        memory = Memory(profile)
+        conversation, = memory.conversations()
+        request = memory.history(conversation)[0].request
+        origin = RequestOrigin(request.session_id, request.owner_id, request.profile_id, RequestSource.TEXT)
+        core = GoalCore(profile)
+        self.assertEqual(core.cards(conversation, request, origin=origin), ())
+        self.assertEqual(core.observe(conversation, request, origin=origin).cards, ())
+        effect, = core.effect_records(request.request_id, conversation, request, origin=origin)
+        self.assertIsNotNone(effect.receipt)
 
     def test_non_exact_reflex_keeps_brain_route(self):
         result = subprocess.run(
