@@ -1,4 +1,4 @@
-"""Stage 10 preparation: readiness and process-local resource reservations.
+"""Stage 10: readiness and process-local resource reservations.
 
 Core's persisted GoalState is the only task truth. A candidate or reservation
 does NOT authorize execution. Core must atomically claim a current step and
@@ -7,15 +7,16 @@ boundary. Expiry/revocation never proves that an underlying worker stopped.
 """
 
 import asyncio
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from math import isfinite
-from threading import Lock
+from threading import Event, Lock, Thread
 from time import monotonic
 from uuid import uuid4
 
 from .core_goals import GoalConflict, GoalCore, GoalState, RUNNABLE
+from .core import Instruction
 from .decision import TaskShape
-from .request import require_text
+from .request import Request, RequestOrigin, RequestSource, require_text
 from .runtime import Correlation, GoalIdentity, GoalLifecycle
 
 
@@ -98,6 +99,8 @@ class _Reservation:
     expires: float
     deadline: float
     revoked: bool = False
+    started: bool = False
+    effect_admitted: bool = False
 
 
 class ReservationBook:
@@ -122,6 +125,15 @@ class ReservationBook:
         if (not isinstance(correlation, Correlation) or correlation.goal is None
                 or correlation.step_id is None or correlation.attempt_id is None):
             raise ValueError("planned attempt correlation required")
+        return self._reserve(correlation, exclusive, demands, capacity, ttl_s, deadline_s)
+
+    def reserve_model(self, correlation, *, endpoint, demands, capacity, duration):
+        if (not isinstance(correlation, Correlation) or correlation.goal is not None
+                or correlation.attempt_id is None or correlation.request_id is None):
+            raise ValueError("a local model attempt requires request correlation")
+        return self._reserve(correlation, (endpoint,), demands, capacity, duration, duration)
+
+    def _reserve(self, correlation, exclusive, demands, capacity, ttl_s, deadline_s):
         if type(exclusive) is not tuple:
             raise ValueError("invalid exclusive resources")
         for key in exclusive:
@@ -134,19 +146,15 @@ class ReservationBook:
         with self._lock:
             # Even an expired/revoked attempt can still be executing physically.
             # It continues to occupy resources until the actual worker exits.
-            used = {}
             for entry in self._active.values():
                 old = entry.lease.correlation
-                if old.goal == correlation.goal and (
-                        old.step_id == correlation.step_id or
-                        old.attempt_id == correlation.attempt_id):
+                if (old.attempt_id == correlation.attempt_id
+                        or correlation.goal is not None and old.goal == correlation.goal
+                        and old.step_id == correlation.step_id):
                     return None
                 if keys & entry.exclusive:
                     return None
-                for key, amount in entry.demands.items():
-                    used[key] = used.get(key, 0) + amount
-            if any(used.get(key, 0) + amount > budget.get(key, 0)
-                   for key, amount in need.items()):
+            if not self._capacity_fits(need, budget):
                 return None
             now = self._clock()
             lease = Lease(correlation, uuid4().hex)
@@ -154,6 +162,13 @@ class ReservationBook:
             self._active[lease.token] = _Reservation(
                 lease, keys, need, min(now + ttl, deadline), deadline)
             return lease
+
+    def _capacity_fits(self, need, budget) -> bool:
+        used = {}
+        for entry in self._active.values():
+            for key, amount in entry.demands.items():
+                used[key] = used.get(key, 0) + amount
+        return all(used.get(key, 0) + amount <= budget.get(key, 0) for key, amount in need.items())
 
     def _lookup(self, lease: Lease) -> _Reservation | None:
         if not isinstance(lease, Lease):
@@ -174,6 +189,39 @@ class ReservationBook:
         with self._lock:
             return self._live(self._lookup(lease), self._clock())
 
+    def start_once(self, lease: Lease) -> bool:
+        """Consume the live attempt at the actual Worker boundary."""
+        with self._lock:
+            entry = self._lookup(lease)
+            if not self._live(entry, self._clock()) or entry.started:
+                return False
+            entry.started = True
+            return True
+
+    def started(self, lease: Lease) -> bool:
+        with self._lock:
+            entry = self._lookup(lease)
+            return entry is not None and entry.started
+
+    def has_exclusive(self, lease: Lease) -> bool:
+        with self._lock:
+            entry = self._lookup(lease)
+            return entry is not None and bool(entry.exclusive)
+
+    def effect_once(self, lease: Lease) -> bool:
+        with self._lock:
+            entry = self._lookup(lease)
+            if (not self._live(entry, self._clock()) or not entry.started
+                    or not entry.exclusive or entry.effect_admitted):
+                return False
+            entry.effect_admitted = True
+            return True
+
+    def effect_started(self, lease: Lease) -> bool:
+        with self._lock:
+            entry = self._lookup(lease)
+            return entry is not None and entry.effect_admitted
+
     def heartbeat(self, lease: Lease, *, ttl_s: float) -> bool:
         ttl = _seconds(ttl_s)
         with self._lock:
@@ -182,6 +230,22 @@ class ReservationBook:
             if not self._live(entry, now):
                 return False
             entry.expires = min(max(entry.expires, now + ttl), entry.deadline)
+            return True
+
+    def remaining(self, lease: Lease) -> float:
+        """Current TTL/deadline budget, not a fresh duration at Worker start."""
+        with self._lock:
+            entry = self._lookup(lease)
+            now = self._clock()
+            return max(0.0, entry.expires - now) if self._live(entry, now) else 0.0
+
+    def revoke(self, lease: Lease) -> bool:
+        """Fence precisely this attempt without releasing its physical resources."""
+        with self._lock:
+            entry = self._lookup(lease)
+            if entry is None:
+                return False
+            entry.revoked = True
             return True
 
     def revoke_goal(self, goal: GoalIdentity, *, plan_version: int | None = None) -> None:
@@ -211,8 +275,14 @@ class ReservationBook:
             return True
 
 
+@dataclass(frozen=True, slots=True)
+class _PlanDriver:
+    request: object
+    task: asyncio.Task
+
+
 class CanonicalScheduler:
-    """One application-owned scheduler; currently the read-only vertical slice.
+    """One application-owned scheduler; read and guarded local work.
 
     The caller supplies Core-authorized actions and actual resource identities.
     No UI lifetime is attached to owned tasks. No new semantic router is used.
@@ -220,7 +290,7 @@ class CanonicalScheduler:
     worker await completion really means physical exit (including native work).
     """
 
-    def __init__(self, core: GoalCore, *, reservations=None):
+    def __init__(self, core: GoalCore, *, reservations=None, resource_probe=None):
         if not isinstance(core, GoalCore):
             raise ValueError("GoalCore required")
         self.core = core
@@ -228,11 +298,75 @@ class CanonicalScheduler:
         if not isinstance(self.reservations, ReservationBook):
             raise ValueError("invalid reservation book")
         self._tasks: set[asyncio.Task] = set()
+        self._resource_probe = resource_probe
+        # Each installed plan revision owns its driver, not its own scheduler.
+        # The common ReservationBook still fences physical conflicts across revisions.
+        self._plans: dict[tuple[GoalIdentity, int], _PlanDriver] = {}
 
-    async def run_read_step(self, candidate, authorization, conversation_id, *,
-                            origin, catalog, workers, exclusive=(), demands=(),
-                            capacity=(), deadline_s=60):
-        """Return accepted state, or None for a stale/blocked candidate.
+    async def run_step(self, candidate, request, conversation_id, *,
+                            origin, catalog, workers, verifiers=None, exclusive=(), demands=(),
+                            capacity=None, deadline_s=60, allow_local_change=False, heartbeat_ttl_s=None):
+        try:
+            authorization = await self._authorize(candidate, request, conversation_id,
+                                                  origin=origin, catalog=catalog,
+                                                  allow_local_change=allow_local_change)
+        except GoalConflict:
+            return None
+        state = await asyncio.to_thread(self.core.read, candidate.goal.goal_id, conversation_id,
+                                        request, origin=origin)
+        if not candidate_current(candidate, state):
+            return None
+        step = next(s for s in state.current_plan.steps if s.step_id == candidate.step_id)
+        deadline_s = min(_seconds(deadline_s), step.wait_limit_s)
+        task, _ = await self._start_step(candidate, authorization, conversation_id,
+            origin=origin, catalog=catalog, workers=workers, verifiers=verifiers, exclusive=exclusive,
+            demands=demands, capacity=capacity, deadline_s=deadline_s, heartbeat_ttl_s=heartbeat_ttl_s)
+        return None if task is None else await asyncio.shield(task)
+
+    async def run_read_step(self, candidate, request, conversation_id, **kwargs):
+        """Read-only callers cannot opt into local mutation."""
+        if kwargs.pop('allow_local_change', False):
+            raise ValueError('read-only entry cannot admit local change')
+        return await self.run_step(candidate, request, conversation_id, **kwargs)
+
+    async def _authorize(self, candidate, request, conversation_id, *, origin, catalog,
+                         allow_local_change=False):
+        from .core import Authorization
+        if not isinstance(candidate, ReadyCandidate):
+            raise GoalConflict("invalid_ready_candidate")
+        trace = Correlation.from_request(request, goal=candidate.goal,
+                    plan_version=candidate.plan_version, step_id=candidate.step_id,
+                    attempt_id=uuid4().hex)
+        verdict = await asyncio.to_thread(self.core.authorize_plan_step, trace, request,
+                                          conversation_id, origin=origin, catalog=catalog,
+                                          allow_local_change=allow_local_change)
+        if not isinstance(verdict, Authorization):
+            raise GoalConflict("step_not_authorized")
+        return verdict
+
+    async def capacity_now(self, *, model_load=False):
+        if self._resource_probe is None:
+            return ()
+        from .resource_probe import ResourceSnapshot
+
+        async def sample():
+            observation = await asyncio.to_thread(self._resource_probe.sample)
+            if not isinstance(observation, ResourceSnapshot):
+                raise ValueError("invalid resource snapshot")
+            return observation
+
+        observation = await sample()
+        if model_load and observation.cpu_available_millicores is None:
+            # The first Windows CPU counter is a baseline, not a utilization
+            # value. Take one bounded delta; don't keep polling for capacity.
+            await asyncio.sleep(0.1)
+            observation = await sample()
+        return observation.admission_budget()
+
+    async def _start_step(self, candidate, authorization, conversation_id, *,
+                               origin, catalog, workers, verifiers=None, exclusive=(), demands=(),
+                               capacity=None, deadline_s=60, control_pending=lambda: False, heartbeat_ttl_s=None):
+        """Return an owned task and a signal set after admission, or None for a stale/blocked candidate.
 
         UI cancellation cancels only its await. The owned work drains while
         the reservation remains held. The Core goal control path is responsible
@@ -240,84 +374,486 @@ class CanonicalScheduler:
         """
         from .core import Authorization
         from .capability import EffectKind
+        from .worker import GuardedLocalWorker, HeartbeatWorker
         if (not isinstance(candidate, ReadyCandidate)
                 or not isinstance(authorization, Authorization)
-                or authorization.capability.effect_kind is not EffectKind.READ_ONLY):
+                or authorization.capability.effect_kind not in (EffectKind.READ_ONLY, EffectKind.LOCAL_CHANGE)):
             raise GoalConflict("read_step_authorization_required")
-        trace = Correlation.from_request(authorization.request, goal=candidate.goal,
-                    plan_version=candidate.plan_version, step_id=candidate.step_id,
-                    attempt_id=uuid4().hex)
+        verifier = verifiers.get(authorization.capability.capability_id) if hasattr(verifiers, "get") else None
+        if not callable(verifier):
+            return None, None
+        if authorization.capability.effect_kind is EffectKind.LOCAL_CHANGE and (
+                not exclusive or not isinstance(workers.get(authorization.capability.capability_id), GuardedLocalWorker)):
+            return None, None
+        if heartbeat_ttl_s is not None:
+            heartbeat_ttl_s = _seconds(heartbeat_ttl_s)
+            if (authorization.capability.effect_kind is not EffectKind.READ_ONLY
+                    or not isinstance(workers.get(authorization.capability.capability_id), HeartbeatWorker)):
+                return None, None
+        trace = authorization.correlation
+        if trace is None:
+            raise GoalConflict("plan_authorization_required")
+        # Measure outside the event loop and reservation lock. An absent or
+        # unmeasured resource cannot grant admission for a declared demand.
+        if capacity is None:
+            capacity = await self.capacity_now() if demands else ()
+        if control_pending():
+            return None, None
         lease = self.reservations.try_reserve(
             trace, exclusive=exclusive, demands=demands, capacity=capacity,
-            ttl_s=deadline_s, deadline_s=deadline_s)
+            ttl_s=deadline_s if heartbeat_ttl_s is None else heartbeat_ttl_s,
+            deadline_s=deadline_s)
         if lease is None:
-            return None
+            return None, None
+        admitted = asyncio.Event()
         task = asyncio.create_task(self._run_owned(candidate, lease, authorization,
-                    conversation_id, origin, catalog, workers, deadline_s))
+                    conversation_id, origin, catalog, workers, verifiers, admitted, heartbeat_ttl_s))
         self._tasks.add(task)
         def done(finished):
             self._tasks.discard(finished)
             if not finished.cancelled():
                 finished.exception()  # consume exception even if UI disconnected
         task.add_done_callback(done)
-        return await asyncio.shield(task)
+        return task, admitted
 
     async def _run_owned(self, candidate, lease, authorization, conversation_id,
-                         origin, catalog, workers, deadline_s):
+                         origin, catalog, workers, verifiers, admitted, heartbeat_ttl_s):
         from .worker import execute
         book, core = self.reservations, self.core
         request = authorization.request
-        claimed = False
+        worker = None
         # No cancellation of an active native worker: timeout only fences the
         # result; physical completion releases resources. Shutdown is owned by
         # the application, not individual UI awaiters.
         try:
             try:
-                await asyncio.to_thread(core.claim_read_step, candidate, lease, book,
+                await asyncio.to_thread(core.claim_step, candidate, lease, book,
                     authorization, conversation_id, origin=origin, catalog=catalog)
-                claimed = True
-                await asyncio.to_thread(core.assert_read_claim, lease, book, request,
-                    conversation_id, origin=origin)
             except GoalConflict:
-                if claimed:
-                    try:
-                        await asyncio.to_thread(core.abandon_read_step, lease, book,
-                            request, conversation_id, origin=origin, catalog=catalog)
-                    except GoalConflict:
-                        pass
                 return None
             # Worker.run is async. Actual adapters must move blocking operations
             # off the event loop, and return only after their physical work exits.
-            worker = asyncio.create_task(execute(authorization, workers, authorization.scope))
-            done, _ = await asyncio.wait((worker,), timeout=deadline_s)
-            timed_out = not done
+            admitted.set()
+            async def heartbeat():
+                return await asyncio.to_thread(core.renew_attempt, authorization, conversation_id,
+                    origin=origin, catalog=catalog, lease=lease, book=book, ttl_s=heartbeat_ttl_s)
+            worker = asyncio.create_task(execute(authorization, workers, authorization.scope, verifiers=verifiers,
+                revalidate_plan=lambda auth: asyncio.to_thread(core.revalidate_plan_authorization,
+                    auth, conversation_id, origin=origin, catalog=catalog, lease=lease, book=book),
+                admit_local=lambda target: core.revalidate_local_effect(authorization, conversation_id, target=target,
+                    origin=origin, catalog=catalog, lease=lease, book=book),
+                heartbeat=heartbeat if heartbeat_ttl_s is not None else None))
+            while True:
+                done, _ = await asyncio.wait((worker,), timeout=book.remaining(lease))
+                if done or not book.valid(lease):
+                    break
+                # A real adapter heartbeat extended TTL; wait only the remaining budget.
+            if not done:
+                # Deadline closes acceptance now, not when a stuck driver
+                # eventually returns. Physical reservation remains occupied.
+                book.revoke(lease)
+                try:
+                    status = await asyncio.to_thread(core.abandon_step, lease, book,
+                        request, conversation_id, origin=origin, catalog=catalog)
+                except GoalConflict:
+                    status = None
+                try:
+                    await asyncio.shield(worker)
+                except asyncio.CancelledError:
+                    if not worker.cancelled() or asyncio.current_task().cancelling():
+                        raise
+                except Exception:
+                    pass
+                return status
             try:
                 result = await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                if not worker.cancelled() or asyncio.current_task().cancelling():
+                    raise
+                result = None
             except Exception:
                 result = None
             try:
-                if timed_out or not book.valid(lease):
-                    return await asyncio.to_thread(core.abandon_read_step, lease, book,
+                if not book.valid(lease):
+                    return await asyncio.to_thread(core.abandon_step, lease, book,
                         request, conversation_id, origin=origin, catalog=catalog)
-                return await asyncio.to_thread(core.finish_read_step, lease, book,
+                return await asyncio.to_thread(core.finish_step, lease, book,
                     authorization, result, conversation_id, origin=origin, catalog=catalog)
             except GoalConflict:
                 # A user mutation won the race, or the deadline crossed during
                 # Core admission. A late result never becomes evidence.
                 try:
-                    return await asyncio.to_thread(core.abandon_read_step, lease, book,
+                    return await asyncio.to_thread(core.abandon_step, lease, book,
                         request, conversation_id, origin=origin, catalog=catalog)
                 except GoalConflict:
                     return None
         finally:
+            admitted.set()
             # No public task cancellation path calls this while a Worker runs.
             # Event-loop process shutdown is not safe physical-exit proof; the
             # application must drain before shutting down (11 handles restart).
             if not asyncio.current_task().cancelling():
+                # An infrastructure error during timeout persistence must not
+                # make a still-running native worker's resource available.
+                if worker is not None and not worker.done():
+                    try:
+                        await asyncio.shield(worker)
+                    except asyncio.CancelledError:
+                        if not worker.cancelled() or asyncio.current_task().cancelling():
+                            raise
+                    except Exception:
+                        pass
                 book.release_after_exit(lease)
+
+    async def run_ready(self, goal: GoalIdentity, request, conversation_id, *,
+                        origin, catalog, workers, requirements, verifiers=None,
+                        control_pending=lambda: False, allow_local_change=False,
+                        heartbeat_ttl=lambda auth: None, wait_control=None,
+                        expected_plan_version=None, expected_version=None):
+        """Drive one accepted plan through dependency-ready waves.
+
+        requirements is a trusted adapter callback taking Authorization and
+        returning (exclusive resource identities, capacity demands). No resource
+        string from model output becomes a physical lease by itself. A blocked
+        plan returns its honest state; an external event can submit it again.
+        The caller does not own or cancel the running plan on UI disconnect.
+        """
+        if not isinstance(goal, GoalIdentity):
+            raise ValueError("goal identity required")
+        if (goal.owner_id, goal.profile_id) != (request.owner_id, request.profile_id):
+            raise GoalConflict("goal_scope_mismatch")
+        state = await asyncio.to_thread(self.core.read, goal.goal_id, conversation_id,
+                                        request, origin=origin)
+        if state.identity != goal or (state.current_plan is not None and
+                state.current_plan.request_id != request.request_id):
+            raise GoalConflict("goal_scope_mismatch")
+        if ((expected_plan_version is not None and state.plan_version != expected_plan_version)
+                or (expected_version is not None and state.version != expected_version)):
+            raise GoalConflict("stale_plan_driver")
+        if state.current_plan is None or state.lifecycle not in RUNNABLE:
+            return state
+        key = (goal, state.plan_version)
+        existing = self._plans.get(key)
+        if existing is not None:
+            if existing.request != request:
+                raise GoalConflict("plan_driver_already_active")
+            return await asyncio.shield(existing.task)
+        task = asyncio.create_task(self._drive(goal, state.plan_version, request, conversation_id,
+                    origin, catalog, workers, requirements, verifiers, control_pending,
+                    allow_local_change, heartbeat_ttl, wait_control))
+        driver = _PlanDriver(request, task)
+        self._plans[key] = driver
+        def done(finished):
+            if self._plans.get(key) is driver:
+                del self._plans[key]
+            if not finished.cancelled():
+                finished.exception()
+        task.add_done_callback(done)
+        return await asyncio.shield(task)
+
+    async def run_ready_reads(self, goal, request, conversation_id, **kwargs):
+        if kwargs.pop('allow_local_change', False):
+            raise ValueError('read-only entry cannot admit local change')
+        return await self.run_ready(goal, request, conversation_id, **kwargs)
+
+    async def _drive(self, goal, plan_version, request, conversation_id, origin, catalog,
+                     workers, requirements, verifiers, control_pending, allow_local_change,
+                     heartbeat_ttl, wait_control):
+        active = set()
+        async def read():
+            return await asyncio.to_thread(self.core.read, goal.goal_id,
+                                           conversation_id, request, origin=origin)
+        while True:
+            state = await read()
+            if state.identity != goal:
+                raise GoalConflict("goal_scope_mismatch")
+            # A fresh snapshot is required after each successful CAS. Only the
+            # short admission transaction is serialized, never the worker body.
+            scanned_version = state.version
+            attempted = set()
+            blocked_on = set()
+            control_deferred = False
+
+            def pending_control():
+                nonlocal control_deferred
+                active_control = control_pending()
+                control_deferred |= active_control
+                return active_control
+
+            while (state.plan_version == plan_version and state.lifecycle in RUNNABLE
+                   and not pending_control()):
+                candidate = next((c for c in ready_candidates(state)
+                                  if c.step_id not in attempted), None)
+                if candidate is None:
+                    break
+                attempted.add(candidate.step_id)
+                try:
+                    authorization = await self._authorize(candidate, request, conversation_id,
+                                                          origin=origin, catalog=catalog,
+                                                          allow_local_change=allow_local_change)
+                except (GoalConflict, ValueError):
+                    continue
+                if workers.get(authorization.capability.capability_id) is None:
+                    continue
+                exclusive, demands = requirements(authorization)
+                plan_step = next(s for s in state.current_plan.steps
+                                 if s.step_id == candidate.step_id)
+                task, admitted = await self._start_step(
+                    candidate, authorization, conversation_id, origin=origin,
+                    catalog=catalog, workers=workers, verifiers=verifiers, exclusive=exclusive,
+                    demands=demands, deadline_s=plan_step.wait_limit_s,
+                    control_pending=pending_control, heartbeat_ttl_s=heartbeat_ttl(authorization))
+                if task is not None:
+                    active.add(task)
+                    await admitted.wait()
+                    state = await read()
+                elif not control_pending():
+                    # A competing goal may own the exclusive resource. Wait
+                    # for an actual exit event, not a fixed polling interval.
+                    blocked_on.update(self._tasks)
+            if (control_deferred and wait_control is not None
+                    and state.plan_version == plan_version and state.lifecycle in RUNNABLE):
+                # Remember deferral even if capture ended during an admission await.
+                # Active work is never cancelled; only the next admission waits.
+                await wait_control()
+                continue
+            waiting = active | blocked_on
+            if not waiting:
+                latest = await read()
+                if (latest.version != scanned_version and latest.plan_version == plan_version
+                        and latest.lifecycle in RUNNABLE and not control_pending()):
+                    continue  # rescan only on an observed Core state change
+                return latest
+            finished, _ = await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
+            for task in finished & active:
+                task.result()  # infrastructure failures in this goal remain visible
+            active.difference_update(finished)
+            # Continue only on an actual completion event, not polling or blind retry.
 
     async def drain(self):
         """Application shutdown barrier, not a UI close handler."""
-        while self._tasks:
-            await asyncio.gather(*(asyncio.shield(t) for t in tuple(self._tasks)),
+        while self._tasks or self._plans:
+            pending = set(self._tasks) | {driver.task for driver in self._plans.values()}
+            await asyncio.gather(*(asyncio.shield(t) for t in pending),
                                  return_exceptions=True)
+
+
+@dataclass(frozen=True, slots=True)
+class _SessionPlan:
+    key: tuple[GoalIdentity, int]
+    request: Request
+    conversation_id: str
+    origin: RequestOrigin
+    instruction: Instruction | None
+    revoked: Event = field(default_factory=Event)
+
+
+class SchedulerSession:
+    """Own the one async Scheduler for a synchronous text/desktop session.
+
+    Runtime bindings are in-memory request provenance, not task state. Closing a
+    UI consumer waits for the physical work to leave; only Core goal controls
+    can revoke an attempt. The loop starts only when the first plan is submitted.
+    """
+
+    def __init__(self, core, *, catalog, workers, verifiers, report, resource_probe=None):
+        self._scheduler = CanonicalScheduler(core, resource_probe=resource_probe)
+        self._catalog, self._workers, self._verifiers = catalog, workers, verifiers
+        self._report = report
+        self._bindings = {}
+        self._pending = {}
+        self._loop = None
+        self._thread = None
+        self._capture_lock = Lock()
+        self._capture_active = False
+        self._closing = False
+
+    async def acquire_model_load(self, request, timeout, *, working_bytes):
+        """Admit a verified (RAM, VRAM) demand through the same resource book."""
+        if (type(working_bytes) is not tuple or len(working_bytes) != 2
+                or any(type(size) is not int or size <= 0 for size in working_bytes)):
+            return None
+        ram_bytes, vram_bytes = working_bytes
+        with self._capture_lock:
+            if self._closing or self._capture_active:
+                return None
+        try:
+            demand = (CapacityDemand("ram_bytes", ram_bytes),
+                      CapacityDemand("vram_bytes", vram_bytes),
+                      CapacityDemand("cpu_millicores", 1000),  # one logical core of headroom
+                      CapacityDemand("gpu_millicores", 10))    # one NVML utilization quantum
+            capacity = await self._scheduler.capacity_now(model_load=True)
+        except (OSError, ValueError):
+            return None
+        with self._capture_lock:
+            if self._closing or self._capture_active:
+                return None
+            book = self._scheduler.reservations
+            trace = Correlation.from_request(request, attempt_id=uuid4().hex)
+            lease = book.reserve_model(trace, endpoint="local-model:cuda0",
+                                       demands=demand, capacity=capacity, duration=timeout)
+            return None if lease is None else lambda: book.release_after_exit(lease)
+
+    def set_capture_active(self, active):
+        """Only local capture lifecycle, never model output or provider waits."""
+        with self._capture_lock:
+            if (self._closing and active) or active == self._capture_active:
+                return
+            self._capture_active = active
+            if self._loop is not None:
+                change = self._capture_released.clear if active else self._capture_released.set
+                self._loop.call_soon_threadsafe(change)
+
+    def _start(self):
+        if self._loop is not None:
+            return
+        ready = Event()
+
+        def run():
+            with asyncio.Runner() as runner:
+                with self._capture_lock:
+                    self._capture_released = asyncio.Event()
+                    if not self._capture_active:
+                        self._capture_released.set()
+                    self._loop = runner.get_loop()
+                ready.set()
+                self._loop.run_forever()
+
+        self._thread = Thread(target=run, name="jarvis-scheduler")
+        self._thread.start()
+        ready.wait()
+
+    def _volume_step(self, state, request):
+        from .capability import EffectKind
+        plan = state.current_plan
+        if (request.source is not RequestSource.TEXT or plan is None or plan.request_id != request.request_id
+                or state.lifecycle not in RUNNABLE):
+            return None
+        effects = tuple(step for step in plan.steps
+                        if self._catalog.hub.get(step.action.capability_id).effect_kind is not EffectKind.READ_ONLY)
+        if len(effects) != 1:
+            return None
+        step = effects[0]
+        args = step.action.arguments
+        if (step.action.capability_id != "pc.set_volume" or step.inputs or len(args) != 1
+                or args[0].name != "level" or type(args[0].value) is not int or not 0 <= args[0].value <= 100):
+            return None
+        return step
+
+    def volume_to_confirm(self, state, request):
+        step = self._volume_step(state, request)
+        return None if step is None else step.action.arguments[0].value
+
+    def submit_approved(self, state, request, conversation_id, *, origin, approved):
+        """Accept the exact number returned by a trusted local desktop prompt."""
+        step = self._volume_step(state, request)
+        binding = self._bindings.get(state.identity)
+        if (step is None or type(approved) is not int or step.action.arguments[0].value != approved
+                or binding is not None and binding.key == (state.identity, state.plan_version)):
+            return False
+        self._submit(state, request, conversation_id, origin=origin, instruction=Instruction(request, step.action))
+        return True
+
+    def submit(self, state, request, conversation_id, *, origin):
+        self._submit(state, request, conversation_id, origin=origin)
+
+    def _submit(self, state, request, conversation_id, *, origin, instruction=None):
+        plan = state.current_plan
+        for key in tuple(self._pending):
+            if self._pending[key][1].done():
+                self._pending.pop(key)
+        binding = self._bindings.get(state.identity)
+        if plan is None or state.lifecycle not in RUNNABLE:
+            if binding is not None:
+                binding.revoked.set()
+            if state.lifecycle is not GoalLifecycle.PAUSED:
+                self._bindings.pop(state.identity, None)
+            return
+        key = (state.identity, state.plan_version)
+        if plan.request_id == request.request_id and (binding is None or binding.key != key):
+            if binding is not None:
+                binding.revoked.set()
+            binding = _SessionPlan(key, request, conversation_id, origin, instruction)
+            self._bindings[state.identity] = binding
+        if binding is None or binding.key != key:
+            return
+        if not any(self._workers.get(step.action.capability_id) is not None and
+                   callable(self._verifiers.get(step.action.capability_id)) for step in plan.steps):
+            return
+        submitted_version, previous = self._pending.get(key, (0, None))
+        if state.version <= submitted_version:
+            return
+        self._start()
+        future = asyncio.run_coroutine_threadsafe(
+            self._drive(binding, state.version, previous), self._loop)
+        self._pending[key] = (state.version, future)
+
+    async def _drive(self, binding, submitted_version, previous):
+        goal, plan_version = binding.key
+        request, conversation_id, origin = binding.request, binding.conversation_id, binding.origin
+        instruction, revoked = binding.instruction, binding.revoked
+        if previous is not None:
+            # A resume can arrive after the old driver read PAUSED but before
+            # it returned. Keep that wake, without running a second driver.
+            observed = await asyncio.wrap_future(previous)
+            if observed is not None and (observed.plan_version != plan_version
+                                         or observed.version >= submitted_version):
+                return observed
+        catalog = self._catalog
+        allowed = instruction is not None and not revoked.is_set()
+        if allowed:
+            original = catalog.bind_input
+
+            def bind_input(candidate_request, action):
+                if (not revoked.is_set() and candidate_request == instruction.request
+                        and action.capability_id == instruction.action.capability_id
+                        and instruction.action.matches_arguments(action.arguments)):
+                    return instruction
+                return original(candidate_request, action) if original is not None else None
+
+            catalog = replace(catalog, bind_input=bind_input)
+
+        def requirements(authorization):
+            if authorization.capability.capability_id == "pc.set_volume":
+                return ("windows:output-volume",), ()
+            return (), ()
+
+        drive = self._scheduler.run_ready if allowed else self._scheduler.run_ready_reads
+        try:
+            result = await drive(
+                goal, request, conversation_id, origin=origin, catalog=catalog,
+                workers=self._workers, verifiers=self._verifiers, requirements=requirements,
+                control_pending=lambda: not self._capture_released.is_set(),
+                wait_control=self._capture_released.wait, expected_plan_version=plan_version,
+                expected_version=submitted_version if allowed else None, allow_local_change=allowed)
+        except GoalConflict:
+            return  # A newer Core decision owns this goal now.
+        except (OSError, ValueError):
+            self._report("Planın sonucu doğrulanamadı.")
+            return
+        if result.plan_version == plan_version and result.lifecycle in (
+                GoalLifecycle.SUCCEEDED, GoalLifecycle.PARTIAL, GoalLifecycle.FAILED, GoalLifecycle.UNKNOWN):
+            self._report(result)
+
+        return result
+
+    def close(self):
+        with self._capture_lock:
+            self._closing = True
+            loop = self._loop
+            if loop is None:
+                return
+        try:
+            for _, future in tuple(self._pending.values()):
+                try:
+                    future.result()
+                except Exception:
+                    self._report("Planın sonucu doğrulanamadı.")
+            asyncio.run_coroutine_threadsafe(self._scheduler.drain(), loop).result()
+        finally:
+            with self._capture_lock:
+                self._loop = None
+                loop.call_soon_threadsafe(loop.stop)
+            self._thread.join()
+            self._pending.clear()
+            self._bindings.clear()

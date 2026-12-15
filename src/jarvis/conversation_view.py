@@ -1,0 +1,218 @@
+"""The shared desktop view. No runtime, memory, routing or effect authority.
+The shared session owner supplies complete snapshots and receives typed controls.
+Call render only from the GUI thread. No private history is written by this view.
+"""
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import Callable
+
+
+class Activity(Enum):
+    STARTING_CAPTURE = 'Mikrofon açılıyor'
+    LISTENING = 'Dinliyor'
+    THINKING = 'Düşünüyor'
+    PREPARING_SPEECH = 'Ses hazırlanıyor'
+    SPEAKING = 'Konuşuyor'
+    WORKING = 'Çalışıyor'
+
+
+class Speaker(Enum):
+    USER = 'Sen'
+    JARVIS = 'JARVIS'
+
+
+class Control(Enum):
+    BEGIN_CAPTURE = 'begin_capture'
+    END_CAPTURE = 'end_capture'
+    STOP_SPEECH = 'stop_speech'
+    MUTE = 'mute'
+    UNMUTE = 'unmute'
+
+
+@dataclass(frozen=True, slots=True)
+class Message:
+    speaker: Speaker
+    text: str = field(repr=False)
+
+    def __post_init__(self):
+        if not isinstance(self.speaker, Speaker) or type(self.text) is not str or not self.text.strip():
+            raise ValueError('invalid message')
+
+
+@dataclass(frozen=True, slots=True)
+class Snapshot:
+    profile_id: str
+    session_id: str
+    revision: int
+    messages: tuple[Message, ...] = field(repr=False)
+    activities: frozenset[Activity] = frozenset()
+    microphone_available: bool = False
+    speaker_available: bool = False
+    muted: bool = False
+    capture_open: bool = False
+    notice: str = ""
+
+    def __post_init__(self):
+        if not all(type(x) is str and x.strip() for x in (self.profile_id, self.session_id)):
+            raise ValueError('invalid scope')
+        if type(self.revision) is not int or self.revision < 0:
+            raise ValueError('invalid revision')
+        if type(self.messages) is not tuple or not all(isinstance(x, Message) for x in self.messages):
+            raise ValueError('invalid messages')
+        if type(self.activities) is not frozenset or not all(isinstance(x, Activity) for x in self.activities):
+            raise ValueError('invalid activities')
+        if not all(type(x) is bool for x in (self.microphone_available, self.speaker_available, self.muted, self.capture_open)):
+            raise ValueError('invalid voice flags')
+
+
+def status_text(snapshot: Snapshot) -> str:
+    """Present actual owner observations; overlapping activities stay visible."""
+    labels = [a.value for a in Activity if a in snapshot.activities]
+    if not snapshot.microphone_available and not snapshot.speaker_available:
+        labels.append('Ses kullanılamıyor')
+    else:
+        if not snapshot.microphone_available:
+            labels.append('Mikrofon kullanılamıyor')
+        if not snapshot.speaker_available:
+            labels.append('Hoparlör kullanılamıyor')
+    if snapshot.muted:
+        labels.append('Ses kapalı')
+    if snapshot.notice:
+        labels.append(snapshot.notice)
+    return ' · '.join(labels) or 'Hazır'
+
+
+def request_available(snapshot: Snapshot) -> bool:
+    return not snapshot.capture_open and not snapshot.activities & {Activity.THINKING, Activity.WORKING}
+
+
+def control_available(snapshot: Snapshot, control: Control) -> bool:
+    if control is Control.BEGIN_CAPTURE:
+        return snapshot.microphone_available and request_available(snapshot)
+    if control is Control.END_CAPTURE:
+        return snapshot.capture_open
+    if control is Control.STOP_SPEECH:
+        return bool(snapshot.activities & {Activity.PREPARING_SPEECH, Activity.SPEAKING})
+    if control in (Control.MUTE, Control.UNMUTE):
+        return snapshot.speaker_available
+    return False
+
+
+class ViewBinding:
+    """Scope-bound view projection; not the session state or authorization."""
+    def __init__(self, profile_id: str, session_id: str):
+        if not all(type(x) is str and x.strip() for x in (profile_id, session_id)):
+            raise ValueError('invalid scope')
+        self._scope = (profile_id, session_id)
+        self._snapshot: Snapshot | None = None
+
+    def accept(self, snapshot: Snapshot) -> bool:
+        if not isinstance(snapshot, Snapshot):
+            raise TypeError('typed snapshot required')
+        if (snapshot.profile_id, snapshot.session_id) != self._scope:
+            return False
+        if self._snapshot is not None and snapshot.revision <= self._snapshot.revision:
+            return False
+        self._snapshot = snapshot
+        return True
+
+    @property
+    def snapshot(self):
+        return self._snapshot
+
+
+class ConversationView:
+    """Embeddable Tk view, no mainloop or worker creation of its own.
+
+    Callbacks must enqueue requests to the single owner without blocking the UI.
+    Return True from submit only if the request was accepted for processing, not
+    because an effect happened. Owner validates every control and updates view.
+    Destroy/recreate binding on authenticated scope change.
+    """
+    def __init__(self, parent, *, profile_id: str, session_id: str,
+                 submit: Callable[[str], bool], control: Callable[[Control], None]):
+        import tkinter as tk
+        from tkinter import ttk
+        self.binding = ViewBinding(profile_id, session_id)
+        self._submit, self._control = submit, control
+        self.frame = ttk.Frame(parent, padding=12)
+        self.frame.columnconfigure(0, weight=1)
+        self.frame.rowconfigure(2, weight=1)
+        ttk.Label(self.frame, text='JARVIS', font=('Segoe UI', 18, 'bold')).grid(row=0, column=0, sticky='w')
+        self.status = ttk.Label(self.frame, text='Bağlantı bekleniyor')
+        self.status.grid(row=1, column=0, sticky='w', pady=(4, 10))
+        transcript = ttk.Frame(self.frame)
+        transcript.grid(row=2, column=0, sticky='nsew')
+        transcript.columnconfigure(0, weight=1)
+        transcript.rowconfigure(0, weight=1)
+        self.history = tk.Text(transcript, wrap='word', state='disabled', height=14, undo=False)
+        self.history.grid(row=0, column=0, sticky='nsew')
+        scroll = ttk.Scrollbar(transcript, command=self.history.yview)
+        scroll.grid(row=0, column=1, sticky='ns')
+        self.history.configure(yscrollcommand=scroll.set)
+        self.history.tag_configure('name', font=('Segoe UI', 10, 'bold'))
+        compose = ttk.Frame(self.frame)
+        compose.grid(row=3, column=0, sticky='ew', pady=(10, 6))
+        compose.columnconfigure(0, weight=1)
+        self.entry = ttk.Entry(compose)
+        self.entry.grid(row=0, column=0, sticky='ew')
+        self.entry.bind('<Return>', self._send)
+        self.send = ttk.Button(compose, text='Gönder', command=self._send)
+        self.send.grid(row=0, column=1, padx=(6, 0))
+        controls = ttk.Frame(self.frame)
+        controls.grid(row=4, column=0, sticky='w')
+        self.capture = ttk.Button(controls, text='Konuş', command=self._capture)
+        self.stop = ttk.Button(controls, text='Sesi kes', command=lambda: self._dispatch(Control.STOP_SPEECH))
+        self.mute = ttk.Button(controls, text='Sesi kapat', command=self._mute)
+        for button in (self.capture, self.stop, self.mute):
+            button.pack(side='left', padx=(0, 6))
+            button.state(['disabled'])
+        self.entry.state(['disabled'])
+        self.send.state(['disabled'])
+
+    def _send(self, event=None):
+        if self.binding.snapshot is None:
+            return 'break'
+        text = self.entry.get()
+        if text.strip() and self._submit(text) is True:
+            self.entry.delete(0, 'end')
+        return 'break'
+
+    def _dispatch(self, control: Control):
+        snap = self.binding.snapshot
+        if snap is not None and control_available(snap, control):
+            self._control(control)
+
+    def _capture(self):
+        snap = self.binding.snapshot
+        if snap is not None:
+            self._dispatch(Control.END_CAPTURE if snap.capture_open else Control.BEGIN_CAPTURE)
+
+    def _mute(self):
+        snap = self.binding.snapshot
+        if snap is not None:
+            self._dispatch(Control.UNMUTE if snap.muted else Control.MUTE)
+
+    def render(self, snapshot: Snapshot) -> bool:
+        previous = self.binding.snapshot
+        if not self.binding.accept(snapshot):
+            return False
+        self.status.configure(text=status_text(snapshot))
+        if previous is None or previous.messages != snapshot.messages:
+            self.history.configure(state='normal')
+            self.history.delete('1.0', 'end')
+            for message in snapshot.messages:
+                self.history.insert('end', message.speaker.value + '\n', 'name')
+                self.history.insert('end', message.text + '\n\n')
+            self.history.configure(state='disabled')
+            self.history.see('end')
+        self.entry.state(['!disabled'])
+        self.send.state(['!disabled'] if request_available(snapshot) else ['disabled'])
+        self.capture.configure(text='Konuşmayı bitir' if snapshot.capture_open else 'Konuş')
+        self.mute.configure(text='Sesi aç' if snapshot.muted else 'Sesi kapat')
+        for button, control in (
+                (self.capture, Control.END_CAPTURE if snapshot.capture_open else Control.BEGIN_CAPTURE),
+                (self.stop, Control.STOP_SPEECH),
+                (self.mute, Control.UNMUTE if snapshot.muted else Control.MUTE)):
+            button.state(['!disabled'] if control_available(snapshot, control) else ['disabled'])
+        return True

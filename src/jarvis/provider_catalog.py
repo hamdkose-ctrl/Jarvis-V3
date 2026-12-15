@@ -3,7 +3,7 @@
 from .cloudflare_adapter import CloudflareAdapter
 from .gemini_adapter import GeminiAdapter
 from .groq_adapter import GroqAdapter
-from .ollama_adapter import OllamaAdapter
+from .llama_cpp_adapter import LlamaCppAdapter, MODEL
 from .provider import ModelAccess, ModelClass, ModelRoute, ProviderBinding, ProviderHub
 
 
@@ -18,7 +18,9 @@ def provider_hub() -> ProviderHub:
     technical = (ModelClass.MATH, ModelClass.CODE)
     text_classes = (ModelClass.BRAIN, *general, *technical)
     return ProviderHub((
-        ProviderBinding(ModelRoute("ollama", "qwen2.5:3b", ModelAccess.LOCAL), OllamaAdapter()),
+        # Explicit local Brain candidate only; no default, remote fallback or quality claim.
+        ProviderBinding(ModelRoute("llama.cpp", MODEL, ModelAccess.LOCAL),
+                        LlamaCppAdapter(), (ModelClass.BRAIN,)),
         ProviderBinding(gemini, GeminiAdapter(), text_classes, preferred_for=(ModelClass.BRAIN,)),
         ProviderBinding(cloudflare, CloudflareAdapter(), text_classes),
         ProviderBinding(groq_20, groq, text_classes, preferred_for=general),

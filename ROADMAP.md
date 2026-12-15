@@ -2,7 +2,7 @@
 
 **Revizyon 5 · 10 Aralık 2026 — depo başlangıç kaydı**  
 **Depo:** `hamdkose-ctrl/Jarvis-V3`  
-**Durum:** 00–01 tamamlandı. 02–05 kabulde, 06 ayrı ajanda aktif. Kesin devam noktası PROGRESS.md içindedir.
+**Durum:** 00–06 tamamlandı. 07 aktif. Güncel devir ve kanıtlar PROGRESS.md içindedir.
 
 Bu dosya Brain (BRAIN-00–11), OTONOM (OTO-1–9), SERBEST (SER-1–4), genel ürün yol haritası ve araştırma defterindeki 15 araştırma ile Harness² deneyini **tek uygulama sırasına** bağlar. `ARCHITECTURE.md` mimari sözleşmedir, `AGENTS.md` geliştirme usulüdür, `PROGRESS.md` canlı iş ve devir kaydının tek kaynağıdır. Bunlar ikinci iş kuyruğu değildir. V2 kodu, eski PR durumları, legacy/uyumluluk/göç adımları ve eski başarı etiketleri alınmaz.
 
@@ -48,23 +48,23 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ## 3. Tek sıra ve ilerleme
 
-**Tamamlanan üretim aşaması: 2/31 (00, 01).** 02, 03 ve 05 kod yönünden büyük ölçüde var ama gerçek üretim çağrı zincirine tam bağlanmadığı için KABULDE. 04'ün canlı Türkçe ölçümü kendi kabul hedefinin (%95) altında kaldığı için KABULDE. 06 aktif. Güncel kanıt ve açık engeller PROGRESS.md'dedir. Her aşamanın altında ayrıntılı iş sırası ve kabul vardır.
+**Tamamlanan aşamalar 11/31 (00–06, 08–11).**
 
 | Aşama | Konu | Durum | Önceki bağımlılık | Somut kazanım |
 |---|---|---|---|---|
 | 00 | Kuruluş | TAMAMLANDI | Yok; yeni bağımsız depo, README başlangıcı. | Çalıştırılabilir temiz temel. |
 | 01 | Ortak veri sözleşmeleri | TAMAMLANDI | 00 | Ortak, test edilebilir dil. |
-| 02 | Model ve sağlayıcı | KABULDE — 02.3 canlı kota geçişi açık, alan modeli karşılaştırmaları ihtiyaç doğduğunda | 01 | İlk gerçek model yanıtı. |
-| 03 | Bağlam ve referanslar | KABULDE — 03.1–03.5; 03.5 12'de | 01–02; temel kalıcı geçmiş/tercihler, 08 ve 12'de genişleyecek. | Bağlamlı konuşma ve gerçek referans. |
-| 04 | Tek Brain | KABULDE — 04.1–04.2; 04.3 Türkçe hedefi ≥ %95, kritik yanlış etki 0, 04.4–04.5 kısmi | 01–03 | Doğal Türkçe anlayan ilk Brain. |
-| 05 | Core ve hafif yetki | KABULDE — 05.1–05.5; gerçek Windows yeteneği yok, 06'ya bağlı | 01–04 | Kullanıcıyı yormayan gerçek yürütme sınırı. |
-| 06 | Refleks ve ilk Windows araçları | AKTİF | 05 | İlk kullanılabilir yazılı PC asistanı. |
-| 07 | Ses ve persona | BAŞLANMADI | 06; ses olayları 01'de tanımlanan aynı girişten gider. | İlk gerçek voice-first JARVIS. |
-| 08 | Hedef ve yaşam döngüsü | BAŞLANMADI | 05–07 | Tek kalıcı görev gerçeği. |
-| 09 | Planlama | BAŞLANMADI | 08 | Tek planlama sözleşmesi. |
-| 10 | Canonical Scheduler | BAŞLANMADI | 08–09 | Çok görevli tek motor. |
-| 11 | Kalıcı sonuç ve etkiler | BAŞLANMADI | 08–10 | Güvenilir teslim ve restart. |
-| 12 | Hafıza ve kişisel uyum | BAŞLANMADI | 03,08,11 | Kullanıcıyı tanıyan JARVIS. |
+| 02 | Model ve sağlayıcı | TAMAMLANDI | 01 | İlk gerçek model yanıtı. |
+| 03 | Bağlam ve referanslar | TAMAMLANDI | 01–02; temel kalıcı geçmiş/tercihler, 08 ve 12'de genişleyecek. | Bağlamlı konuşma ve gerçek referans. |
+| 04 | Tek Brain | TAMAMLANDI | 01–03 | Doğal Türkçe anlayan ilk Brain. |
+| 05 | Core ve hafif yetki | TAMAMLANDI | 01–04 | Kullanıcıyı yormayan gerçek yürütme sınırı. |
+| 06 | Refleks ve ilk Windows araçları | TAMAMLANDI | 05 | İlk kullanılabilir yazılı PC asistanı. |
+| 07 | Ses ve persona | DAR TESLİM BİRLEŞTİ | 06; ses olayları 01'de tanımlanan aynı girişten gider. | İlk gerçek voice-first JARVIS. |
+| 08 | Hedef ve yaşam döngüsü | TAMAMLANDI | 05–07 | Tek kalıcı görev gerçeği. |
+| 09 | Planlama | TAMAMLANDI | 08 | Tek planlama sözleşmesi. |
+| 10 | Canonical Scheduler | TAMAMLANDI | 08–09 | Çok görevli tek motor. |
+| 11 | Kalıcı sonuç ve etkiler | TAMAMLANDI | 08–10 | Güvenilir teslim ve restart. |
+| 12 | Hafıza ve kişisel uyum | AKTİF | 03,08,11 | Kullanıcıyı tanıyan JARVIS. |
 | 13 | Windows masaüstü uzmanı | BAŞLANMADI | 06,10–11 | Gerçek bilgisayar kontrolü. |
 | 14 | Web, YouTube, araştırma ve analiz | BAŞLANMADI | 10–13 | Araştıran ve web kullanan asistan. |
 | 15 | Dosya ve belge uzmanı | BAŞLANMADI | 11,13–14 | Gerçek belge ve dosya çalışanı. |
@@ -132,7 +132,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ### 02 — Model ve sağlayıcı
 
-**Durum:** KABULDE — PR #4 kodu birleşti, canlı geçiş ayrıca doğrulanacak. Main `2b7369de99d5bc18679b962a329f1290a91421f6`
+**Durum:** TAMAMLANDI — ücretsiz Türkçe yanıt ve gerçek kota geçişi doğrulandı.
 **Bağımlılık:** 01  
 **Kazanım:** İlk gerçek model yanıtı.
 
@@ -154,11 +154,11 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 **Gerçek kabul:** Gerçek ücretsiz/yerel sağlayıcıdan Türkçe cevap; gerçek/uygun testlerle timeout ve kota davranışı, iptal; ücretli/başka profile düşüş yok. Bilge yayımlanmasa da kullanılabilir bir rota ile ilerle.
 
-**Kanıt / SHA:** 02.1 `673c0e414949ffa7a4d6d5a1afc082c2e633bf02`, [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48608153749), [otomatik iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7595433168); 37 PASS + 1 beklenen skip, exit 0. 02.2 exact `70264d46bf31cb3754e95081ba87354660b9b2d7`: [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48617909853), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7596544190), [canlı model ve süre](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7597113112). 02.3 exact `8d858adeb28f697c4ba80604b88b6342879581b8`: [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48632435009), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7598565694). 02.4 exact `4ac1ba2707a880d71195e5f20d3a87e15eda700e`: [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48644539058), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600120879), [canlı sınıf ön ölçümü](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600007986). 02.5 exact `9547944aeab7be18ba6e76d6a2b370f227df153d`: [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48647434003), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600533096), [canlı token/olay](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600668326), 66 PASS + 1 beklenen skip. Gerçek kota geçişi/kalan hesap kotası ve yerel fiziksel RAM ölçümü iddia edilmez. 02 final exact `54a7906dffa91f8c3f407873d17c2fe8831cc7f8` [CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/48649230846), [iş PC](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4#issuecomment-7600789897); 66 PASS + 1 beklenen skip, exit 0. PR #4 merged; kabul ve main ağaçları aynı.
+**Kanıt / SHA:** [#4](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/4) (`54a7906`) ve [#18](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/18) (`1411134`). Groq kota hatası sonrası aynı çağrı izinli Cloudflare rotasında Türkçe yanıt aldı. Ücretli geçiş kapalı. Uzman karşılaştırmaları ilgili alanda yapılır.
 
 ### 03 — Bağlam ve referanslar
 
-**Durum:** KABULDE — 03.1–03.4 bütünleşik doğrulamada. 03.5, 12'ye bağlı.
+**Durum:** TAMAMLANDI — 03.1–03.4 doğrulandı. 03.5'in gelişmiş hafıza bağlantısı 12'de yapılır.
 **Bağımlılık:** 01–02; temel kalıcı geçmiş/tercihler, 08 ve 12'de genişleyecek.  
 **Kazanım:** Bağlamlı konuşma ve gerçek referans.
 
@@ -178,11 +178,11 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 **Gerçek kabul:** 'Bunu açıkla', 'son dosyayı aç', iki aday ve yeni konu; doğru referans veya tek açıklama sorusu. Başka profil kaynağı seçilmez. Aktif hedef testinin gerçek entegrasyonu 08'de.
 
-**Kanıt / SHA:** Henüz yok.
+**Kanıt / SHA:** [#5](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/5) ve [#18](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/18) (`1411134`). Dört canlı kaynak denemesi geçti. Tek aday doğru seçildi, iki eşdeğer adayda açıklama istendi, yeni konu bekleyen soruyu kapatmadı.
 
 ### 04 — Tek Brain
 
-**Durum:** KABULDE — 04.1–04.2 çalışıyor; 04.3 canlı Türkçe ölçümü kendi kabul hedefinin altında, 04.4–04.5 kısmi. TAMAMLANDI sayılmaz.  
+**Durum:** TAMAMLANDI — karar ve hedef kabulü sağlandı. Gerçek araçların kapsamı genişledikçe aynı senaryolar yeniden ölçülür.
 **Bağımlılık:** 01–03  
 **Kazanım:** Doğal Türkçe anlayan ilk Brain.
 
@@ -203,11 +203,11 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 **Gerçek kabul:** Gerçek modelle niyet/hedef ≥%95 hedefi, kritik yanlış eylem önerisi 0 hedefi; argüman ve çoklu komut ayrı rapor. Effect yürütülmediğinden gerçek yanlış effect ölçümü 05–06/16/30'a aittir.
 
-**Kanıt / SHA:** 04.1–04.2 PR #6'da (tek Brain JSON kararı, sınırlı tek düzeltme sonrası dürüst WAIT, eylem yok). 04.3 canlı ölçüm (groq/openai/gpt-oss-20b, 17 Türkçe holdout): ayrıştırılan 15/17, kind %76,5, relation %88,2, shape %76,5, yasak tür 1 (alıntı cümlesi task'a kaçtı), 2 vaka kota nedeniyle ölçülemedi; istem düzeltmesi öncesi kind %47. 04.4 istem bütçesi ölçüldü: 0 yetenek/0 tur 1.422 karakter, 200 yetenek/30 tur 4.709 karakter (24 kart + 6 tur sabit tavan; eski 49.483 karakterlik dönemin ~%10'u). Araç retrieval karşılaştırması gerçek yetenek kalmadığı için 05–06'ya ertelendi; Harness² benimsenmedi (ölçülmüş iyileştirme hipotezi yok). Exact CI/PC PR #6'da bekleniyor.
+**Kanıt / SHA:** [#18](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/18) (`1411134`) ile 42/43 tam doğru karar (%97,67), 20/20 eylem kontrolü, 5/5 çoklu görev, sıfır kritik yanlış öneri. Geçmiş iş sorgusu 04.3 regresyon kümesinde. 04.4 için sentetik kart kapsamı ve 04.5 için canlı ölçüm PROGRESS.md'de. Gerçek araç seçimini 06 ve ilgili uzman aşamalarında tekrar ölç.
 
 ### 05 — Core ve hafif yetki
 
-**Durum:** KABULDE — 05.1–05.5 kodu ve testleri var; gerçek Windows yeteneği olmadığı için üretimde yürütülecek iş yok. Gerçek bağlantı 06'da kurulur.  
+**Durum:** TAMAMLANDI — Core ve Worker tek bir izinli yerel okumayı gerçek gözlemle doğruladı. Üretim Windows araçları 06'da bağlanır.
 **Kazanım:** Kullanıcıyı yormayan gerçek yürütme sınırı.
 
 **İş sırası**
@@ -220,12 +220,14 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 **Gerçek kabul:** Açık ve belirli yerel iş tek seferde; sahte dış talimat, yanlış hesap ve uydurulmuş hedef reddedilir. Açıklama yalnız gerçekten eksik bilgide. Gönderim örneği bu aşamada sözleşme testi, gerçek WhatsApp 16'da.
 
-**Kanıt / SHA:** 05.1 PR #7 (exact `7a4b204`), 05.2 PR #8 (exact `02146be`), 05.3 PR #9 (exact `56500f7`), 05.4 PR #10 (exact `bc39a74`), 05.5 PR #11 (exact `ee99560`) — her biri Windows CI SUCCESS + iş PC `passed` + `validation.exit_code=0`. Canlı: "Sesi yüzde 30'a düşür." → `Karar: task` → `Yürütülmedi: Eksik alanlar: capability, domain_id, expert_id` (katalogda gerçek kart yok, etki yok). Gönderim sözleşmesi testle sabitlendi; gerçek WhatsApp 16'da. **Açık risk:** gerçek Worker ve gerçek yetenek kartları 06'da geliyor, o yüzden şu an hiçbir görev gerçekten yürütülemez — bu bilinçli ve dürüst sınır.
+**Kanıt / SHA:** [#17](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/17) (`6ffe944`) yanlış tipte kanıtı reddetti. [#18](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/18) (`1411134`) canlı modelle geçici dosyada tek okuma ve bağımsız doğrulama yaptı. Yanlış profilde Worker çağrılmadı. Gerçek dış gönderim yapılmadı.
 
 ### 06 — Refleks ve ilk Windows araçları
 
-**Durum:** BAŞLANMADI  
-**Bağımlılık:** 05  
+**Durum:** TAMAMLANDI — #16 ile Windows cihaz kabulü doğrulandı ve main’e birleşti.
+
+**Bağımlılık:** 05'in doğrulanmış Core/Worker sözleşmesi; 05'in gerçek Windows yürütme kabulü 06.2–06.3'te ayrıca ölçülür.
+
 **Kazanım:** İlk kullanılabilir yazılı PC asistanı.
 
 **İş sırası**
@@ -237,21 +239,21 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 **Gerçek kabul:** Windows'ta ses/parlaklık/açma gerçek değerleri; yanlış birleşik komut refleksi tetiklemez. Refleks 0 LLM ve hedef <5 ms yalnız iç karar süresi için; uçtan uca Windows gecikmesi ayrı.
 
-**Kanıt / SHA:** Henüz yok.
+**Kanıt / SHA:** [#16](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/16) kabul başı `51eabb7`, birleşme `0a1f08b`. Windows ve cihaz ölçümleri PR kaydında.
 
 ### 07 — Ses ve persona
 
-**Durum:** BAŞLANMADI  
+**Durum:** Dar teslim birleşti. Otomatik kesme, kısa sesli PC komutları ve ilk-hece kabulü 21.6'da açık.
 **Bağımlılık:** 06; ses olayları 01'de tanımlanan aynı girişten gider.  
 **Kazanım:** İlk gerçek voice-first JARVIS.
 
 **İş sırası**
 
-- 07.1 Cihaz seçimi, microphone capture, VAD ve STT; Türkçe streaming/endpointing, gürültü/yankı, wake word veya kullanıcı kontrollü konuşma başlatma; yanlış tetikleme yönetimi.
-- 07.2 Tek TTS/output sahibi, bir etkin ses kimliği, kısa ve akıcı yanıt, streaming/bölümleme, mute, barge-in; ses arızası iş ilerlemesini bloke etmez. Farklı motor sesi aynıymış gibi gizleme.
+- 07.1 Açık düğme kontrolüyle mikrofon turunu başlat/bitir, seçili yerel aygıttan bir kesin Türkçe transkript al. Sessizlikte veya aygıt arızasında istek üretme.
+- 07.2 Tek TTS/output sahibi ve bir etkin ses kimliği. Düğmeyle etkin sesi kes, sessize al ve geri aç. Ses arızasında yazı ve iş devam eder.
 - 07.3 Tek Persona: karakter, kullanıcı tercihi ve bilgi doğruluğu ayrı. Uzmanlar tek JARVIS adına konuşur. İlk kalıcı, sade konuşma arayüzü ve kontrolü; ileride aynı UI genişler, geçici ikinci arayüz yok. Durum (dinliyor/düşünüyor/konuşuyor/çalışıyor) şimdi; tam arayüz 21, maskot 26.
-- 07.4 Yazı, STT ve varsa canlı ses akışının aynı Brain/Core girişine paritesi; kullanıcı söz kesince yalnız ilgili ses durur, eski TTS yeni cevabı kapatmaz.
-- 07.5 Sesin gerçek cihazda p50/p95 gecikme ve anlaşılırlığı; temel PC komutlarını sesle çalıştır. 10'da uzun görev sırasında eşzamanlı iletişim yeniden kabul edilir.
+- 07.4 Yazı ve açık mikrofon turu aynı Brain/Core girişinden geçer. Sesle sohbet ve saat/tarih gibi salt okunur doğrulanmış işlemler desteklenir. Windows'u değiştiren işlemler mevcut yazılı kontrolden yürür. Elle kesme yalnız etkin sesi durdurur, eski TTS yeni cevabı kapatmaz.
+- 07.5 Gerçek Windows cihazda düğmeyle sesli saat/tarih, ortak sohbet geçmişi, elle ses kesme, sessize alma ve geri açmayı doğrula. 10'da uzun görev sırasında eşzamanlı iletişim yeniden kabul edilir.
 
 **Bu aşamadaki araştırma ve koşullu deneyler**
 
@@ -268,7 +270,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 | Nemotron ASR | 600M |
 | Vosk Türkçe | Çevrimdışı alternatif |
 
-Silero VAD ve Sherpa-ONNX altyapı adayları. Hedef: konuşma bitişinden kesin metne <500 ms, kritik komut %99, boşta CPU yaklaşık %1–2 altında, kesme <200 ms. Gerçek mikrofon, gürültü/yankı, doğal Türkçe ve yanlış tetiklenme ile ölç. RAM, CPU ve GPU gerçek cihazda ölçülür; hiçbir model için sabit RAM hedefi veya kabul sınırı yoktur. Hız, doğruluk ve kaynak kullanımı birlikte değerlendirilir.
+Silero VAD ve Sherpa-ONNX altyapı adayları. 21.6 deney hedefleri: konuşma bitişinden kesin metne <500 ms, kritik komut %99, boşta CPU yaklaşık %1–2 altında, kesme <200 ms. Gerçek mikrofon, gürültü/yankı, doğal Türkçe ve yanlış tetiklenme ile ölç. RAM, CPU ve GPU gerçek cihazda ölçülür; hiçbir model için sabit RAM hedefi veya kabul sınırı yoktur. Hız, doğruluk ve kaynak kullanımı birlikte değerlendirilir.
 
 | TTS adayı | Defterden aktarılan not (doğrulanacak) |
 |---|---|
@@ -282,13 +284,13 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. Hedef: konuşma bitişinden kesin 
 
 İlk TTS karşılaştırması Antalia-2 Mini ve SEDA TTS; doğal Türkçe, tek etkin ses kimliği, duygu, düşük gecikme, ücretsiz, Windows ve GPU zorunluluğu olmadan çalışma. Kesin kazanan yoktur. Barge-in ve uzun görev sırasında iletişim ortak Voice sahibinde; farklı motoru aynı sesmiş gibi sunma. 26'da gerçek voice olayları maskotu sürer.
 
-**Gerçek kabul:** Gerçek mikrofon/hoparlör, Türkçe anlama, ses kesme, mute ve geri açma. Kritik komut doğruluğu %99 ve STT <500 ms, kesme <200 ms deney hedefleri; RAM hedefi yok. İş devamı 10'da tekrar ölçülür.
+**Gerçek kabul:** Normal konuşma ekranında gerçek mikrofonla Türkçe saat veya tarih sorusu doğrulanmış sonucu üretir, hoparlör ve geçmiş aynı sonucu taşır. Elle kesme yalnız aynı sesi durdurur, mute sessiz kalır, geri açma yeni yanıtı çalar. Yazılı PC kontrolleri korunur. Otomatik sesle kesme, kısa sesli PC komutlarının güvenilirliği ve tekrarlanan fiziksel ilk-hece anlaşılırlığı 21.6 kapsamındadır. İş devamı 10'da tekrar ölçülür.
 
-**Kanıt / SHA:** Henüz yok.
+**Kanıt / SHA:** [#29](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/29) · test başı `7d12510`, main `27a26fc` aynı ağaç.
 
 ### 08 — Hedef ve yaşam döngüsü
 
-**Durum:** BAŞLANMADI  
+**Durum:** TAMAMLANDI
 **Bağımlılık:** 05–07  
 **Kazanım:** Tek kalıcı görev gerçeği.
 
@@ -302,11 +304,11 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. Hedef: konuşma bitişinden kesin 
 
 **Gerçek kabul:** İki gerçek kayıt aç, doğru hedefi değiştir/durdur; yanlış owner ve eski sürüm reddedilir. İptal yeni yürütme teklifini geçersiz kılar. Diğer işin ve konuşmanın durumu korunur.
 
-**Kanıt / SHA:** Henüz yok.
+**Kanıt / SHA:** [#27](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/27), test edilen `baa7919a600f2e3834cd7838319fa09e7c6fbc49`, ana dal `82f042822871c1534b31d8cdfbb750858314c01c`, dosya farkı yok. Windows 306 başarılı + 1 beklenen atlama; canlı 9/9 iki koşu, bağımsız kod denetimi engel bulmadı.
 
 ### 09 — Planlama
 
-**Durum:** BAŞLANMADI  
+**Durum:** TAMAMLANDI — #25, ana dal `212337e`
 **Bağımlılık:** 08  
 **Kazanım:** Tek planlama sözleşmesi.
 
@@ -324,7 +326,9 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. Hedef: konuşma bitişinden kesin 
 
 ### 10 — Canonical Scheduler
 
-**Durum:** BAŞLANMADI  
+- 15 Aralık 2026 kullanıcı kararı (02.1/02.4 yerel uygulama güncellemesi): Tek isteğe bağlı Jarvis yerel Brain rotası artık llama.cpp ile ön ölçüm ve çıkarımı aynı sürümde yapar. Bu aşamada açıkça seçilen, ölçülen tek Windows/CUDA model profili desteklenir; kurulu Ollama modellerini otomatik listeleme, diğer donanım/model profilleri ve dinamik model seçimi bu teslimin parçası değildir. Ollama kurulumu silinmez; uzak rotalar değişmez. Otomatik indirme, kurulum veya uzak modele geçiş yok.
+
+**Durum:** TAMAMLANDI — #28
 **Bağımlılık:** 08–09  
 **Kazanım:** Çok görevli tek motor.
 
@@ -338,11 +342,11 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. Hedef: konuşma bitişinden kesin 
 
 **Gerçek kabul:** Gerçek bağımsız görevler paralel; aynı PC kaynağı çakışmaz; tarama sonrası iptal, eski plan, duplicate start ve geç result testleri. Sesli iletişim sürer.
 
-**Kanıt / SHA:** Henüz yok.
+**Kanıt / SHA:** #28 · 9eea64d · Windows 49544670495 · main 20c9e6a.
 
 ### 11 — Kalıcı sonuç ve etkiler
 
-**Durum:** BAŞLANMADI  
+**Durum:** TAMAMLANDI — #30
 **Bağımlılık:** 08–10  
 **Kazanım:** Güvenilir teslim ve restart.
 
@@ -357,11 +361,11 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. Hedef: konuşma bitişinden kesin 
 
 **Gerçek kabul:** Gerçek dosya/izinli etki ve kesinti deneyleri; çift işlem yok, bilinmeyen etki başarı değil. 16'da gerçek mesaj gönderimiyle bu kabul genişletilir.
 
-**Kanıt / SHA:** Henüz yok.
+**Kanıt / SHA:** #30, 57968cd, Windows 49550624245, merge af47eea. Gerçek geçici dosya, süreç kesintileri ve Tk teslimi.
 
 ### 12 — Hafıza ve kişisel uyum
 
-**Durum:** BAŞLANMADI  
+**Durum:** AKTİF — #31
 **Bağımlılık:** 03,08,11  
 **Kazanım:** Kullanıcıyı tanıyan JARVIS.
 
@@ -547,6 +551,7 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. Hedef: konuşma bitişinden kesin 
 - 21.3 Günlük, görev/plan, uzmanlar, ayarlar, ekran/PC ve telefon yüzeyi; gerçek durum ve kullanıcı kontrolü, tek tema, kompakt ve erişilebilir; telefon transport 23.
 - 21.4 İşe ait progress, iptal/devam, hatalar, sağlayıcı/cihaz gerçek sağlık durumu; UI lifecycle veya yetki otoritesi değildir. Tipli düğme aynı Core, serbest dil tek Brain.
 - 21.5 Windows DPI, ekran boyutu, tıklama/drag-drop, geçişler, klavye/focus, görünür tek panel, seçili alan, hata taşması ve gerçek kullanıcı görsel kabulü. Gereksiz onay modalı yok.
+- 21.6 07'den ertelenen ses kabulü: yerel otomatik «Dur» ve yankı/dolgu karşıtları, doğal Türkçe kısa PC komutları (olumlu, olumsuz ve benzer hedefler), fiziksel ilk hecenin anlaşılırlığı ve cihaz p50/p95. STT <500 ms, kritik komut %99 ve kesme <200 ms deney hedefleri korunur. Sesli Windows değişiklikleri doğrulanmış hedef ve gerçek aygıt kabulünden sonra ortak Core yoluna açılır.
 
 **Gerçek kabul:** Gerçek Windows'ta yazı/ses/UI ile aynı işlem; dosya ekle/önizle/çıktı aç, panel geçişi, görev devamı ve cihaz ayarı; görsel kabul ayrı.
 
@@ -783,4 +788,4 @@ Kaynaklar:
 
 ## 6. Şu an yapılacak tek iş
 
-**04.1:** 03 kapandı (03.1 tek Memory/bağlam, 03.2 aday + referans çözümleme, 03.3 kısa katalog + literal arama, 03.4 kırpma/kaynak ayrımı/bekleyen soru; 03.5 12'ye bağlı). Sıradaki tek iş: tek semantik Brain'in gerçek yazılı girişe bağlanması — sohbet/açıklama/eylem ayrımı, hedef ilişkisi, uzman seçimi, katı JSON `BrainDecision`, hiçbir eylem yürütme. Kabul: gerçek modelle niyet/hedef ≥%95, kritik yanlış eylem önerisi 0; argüman ve çoklu komut ayrı raporlanır.
+**12 — Hafıza ve kişisel uyum.** Güncel adım ve kanıt PROGRESS.md içinde.

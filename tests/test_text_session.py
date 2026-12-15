@@ -7,17 +7,169 @@ import unittest
 from contextlib import redirect_stdout
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import Event, Thread
 from time import perf_counter
 from unittest.mock import patch
 from uuid import uuid4
 
 from jarvis.__main__ import text_session
+from jarvis.conversation_view import Control
 from jarvis.credentials import ProfileSecrets
+from jarvis.desktop_session import DesktopSession
 from jarvis.memory import Memory
 from jarvis.paths import ProfilePaths
 from jarvis.provider import (ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding,
                              ProviderError, ProviderHub, ProviderProblem)
 from jarvis.request import RequestOrigin, RequestSource
+
+
+class DesktopSessionTests(unittest.TestCase):
+    def test_delivery_ack_follows_visible_message_even_with_full_history(self):
+        from unittest.mock import Mock
+        ui = DesktopSession(Mock())
+        ui.view = Mock()
+        ui._text_origin = RequestOrigin(uuid4().hex, "local", "p", RequestSource.TEXT)
+        seen, delivered = set(), []
+        def render(snapshot):
+            seen.update(m.text for m in snapshot.messages)
+            return True
+
+        ui.view.render.side_effect = render
+
+        def acknowledge(text):
+            self.assertIn(text, seen)
+            delivered.append(text)
+
+        messages = [str(i) for i in range(41)]
+        for text in messages:
+            ui.result(text)
+            ui.after_render(lambda text=text: acknowledge(text))
+        thread = Mock()
+        for _ in messages:
+            ui._refresh(thread)
+        self.assertEqual(delivered, messages)
+        ui.view.render.side_effect = lambda snapshot: False
+        ui.result("rejected")
+        ui.after_render(lambda: self.fail("no acknowledgement on rejected render"))
+        ui._refresh(thread)
+        ui.close()
+        ui.result("closed")
+        ui.after_render(lambda: self.fail("no acknowledgement after close"))
+        ui._refresh(thread)
+
+    def test_desktop_confirmation_previews_exact_volume_and_rejects_close(self):
+        ui = DesktopSession(None)
+        confirmed = []
+        ask = ui.confirm_plan_volume
+        t = Thread(target=lambda: confirmed.append(ask(26)))
+        t.start()
+        try:
+            code, details = ui._events.get(timeout=1)
+            self.assertEqual(confirmed, [], "preview itself must not approve the action")
+            with patch("tkinter.messagebox.askyesno", return_value=True) as prompt:
+                ui._consume(code, details)
+            self.assertIn("%26", prompt.call_args.args[1])
+        finally:
+            ui.close()
+            t.join(timeout=2)
+        self.assertEqual(confirmed, [True])
+        self.assertFalse(ask(26))
+
+    def test_capture_priority_ends_on_final_not_on_button_release(self):
+        self._capture_priority_waits_for_stream_return(close=False)
+
+    def test_window_close_does_not_release_active_capture(self):
+        self._capture_priority_waits_for_stream_return(close=True)
+
+    def _capture_priority_waits_for_stream_return(self, *, close):
+        ui = DesktopSession(None)
+        transitions = []
+        stopping, finish = Event(), Event()
+
+        class Audio:
+            PortAudioError = OSError
+
+        def held_capture(_recognizer, _audio, _device, stop, **_):
+            if stop.wait(3):
+                stopping.set()
+            finish.wait(3)
+            return None, None
+
+        with patch("jarvis.desktop_session.open_microphone",
+                   return_value=(object(), Audio(), None)), patch(
+                       "jarvis.desktop_session.capture", side_effect=held_capture):
+            ui.configure(None, None, None, Path("controlled"), None, (), transitions.append)
+            _, (_, _, _, mic, _) = ui._events.get_nowait()
+            ui._microphone = mic  # Tk rendering is out of scope; use the real capture controls.
+            ui._control(Control.BEGIN_CAPTURE)
+            try:
+                self.assertEqual(transitions, [True])
+                if close:
+                    ui.close()
+                else:
+                    ui._control(Control.END_CAPTURE)
+                self.assertTrue(stopping.wait(3))
+                self.assertEqual(transitions, [True])
+            finally:
+                finish.set()
+                ui._capture_thread.join(timeout=3)
+            self.assertFalse(ui._capture_thread.is_alive())
+            ui._consume(*ui._events.get_nowait())
+            self.assertEqual(transitions, [True, False])
+
+    def test_window_closes_while_pending_work_is_still_draining(self):
+        started, draining, release, completed = (Event() for _ in range(4))
+
+        class Root:
+            visible = True
+            def title(self, _title):
+                pass
+
+            def minsize(self, *_size):
+                pass
+
+            def protocol(self, _name, close):
+                self.close_window = close
+
+            def after(self, *_args):
+                pass
+
+            def destroy(self):
+                self.visible = False
+
+            def mainloop(self):
+                try:
+                    self.assert_window_close()
+                except BaseException as error:
+                    self.error = error
+                finally:
+                    release.set()
+
+        root = Root()
+
+        def assert_window_close():
+            self.assertTrue(started.wait(3))
+            root.close_window()
+            self.assertTrue(draining.wait(3))
+            self.assertFalse(completed.is_set())
+            self.assertFalse(root.visible, "window stays visible until background work finishes")
+
+        def session(ui):
+            started.set()
+            for _ in ui.requests():
+                raise AssertionError("no user request expected")
+            draining.set()
+            if not release.wait(3):
+                return 1
+            completed.set()
+            return 0
+
+        root.assert_window_close = assert_window_close
+        root.error = None
+        self.assertEqual(DesktopSession(root).run(session), 0)
+        if root.error is not None:
+            raise root.error
+        self.assertTrue(completed.is_set())
 
 
 class TextSessionTests(unittest.TestCase):
@@ -55,6 +207,49 @@ class TextSessionTests(unittest.TestCase):
                                           conversation_id=self.conversation), 0)
         self.assertEqual(self.answers, [])
         return output.getvalue()
+
+    def test_resume_renders_pending_reply_once_without_replaying_the_effect(self):
+        from unittest.mock import Mock
+        from jarvis.core_goals import GoalCore
+        from jarvis.windows_device import Level
+
+        class ClosedBeforeRender(DesktopSession):
+            def configure(self, origin, *_):
+                self._text_origin = origin
+
+            def requests(self):
+                self._submit("Sesi 45 yap")
+                yield self._requests.get_nowait()
+
+            def reply(self, response, spoken):
+                raise KeyboardInterrupt()
+
+        self.session("Bir renk söyle\n", {"reply": "Mavi"})
+        core = GoalCore(self.profile)
+        with patch("jarvis.__main__.WindowsDevice") as device, redirect_stdout(io.StringIO()):
+            instance = device.return_value
+            instance.read_level.side_effect = [Level("endpoint", 12), Level("endpoint", 45)]
+            self.assertEqual(text_session(self.profile, perf_counter(), hub=None,
+                             desktop=ClosedBeforeRender(None), conversation_id=self.conversation), 130)
+            history = self.memory.history(self.conversation)
+            self.assertIn("gözlenen=45", history[-1].reply)
+            self.assertEqual(len(core.pending_results(self.conversation)), 1)
+            desktop = DesktopSession(Mock())
+            desktop.requests = lambda: iter(())
+            self.assertEqual(text_session(self.profile, perf_counter(), hub=None,
+                             desktop=desktop, conversation_id=self.conversation), 0)
+            self.assertEqual(len(core.pending_results(self.conversation)), 1)
+            with patch("jarvis.desktop_session.ConversationView") as view:
+                view.return_value.render.return_value = True
+                desktop._refresh(Mock())
+                snapshot = view.return_value.render.call_args.args[0]
+            self.assertEqual([m.text for m in snapshot.messages[:3]],
+                             ["Bir renk söyle", history[0].reply, "Sesi 45 yap"])
+            self.assertEqual(len(snapshot.messages), 4)
+            self.assertIn("45", snapshot.messages[-1].text)
+            self.assertFalse(core.pending_results(self.conversation))
+            self.assertEqual(self.memory.history(self.conversation), history)
+            instance.write_level.assert_called_once_with("pc.set_volume", "endpoint", 45)
 
     def test_two_independent_turns_keep_actual_provider(self):
         self.session("Merhaba\nBir renk söyle\n", {}, {"reply": "Mavi"})
@@ -108,6 +303,25 @@ class TextSessionTests(unittest.TestCase):
         self.assertIn("Hangi önceki yanıtı", rejected)
         self.assertIsNotNone(self.memory.open_question(self.conversation))
         output = self.session("Önceki sorum için ilk yanıtı kastettim\n",
+                              dict(relation="continue", references=selected))
+        self.assertIn("Kaynak: resolved", output)
+        self.assertIsNone(self.memory.open_question(self.conversation))
+
+    def test_pending_question_keeps_original_sources_after_many_unrelated_turns(self):
+        self.session("Bir renk söyle\nBaşka renk\nBunu açıkla\n",
+                     {"reply": "Mavi"}, {"reply": "Yeşil"},
+                     dict(kind="task", missing_fields=["reference"]))
+        first = self.memory.history(self.conversation)[0]
+        selected = [{"kind": "last_output", "reference_id": first.request.request_id}]
+        # More than both the model and old default history limits.
+        self.session("Başka konu\n" * 24, *({} for _ in range(24)))
+        recent = self.memory.history(self.conversation)[-1].request.request_id
+        rejected = self.session("Önceki sorum için bunu kastettim\n",
+                                dict(relation="continue", references=[
+                                    {"kind": "last_output", "reference_id": recent}]))
+        self.assertIn("Hangi önceki yanıtı", rejected)
+        self.assertIsNotNone(self.memory.open_question(self.conversation))
+        output = self.session("İlk renk yanıtını kastettim\n",
                               dict(relation="continue", references=selected))
         self.assertIn("Kaynak: resolved", output)
         self.assertIsNone(self.memory.open_question(self.conversation))

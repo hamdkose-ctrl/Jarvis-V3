@@ -1,17 +1,16 @@
 """04.4 - prompt budget is measured, not guessed: bounded cards and bounded history."""
 
-import json
 import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from jarvis.brain import MAX_CARDS, MAX_HISTORY, MAX_LINE, system_prompt
+from jarvis.brain import MAX_CARDS, MAX_LINE, system_prompt
 from jarvis.capability import (ArgumentSpec, Capability, CapabilityHub, EffectKind, Support,
                                ValueKind)
 from jarvis.catalog import Catalog, CatalogEntry
-from jarvis.context import build_context
+from jarvis.context import MAX_HISTORY, build_context
 from jarvis.memory import Memory
 from jarvis.paths import ProfilePaths
 from jarvis.request import RequestOrigin, RequestSource
@@ -70,11 +69,3 @@ class PromptBudgetTests(unittest.TestCase):
         # Six turns x (user 160 + reply 160 chars + prefixes) is the intended ceiling.
         self.assertLess(len(many) - len(none), MAX_HISTORY * 2 * (MAX_LINE + 16))
         self.assertGreater(len(many) - len(none), 1000)
-
-
-class BudgetReportTests(unittest.TestCase):
-    def test_report_shape_is_measurable(self):
-        report = {"capabilities": [0, 1, 24, 60, 200], "turns": [0, 6, 30],
-                  "measured": False}
-        text = json.dumps(report)
-        self.assertIn("capabilities", text)

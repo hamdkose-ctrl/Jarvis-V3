@@ -33,8 +33,9 @@ class HistoryTurn:
                 raise ValueError("reply metadata without reply")
         else:
             require_text(self.reply, "reply")
-            require_text(self.reply_provider, "reply provider")
-            require_text(self.reply_model, "reply model")
+            if self.reply_provider is not None or self.reply_model is not None:
+                require_text(self.reply_provider, "reply provider")
+                require_text(self.reply_model, "reply model")
             require_utc(self.reply_at)
             if self.reply_at < self.request.created_at:
                 raise ValueError("reply precedes request")
@@ -193,15 +194,7 @@ class Memory:
                         key TEXT UNIQUE NOT NULL, value TEXT NOT NULL,
                         source TEXT NOT NULL, updated_at TEXT NOT NULL)""")
                     db.execute("PRAGMA user_version = 3")
-                if version in (0, 1, 2, 3):
-                    db.execute("""CREATE TABLE reply_sources (
-                        request_id TEXT NOT NULL REFERENCES turns(request_id) ON DELETE CASCADE,
-                        kind TEXT NOT NULL CHECK(kind IN ('knowledge','event','preference','experience','reply')),
-                        source_id TEXT NOT NULL,
-                        PRIMARY KEY(request_id, kind, source_id))""")
-                    db.execute("CREATE INDEX reply_sources_origin ON reply_sources(kind, source_id)")
-                    db.execute("PRAGMA user_version = 4")
-                if version in (0, 1, 2, 3, 4):
+                if version < 5:
                     db.execute("""CREATE TABLE experiences (
                         version INTEGER PRIMARY KEY AUTOINCREMENT,
                         attempt_id TEXT UNIQUE NOT NULL, goal_id TEXT NOT NULL,
@@ -210,28 +203,19 @@ class Memory:
                         capability_id TEXT NOT NULL,
                         useful INTEGER NOT NULL CHECK(useful IN (0,1)),
                         feedback TEXT NOT NULL, updated_at TEXT NOT NULL)""")
-                    if version == 4:
-                        db.execute("DROP INDEX reply_sources_origin")
-                        db.execute("ALTER TABLE reply_sources RENAME TO old_reply_sources")
-                        db.execute("""CREATE TABLE reply_sources (
-                            request_id TEXT NOT NULL REFERENCES turns(request_id) ON DELETE CASCADE,
-                            kind TEXT NOT NULL CHECK(kind IN ('knowledge','event','preference','experience','reply')),
-                            source_id TEXT NOT NULL, PRIMARY KEY(request_id, kind, source_id))""")
-                        db.execute("INSERT INTO reply_sources SELECT * FROM old_reply_sources")
-                        db.execute("DROP TABLE old_reply_sources")
-                        db.execute("CREATE INDEX reply_sources_origin ON reply_sources(kind, source_id)")
-                    db.execute("PRAGMA user_version = 5")
-                if version == 5:
+                if version in (4, 5):
                     db.execute("DROP INDEX reply_sources_origin")
                     db.execute("ALTER TABLE reply_sources RENAME TO old_reply_sources")
+                if version < 6:
                     db.execute("""CREATE TABLE reply_sources (
                         request_id TEXT NOT NULL REFERENCES turns(request_id) ON DELETE CASCADE,
                         kind TEXT NOT NULL CHECK(kind IN ('knowledge','event','preference','experience','reply')),
-                        source_id TEXT NOT NULL, PRIMARY KEY(request_id, kind, source_id))""")
-                    db.execute("INSERT INTO reply_sources SELECT * FROM old_reply_sources")
-                    db.execute("DROP TABLE old_reply_sources")
+                        source_id TEXT NOT NULL,
+                        PRIMARY KEY(request_id, kind, source_id))""")
                     db.execute("CREATE INDEX reply_sources_origin ON reply_sources(kind, source_id)")
-                if version < 6:
+                    if version in (4, 5):
+                        db.execute("INSERT INTO reply_sources SELECT * FROM old_reply_sources")
+                        db.execute("DROP TABLE old_reply_sources")
                     db.execute("PRAGMA user_version = 6")
                 yield db
                 db.commit()
@@ -280,7 +264,8 @@ class Memory:
         return HistoryTurn(request, row["reply"], row["reply_provider"], row["reply_model"],
                            None if row["reply_at"] is None else datetime.fromisoformat(row["reply_at"]))
 
-    def record_request(self, conversation_id: str, request: Request, *, origin: RequestOrigin):
+    def record_request(self, conversation_id: str, request: Request, *, origin: RequestOrigin) -> bool:
+        """Atomically record first delivery; exact replays may not enter the session again."""
         if not isinstance(origin, RequestOrigin):
             raise ValueError("trusted request origin required")
         origin.check(request)
@@ -292,7 +277,7 @@ class Memory:
             if previous is not None:
                 if previous["conversation_id"] != conversation_id or self._turn(previous).request != request:
                     raise ValueError("conflicting historical request")
-                return
+                return False
             db.execute("""INSERT INTO turns
                 (conversation_id, request_id, session_id, source, created_at, text, ui_action, references_json)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
@@ -300,9 +285,10 @@ class Memory:
                  request.created_at.isoformat(), request.text,
                  None if request.ui is None else request.ui.action_id,
                  json.dumps([[ref.kind, ref.reference_id] for ref in request.context], ensure_ascii=True)))
+        return True
 
     def record_reply(self, conversation_id: str, request_id: str, text: str, *,
-                     provider_id: str, model_id: str, created_at: datetime,
+                     provider_id: str | None, model_id: str | None, created_at: datetime,
                      memory_sources: tuple[tuple[str, str], ...] = ()):
         require_identifier(request_id, "request id")
         with self._transaction(write=True) as db:
@@ -442,9 +428,10 @@ class Memory:
                                  ORDER BY sequence DESC LIMIT ?""", (conversation_id, limit)).fetchall()
             return tuple(self._turn(row) for row in reversed(rows))
 
-    def context_data(self, conversation_id: str, request: Request, *, limit=20):
-        """Read a single historical snapshot strictly before the persisted current turn."""
+    def context_data(self, conversation_id: str, request: Request, *, limit=20, question_limit, recall_limit=None):
+        """Read history, preferences and pending reference sources in one transaction."""
         limit = self._limit(limit)
+        question_limit = self._limit(question_limit)
         if not isinstance(request, Request) or request.owner_id != "local" or request.profile_id != self._profile_id:
             raise ValueError("memory request scope mismatch")
         with self._transaction() as db:
@@ -467,7 +454,32 @@ class Memory:
                 history.append(turn)
             preferences = tuple(item for item in self._preferences(db)
                                 if item.updated_at <= request.created_at)
-            return tuple(history), preferences
+            pending = db.execute(
+                """SELECT q.*, t.sequence AS turn_sequence, t.created_at AS question_created_at
+                   FROM questions q JOIN turns t
+                   ON q.conversation_id=t.conversation_id AND q.request_id=t.request_id
+                   WHERE q.conversation_id=? AND q.answered_by IS NULL AND t.sequence<?
+                   ORDER BY q.sequence DESC LIMIT 1""",
+                (conversation_id, current["sequence"])).fetchone()
+            question = None if pending is None else self._question(pending)
+            sources = ()
+            if question is not None and question.reference_kind == "last_output":
+                # Reconstruct the same bounded window that existed when the question
+                # request arrived. A reply added afterwards is not an original candidate.
+                preceding = db.execute(
+                    """SELECT * FROM turns WHERE conversation_id=? AND sequence<?
+                       ORDER BY sequence DESC LIMIT ?""",
+                    (conversation_id, pending["turn_sequence"], question_limit)).fetchall()
+                cutoff = datetime.fromisoformat(pending["question_created_at"])
+                sources = tuple(turn for row in reversed(preceding)
+                                if (turn := self._turn(row)).reply_at is not None
+                                and turn.reply_at <= cutoff)
+            recall = ((), (), ())
+            if recall_limit is not None:
+                recall = self._recall(db, current, request,
+                                      tuple(t.request.request_id for t in history[-question_limit:]),
+                                      self._limit(recall_limit), True)
+            return tuple(history), preferences, question, sources, recall
 
     def set_preference(self, key: str, value: str, *, updated_at: datetime) -> Preference:
         require_text(key, "preference key")
@@ -573,50 +585,52 @@ class Memory:
             raise ValueError("memory request scope mismatch")
         if type(semantic_candidates) is not bool:
             raise ValueError("invalid candidate mode")
-        query = terms(request.text or "")
         with self._transaction() as db:
             self._conversation(db, conversation_id)
             current = db.execute("SELECT * FROM turns WHERE conversation_id=? AND request_id=?",
                                  (conversation_id, request.request_id)).fetchone()
             if current is None or self._turn(current).request != request:
                 raise ValueError("unknown or conflicting recall request")
-            if not request.text or (not query and not semantic_candidates):
-                return (), (), ()
-            def facts():
-                for row in db.execute("SELECT * FROM knowledge"):
-                    entry = self._knowledge(row)
-                    if entry.updated_at > request.created_at or contains_secret(" ".join(
-                            (entry.key, entry.value, entry.source))):
-                        continue
-                    score = literal_score(query, entry.key, entry.value)
-                    if score or semantic_candidates:
-                        yield score, entry.updated_at, entry.version, entry
-            def events():
-                for row in db.execute("SELECT * FROM turns WHERE sequence<? AND text IS NOT NULL",
-                                      (current["sequence"],)):
-                    turn = self._turn(row)
-                    past = turn.request
-                    if (past.request_id in exclude or past.created_at >= request.created_at
-                            or contains_secret(past.text)):
-                        continue
-                    score = literal_score(query, past.text)
-                    if score or semantic_candidates:
-                        # Only the user's historical words; no model assertion or attachments.
-                        yield score, past.created_at, row["sequence"], HistoryTurn(past)
-            def experiences():
-                for row in db.execute("SELECT * FROM experiences"):
-                    entry = self._experience(row)
-                    if entry.updated_at > request.created_at or contains_secret(entry.feedback):
-                        continue
-                    score = literal_score(query, entry.capability_id, entry.feedback)
-                    if score or semantic_candidates:
-                        yield score, entry.updated_at, entry.version, entry
-            ranked_facts = heapq.nlargest(limit, facts(), key=lambda item: item[:3])
-            ranked_events = heapq.nlargest(limit, events(), key=lambda item: item[:3])
-            ranked_experiences = heapq.nlargest(limit, experiences(), key=lambda item: item[:3])
-            return (tuple(item[3] for item in ranked_facts), tuple(item[3] for item in ranked_events),
-                    tuple(item[3] for item in ranked_experiences))
+            return self._recall(db, current, request, exclude, limit, semantic_candidates)
 
+    def _recall(self, db, current, request, exclude, limit, semantic_candidates):
+        query = terms(request.text or "")
+        if not request.text or (not query and not semantic_candidates):
+            return (), (), ()
+        def facts():
+            for row in db.execute("SELECT * FROM knowledge"):
+                entry = self._knowledge(row)
+                if entry.updated_at > request.created_at or contains_secret(" ".join(
+                        (entry.key, entry.value, entry.source))):
+                    continue
+                score = literal_score(query, entry.key, entry.value)
+                if score or semantic_candidates:
+                    yield score, entry.updated_at, entry.version, entry
+        def events():
+            for row in db.execute("SELECT * FROM turns WHERE sequence<? AND text IS NOT NULL",
+                                  (current["sequence"],)):
+                turn = self._turn(row)
+                past = turn.request
+                if (past.request_id in exclude or past.created_at >= request.created_at
+                        or contains_secret(past.text)):
+                    continue
+                score = literal_score(query, past.text)
+                if score or semantic_candidates:
+                    # Only the user's historical words; no model assertion or attachments.
+                    yield score, past.created_at, row["sequence"], HistoryTurn(past)
+        def experiences():
+            for row in db.execute("SELECT * FROM experiences"):
+                entry = self._experience(row)
+                if entry.updated_at > request.created_at or contains_secret(entry.feedback):
+                    continue
+                score = literal_score(query, entry.capability_id, entry.feedback)
+                if score or semantic_candidates:
+                    yield score, entry.updated_at, entry.version, entry
+        ranked_facts = heapq.nlargest(limit, facts(), key=lambda item: item[:3])
+        ranked_events = heapq.nlargest(limit, events(), key=lambda item: item[:3])
+        ranked_experiences = heapq.nlargest(limit, experiences(), key=lambda item: item[:3])
+        return (tuple(item[3] for item in ranked_facts), tuple(item[3] for item in ranked_events),
+                tuple(item[3] for item in ranked_experiences))
     def forget_conversation(self, conversation_id: str) -> bool:
         """Clear a transcript and linked knowledge, keeping the conversation identity.
 

@@ -279,7 +279,7 @@ class MemoryTests(unittest.TestCase):
             created_at=self.now + timedelta(seconds=2), memory_sources=(("preference", "length"),))
         self.memory.set_preference("length", "new", updated_at=self.now + timedelta(seconds=3))
         self.assertEqual(self.memory.history(conv)[0].reply, "first answer")
-        history, prefs = self.memory.context_data(conv, current)
+        history, prefs, *_ = self.memory.context_data(conv, current, question_limit=6)
         self.assertIsNone(history[0].reply)
         self.assertEqual(prefs, ())
         self.assertTrue(self.memory.delete_preference("length"))

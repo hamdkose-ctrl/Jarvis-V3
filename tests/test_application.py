@@ -1,6 +1,9 @@
 """Exercise the real module entry and Windows profile ownership."""
 
+import asyncio
 import json
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 import os
 import queue
 import subprocess
@@ -8,7 +11,16 @@ import sys
 import tempfile
 import threading
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from jarvis.__main__ import text_session
+from jarvis.brain import BrainTurn
+from jarvis.capability import CapabilityHub
+from jarvis.level_evidence import _literal_percent
+from jarvis.decision import BrainDecision, DecisionKind
 
 from jarvis.memory import Memory
 from jarvis.paths import ProfilePaths
@@ -31,6 +43,207 @@ class ApplicationTests(unittest.TestCase):
     def records(self):
         return [json.loads(line) for line in
                 (self.root / "logs" / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+
+
+    def test_control_process_exit_and_restart_delivers_once_without_reapplying(self):
+        # Only the physical endpoint is replaced. CLI, profile lock, authorization,
+        # WindowsWorker read-back, SQLite and recovery run on their normal paths.
+        child = r"""
+import os, sys
+from pathlib import Path
+from jarvis import __main__ as app
+from jarvis.windows_device import Level
+
+phase, location = sys.argv[1:]
+path = Path(location)
+class FilePanel:
+    def read_level(self, key):
+        return Level(str(path), int(path.read_text().splitlines()[-1]) if path.exists() else 10)
+    def write_level(self, key, target, value):
+        assert key in ("pc.set_brightness", "pc.set_volume") and target == str(path)
+        if phase == "before":
+            os._exit(41)
+        with path.open("a") as out:
+            out.write(str(value) + "\n")
+            out.flush()
+            os.fsync(out.fileno())
+        if phase in ("after", "reflex"):
+            os._exit(41)
+
+app.WindowsDevice = FilePanel
+sys.argv = ["jarvis"]
+if phase != "restart":
+    if phase != "reflex":
+        sys.argv.extend(["--control", "pc.set_brightness", "45"])
+    original = app.GoalCore.finish_direct
+    def finish(*args):
+        state = original(*args)
+        assert state.lifecycle.value == "succeeded"
+        os._exit(41)
+    app.GoalCore.finish_direct = finish
+raise SystemExit(app.main())
+"""
+        for phase in ("before", "after", "commit", "reflex"):
+            with self.subTest(phase=phase):
+                root = Path(self.temp.name) / phase
+                panel = root / "panel"
+                env = dict(self.env, LOCALAPPDATA=str(root))
+
+                def run(mode):
+                    return subprocess.run([sys.executable, "-c", child, mode, str(panel)],
+                                          input="Sesi 45 yap\n" if mode == "reflex" else "",
+                                          capture_output=True, encoding="utf-8",
+                                          env=env, timeout=20)
+
+                crashed = run(phase)
+                self.assertEqual(crashed.returncode, 41, crashed.stderr)
+                restarted = run("restart")
+                self.assertEqual(restarted.returncode, 0, restarted.stderr)
+                self.assertEqual(restarted.stdout.count("1/1 adım doğrulandı"), int(phase == "commit"))
+                self.assertEqual("Doğrulanan sonuç: 45." in restarted.stdout, phase == "commit")
+                self.assertEqual("sonuç bilinmiyor" in restarted.stdout, phase != "commit")
+                self.assertEqual("eşleşen güncel durum" in restarted.stdout, phase in ("after", "reflex"))
+                again = run("restart")
+                self.assertEqual(again.returncode, 0, again.stderr)
+                self.assertNotIn("adım doğrulandı", again.stdout)
+                self.assertEqual(panel.read_text().splitlines() if panel.exists() else [],
+                                 [] if phase == "before" else ["45"])
+
+    def test_typed_control_clock_runs_at_real_cli_without_model(self):
+        result = subprocess.run(
+            self.command + ["--control", "clock.read", "local"], input="",
+            capture_output=True, text=True, encoding="utf-8", timeout=20, env=self.env,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r"clock\.read; gözlenen=\d{2}:\d{2}:\d{2}")
+        events = self.records()
+        steps = [event for event in events if event["event"] in
+                 {"request.received", "core.verdict", "worker.result"}]
+        self.assertEqual([event["event"] for event in steps],
+                         ["request.received", "core.verdict", "worker.result"])
+        self.assertEqual({event["source"] for event in steps}, {"ui"})
+        self.assertEqual(len({event["request_id"] for event in steps}), 1)
+        self.assertTrue(all(not event["event"].startswith(("brain.", "model."))
+                            for event in events))
+
+    def test_direct_unadmitted_claim_never_reports_success(self):
+        from jarvis.__main__ import main
+        from jarvis.windows_worker import WindowsWorker
+        from jarvis.windows_device import Level
+
+        async def skip_admission(worker, auth, admit):
+            # An adapter can observe the requested value without entering the effect fence.
+            return worker._perform(auth, threading.Event(), auth.correlation)
+
+        stdout = StringIO()
+        with patch.dict(os.environ, {"LOCALAPPDATA": self.temp.name}), redirect_stdout(stdout), \
+                patch("sys.argv", ["jarvis", "--control", "pc.set_brightness", "45"]), \
+                patch("jarvis.__main__.WindowsDevice") as device, \
+                patch.object(WindowsWorker, "run_guarded", skip_admission):
+            device.return_value.read_level.return_value = Level("panel", 45)
+            self.assertEqual(main(), 1)
+            device.return_value.write_level.assert_not_called()
+        self.assertNotIn("Yapıldı", stdout.getvalue())
+        self.assertEqual(self.records()[-1]["status"], "error")
+
+    def test_typed_control_fails_when_windows_does_not_verify_the_effect(self):
+        from jarvis.__main__ import main
+        from jarvis.windows_device import Level
+
+        stdout = StringIO()
+        stderr = StringIO()
+        with patch.dict(os.environ, {"LOCALAPPDATA": self.temp.name}), redirect_stdout(stdout), redirect_stderr(stderr), \
+                patch("sys.argv", ["jarvis", "--control", "pc.set_brightness", "45"]), \
+                patch("jarvis.__main__.WindowsDevice") as device, \
+                patch("jarvis.__main__.brain_decide") as model, \
+                patch.object(CapabilityHub, "validate", autospec=True,
+                             side_effect=CapabilityHub.validate) as check:
+            device.return_value.read_level.side_effect = [Level("panel", 22), Level("other", 45)]
+            self.assertEqual(main(), 1)
+            device.return_value.write_level.assert_called_once_with("pc.set_brightness", "panel", 45)
+            model.assert_not_called()
+            self.assertEqual(check.call_count, 1)
+        self.assertIn("etki belirsiz", stdout.getvalue())
+        self.assertNotIn("gözlenen=45", stdout.getvalue())
+        self.assertEqual(stderr.getvalue(), "")
+        self.assertEqual(self.records()[-1]["status"], "error")
+
+    def test_typed_control_has_no_fallback_to_text_or_other_capabilities(self):
+        cases = (["--control", "pc.set_volume", "1_0"],
+                 ["--control", "pc.set_brightness", "101"],
+                 ["--control", "pc.open_app", "notepad"],
+                 ["--control", "mail.send", "anything"],
+                 ["--control", "clock.read", "local", "--list-conversations"],
+                 ["--cont", "clock.read", "local"])
+        for args in cases:
+            with self.subTest(args=args):
+                result = subprocess.run(
+                    self.command + args, input="", capture_output=True,
+                    text=True, encoding="utf-8", timeout=20, env=self.env,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("Yapıldı:", result.stdout)
+        result = self.run_app("--control clock.read local\n")
+        self.assertNotIn("Yapıldı:", result.stdout)
+        self.assertNotIn("worker.result", [event["event"] for event in self.records()])
+
+    def test_clear_local_text_level_runs_without_reasking(self):
+        with patch("jarvis.level_evidence._literal_percent", wraps=_literal_percent) as scan:
+            stdout, writes, calls = self._exercise_natural_level(terminal=True)
+        self.assertEqual(scan.call_count, 1)
+        self.assertEqual(calls, ["Ekranı 45 yap ama sesi değiştirme."])
+        self.assertEqual(writes, [("pc.set_brightness", "panel", 45)])
+        self.assertEqual(stdout.count("pc.set_brightness; gözlenen=45"), 1)
+        self.assertNotIn("Uygula", stdout)
+        self.assertNotIn("Sahte başarı", stdout)
+
+    def test_natural_level_does_not_run_off_terminal_or_with_unverified_model(self):
+        for terminal, provider, level, shape in (
+                (False, "gemini", 45, "direct"), (True, "other", 45, "direct"),
+                (True, "gemini", 54, "direct"), (True, "gemini", 45, "batch")):
+            with self.subTest(terminal=terminal, provider=provider, level=level, shape=shape):
+                _, writes, _ = self._exercise_natural_level(terminal=terminal, provider=provider,
+                                                             level=level, shape=shape)
+                self.assertEqual(writes, [])
+
+    def _exercise_natural_level(self, *, terminal, provider="gemini", level=45, shape="direct"):
+        from jarvis.decision import ActionProposal, Argument, GoalRelation, LocalEffect, TaskShape
+        from jarvis.windows_device import Level
+
+        phrase = "Ekranı 45 yap ama sesi değiştirme."
+        route = SimpleNamespace(provider_id=provider, model_id="gemini-3.5-flash-lite")
+        stdin = StringIO(phrase + "\n")
+        stdin.isatty = lambda: terminal
+        stdout = StringIO()
+        calls = []
+        writes = []
+        current = Level("panel", 22)
+
+        async def answer(hub, profile, context, catalog, **kwargs):
+            calls.append(context.request.text)
+            action = ActionProposal("pc.set_brightness", (Argument("level", level),))
+            decision = BrainDecision(context.request, DecisionKind.TASK, "tek ayar",
+                                     relation=GoalRelation.NEW, task_shape=TaskShape(shape),
+                                     action=action if shape == "direct" else None,
+                                     reply="Sahte başarı",
+                                     local_effect=LocalEffect("screen", "set", level))
+            return BrainTurn(decision, 1, provider, route.model_id)
+
+        def change(key, target, value):
+            nonlocal current
+            writes.append((key, target, value))
+            current = Level(target, value)
+
+        from jarvis.plan_model import PlanUnavailable
+        with tempfile.TemporaryDirectory() as root, patch("sys.stdin", stdin), \
+                redirect_stdout(stdout), patch("jarvis.__main__.brain_decide", answer), \
+                patch("jarvis.__main__.propose_plan", side_effect=PlanUnavailable("fixture_no_planner")), \
+                patch("jarvis.__main__.WindowsDevice") as canonical:
+            canonical.return_value.read_level.side_effect = lambda _: current
+            canonical.return_value.write_level.side_effect = change
+            self.assertEqual(text_session(ProfilePaths(Path(root) / "local"), 0,
+                                          hub=None, route=route), 0)
+        return stdout.getvalue(), writes, calls
 
     def test_empty_input_closes_cleanly(self):
         result = self.run_app()
@@ -56,6 +269,430 @@ class ApplicationTests(unittest.TestCase):
             self.assertIn(event["request_id"], result.stdout)
         self.assertNotIn(secret, result.stdout + result.stderr + json.dumps(events, ensure_ascii=False))
         self.assertNotIn("ikinci istek", json.dumps(events, ensure_ascii=False))
+
+    def test_clock_and_date_reach_worker_without_model(self):
+        result = self.run_app("Sus\nSaat kaç?\nTarih ne\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        events = self.records()
+        received = [event for event in events if event["event"] == "request.received"]
+        expected_ids = [event["request_id"] for event in received]
+        self.assertEqual([event["status"] for event in received], ["ok"] * 3)
+        self.assertEqual([event["request_id"] for event in events if event["event"] == "reflex.matched"],
+                         expected_ids)
+        verdicts = [event for event in events if event["event"] == "core.verdict"]
+        self.assertEqual([event["request_id"] for event in verdicts], expected_ids[1:])
+        self.assertEqual([event["error_code"] for event in verdicts], ["core.authorized"] * 2)
+        self.assertFalse(any(event["event"].startswith(("model.", "brain.")) for event in events))
+        self.assertIn("JARVIS ses çıkışı kullanılamıyor.", result.stdout)
+        self.assertRegex(result.stdout, r"clock.read; gözlenen=\d\d:\d\d:\d\d")
+        self.assertRegex(result.stdout, r"date.read; gözlenen=\d{4}-\d\d-\d\d")
+        memory = Memory(ProfilePaths(self.root))
+        conversation, = memory.conversations()
+        reopened = subprocess.run(
+            self.command + ["--show-conversation", conversation], input="",
+            capture_output=True, text=True, encoding="utf-8", timeout=20, env=self.env,
+        )
+        self.assertEqual(reopened.returncode, 0, reopened.stderr)
+        replies = [json.loads(line) for line in reopened.stdout.splitlines()]
+        self.assertEqual([row["request_id"] for row in replies], expected_ids)
+        self.assertEqual(replies[0]["reply"], "JARVIS ses çıkışı kullanılamıyor.")
+        for row in replies:
+            self.assertIn("JARVIS: " + row["reply"], result.stdout)
+            self.assertIsNone(row["reply_provider"])
+            self.assertIsNone(row["reply_model"])
+        accepted = [e["request_id"] for e in events
+                    if e["event"] == "worker.result" and e["status"] == "ok"]
+        self.assertEqual(accepted, expected_ids[1:])
+
+    def test_slow_windows_operation_announces_once_and_never_claims_failed_effect(self):
+        from jarvis.windows_worker import WindowsWorker
+        from jarvis.runtime import EffectState, ResultStatus, RuntimeProblem, WorkerResult
+
+        original_run = WindowsWorker.run
+
+        async def worker_run(worker, authorization, *, correlation):
+            action = authorization.proposal
+            if action.capability_id == "date.read":
+                return await original_run(worker, authorization, correlation=correlation)
+            await asyncio.sleep(0.04)
+            return WorkerResult(correlation, action.capability_id, ResultStatus.FAILED,
+                                EffectState.NONE, arguments=action.arguments,
+                                problem=RuntimeProblem("windows_read_failed"))
+
+        supplied = StringIO("Tarih ne\nSaat kaç?\n")
+        stdout = StringIO()
+        with patch("sys.stdin", supplied), redirect_stdout(stdout), \
+                patch.object(WindowsWorker, "run", new=worker_run), \
+                patch("jarvis.__main__._WINDOWS_WAIT_NOTICE_SECONDS", 0.005, create=True):
+            self.assertEqual(text_session(ProfilePaths(self.root), 0, hub=None), 0)
+
+        output = stdout.getvalue()
+        notice = "Windows yanıtını bekliyorum."
+        self.assertEqual(output.count(notice), 1)
+        self.assertLess(output.index("date.read; gözlenen="), output.index(notice))
+        self.assertLess(output.index(notice), output.index("Tamamlanma kanıtlanmadı"))
+        self.assertNotIn("Yapıldı: clock.read", output)
+        self.assertEqual([e["status"] for e in self.records() if e["event"] == "worker.result"],
+                         ["ok", "error"])
+
+    def test_reflex_duration_excludes_log_delay_and_windows_time(self):
+        from jarvis.__main__ import write_event
+        from jarvis.reflex import propose_reflex
+        from jarvis.windows_worker import WindowsWorker
+        original_run = WindowsWorker.run
+
+        now = 1.0
+
+        def fake_match(request):
+            nonlocal now
+            now += 0.002
+            return propose_reflex(request)
+
+        def timed_log(log, event):
+            nonlocal now
+            write_event(log, event)
+            if event.event == "request.received":
+                now += 3.0
+
+        async def worker_run(worker, authorization, *, correlation):
+            nonlocal now
+            now += 0.030
+            return await original_run(worker, authorization, correlation=correlation)
+
+        with patch("sys.stdin", StringIO("Saat kaç?\n")), redirect_stdout(StringIO()), \
+                patch("jarvis.__main__.perf_counter", new=lambda: now), \
+                patch("jarvis.__main__.propose_reflex", new=fake_match), \
+                patch("jarvis.__main__.write_event", new=timed_log), \
+                patch.object(WindowsWorker, "run", new=worker_run):
+            self.assertEqual(text_session(ProfilePaths(self.root), 0, hub=None), 0)
+
+        events = {event["event"]: event for event in self.records()}
+        self.assertEqual(events["reflex.matched"]["duration_ms"], 2.0)
+        self.assertEqual(events["worker.result"]["duration_ms"], 30.0)
+        self.assertFalse(any(event.startswith("model.") for event in events))
+
+    def test_interrupt_reports_unverified_windows_outcome_not_muting(self):
+        from jarvis.windows_worker import WindowsWorker
+
+        async def interrupt(worker, authorization, *, correlation):
+            raise KeyboardInterrupt
+
+        stdout = StringIO()
+        with patch("sys.stdin", StringIO("Saat kaç?\n")), redirect_stdout(stdout), \
+                patch.object(WindowsWorker, "run", new=interrupt):
+            self.assertEqual(text_session(ProfilePaths(self.root), 0, hub=None), 130)
+        self.assertIn("Bekleme durdu. Windows işleminin sonucu doğrulanmadı.", stdout.getvalue())
+        self.assertNotIn("Yapıldı:", stdout.getvalue())
+        self.assertEqual([e["status"] for e in self.records() if e["event"] == "worker.cancelled"],
+                         ["cancelled"])
+
+    def test_exact_volume_reports_only_verified_readback(self):
+        from jarvis.windows_device import Level, WindowsDevice
+
+        stdout = StringIO()
+        with patch("sys.stdin", StringIO("Sesi 20 yap\nSesi 25 yap\n")), redirect_stdout(stdout), \
+                patch.object(WindowsDevice, "read_level", side_effect=[
+                    Level("speakers", 40), Level("speakers", 20),
+                    Level("speakers", 20), Level("headset", 25)]), \
+                patch.object(WindowsDevice, "write_level"):
+            self.assertEqual(text_session(ProfilePaths(self.root), 0, hub=None), 0)
+        self.assertIn("pc.set_volume; gözlenen=20", stdout.getvalue())
+        self.assertEqual(stdout.getvalue().count("Yapıldı:"), 1)
+        self.assertIn("Sonuç kabul edilmedi", stdout.getvalue())
+        events = self.records()
+        self.assertEqual([e["status"] for e in events if e["event"] == "worker.result"],
+                         ["ok", "error"])
+        self.assertNotIn("Sesi 20 yap", stdout.getvalue() + json.dumps(events, ensure_ascii=False))
+        from jarvis.core_goals import GoalCore
+        from jarvis.request import RequestOrigin, RequestSource
+        profile = ProfilePaths(self.root)
+        memory = Memory(profile)
+        conversation, = memory.conversations()
+        request = memory.history(conversation)[0].request
+        origin = RequestOrigin(request.session_id, request.owner_id, request.profile_id, RequestSource.TEXT)
+        core = GoalCore(profile)
+        self.assertEqual(core.cards(conversation, request, origin=origin), ())
+        self.assertEqual(core.observe(conversation, request, origin=origin).cards, ())
+        effect, = core.effect_records(request.request_id, conversation, request, origin=origin)
+        self.assertIsNotNone(effect.receipt)
+
+    def test_non_exact_reflex_keeps_brain_route(self):
+        result = subprocess.run(
+            [*self.command, "--provider", "groq", "--model", "openai/gpt-oss-20b"],
+            input="Sesi kapatma\n\"sus\" ne demek?\nSaat kaç ve Chrome'u aç\nSesi 101 yap\n",
+            capture_output=True, text=True, encoding="utf-8", timeout=20, env=self.env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        events = self.records()
+        self.assertNotIn("reflex.matched", [event["event"] for event in events])
+        self.assertEqual(
+            [event["error_code"] for event in events if event["event"] == "model.blocked"],
+            ["credential_missing"] * 4)
+
+    def test_reflex_does_not_open_configured_model_or_consume_brain_fallback(self):
+        calls = []
+
+        async def answer(hub, profile, context, catalog, *, route, allow_alternative, allow_remote_recall, on_event):
+            calls.append(context.request.text)
+            return BrainTurn(BrainDecision(
+                context.request, DecisionKind.CHAT, "chat", reply="Anladım."), 0,
+                             route.provider_id, route.model_id)
+
+        stdout = StringIO()
+        route = SimpleNamespace(provider_id="fake", model_id="model")
+        with patch("sys.stdin", StringIO("Sus\nSesi kapatma\n")), redirect_stdout(stdout), \
+                patch("jarvis.__main__.brain_decide", new=answer):
+            result = text_session(ProfilePaths(self.root), 0, hub=None, route=route)
+        self.assertEqual(result, 0)
+        self.assertEqual(calls, ["Sesi kapatma"])
+        self.assertIn("JARVIS ses çıkışı kullanılamıyor.", stdout.getvalue())
+        self.assertIn("Anladım.", stdout.getvalue())
+
+    def test_natural_read_uses_worker_receipt_instead_of_model_claim(self):
+        from jarvis.decision import ActionProposal, Argument, GoalRelation, TaskShape
+
+        async def answer(hub, profile, context, catalog, *, route, allow_alternative, allow_remote_recall, on_event):
+            decision = BrainDecision(context.request, DecisionKind.TASK, "clock",
+                                     relation=GoalRelation.NEW, task_shape=TaskShape.DIRECT,
+                                     action=ActionProposal("clock.read", (Argument("zone", "local"),)),
+                                     reply="Sahte model sonucu 99:99")
+            return BrainTurn(decision, 5, route.provider_id, route.model_id)
+
+        stdout = StringIO()
+        route = SimpleNamespace(provider_id="fake", model_id="model")
+        with patch("sys.stdin", StringIO("Şu anda yerel saat nedir?\n")), redirect_stdout(stdout), \
+                patch("jarvis.__main__.brain_decide", new=answer):
+            self.assertEqual(text_session(ProfilePaths(self.root), 0, hub=None, route=route), 0)
+        self.assertRegex(stdout.getvalue(), r"clock.read; gözlenen=\d\d:\d\d:\d\d")
+        self.assertNotIn("99:99", stdout.getvalue())
+        events = self.records()
+        self.assertFalse(any(e["event"] == "reflex.matched" for e in events))
+        self.assertEqual([e["status"] for e in events if e["event"] == "worker.result"], ["ok"])
+        memory = Memory(ProfilePaths(self.root))
+        turn, = memory.history(memory.conversations()[0])
+        self.assertRegex(turn.reply, r"clock.read; gözlenen=\d\d:\d\d:\d\d")
+
+    def test_voice_final_uses_same_brain_core_and_clock_receipt_without_write_authority(self):
+        from jarvis.decision import ActionProposal, Argument, GoalRelation, TaskShape
+        from jarvis.request import RequestSource
+        from jarvis.voice_input import CaptureGate
+        from jarvis.windows_device import WindowsDevice
+
+        received = []
+
+        def microphone(origin, model_dir, device, *, output):
+            for text in ("Şu an saat kaç?", "Ekranı yüzde 48 yap."):
+                gate = CaptureGate()
+                handle = gate.begin(origin.profile_id, origin.session_id)
+                gate.release(handle)
+                yield gate.final(handle, text)
+
+        async def answer(hub, profile, context, catalog, *, route, allow_alternative, allow_remote_recall, on_event):
+            received.append(context.request.source)
+            action = (ActionProposal("clock.read", (Argument("zone", "local"),))
+                      if len(received) == 1 else
+                      ActionProposal("pc.set_brightness", (Argument("level", 48),)))
+            decision = BrainDecision(context.request, DecisionKind.TASK, "test",
+                                     relation=GoalRelation.NEW, task_shape=TaskShape.DIRECT,
+                                     action=action, reply="Model sonucu.")
+            return BrainTurn(decision, 5, route.provider_id, route.model_id)
+
+        stdout = StringIO()
+        route = SimpleNamespace(provider_id="gemini", model_id="gemini-3.5-flash-lite")
+        with redirect_stdout(stdout), patch("jarvis.__main__.microphone_finals", new=microphone), \
+                patch("jarvis.__main__.brain_decide", new=answer), \
+                patch("jarvis.__main__.VoiceOutput.open") as open_voice, \
+                patch.object(WindowsDevice, "write_level") as write:
+            self.assertEqual(text_session(ProfilePaths(self.root), 0, hub=None, route=route,
+                                          voice_model_dir=self.root, speech_model_dir=self.root), 0)
+        write.assert_not_called()
+        self.assertEqual(received, [RequestSource.VOICE, RequestSource.VOICE])
+        self.assertRegex(stdout.getvalue(), r"clock.read; gözlenen=\d\d:\d\d:\d\d")
+        self.assertIn("Yürütülmedi:", stdout.getvalue())
+        self.assertEqual([e["source"] for e in self.records() if e["event"] == "worker.result"],
+                         ["voice"])
+        memory = Memory(ProfilePaths(self.root))
+        turns = memory.history(memory.conversations()[0])
+        self.assertEqual([turn.request.source for turn in turns], received)
+        self.assertRegex(turns[0].reply, r"clock.read; gözlenen=\d\d:\d\d:\d\d")
+        output = open_voice.return_value
+        observed = turns[0].reply.rsplit("gözlenen=", 1)[1]
+        from jarvis.core_goals import GoalCore
+        from jarvis.request import RequestOrigin
+        from jarvis.runtime import GoalLifecycle
+
+        request = turns[0].request
+        origin = RequestOrigin(request.session_id, request.owner_id, request.profile_id, request.source)
+        goals = GoalCore(ProfilePaths(self.root))
+        conv = memory.conversations()[0]
+        cards = goals.cards(conv, request, origin=origin)
+        self.assertEqual(len(cards), 1)
+        accepted = goals.read(cards[0].identity.goal_id, conv, request, origin=origin)
+        self.assertEqual(accepted.lifecycle, GoalLifecycle.SUCCEEDED)
+        self.assertEqual(accepted.result_value, observed)
+        attempt, = goals.execution_records(accepted.identity.goal_id, conv, request, origin=origin)
+        self.assertEqual(attempt.request_id, request.request_id)
+        self.assertEqual(accepted.result_reference.reference_id, attempt.attempt_id)
+        self.assertEqual({ref.kind for ref in accepted.evidence}, {"core_receipt", "windows_observation"})
+        hour, minute, _ = observed.split(":")
+        self.assertEqual([call.args[0] for call in output.speak.call_args_list],
+                         [f"Saat {int(hour)} {minute}.", turns[1].reply])
+        output.stop.assert_called_once_with()
+
+    def test_released_and_raw_voice_cannot_write_windows_state(self):
+        from uuid import uuid4
+        from jarvis.decision import ActionProposal, Argument, GoalRelation, LocalEffect, TaskShape
+        from jarvis.voice_input import CaptureGate
+        from jarvis.windows_device import WindowsDevice
+
+        received = []
+
+        def incoming(origin, model_dir, device, *, output):
+            text = "Ekranı yüzde 48 yap."
+            yield origin.create(uuid4().hex, datetime.now(timezone.utc), text=text)
+            gate = CaptureGate()
+            handle = gate.begin(origin.profile_id, origin.session_id)
+            gate.release(handle)
+            yield gate.final(handle, text)
+
+        async def answer(hub, profile, context, catalog, *, route, allow_alternative, allow_remote_recall, on_event):
+            received.append(context.request.request_id)
+            result = BrainDecision(
+                context.request, DecisionKind.TASK, "tek ayar", relation=GoalRelation.NEW,
+                task_shape=TaskShape.DIRECT, domain_id="pc",
+                action=ActionProposal("pc.set_brightness", (Argument("level", 48),)),
+                local_effect=LocalEffect("screen", "set", 48),
+            )
+            return BrainTurn(result, 5, route.provider_id, route.model_id)
+
+        stdout = StringIO()
+        route = SimpleNamespace(provider_id="gemini", model_id="gemini-3.5-flash-lite")
+        with redirect_stdout(stdout), patch("jarvis.__main__.microphone_finals", new=incoming), \
+                patch("jarvis.__main__.brain_decide", new=answer), \
+                patch("jarvis.__main__.VoiceOutput.open") as speech, \
+                patch.object(WindowsDevice, "read_level") as read, \
+                patch.object(WindowsDevice, "write_level") as write:
+            self.assertEqual(text_session(ProfilePaths(self.root), 0, hub=None, route=route,
+                                          voice_model_dir=self.root, speech_model_dir=self.root), 0)
+        speaker = speech.return_value
+        self.assertTrue(speaker.speak.call_args_list[0].args[0].startswith("Yürütülmedi:"))
+        self.assertTrue(speaker.speak.call_args_list[1].args[0].startswith("Yürütülmedi:"))
+        self.assertEqual(len(received), 2)
+        read.assert_not_called()
+        write.assert_not_called()
+        self.assertEqual(sum(line.startswith("JARVIS: Yürütülmedi:") for line in stdout.getvalue().splitlines()), 2)
+        self.assertFalse([e for e in self.records() if e["event"] == "worker.result"])
+
+    def test_desktop_without_stdin_separates_status_and_uses_the_single_mute_owner(self):
+        from uuid import uuid4
+        from unittest.mock import Mock
+
+        desktop = Mock()
+        def configure(text_origin, *_):
+            desktop.requests.return_value = iter(
+                text_origin.create(uuid4().hex, datetime.now(timezone.utc), text=text)
+                for text in ("Merhaba", "sus")
+            )
+        desktop.configure.side_effect = configure
+        with patch("sys.stdin", None), redirect_stdout(StringIO()), \
+                patch("jarvis.__main__.VoiceOutput.open") as audio:
+            self.assertEqual(text_session(ProfilePaths(self.root), 0, hub=None,
+                                          desktop=desktop, speech_model_dir=self.root), 0)
+        desktop.set_muted.assert_called_once_with(True)
+        self.assertIs(desktop.configure.call_args.args[2], audio.return_value)
+        memory = Memory(ProfilePaths(self.root))
+        conversation_id, = memory.conversations()
+        greeting, mute = memory.history(conversation_id)
+        self.assertIsNone(greeting.reply)
+        self.assertIn("henüz işlenemiyor", desktop.request_status.call_args.args[0])
+        self.assertEqual(mute.reply, "JARVIS sesi kapatıldı.")
+        desktop.reply.assert_called_once_with(mute.reply, None)
+        self.assertFalse([e for e in self.records() if e["event"] == "worker.result"])
+
+    def test_written_model_report_cannot_execute_or_store_a_success_claim(self):
+        from jarvis.decision import ActionProposal, Argument, GoalRelation, TaskShape
+        from jarvis.windows_device import WindowsDevice
+
+        async def answer(hub, profile, context, catalog, *, route, allow_alternative, allow_remote_recall, on_event):
+            decision = BrainDecision(context.request, DecisionKind.TASK, "device",
+                                     relation=GoalRelation.NEW, task_shape=TaskShape.DIRECT,
+                                     action=ActionProposal("pc.set_brightness", (Argument("level", 48),)),
+                                     reply="Ekranı 48 yaptım.")
+            return BrainTurn(decision, 5, route.provider_id, route.model_id)
+
+        stdout = StringIO()
+        route = SimpleNamespace(provider_id="fake", model_id="model")
+        text = "Kardeşim ekranı yüzde 48 yap demiş galiba.\n"
+        with patch("sys.stdin", StringIO(text)), redirect_stdout(stdout), \
+                patch("jarvis.__main__.brain_decide", new=answer), \
+                patch.object(WindowsDevice, "read_level") as read, \
+                patch.object(WindowsDevice, "write_level") as write:
+            self.assertEqual(text_session(ProfilePaths(self.root), 0, hub=None, route=route), 0)
+        read.assert_not_called()
+        write.assert_not_called()
+        self.assertNotIn("Ekranı 48 yaptım.", stdout.getvalue())
+        self.assertFalse(any(e["event"] == "worker.result" for e in self.records()))
+        memory = Memory(ProfilePaths(self.root))
+        turn, = memory.history(memory.conversations()[0])
+        self.assertIn("Yürütülmedi:", turn.reply)
+        self.assertNotIn("Ekranı 48 yaptım.", turn.reply)
+
+    def test_natural_reads_keep_working_when_a_reference_is_pending(self):
+        from jarvis.decision import ActionProposal, Argument, GoalRelation, TaskShape
+
+        def clock(request):
+            return BrainDecision(request, DecisionKind.TASK, "clock", GoalRelation.NEW,
+                                 task_shape=TaskShape.DIRECT,
+                                 action=ActionProposal("clock.read", (Argument("zone", "local"),)))
+
+        def date(request):
+            return BrainDecision(request, DecisionKind.TASK, "date", GoalRelation.NEW,
+                                 task_shape=TaskShape.DIRECT,
+                                 action=ActionProposal("date.read", (Argument("zone", "local"),)))
+
+        outputs = iter((
+            lambda request: BrainDecision(request, DecisionKind.CHAT, "chat", reply="Merhaba."),
+            lambda request: BrainDecision(request, DecisionKind.TASK, "summary",
+                                          missing_fields=("reference",)),
+            clock,
+            date,
+        ))
+
+        async def answer(hub, profile, context, catalog, *, route, allow_alternative, allow_remote_recall, on_event):
+            return BrainTurn(next(outputs)(context.request), 5, route.provider_id, route.model_id)
+
+        stdout = StringIO()
+        route = SimpleNamespace(provider_id="fake", model_id="model")
+        text = ("Selam.\nBunu özetler misin?\n"
+                "Şu an yerel saat nedir?\nBugünün tam tarihini söyler misin?\n")
+        with patch("sys.stdin", StringIO(text)), redirect_stdout(stdout), \
+                patch("jarvis.__main__.brain_decide", new=answer):
+            self.assertEqual(text_session(ProfilePaths(self.root), 0, hub=None, route=route), 0)
+
+        result = stdout.getvalue()
+        self.assertEqual(result.count("Hangi önceki yanıtı kastediyorsun?"), 1)
+        self.assertRegex(result, r"clock.read; gözlenen=\d\d:\d\d:\d\d")
+        self.assertRegex(result, r"date.read; gözlenen=\d{4}-\d\d-\d\d")
+        memory = Memory(ProfilePaths(self.root))
+        conversation, = memory.conversations()
+        turns = memory.history(conversation)
+        self.assertEqual(memory.open_question(conversation).request_id, turns[1].request.request_id)
+        observed = [e["request_id"] for e in self.records()
+                    if e["event"] == "worker.result" and e["status"] == "ok"]
+        self.assertEqual(observed, [turn.request.request_id for turn in turns[2:]])
+
+    def test_exact_reflex_leaves_pending_reference_unanswered(self):
+        self.assertEqual(self.run_app("önceki istek\n").returncode, 0)
+        memory = Memory(ProfilePaths(self.root))
+        conversation, = memory.conversations()
+        turn, = memory.history(conversation)
+        pending = memory.ask(conversation, turn.request.request_id, reference_kind="last_output",
+                             asked_at=datetime.now(timezone.utc))
+        result = subprocess.run([*self.command, "--resume-conversation", conversation],
+                                input="sus\n", capture_output=True, text=True,
+                                encoding="utf-8", timeout=20, env=self.env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("reflex.matched", [event["event"] for event in self.records()])
+        self.assertEqual(memory.open_question(conversation), pending)
 
     def test_history_survives_real_process_restart_with_explicit_conversation(self):
         first = self.run_app("önceki özel mesaj\n")
@@ -135,7 +772,7 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual(self.records(), before)
         self.assertEqual(command("--show-conversation", "0" * 32).returncode, 1)
 
-    def test_remote_selection_missing_key_is_local_error_without_ollama(self):
+    def test_remote_selection_missing_key_is_local_error_without_local_engine(self):
         result = subprocess.run(
             [*self.command, "--provider", "groq", "--model", "openai/gpt-oss-20b"],
             input="Türkçe deneme\n", capture_output=True, text=True, encoding="utf-8",
@@ -170,7 +807,7 @@ class ApplicationTests(unittest.TestCase):
 
     def test_alternative_requires_explicit_supported_primary(self):
         for args in (["--allow-free-alternative"],
-                       ["--provider", "ollama", "--model", "qwen2.5:3b", "--allow-free-alternative"]):
+                       ["--provider", "llama.cpp", "--model", "qwen2.5-coder:7b", "--allow-free-alternative"]):
             result = subprocess.run([*self.command, *args], capture_output=True,
                                     text=True, encoding="utf-8", timeout=20, env=self.env)
             self.assertEqual(result.returncode, 2)

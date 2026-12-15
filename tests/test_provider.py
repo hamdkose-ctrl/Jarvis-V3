@@ -57,6 +57,51 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(blocked.exception.problem.value, "sensitive_input")
         self.assertEqual(self.adapter.calls, [])
 
+    async def test_health_reports_observations_and_active_cooldown_without_probing(self):
+        from jarvis.runtime import EventStatus
+        local = replace(self.route, access=ModelAccess.LOCAL)
+        sibling = replace(local, model_id="sibling")
+        hub = ProviderHub((ProviderBinding(local, self.adapter, (ModelClass.BRAIN,)),
+                           ProviderBinding(sibling, self.adapter)))
+        initial, other_model = hub.health(self.profile)
+        self.assertEqual(initial.task_classes, (ModelClass.BRAIN,))
+        self.assertIsNone(initial.last_event)
+        self.assertIsNone(other_model.last_event)
+        self.assertEqual(self.adapter.calls, [])
+        events = []
+        await hub.generate(self.call, profile=self.profile, provider_id=local.provider_id,
+                           model_id=local.model_id, on_event=events.append)
+        self.assertIs(hub.health(self.profile)[0].last_event, events[-1])
+        self.assertIs(events[-1].status, EventStatus.OK)
+        self.assertIsNone(hub.health(self.other)[0].last_event)
+        with patch.object(self.adapter, "generate", new_callable=AsyncMock) as generate, \
+                patch("jarvis.provider.monotonic", return_value=100.0):
+            generate.side_effect = ProviderError(ProviderProblem.RATE_LIMITED, retry_after=60)
+            with self.assertRaises(ProviderError):
+                await hub.generate(self.call, profile=self.profile, provider_id=local.provider_id,
+                                   model_id=local.model_id)
+            first, second = hub.health(self.profile)
+            self.assertIs(first.last_event.status, EventStatus.ERROR)
+            self.assertEqual(first.last_event.problem.code, ProviderProblem.RATE_LIMITED.value)
+            self.assertIsNone(second.last_event)
+            for item in (first, second):
+                self.assertIs(item.cooldown_problem, ProviderProblem.RATE_LIMITED)
+                self.assertEqual(item.retry_after_s, 60)
+            self.assertIsNone(hub.health(self.other)[0].cooldown_problem)
+            generate.assert_awaited_once()
+        with patch("jarvis.provider.monotonic", return_value=161.0):
+            first, second = hub.health(self.profile)
+            self.assertIsNone(first.retry_after_s)
+            self.assertIsNone(second.cooldown_problem)
+            self.assertIs(first.last_event.status, EventStatus.ERROR)
+        # Actual credential preflight is also visible without a network call.
+        with self.assertRaises(ProviderError):
+            await self.hub.generate(self.call, profile=self.profile,
+                                    provider_id=self.route.provider_id, model_id=self.route.model_id)
+        self.assertEqual(self.hub.health(self.profile)[0].last_event.problem.code,
+                         ProviderProblem.CREDENTIAL_MISSING.value)
+        self.assertEqual(len(self.adapter.calls), 1)
+
     async def test_one_catalog_and_local_route_needs_no_secret(self):
         self.assertEqual(ProviderHub().routes(), ())
         with self.assertRaises(ValueError):
@@ -283,6 +328,10 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
         hub = provider_hub()
         brain = hub.route_for(ModelClass.BRAIN)
         self.assertEqual(brain.provider_id, "gemini")
+        local = hub.route_for(ModelClass.BRAIN, provider_id="llama.cpp", model_id="qwen2.5-coder:7b")
+        self.assertIs(local.access, ModelAccess.LOCAL)
+        self.assertEqual(hub.alternatives_for(local, ModelClass.BRAIN), ())
+        self.assertNotIn(local, hub.alternatives_for(brain, ModelClass.BRAIN))
         self.assertEqual(tuple(item.provider_id for item in hub.alternatives_for(brain, ModelClass.BRAIN)),
                          ("cloudflare", "groq"))
         for task_class in (ModelClass.RESEARCH, ModelClass.TEACHER,
@@ -308,7 +357,7 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             replace(self.call, task_class=ModelClass.BRAIN)
         with self.assertRaises(ProviderError):
-            hub.route_for(ModelClass.CODE, provider_id="ollama", model_id="qwen2.5:3b")
+            hub.route_for(ModelClass.CODE, provider_id="llama.cpp", model_id="qwen2.5-coder:7b")
         with self.assertRaises(ProviderError):
             hub.route_for(ModelClass.CODE, provider_id="groq")
 

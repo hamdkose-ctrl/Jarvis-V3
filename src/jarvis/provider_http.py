@@ -70,6 +70,18 @@ def split_http_response(raw: bytes, status: bytes) -> tuple[bytes, int | None]:
 
 async def post_json(url: str, payload: dict, *, timeout: float,
                     credential: str | None = None) -> dict:
+    if type(payload) is not dict:
+        raise ProviderError(ProviderProblem.INVALID_RESPONSE)
+    return await _request_json(url, payload, timeout=timeout, credential=credential)
+
+
+async def local_engine_health(port: int, *, timeout: float) -> dict:
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise ValueError("invalid loopback port")
+    return await _request_json(f"http://127.0.0.1:{port}/health", None, timeout=timeout)
+
+
+async def _request_json(url, payload, *, timeout, credential=None):
     target = urlsplit(url)
     if target.username is not None or target.password is not None or target.fragment:
         raise ProviderError(ProviderProblem.UNAVAILABLE)
@@ -90,13 +102,13 @@ async def post_json(url: str, payload: dict, *, timeout: float,
     curl = Path(root) / "System32" / "curl.exe"
     if not curl.is_absolute() or not curl.is_file():
         raise ProviderError(ProviderProblem.UNAVAILABLE)
-    body = json.dumps(payload, ensure_ascii=False, allow_nan=False)
     config = ['header = "Content-Type: application/json"']
     if credential is not None:
         header = ("x-goog-api-key: " if target.hostname == "generativelanguage.googleapis.com"
                   else "Authorization: Bearer ")
         config.append("header = " + _quoted(header + credential))
-    config.append("data-binary = " + _quoted(body))
+    if payload is not None:
+        config.append("data-binary = " + _quoted(json.dumps(payload, ensure_ascii=False, allow_nan=False)))
     data = ("\n".join(config) + "\n").encode("utf-8")
 
     # No shell, user curlrc, proxy, redirect, TLS override or credential in argv.
