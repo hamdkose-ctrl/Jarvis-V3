@@ -327,13 +327,13 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
         from jarvis.provider_catalog import provider_hub
         hub = provider_hub()
         brain = hub.route_for(ModelClass.BRAIN)
-        self.assertEqual(brain.provider_id, "gemini")
+        self.assertEqual(brain.provider_id, "groq")
         local = hub.route_for(ModelClass.BRAIN, provider_id="llama.cpp", model_id="qwen2.5-coder:7b")
         self.assertIs(local.access, ModelAccess.LOCAL)
         self.assertEqual(hub.alternatives_for(local, ModelClass.BRAIN), ())
         self.assertNotIn(local, hub.alternatives_for(brain, ModelClass.BRAIN))
         self.assertEqual(tuple(item.provider_id for item in hub.alternatives_for(brain, ModelClass.BRAIN)),
-                         ("cloudflare", "groq"))
+                         ("cloudflare",))
         for task_class in (ModelClass.RESEARCH, ModelClass.TEACHER,
                            ModelClass.MATH, ModelClass.CODE):
             route = hub.route_for(task_class)
@@ -345,7 +345,7 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(hub.route_for(task_class, provider_id="groq",
                                                model_id=model).model_id, model)
             self.assertEqual(tuple(item.provider_id for item in hub.alternatives_for(route, task_class)),
-                             ("cloudflare", "gemini"))
+                             ("cloudflare",))
             self.assertEqual(hub.route_for(task_class, provider_id="gemini",
                 model_id="gemini-3.5-flash-lite").provider_id, "gemini")
         for task_class in (ModelClass.VISION, ModelClass.EMBEDDING):

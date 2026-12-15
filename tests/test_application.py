@@ -263,10 +263,11 @@ raise SystemExit(app.main())
         self.assertEqual(len({event["request_id"] for event in requests}), 2)
         self.assertEqual(len({event["session_id"] for event in events}), 1)
         for event in requests:
-            self.assertEqual(event["status"], "not_processed")
+            self.assertEqual(event["status"], "ok")
             self.assertEqual(event["source"], "text")
             self.assertGreaterEqual(event["duration_ms"], 0)
-            self.assertIn(event["request_id"], result.stdout)
+        self.assertIn("credential_missing", result.stdout)
+        self.assertNotIn("model.attempt", [event["event"] for event in events])
         self.assertNotIn(secret, result.stdout + result.stderr + json.dumps(events, ensure_ascii=False))
         self.assertNotIn("ikinci istek", json.dumps(events, ensure_ascii=False))
 
@@ -731,7 +732,8 @@ raise SystemExit(app.main())
         self.assertEqual(session.returncode, 0, session.stderr)
         self.assertNotIn(secret, session.stdout + session.stderr)
         events = [event["event"] for event in self.records()]
-        self.assertIn("not_processed", [e["status"] for e in self.records() if e["event"] == "request.received"])
+        self.assertIn("credential_missing", session.stdout)
+        self.assertIn("model.blocked", events)
         self.assertNotIn("model.attempt", events)
         turns = memory.history(conversation)
         self.assertEqual([turn.request.text for turn in turns], [secret, "bunu açıkla"])
@@ -802,12 +804,14 @@ raise SystemExit(app.main())
                                 input="Merhaba\n", capture_output=True, text=True,
                                 encoding="utf-8", timeout=20, env=self.env)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("gemini/gemini-3.5-flash-lite", result.stdout)
+        self.assertIn("groq/openai/gpt-oss-20b", result.stdout)
         self.assertIn("credential_missing", result.stdout)
 
-    def test_alternative_requires_explicit_supported_primary(self):
-        for args in (["--allow-free-alternative"],
-                       ["--provider", "llama.cpp", "--model", "qwen2.5-coder:7b", "--allow-free-alternative"]):
+    def test_alternative_rejects_local_and_diagnostic_primary(self):
+        for args in (["--provider", "gemini", "--model", "gemini-3.5-flash-lite",
+                      "--task-class", "brain", "--allow-free-alternative"],
+                     ["--provider", "llama.cpp", "--model", "qwen2.5-coder:7b",
+                      "--allow-free-alternative"]):
             result = subprocess.run([*self.command, *args], capture_output=True,
                                     text=True, encoding="utf-8", timeout=20, env=self.env)
             self.assertEqual(result.returncode, 2)

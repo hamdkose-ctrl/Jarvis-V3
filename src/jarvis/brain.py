@@ -378,6 +378,9 @@ async def decide(hub: ProviderHub, profile: ProfilePaths, context: ConversationC
     # Recall may enrich a response, never choose a task or reintroduce a
     # private derivative as ordinary recent history.
     context = context.without_private_replies()
+    if not allow_recall:
+        # A cloud route does not imply consent to export saved profile preferences.
+        context = replace(context, preferences=())
     prompt = system_prompt(catalog, context, include_recall=False)
     messages = [
         ModelMessage(MessageRole.SYSTEM, prompt),

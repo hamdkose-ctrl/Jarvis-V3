@@ -12,7 +12,7 @@ from time import perf_counter
 from unittest.mock import patch
 from uuid import uuid4
 
-from jarvis.__main__ import text_session
+from jarvis.__main__ import main, text_session
 from jarvis.conversation_view import Control
 from jarvis.credentials import ProfileSecrets
 from jarvis.desktop_session import DesktopSession
@@ -21,6 +21,42 @@ from jarvis.paths import ProfilePaths
 from jarvis.provider import (ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding,
                              ProviderError, ProviderHub, ProviderProblem)
 from jarvis.request import RequestOrigin, RequestSource
+
+
+class PersonalLaunchTests(unittest.TestCase):
+    def test_personal_launch_uses_groq_then_cloudflare_without_expanded_recall(self):
+        with tempfile.TemporaryDirectory() as root:
+            profile = ProfilePaths(Path(root) / "fixture")
+            with (patch("jarvis.__main__.sys.argv", ["jarvis"]),
+                  patch("jarvis.__main__.development_profile", return_value=profile),
+                  patch("jarvis.__main__.text_session", return_value=0) as session):
+                self.assertEqual(main(), 0)
+            args = session.call_args.kwargs
+            self.assertEqual(args["route"].provider_id, "groq")
+            self.assertEqual(tuple(route.provider_id for route in args["hub"].alternatives_for(args["route"])),
+                             ("cloudflare",))
+            self.assertTrue(args["allow_alternative"])
+            self.assertFalse(args["allow_remote_recall"])
+
+    def test_personal_memory_permission_does_not_enable_alternate_by_itself(self):
+        with tempfile.TemporaryDirectory() as root:
+            profile = ProfilePaths(Path(root) / "fixture")
+            with (patch("jarvis.__main__.sys.argv", ["jarvis", "--allow-remote-recall"]),
+                  patch("jarvis.__main__.development_profile", return_value=profile),
+                  patch("jarvis.__main__.text_session", return_value=0) as session):
+                self.assertEqual(main(), 0)
+            args = session.call_args.kwargs
+            self.assertTrue(args["allow_remote_recall"])
+            self.assertFalse(args["allow_alternative"])
+
+    def test_personal_launch_rejects_explicit_gemini_before_opening_profile(self):
+        with (patch("jarvis.__main__.sys.argv", ["jarvis", "--provider", "gemini",
+                                                  "--model", "gemini-3.5-flash-lite"]),
+              patch("jarvis.__main__.development_profile") as profile,
+              patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as error):
+            main()
+        self.assertEqual(error.exception.code, 2)
+        profile.assert_not_called()
 
 
 class DesktopSessionTests(unittest.TestCase):

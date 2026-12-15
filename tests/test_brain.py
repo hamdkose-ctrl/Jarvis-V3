@@ -136,6 +136,24 @@ class BrainDecideTests(BrainCase):
         self.adapter.answer = answer
         return await decide(self.providers, self.profile, context, self.catalog, route=self.route)
 
+    async def test_remote_reply_does_not_send_saved_preference_without_memory_consent(self):
+        self.memory.set_preference("fixture-style", "STYLE_MARKER_725",
+                                   updated_at=datetime.now(timezone.utc))
+        context = self.ask("Merhaba")
+        self.assertTrue(context.preferences)
+        remote = ModelRoute("capture", "model", ModelAccess.FREE_REMOTE)
+        answer = self.decision(context.request)
+        for consent in (False, True):
+            calls = []
+            class CaptureHub:
+                async def generate(self, call, **kwargs):
+                    calls.append(call)
+                    return ModelReply("model", answer, "capture")
+            await decide(CaptureHub(), self.profile, context, self.catalog, route=remote,
+                         allow_remote_recall=consent)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual("STYLE_MARKER_725" in calls[0].messages[0].text, consent)
+
     async def test_recalled_data_requires_remote_consent_and_never_adds_references(self):
         fact = self.memory.set_knowledge("orkide", "private specimen", source="fixture",
                                          updated_at=datetime.now(timezone.utc))

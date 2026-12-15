@@ -735,6 +735,17 @@ def main() -> int:
                        or args.set_knowledge or args.delete_knowledge or args.forget_knowledge_source
                        or args.forget_conversation or args.list_experiences
                        or args.record_experience or args.delete_experience)
+    default_personal = (route is None and not managing_memory and control is None
+                        and args.configure_free is None)
+    if default_personal:
+        route = hub.route_for(ModelClass.BRAIN)
+    if route is not None and route.provider_id == "gemini" and (
+            task_class is None or args.desktop or args.voice_model_dir is not None
+            or args.resume_conversation is not None or args.allow_remote_recall):
+        parser.error("Gemini kişisel JARVIS rotası değildir; yalnız açık geliştirici denemesi.")
+    # Regular personal prompts may use Cloudflare. A user explicitly sharing saved
+    # memory must separately choose to allow the alternate destination as well.
+    allow_alternative = args.allow_free_alternative or (default_personal and not args.allow_remote_recall)
     if args.allow_remote_recall and (route is None or managing_memory or args.configure_free is not None):
         parser.error("Uzak hafıza izni yalnız model oturumunda geçerli.")
     if args.microphone is not None and (args.voice_model_dir is None or args.microphone < 0):
@@ -757,7 +768,7 @@ def main() -> int:
     if args.configure_free is not None and (route is not None or args.allow_free_alternative
                                             or args.resume_conversation is not None):
         parser.error("Anahtar kurulumu ve model denemesi ayrı işlemlerdir.")
-    if args.allow_free_alternative and (route is None or not hub.alternatives_for(route, task_class)):
+    if allow_alternative and (route is None or not hub.alternatives_for(route, task_class)):
         parser.error("Seçilen model için doğrulanmış ücretsiz alternatif yok.")
     try:
         profile = development_profile()
@@ -872,7 +883,7 @@ def main() -> int:
             GoalCore(profile).recover_after_process_exit()
             session = partial(
                 text_session, profile, started, hub=hub, route=route,
-                allow_alternative=args.allow_free_alternative, task_class=task_class,
+                allow_alternative=allow_alternative, task_class=task_class,
                 conversation_id=args.resume_conversation, voice_model_dir=args.voice_model_dir,
                 microphone=args.microphone, speech_model_dir=args.speech_model_dir,
                 speaker=args.speaker, allow_remote_recall=args.allow_remote_recall,
