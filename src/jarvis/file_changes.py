@@ -1,0 +1,193 @@
+"""15.4/15.5: typed file effect inputs and evidence preparation.
+
+These functions do not perform changes, grant permission or commit success.
+The Core-bound Windows adapter must hold verified handles and a live lease,
+record intent before the physical call, and validate the actual result.
+"""
+from dataclasses import dataclass
+from hashlib import sha256
+from pathlib import Path
+from enum import StrEnum
+import stat
+
+from .file_documents import (FileObservationError, SelectedFile, _checked_stat,
+                             read_selected_bytes, select_file)
+
+
+class ChangeKind(StrEnum):
+    CREATE = "create"
+    MOVE = "move"
+    RENAME = "rename"
+    QUARANTINE = "quarantine"
+    RESTORE = "restore"
+
+
+@dataclass(frozen=True, slots=True)
+class FolderIdentity:
+    path: Path
+    device: int
+    inode: int
+
+
+@dataclass(frozen=True, slots=True)
+class ContentIdentity:
+    selection: SelectedFile
+    digest: str
+
+
+@dataclass(frozen=True, slots=True)
+class ChangeInput:
+    kind: ChangeKind
+    source: ContentIdentity | None
+    destination: FolderIdentity
+    name: str
+    digest: str
+    size: int
+
+    @property
+    def output_path(self):
+        return self.destination.path / self.name
+
+
+@dataclass(frozen=True, slots=True)
+class ChangeObservation:
+    change: ChangeInput
+    output: ContentIdentity
+
+
+def observe_folder(path):
+    path = Path(path)
+    if not path.is_absolute() or ".." in path.parts:
+        raise FileObservationError("absolute_selection_required")
+    try:
+        for parent in (*reversed(path.parents), path):
+            info = _checked_stat(parent)
+            if not stat.S_ISDIR(info.st_mode) or not info.st_ino:
+                raise FileObservationError("folder_identity_unavailable")
+        return FolderIdentity(path, info.st_dev, info.st_ino)
+    except OSError as exc:
+        raise FileObservationError("folder_unavailable") from exc
+
+
+def _validate_name(name):
+    # One Windows-compatible leaf only, no stream, device, traversal or
+    # trailing normalization. The native adapter must still validate handles.
+    if (not isinstance(name, str) or not name or name in (".", "..")
+            or name[-1] in " ." or any(ord(c) < 32 or c in '<>:"/\\|?*' for c in name)):
+        raise FileObservationError("invalid_destination_name")
+    stem = name.split(".", 1)[0].rstrip(" ").upper()
+    reserved = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
+    reserved.update(prefix + digit for prefix in ("COM", "LPT") for digit in "123456789¹²³")
+    if stem in reserved:
+        raise FileObservationError("invalid_destination_name")
+
+
+def _absent(path):
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return True
+    except OSError as exc:
+        raise FileObservationError("destination_unavailable") from exc
+    return False
+
+
+def _check_destination(folder, name):
+    if not isinstance(folder, FolderIdentity) or observe_folder(folder.path) != folder:
+        raise FileObservationError("destination_folder_changed")
+    _validate_name(name)
+    # Also reject case-only collisions on case-sensitive test volumes.
+    try:
+        if any(child.name.casefold() == name.casefold() for child in folder.path.iterdir()):
+            raise FileObservationError("destination_exists")
+    except OSError as exc:
+        raise FileObservationError("destination_unavailable") from exc
+    if not _absent(folder.path / name):
+        raise FileObservationError("destination_exists")
+
+
+def content_identity(selection, *, byte_budget):
+    raw = read_selected_bytes(selection, byte_budget=byte_budget)
+    return ContentIdentity(selection, sha256(raw).hexdigest())
+
+
+def prepare_create(folder, name, data, *, byte_budget):
+    if type(byte_budget) is not int or byte_budget < 0 or not isinstance(data, bytes):
+        raise FileObservationError("invalid_create_payload")
+    if len(data) > byte_budget:
+        raise FileObservationError("budget_exceeded")
+    _check_destination(folder, name)
+    return ChangeInput(ChangeKind.CREATE, None, folder, name, sha256(data).hexdigest(), len(data))
+
+
+def prepare_relocation(source, folder, name, *, kind, byte_budget):
+    if not isinstance(kind, ChangeKind) or kind not in (
+            ChangeKind.MOVE, ChangeKind.RENAME, ChangeKind.QUARANTINE):
+        raise FileObservationError("invalid_relocation_kind")
+    _check_destination(folder, name)
+    if not isinstance(source, SelectedFile):
+        raise FileObservationError("selection_required")
+    if source.device != folder.device:
+        raise FileObservationError("cross_volume_move_not_supported")
+    if kind is ChangeKind.RENAME and source.path.parent != folder.path:
+        raise FileObservationError("rename_requires_same_folder")
+    observed = content_identity(source, byte_budget=byte_budget)
+    return ChangeInput(kind, observed, folder, name, observed.digest, source.size)
+
+
+def validate_before_change(change, *, byte_budget, data=None):
+    """Revalidate intent inputs; the adapter must still fence the native call."""
+    if not isinstance(change, ChangeInput):
+        raise FileObservationError("change_required")
+    _check_destination(change.destination, change.name)
+    if change.kind is ChangeKind.CREATE:
+        if (change.source is not None or not isinstance(data, bytes)
+                or len(data) != change.size or sha256(data).hexdigest() != change.digest):
+            raise FileObservationError("create_payload_changed")
+        if type(byte_budget) is not int or byte_budget < len(data):
+            raise FileObservationError("budget_exceeded")
+    else:
+        if change.source is None or data is not None:
+            raise FileObservationError("relocation_source_required")
+        if content_identity(change.source.selection, byte_budget=byte_budget) != change.source:
+            raise FileObservationError("source_content_changed")
+        if (change.source.selection.device != change.destination.device
+                or change.size != change.source.selection.size
+                or change.digest != change.source.digest):
+            raise FileObservationError("relocation_identity_mismatch")
+
+
+def observe_after_change(change, *, byte_budget):
+    """Check actual output, not proof that this attempt caused the change."""
+    if not isinstance(change, ChangeInput):
+        raise FileObservationError("change_required")
+    if observe_folder(change.destination.path) != change.destination:
+        raise FileObservationError("destination_folder_changed")
+    output = content_identity(select_file(change.output_path), byte_budget=byte_budget)
+    if output.digest != change.digest or output.selection.size != change.size:
+        raise FileObservationError("output_content_mismatch")
+    if change.source is not None:
+        old = change.source.selection
+        if (output.selection.device, output.selection.inode) != (old.device, old.inode):
+            raise FileObservationError("output_identity_mismatch")
+        if not _absent(old.path):
+            raise FileObservationError("source_still_exists")
+    return ChangeObservation(change, output)
+
+
+def prepare_restore(accepted, original_folder, *, byte_budget):
+    """Requires a Core-accepted receipt at integration, not a model claim.
+
+    This domain function alone cannot determine whether a receipt was accepted.
+    """
+    if (not isinstance(accepted, ChangeObservation) or accepted.change.source is None
+            or accepted.change.kind not in (ChangeKind.MOVE, ChangeKind.RENAME, ChangeKind.QUARANTINE)):
+        raise FileObservationError("relocation_observation_required")
+    original = accepted.change.source.selection.path
+    if not isinstance(original_folder, FolderIdentity) or original_folder.path != original.parent:
+        raise FileObservationError("original_folder_mismatch")
+    _check_destination(original_folder, original.name)
+    if content_identity(accepted.output.selection, byte_budget=byte_budget) != accepted.output:
+        raise FileObservationError("restore_source_changed")
+    return ChangeInput(ChangeKind.RESTORE, accepted.output, original_folder,
+                       original.name, accepted.output.digest, accepted.output.selection.size)

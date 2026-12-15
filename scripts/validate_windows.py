@@ -21,6 +21,11 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_file_changes.FileChangeTests.test_create_payload_and_reopened_output",
+    "test_file_changes.FileChangeTests.test_same_volume_move_and_restore_real_identity",
+    "test_file_changes.FileChangeTests.test_collisions_and_unsafe_names_never_change_files",
+    "test_file_changes.FileChangeTests.test_changed_source_and_false_copy_are_rejected",
+    "test_file_changes.FileChangeTests.test_restore_collision_and_changed_output",
     "test_structured_preflight.StructuredPreflightTests.test_rejects_bad_zip_before_engine",
     "test_structured_preflight.StructuredPreflightTests.test_rejects_expansion_and_unsafe_xml",
     "test_structured_preflight.StructuredPreflightTests.test_explicit_limits_required",

@@ -114,18 +114,14 @@ def inventory(folder):
         raise FileObservationError("inventory_unavailable") from exc
 
 
-def read_document(selection, *, byte_budget, structured_limits=None):
-    """Read exactly the selected version within a caller-supplied byte budget."""
+def read_selected_bytes(selection, *, byte_budget):
+    """Observe selected bytes without interpreting a document format."""
     if not isinstance(selection, SelectedFile):
         raise FileObservationError("selection_required")
     if type(byte_budget) is not int or byte_budget < 0:
         raise FileObservationError("invalid_budget")
     if selection.size > byte_budget:
         raise FileObservationError("budget_exceeded")
-    suffix = selection.path.suffix.casefold()
-    structured = suffix in (".pdf", ".docx", ".xlsx") and structured_limits is not None
-    if suffix not in (".txt", ".csv", ".md") and not structured:
-        raise FileObservationError("unsupported_format")
     try:
         if _observe(selection.path) != selection:
             raise FileObservationError("selection_changed")
@@ -144,6 +140,22 @@ def read_document(selection, *, byte_budget, structured_limits=None):
             os.close(fd)
     except OSError as exc:
         raise FileObservationError("read_unavailable") from exc
+    return raw
+
+
+def read_document(selection, *, byte_budget, structured_limits=None):
+    """Read exactly the selected version within a caller-supplied byte budget."""
+    if not isinstance(selection, SelectedFile):
+        raise FileObservationError("selection_required")
+    if type(byte_budget) is not int or byte_budget < 0:
+        raise FileObservationError("invalid_budget")
+    if selection.size > byte_budget:
+        raise FileObservationError("budget_exceeded")
+    suffix = selection.path.suffix.casefold()
+    structured = suffix in (".pdf", ".docx", ".xlsx") and structured_limits is not None
+    if suffix not in (".txt", ".csv", ".md") and not structured:
+        raise FileObservationError("unsupported_format")
+    raw = read_selected_bytes(selection, byte_budget=byte_budget)
     if structured:
         from .structured_documents import decode_structured
         values, limitations = decode_structured(raw, suffix, structured_limits)
