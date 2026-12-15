@@ -50,3 +50,5 @@ A passing fixture suite is not Windows user acceptance or parser confinement.
 - Exact-head Windows acceptance plus actual user PC evidence remain required.
 
 For a synthetic PDF scan, the existing OCR probe also accepts `--pdf <absolute path> --page 1 --dpi 144 --pixels 2000000 --png-bytes 2000000` instead of the image/width/height arguments. It reports the source and raster SHA-256, OCR engine and language data SHA-256, word count and normalized exact text match. The direct child timeout is not process-tree containment; only developer-created fixtures may be used before the production isolation boundary is accepted.
+
+Windows OCR probe additionally requires an explicit `--memory-bytes` resource budget; it creates the native OCR process suspended and assigns it to a one-process Job Object before resume. The separate `test_windows_job_probe.py` exercises actual exit, timeout and child launch denial on Windows. This is resource containment only; no network denial, restricted token or filesystem confinement. Do not use on untrusted real documents. PDF rendering still executes in the developer probe parent.

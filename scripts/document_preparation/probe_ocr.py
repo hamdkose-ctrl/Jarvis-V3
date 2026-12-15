@@ -8,18 +8,20 @@ For a selected PDF page, replace --image/--width/--height with
 
 Run only with a developer-provisioned, trusted engine and synthetic fixture.
 No downloads, PATH executable search, model-selected commands or shell.
-The direct child timeout is not a Windows Job Object or parser sandbox.
+Windows experiment uses a Job Object for the OCR executable; no parser security sandbox.
 """
 import argparse
 from hashlib import sha256
 from pathlib import Path
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import time
 
 from jarvis.file_documents import read_selected_bytes, select_file
 from jarvis.ocr_evidence import parse_tsv, image_document
 from jarvis.pdf_raster import raster_pdf_page, bind_page_ocr
+from windows_job_probe import run_job
 
 
 def main():
@@ -33,6 +35,7 @@ def main():
         parser.add_argument("--" + name, type=int, required=True)
     for name in ("width", "height", "page", "dpi", "pixels", "png-bytes"):
         parser.add_argument("--" + name, type=int)
+    parser.add_argument("--memory-bytes", type=int)
     parser.add_argument("--expected", required=True)
     args = parser.parse_args()
     path = args.image or args.pdf
@@ -45,6 +48,8 @@ def main():
     if not args.engine.is_file() or not all((args.tessdata / (lang + ".traineddata")).is_file()
                                             for lang in ("tur", "eng")):
         parser.error("provision trusted engine and Turkish/English language data first")
+    if sys.platform == "win32" and (args.memory_bytes is None or args.memory_bytes <= 0):
+        parser.error("Windows OCR requires an explicit --memory-bytes budget")
     begin = time.monotonic()
     selected = select_file(path)
     raster = None
@@ -72,13 +77,19 @@ def main():
         root = Path(folder)
         source, output = root / "fixture.png", root / "output.tsv"
         source.write_bytes(image)
-        with output.open("xb") as target:
-            completed = subprocess.run(
-                [str(args.engine), str(source), "stdout", "--tessdata-dir",
-                 str(args.tessdata), "-l", "tur+eng", "--psm", "6", "tsv"],
-                stdin=subprocess.DEVNULL, stdout=target, stderr=subprocess.DEVNULL,
-                cwd=root, shell=False, timeout=args.timeout, check=False)
-        if completed.returncode != 0:
+        if sys.platform == "win32":
+            status = run_job(args.engine, (str(source), str(root / "output"),
+                "--tessdata-dir", str(args.tessdata), "-l", "tur+eng", "--psm", "6", "tsv"),
+                cwd=root, memory_bytes=args.memory_bytes, timeout_ms=args.timeout * 1000)
+        else:
+            with output.open("xb") as target:
+                completed = subprocess.run(
+                    [str(args.engine), str(source), "stdout", "--tessdata-dir",
+                     str(args.tessdata), "-l", "tur+eng", "--psm", "6", "tsv"],
+                    stdin=subprocess.DEVNULL, stdout=target, stderr=subprocess.DEVNULL,
+                    cwd=root, shell=False, timeout=args.timeout, check=False)
+            status = completed.returncode
+        if status != 0:
             raise SystemExit("OCR candidate failed")
         # Post-process output limit, not a live disk or memory bound.
         if output.stat().st_size > args.output_bytes:
