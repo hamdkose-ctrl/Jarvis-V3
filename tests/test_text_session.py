@@ -413,6 +413,68 @@ class TextSessionTests(unittest.TestCase):
         self.assertIn("kayıt bulamadım", out)
         self.assertNotIn(unrelated.value, out)
 
+    def test_memory_rejects_ambiguous_single_word_inflections(self):
+        now = datetime.now(timezone.utc)
+        for index, forms in enumerate((("çiçek", "çiçeği", "çiçeğimi"),
+                                       ("renk", "rengi", "rengimi"),
+                                       ("ağaç", "ağacı", "ağacımı"))):
+            for left, right in ((0, 1), (0, 2), (1, 2)):
+                records = [self.memory.set_knowledge(forms[i], f"VALUE_MARKER_{index}_{i}",
+                                                     source="fixture", updated_at=now)
+                           for i in (left, right)]
+                for mention in forms:
+                    with self.subTest(left=forms[left], right=forms[right], mention=mention):
+                        out = self.session(f"{mention} neydi?\n", {
+                            "memory_question": True, "reply": "Tahmin",
+                            "memory_target": {"label": mention, "mention": mention},
+                        })
+                        self.assertIn("kayıt bulamadım", out)
+                        self.assertNotIn("VALUE_MARKER_", out)
+                for record in records:
+                    self.assertTrue(self.memory.delete_knowledge(record.key, expected_version=record.version))
+
+    def test_preference_recall_is_local_unambiguous_and_forgettable(self):
+        now = datetime.now(timezone.utc)
+        key, value = "hitap tercihi", "PREFERENCE_FIXTURE_341"
+        self.memory.set_preference(key, value, updated_at=now)
+        answer = {"memory_question": True, "reply": "Tahmin",
+                  "memory_target": {"label": key, "mention": key}}
+        prompts = []
+        generate = self.generate
+
+        async def capture(route, call, **kwargs):
+            prompts.extend(m.text for m in call.messages)
+            return await generate(route, call, **kwargs)
+
+        def ask():
+            out = self.session("Kayıtlı hitap tercihi neydi?\n", answer)
+            self.assertTrue(prompts)
+            self.assertNotIn(value, "\n".join(prompts))
+            prompts.clear()
+            return out
+
+        with patch.object(self, "generate", capture):
+            first = self.session("Kayıtlı hitap tercihi neydi?\nTeşekkür ederim.\n",
+                                 answer, {"reply": "Rica ederim."})
+            self.assertIn(value, first)
+            self.assertNotIn(value, "\n".join(prompts))
+            prompts.clear()
+            conflicting = self.memory.set_knowledge(key, "CONFLICTING_FIXTURE_333",
+                                                      source="fixture", updated_at=now)
+            out = ask()
+            self.assertIn("kayıt bulamadım", out)
+            self.assertNotIn(value, out)
+            self.assertNotIn(conflicting.value, out)
+            self.assertTrue(self.memory.delete_knowledge(key, expected_version=conflicting.version))
+            self.memory.set_preference(key, "PREFERENCE_UPDATED_521",
+                                       updated_at=datetime.now(timezone.utc))
+            self.assertIn("PREFERENCE_UPDATED_521", ask())
+            self.assertTrue(self.memory.delete_preference(key))
+            self.assertIn("kayıt bulamadım", ask())
+        replies = tuple(turn.reply for turn in self.memory.history(self.conversation) if turn.reply)
+        self.assertTrue(any("Rica ederim" in reply for reply in replies))
+        self.assertFalse(any("PREFERENCE_" in reply for reply in replies))
+
     def test_memory_target_requires_agreement_and_finds_collisions_before_model_label(self):
         now = datetime.now(timezone.utc)
         flower = self.memory.set_knowledge("favori çiçek", "FLOWER_CASE_427",

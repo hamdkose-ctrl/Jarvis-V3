@@ -456,7 +456,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     turn = asyncio.run(brain_decide(
                         hub, profile, context, catalog, route=route,
                         allow_alternative=allow_alternative, allow_remote_recall=allow_remote_recall,
-                        lookup_record=lambda target: memory.match_knowledge(
+                        lookup_record=lambda target: memory.match_record(
                             conversation_id, request, label=target.label, mention=target.mention),
                         on_event=lambda event: write_event(log, event)))
                 except ProviderError as error:

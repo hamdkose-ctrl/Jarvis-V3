@@ -527,6 +527,8 @@ class Memory:
                                       self._limit(recall_limit), True)
             # Restrict the ancestry search to replies visible in this snapshot.
             # A recalled old statement can belong to this very conversation.
+            # An explicit preference answer has a pre-recall fallback, unlike
+            # ordinary replies shaped by a style preference. Hide the recalled value.
             replies = tuple(t.request.request_id for t in (*history, *sources) if t.reply is not None)
             restricted = frozenset(row[0] for row in db.execute("""
                 WITH RECURSIVE ancestry(root, id) AS (
@@ -537,6 +539,9 @@ class Memory:
                 )
                 SELECT DISTINCT root FROM ancestry a JOIN reply_sources s ON s.request_id=a.id
                 WHERE s.kind IN ('knowledge','experience','recall')
+                   OR (s.kind='preference' AND EXISTS (
+                       SELECT 1 FROM turns t WHERE t.request_id=s.request_id
+                         AND t.original_reply IS NOT NULL))
                    OR (s.kind='event' AND EXISTS (
                        SELECT 1 FROM turns t WHERE t.request_id=s.source_id AND t.conversation_id<>?))
                 """, (json.dumps(replies), conversation_id))) if replies else frozenset()
@@ -563,10 +568,12 @@ class Memory:
             return entry
 
     @staticmethod
-    def _preferences(db) -> tuple[Preference, ...]:
-        return tuple(Preference(row["key"], row["value"], row["version"],
-                                datetime.fromisoformat(row["updated_at"]))
-                     for row in db.execute("SELECT * FROM preferences ORDER BY key"))
+    def _preference(row) -> Preference:
+        return Preference(row["key"], row["value"], row["version"],
+                          datetime.fromisoformat(row["updated_at"]))
+
+    def _preferences(self, db) -> tuple[Preference, ...]:
+        return tuple(map(self._preference, db.execute("SELECT * FROM preferences ORDER BY key")))
 
     def preferences(self) -> tuple[Preference, ...]:
         with self._transaction() as db:
@@ -610,9 +617,9 @@ class Memory:
                 (key, value, source, updated_at.isoformat()))
             return Knowledge(key, value, source, cursor.lastrowid, updated_at)
 
-    def match_knowledge(self, conversation_id: str, request: Request,
-                        *, label: str, mention: str) -> Knowledge | None:
-        """Resolve the selected, observed label locally, never substitute a different record."""
+    def match_record(self, conversation_id: str, request: Request,
+                     *, label: str, mention: str) -> Knowledge | Preference | None:
+        """Resolve one observed label across local facts and preferences."""
         if not isinstance(request, Request):
             raise ValueError("trusted knowledge request required")
         require_text(label, "memory label")
@@ -631,8 +638,12 @@ class Memory:
             if current is None or self._turn(current).request != request:
                 raise ValueError("unknown or conflicting knowledge request")
             matched = None
-            for row in db.execute("SELECT * FROM knowledge WHERE updated_at<=?",
-                                  (request.created_at.isoformat(),)):
+            cutoff = request.created_at.isoformat()
+            for row in db.execute("""
+                SELECT key, value, source, version, updated_at FROM knowledge WHERE updated_at<=?
+                UNION ALL
+                SELECT key, value, NULL, version, updated_at FROM preferences WHERE updated_at<=?
+            """, (cutoff, cutoff)):
                 key = words(row["key"])
                 if key not in names:
                     if key in terminals:
@@ -640,10 +651,9 @@ class Memory:
                     continue
                 if matched is not None:
                     return None  # Ambiguity is independent of how the model wrote the label.
-                entry = self._knowledge(row)
-                if contains_secret(" ".join((entry.key, entry.value, entry.source))):
+                if contains_secret(" ".join((row["key"], row["value"], row["source"] or ""))):
                     return None
-                matched = entry
+                matched = self._preference(row) if row["source"] is None else self._knowledge(row)
             return matched
 
     def knowledge(self, *, limit=100) -> tuple[Knowledge, ...]:

@@ -11,7 +11,7 @@ import json
 
 from .capability import Support
 from .catalog import Catalog
-from .memory import Knowledge, OriginalReply
+from .memory import Knowledge, OriginalReply, Preference
 from .context import (ConversationContext, RECALL_SELECTED_LIMIT, SHORT_FIELD_LIMIT as MAX_LINE,
                       clip_model_field as _clip)
 from .decision import BrainDecision, DecisionKind, MemoryTarget
@@ -217,9 +217,13 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
     return "\n".join(lines)
 
 
+def _preference_source(record: Preference) -> tuple[str, str]:
+    return "preference", f"{record.version}:{record.key}"
+
+
 def prompt_memory_sources(context: ConversationContext):
     """Exact bounded Memory provenance, not a Brain decision or action reference."""
-    sources = [("preference", f"{item.version}:{item.key}") for item in context.preferences[:MAX_PREFERENCES]]
+    sources = [_preference_source(item) for item in context.preferences[:MAX_PREFERENCES]]
     for turn in context.model_history + context.model_question_sources:
         sources.append(("event", turn.request.request_id))
         if turn.reply is not None:
@@ -331,7 +335,7 @@ NO_MEMORY_ANSWER = "Bu soruyu yanıtlayacak bir kayıt bulamadım."
 async def decide(hub: ProviderHub, profile: ProfilePaths, context: ConversationContext,
                  catalog: Catalog, *, route, allow_alternative: bool = False,
                  on_event=None, allow_remote_recall: bool = False,
-                 lookup_record: Callable[[MemoryTarget], Knowledge | None] | None = None) -> BrainTurn:
+                 lookup_record: Callable[[MemoryTarget], Knowledge | Preference | None] | None = None) -> BrainTurn:
     """One authoritative decision; optional relevance and reply-only model calls."""
     allow_recall = recall_allowed(route, allow_remote_recall, allow_alternative)
     # Recall may enrich a response, never choose a task or reintroduce a
@@ -374,11 +378,13 @@ async def decide(hub: ProviderHub, profile: ProfilePaths, context: ConversationC
         if decision.memory_question:
             # The provider never sees the value: only the local owner can resolve it.
             target = decision.memory_target
-            fact = lookup_record(target) if target is not None and lookup_record is not None else None
-            if fact is not None:
+            record = lookup_record(target) if target is not None and lookup_record is not None else None
+            if record is not None:
                 original_reply = OriginalReply(NO_MEMORY_ANSWER, provider_id, model_id)
-                sources = (("knowledge", str(fact.version)),)
-                decision = replace(decision, reply=f"Kayıtlarımda: {_clip(fact.key)}: {_clip(fact.value)}")
+                source = (_preference_source(record) if isinstance(record, Preference)
+                          else ("knowledge", str(record.version)))
+                sources = (source,)
+                decision = replace(decision, reply=f"Kayıtlarımda: {_clip(record.key)}: {_clip(record.value)}")
             else:
                 sources = ()
                 decision = replace(decision, reply=NO_MEMORY_ANSWER)

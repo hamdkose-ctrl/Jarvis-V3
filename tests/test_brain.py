@@ -135,7 +135,7 @@ class BrainDecideTests(BrainCase):
     async def call(self, context, answer):
         self.adapter.answer = answer
         return await decide(self.providers, self.profile, context, self.catalog, route=self.route,
-                            lookup_record=lambda target: self.memory.match_knowledge(
+                            lookup_record=lambda target: self.memory.match_record(
                                 self.conversation, context.request, label=target.label, mention=target.mention))
 
     async def test_remote_reply_does_not_send_saved_preference_without_memory_consent(self):

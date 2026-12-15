@@ -111,10 +111,10 @@ def observed_record_names(query: tuple[str, ...], mention: tuple[str, ...]) -> f
     names = {mention} if observed else set()
     names.update(_possessive_forms(query, mention, observed=observed))
     prefix, final = mention[:-1], mention[-1]
-    if observed and prefix:
-        # Reverse the same narrow inflections for a plain lookup so two
-        # stored spellings remain ambiguous, even when one is an exact hit.
-        names.update((*prefix, form) for form in _vowel_possessives(final))
+    if observed:
+        if prefix:
+            names.update((*prefix, form) for form in _vowel_possessives(final))
+        # Use the same reversible consonant family even for a one-word name.
         counterpart = _consonant_pair(final, softened=False)
         last_vowel = next((ch for ch in reversed(final) if ch in _TURKISH_HIGH_VOWEL), None)
         if counterpart and last_vowel:
