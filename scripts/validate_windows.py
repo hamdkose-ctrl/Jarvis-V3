@@ -21,6 +21,9 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_ocr_conversion.OCRConversionTests.test_ocr_word_coordinates_and_confidence",
+    "test_ocr_conversion.OCRConversionTests.test_ocr_invalid_empty_and_duplicate_results_rejected",
+    "test_ocr_conversion.OCRConversionTests.test_text_export_reopens_and_never_overwrites",
     "test_file_delivery.FileDeliveryTests.test_real_folder_delta_and_duplicate_notification",
     "test_file_delivery.FileDeliveryTests.test_unresolved_entry_not_claimed_removed",
     "test_file_delivery.FileDeliveryTests.test_replaced_folder_not_same_watch_or_restore_target",
