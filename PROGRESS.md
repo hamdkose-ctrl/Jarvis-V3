@@ -93,6 +93,16 @@ Kaynaklar üretici dokümantasyonudur; gerçek hesap, erişim, ücret, sözleşm
 - Yeni `mail_message.py` ve `test_communication_mail_message.py` için yerel Linux Python: 6/6 PASS, 0.022 s. Blob hash-object ve GitHub blob eşleşti: `92f0295ab0a171a471fa2fd912dd27c87ca648d2`, `8d253581b47e043b472ab0b8755bfabe8469121c`. Bu koşuda yalnız yeni ayrıştırıcı testleri çalıştı; iki adayın yeni wrapper metotları, önceki 68 test, Windows ve canlı hesap ölçülmedi. Toplam 74 test tanımı, tümü bu HEAD'de PASS denemez.
 - Üretim entegrasyonu yapılmadı. Gerçek WhatsApp/TDLib/OAuth, kullanıcı kayıtları, dış etki ve gerçek birleşik zincir için bağımlılıkların nihai sözleşmesi gerekli. Main/diğer dallar değiştirilmedi.
 
+### 16 — kapanış ön denetimi bulgularının giderilmesi
+
+- Kullanıcı dört denetim bulgusunun giderilmesini istedi. Main `af47eea`; hazırlık tabanı `0b981ff89cd4e1c336da26f827b36f58d92c1a60`. Yalnız 16 izole adayları ve regresyonları. Üretim Core/Worker/Scheduler, izin, diğer dallar ve roadmap kabulü değişmedi.
+- D16-001: signed WhatsApp event için güvenilir attempt başlangıcı ve gözlem zamanı (UTC epoch saniye) zorunlu; sınır yoksa, yanlış tip, ters aralık, eski veya gelecekteki event unknown/boş gözlem. Eski read taze sent'i yükseltemez. Saniye içi ayrım, gerçek güvenilir saat/attempt ve kalıcı replay koruması 11 entegrasyonunda; imza tek başına yetki değil.
+- D16-002: sağlayıcı cevabında error alanı varsa kimlik veya HTTP 202 ile olumlu submission gözlemi oluşturulmaz.
+- D16-003: Graph plain mesaj digest'i versioned JSON alan dizisinde claimed sender + subject + body; alan sınırları ve gönderen byte bütçesi dahil. Bu yalnız gözlenen üç alanın özeti, tüm MIME/ek/başlık veya gönderen doğrulaması değil.
+- D16-004: Google freeBusy timestamp ayrıştırıcısı RFC3339 sözdizimini ve geçerli saat/offset dakika sınırını zorunlu tutar; mikrosaniye hassasiyetinden fazlasını veya leap second'ı yuvarlamak yerine reddeder. Hem response window hem busy interval karşıtları var. Graph diğer zaman ayrıştırıcıları bu bulgunun kapsamı dışı.
+- Tam SHA eşleşen eski 19 Python blob'u ile Linux CPython 3.13.5 yerel başlangıç: 74/74 PASS. İlk beş yeni regresyonla eski aday 79 test, 11 assertion failure (subtest dahil), dört bulgu RED. Düzeltme ve ek üç freshness testi sonrası 82/82 PASS (0.024 s), `python -m unittest discover -s tests -q` izole hazırlık kopyasında. Altı değişen dosyanın yerel git hash-object ile GitHub blob hash'i eşleştirildi. Tam ürün veya gerçek Windows kabulü değil.
+- Windows Actions önceki HEAD için hiç koşu yoktu; yeni HEAD exact CI sonucu doğrulanmadı. 12/14/15 ve kişisel Windows uygulama yolu, gerçek hesap/izin/kişi, gerçek gönderim ve 11 reconcile, canlı takvim ve günlük kayıtları ile 15 birleşik yürütme hâlâ açık. Üretim entegrasyonu veya merge yok. 
+
 ## Tabanın önceki 10 kartı — #28 (tarihî, bu dalın aktif görevi değil)
 
 - 15 Aralık D10-005: bağlantı kurulur; istem ve yerel anahtar gönderilmeden Windows'ta kurulu bağlantının iki ucu ve Jarvis'in açtığı PID eşleştirilir. İstem yalnız aynı bağlantıdan çıkar, bağlantı koparsa yeniden açılmaz. Karşıt kontroller: yanlış bağlantı/PID ile sıfır HTTP yazısı; kopmada tekrar yok. Gerçek Windows Jarvis yazılı sohbeti ve süreç çıkışı tekrar geçti: boş VRAM 10931 → 6221 → 10928 MiB, tepe yerleşik 4689 MiB / commit 5379 MiB. CI ve bağımsız fark denetimi bekler.

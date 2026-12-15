@@ -24,11 +24,13 @@ class StatusCandidateTests(unittest.TestCase):
             {"field": "messages", "value": {"messaging_product": "whatsapp", "metadata": {"phone_number_id": phone},
                                            "statuses": statuses}}]}]}
 
-    def observe(self, payload, *, signature=None):
+    def observe(self, payload, *, signature=None, **bounds):
         raw = payload if type(payload) is bytes else json.dumps(payload).encode()
         if signature is None:
             signature = "sha256=" + hmac.new(self.secret, raw, hashlib.sha256).hexdigest()
-        return probe.whatsapp_status_observations(raw, signature, self.secret, **self.ids)
+        window = dict(not_before=1797338990, observed_at=1797339010)
+        window.update(bounds)
+        return probe.whatsapp_status_observations(raw, signature, self.secret, **self.ids, **window)
 
     def test_signature_and_raw_body_are_bound(self):
         payload = self.envelope([self.status("read")])
@@ -82,3 +84,24 @@ class StatusCandidateTests(unittest.TestCase):
                         self.sent(sentDateTime="2026-12-15T10:05:01Z"),
                         self.sent(sentDateTime="2026-12-15T10:01:00")):
             self.assertEqual(self.outlook(payload), "unknown")
+
+    def test_signed_status_without_attempt_window_is_unknown(self):
+        raw = json.dumps(self.envelope([self.status("read", timestamp="1")])).encode()
+        signed = "sha256=" + hmac.new(self.secret, raw, hashlib.sha256).hexdigest()
+        self.assertEqual(probe.whatsapp_status_observations(raw, signed, self.secret, **self.ids), set())
+
+    def test_signed_status_outside_attempt_window_is_unknown(self):
+        for stamp in ("1", "1797338989", "1797339011"):
+            self.assertEqual(self.observe(self.envelope([self.status("read", timestamp=stamp)])), set())
+        for stamp in ("1797338990", "1797339010"):
+            self.assertEqual(self.observe(self.envelope([self.status("delivered", timestamp=stamp)])), {"delivered"})
+
+    def test_invalid_attempt_bounds_are_unknown(self):
+        payload = self.envelope([self.status("read")])
+        for bounds in ({"not_before": None}, {"not_before": True}, {"observed_at": "1797339010"},
+                       {"not_before": 1797339020}, {"not_before": 0}):
+            self.assertEqual(self.observe(payload, **bounds), set())
+
+    def test_stale_read_does_not_upgrade_fresh_sent(self):
+        payload = self.envelope([self.status("read", timestamp="1"), self.status("sent")])
+        self.assertEqual(probe.summarize_whatsapp_observations(self.observe(payload)), "sent_observed")

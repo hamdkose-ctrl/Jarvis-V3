@@ -1,5 +1,6 @@
 """Offline plain-text message evidence; mail headers are claims, not authority."""
 import base64
+import json
 from dataclasses import dataclass, field
 from email import policy
 from email.parser import BytesParser
@@ -86,7 +87,10 @@ def graph_plain_message(payload, mailbox, message_id, *, max_bytes):
         raise ValueError("plain_body_unavailable")
     sender = _address(origin["emailAddress"].get("address"))
     text = body["content"]
-    raw = text.encode("utf-8")
-    if len(raw) + len(subject.encode("utf-8")) > max_bytes:
+    if len(text.encode("utf-8")) + len(subject.encode("utf-8")) + len(sender.encode("utf-8")) > max_bytes:
         raise ValueError("invalid_message_size")
+    # Hash the observed projection, not raw MIME or unobserved headers/attachments.
+    # A JSON array preserves field boundaries and prevents concatenation ambiguity.
+    raw = json.dumps(["outlook_plain_v1", sender, subject, text], ensure_ascii=False,
+                     separators=(",", ":")).encode("utf-8")
     return MailMessage("outlook", mailbox, message_id, sender, subject, text, sha256(raw).hexdigest())

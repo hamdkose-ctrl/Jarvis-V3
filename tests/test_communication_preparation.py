@@ -105,3 +105,23 @@ class CommunicationPreparationTests(unittest.TestCase):
             self.observe(payload, start="2026-12-15T13:00:00")
         with self.assertRaises(ValueError):
             self.observe(payload, end="2026-12-15T12:00:00+03:00")
+
+    def test_contradictory_error_is_not_submission(self):
+        self.assertEqual(probe.submission_observation("gmail", 200,
+                         {"id": "m1", "threadId": "t1", "error": {"code": 403}}), "unknown")
+        self.assertEqual(probe.submission_observation("outlook", 202, {"error": {"code": 500}}), "unknown")
+
+    def test_calendar_non_rfc3339_timestamp_is_unknown(self):
+        for invalid in ("20261215T090000Z", "2026-12-15T09:00Z", "2026-12-15T09:00:00+0000",
+                        "2026-12-15T09:00:00+00:60", "2026-12-15T09:00:00,5Z",
+                        "2026-12-15T09:00:00+00:00:01", "2026-12-15T09:00:00.0000001Z"):
+            with self.subTest(invalid=invalid):
+                payload = self.calendar({"calendar-a": {"busy": []}}, start=invalid)
+                self.assertEqual(self.observe(payload), "unknown")
+                payload = self.calendar({"calendar-a": {"busy": [{"start": invalid, "end": "2026-12-15T11:00:00Z"}]}})
+                self.assertEqual(self.observe(payload), "unknown")
+
+    def test_calendar_fraction_and_explicit_offset_preserve_boundary(self):
+        payload = self.calendar({"calendar-a": {"busy": [
+            {"start": "2026-12-15T12:59:59.999999+03:00", "end": "2026-12-15T13:00:00+03:00"}]}})
+        self.assertEqual(self.observe(payload), "no_conflict_observed")

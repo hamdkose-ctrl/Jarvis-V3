@@ -18,15 +18,20 @@ def _unique_object(pairs):
     return result
 
 
-def whatsapp_status_observations(raw, signature, secret, *, business, phone, peer, message):
+def whatsapp_status_observations(raw, signature, secret, *, business, phone, peer, message,
+                                 not_before=None, observed_at=None):
     """Return matching signed status names; never a Core receipt or retry decision.
 
     Secret and expected IDs must come from the trusted account and durable
-    attempt. Signature alone is not freshness. No server or webhook store here.
+    attempt. Bounds are trusted UTC epoch seconds (attempt start and observation
+    time), not values chosen by the webhook. Second-level precision cannot
+    distinguish events within the same second. No server or webhook store here.
     """
     if (type(raw) is not bytes or type(secret) is not bytes or not secret
             or type(signature) is not str or not signature.isascii()
-            or not all(_identity(x) for x in (business, phone, peer, message))):
+            or not all(_identity(x) for x in (business, phone, peer, message))
+            or type(not_before) is not int or type(observed_at) is not int
+            or not 0 < not_before <= observed_at <= 999999999999):
         return frozenset()
     expected = "sha256=" + hmac.new(secret, raw, hashlib.sha256).hexdigest()
     if not hmac.compare_digest(signature, expected):
@@ -66,7 +71,8 @@ def whatsapp_status_observations(raw, signature, secret, *, business, phone, pee
                 state, stamp = item.get("status"), item.get("timestamp")
                 if (type(state) is str and state in ("sent", "delivered", "read", "failed")
                         and type(stamp) is str and 1 <= len(stamp) <= 12
-                        and stamp.isascii() and stamp.isdecimal() and int(stamp) > 0):
+                        and stamp.isascii() and stamp.isdecimal()
+                        and not_before <= int(stamp) <= observed_at):
                     states.add(state)
     return frozenset(states)
 

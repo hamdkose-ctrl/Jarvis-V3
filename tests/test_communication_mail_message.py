@@ -61,3 +61,11 @@ class MailMessageTests(unittest.TestCase):
                         {"body": {"contentType": "text", "content": "x" * 101}}):
             with self.assertRaises(ValueError):
                 self.graph(**changes)
+
+    def test_graph_digest_binds_claimed_sender_subject_and_body(self):
+        original = self.graph()
+        for changes in ({"from": {"emailAddress": {"address": "b@example.invalid"}}},
+                        {"subject": "changed"}, {"body": {"contentType": "text", "content": "changed"}}):
+            with self.subTest(changes=changes):
+                self.assertNotEqual(original.digest, self.graph(**changes).digest)
+        self.assertEqual(original.digest, self.graph().digest)

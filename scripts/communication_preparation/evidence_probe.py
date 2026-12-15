@@ -5,6 +5,7 @@ acceptance, runtime state or authorization. Results are observations to compare
 with actual adapters after stages 11, 12, 14 and 15 are accepted.
 """
 from datetime import datetime, timezone
+import re
 
 
 def _identity(value):
@@ -17,7 +18,7 @@ def submission_observation(provider, http_status, payload, *, expected_peer=None
     The caller must not treat this as verification of the HTTP origin, account,
     attempt, or actual recipient. Those require real authenticated observations.
     """
-    if type(http_status) is not int:
+    if type(http_status) is not int or (type(payload) is dict and "error" in payload):
         return "unknown"
     if provider == "outlook":
         # A 202 response supplies no message identity and processing is not complete.
@@ -49,9 +50,14 @@ def submission_observation(provider, http_status, payload, *, expected_peer=None
 
 
 def _instant(value):
-    if type(value) is not str or "T" not in value:
-        raise ValueError("timestamp must include date, time and explicit offset")
-    dt = datetime.fromisoformat(value)
+    # RFC3339 syntax at supported datetime precision. Reject leap seconds and
+    # sub-microsecond precision rather than silently rounding an interval.
+    pattern = (r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt](?:[01][0-9]|2[0-3]):"
+               r"[0-5][0-9]:[0-5][0-9](?:\.[0-9]{1,6})?"
+               r"(?:[Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])")
+    if type(value) is not str or re.fullmatch(pattern, value) is None:
+        raise ValueError("unsupported_rfc3339_timestamp")
+    dt = datetime.fromisoformat(value.upper())
     if dt.utcoffset() is None:
         raise ValueError("timestamp has no offset")
     return dt.astimezone(timezone.utc)
