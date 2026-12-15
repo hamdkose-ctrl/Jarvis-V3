@@ -8,6 +8,7 @@ from copy import copy
 from dataclasses import dataclass
 from hashlib import sha256
 from io import BytesIO
+from itertools import islice
 from zipfile import ZipFile, BadZipFile
 
 from .file_changes import prepare_create
@@ -21,7 +22,7 @@ _PART = "word/document.xml"
 
 @dataclass(frozen=True, slots=True)
 class RunReplacement:
-    paragraph: int
+    block: int  # same body:block coordinate as the reader (paragraph or table)
     run: int
     expected: str
     replacement: str
@@ -35,14 +36,14 @@ class PreservedDocument:
 
 
 def _validate_edits(edits, limits):
-    edits = tuple(edits)
+    edits = tuple(islice(edits, limits.values + 1))
     if not edits or len(edits) > limits.values:
         raise FileObservationError("invalid_docx_edits")
     seen = set()
     total = 0
     for edit in edits:
         if (not isinstance(edit, RunReplacement)
-                or type(edit.paragraph) is not int or edit.paragraph < 1
+                or type(edit.block) is not int or edit.block < 1
                 or type(edit.run) is not int or edit.run < 1
                 or not isinstance(edit.expected, str) or not isinstance(edit.replacement, str)
                 or not edit.expected or not edit.replacement
@@ -50,7 +51,7 @@ def _validate_edits(edits, limits):
                 or any(ord(c) < 32 or 0xD800 <= ord(c) <= 0xDFFF
                        or ord(c) in (0xFFFE, 0xFFFF) for c in edit.replacement)):
             raise FileObservationError("invalid_docx_edit")
-        key = edit.paragraph, edit.run
+        key = edit.block, edit.run
         if key in seen:
             raise FileObservationError("duplicate_docx_edit")
         seen.add(key)
@@ -79,10 +80,11 @@ def _rewrite(raw, edits, limits, output_budget):
         if root.tag != _W + "document":
             raise FileObservationError("invalid_docx_document")
         body = root.find(_W + "body")
-        paragraphs = [] if body is None else body.findall(_W + "p")
-        if edit.paragraph > len(paragraphs):
+        blocks = [] if body is None else [child for child in body
+                                           if child.tag in (_W + "p", _W + "tbl")]
+        if edit.block > len(blocks) or blocks[edit.block - 1].tag != _W + "p":
             raise FileObservationError("docx_coordinate_missing")
-        paragraph = paragraphs[edit.paragraph - 1]
+        paragraph = blocks[edit.block - 1]
         runs = paragraph.findall(_W + "r")
         if edit.run > len(runs):
             raise FileObservationError("docx_coordinate_missing")
@@ -92,7 +94,23 @@ def _rewrite(raw, edits, limits, output_budget):
                 or len(text[0]) or any(child.tag not in (_W + "pPr", _W + "r")
                                        for child in paragraph)):
             raise FileObservationError("complex_docx_run_unsupported")
-        return text[0]
+        # A cached field result can look like an ordinary text-only run.
+        # Track complex field boundaries across paragraphs, not just this run.
+        depth = 0
+        for node in body.iter():
+            if node is text[0]:
+                if depth:
+                    raise FileObservationError("complex_docx_run_unsupported")
+                return node
+            if node.tag == _W + "fldChar":
+                kind = node.get(_W + "fldCharType")
+                if kind == "begin":
+                    depth += 1
+                elif kind == "end" and depth:
+                    depth -= 1
+                elif kind != "separate" or not depth:
+                    raise FileObservationError("complex_docx_run_unsupported")
+        raise FileObservationError("docx_coordinate_missing")
 
     try:
         with ZipFile(BytesIO(raw)) as original:
