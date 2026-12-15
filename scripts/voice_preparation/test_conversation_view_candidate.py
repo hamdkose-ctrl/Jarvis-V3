@@ -213,7 +213,7 @@ class DesktopFlowTests(unittest.TestCase):
             gate.release(handle)
             return gate.final(handle, text), {}
 
-        async def answer(hub, profile, context, catalog, *, route, allow_alternative, allow_remote_recall, lookup_record, on_event):
+        async def answer(hub, profile, context, catalog, *, route, allow_alternative, allow_remote_recall, lookup_record, load_recall, on_event):
             calls.append((context.request.request_id, context.request.source))
             result = BrainDecision(
                 context.request, DecisionKind.TASK, "yerel saat",
@@ -292,7 +292,7 @@ class DesktopFlowTests(unittest.TestCase):
             desktop = DesktopSession(root)
             observed = []
 
-            async def answer(hub, profile, context, catalog, *, route, allow_alternative, allow_remote_recall, lookup_record, on_event):
+            async def answer(hub, profile, context, catalog, *, route, allow_alternative, allow_remote_recall, lookup_record, load_recall, on_event):
                 decision = BrainDecision(
                     context.request, DecisionKind.TASK, "yerel saat",
                     relation=GoalRelation.NEW, task_shape=TaskShape.DIRECT,

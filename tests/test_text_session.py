@@ -607,6 +607,40 @@ class TextSessionTests(unittest.TestCase):
         self.assertEqual(after[1:], before[1:])
         self.assertIn("clock.read; gözlenen=", after[2].reply)
 
+    def test_direct_memory_question_skips_broad_scan_even_when_allowed(self):
+        self.memory.set_knowledge("salon perdesi rengi", "DIRECT_FIXTURE_951",
+                                  source="fixture", updated_at=datetime.now(timezone.utc))
+        decision = {"memory_question": True,
+                    "memory_target": {"label": "salon perdesi rengi",
+                                      "mention": "salon perdesinin rengini"}}
+        with patch.object(Memory, "_recall", autospec=True, return_value=((), (), ())) as scan:
+            out = self.session("Salon perdesinin rengini hatırlat.\nSelam.\n",
+                               decision, {"reply": "Merhaba"}, allow_remote_recall=True)
+        self.assertIn("DIRECT_FIXTURE_951", out)
+        self.assertIn("Merhaba", out)
+        scan.assert_not_called()
+
+    def test_on_demand_recall_respects_deletion_during_first_decision(self):
+        entry = self.memory.set_knowledge("renk", "FORGOTTEN_FIXTURE_781",
+                                          source="fixture", updated_at=datetime.now(timezone.utc))
+        generate = self.generate
+        calls = []
+
+        async def forget_before_decision(route, call, **kwargs):
+            reply = await generate(route, call, **kwargs)
+            calls.append(call)
+            self.assertTrue(self.memory.delete_knowledge(entry.key, expected_version=entry.version))
+            return reply
+
+        with patch.object(self, "generate", forget_before_decision):
+            out = self.session("Hatırladığın bilgilerle yanıt ver.\n",
+                               {"reply": "İlk yanıt", "recall_context": True},
+                               allow_remote_recall=True)
+        self.assertIn("İlk yanıt", out)
+        self.assertNotIn(entry.value, out)
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn(entry.value, "\n".join(message.text for message in calls[0].messages))
+
     def test_forget_with_local_recall_restores_original_and_excludes_forgotten_fact(self):
         route = ModelRoute("local-test", "brain", ModelAccess.LOCAL)
         self.memory.set_knowledge("renk", "turkuaz", source="sentetik kart",
