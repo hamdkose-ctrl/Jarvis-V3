@@ -66,8 +66,11 @@ class GraphPreparationTests(unittest.TestCase):
     def test_attachment_returns_bytes_without_path_or_link_fetch(self):
         reader, calls = self.reader(self.account, {"id": "m"}, self.file(), self.account)
         result = reader.attachment("m", "a", max_bytes=1)
-        self.assertEqual(result[-1], b"a")
-        self.assertEqual(result[3], "../x.pdf")
+        self.assertEqual(result.content, b"a")
+        self.assertEqual(result.filename, "../x.pdf")
+        self.assertEqual(result.provider, "outlook")
+        self.assertIsNone(result.part_id)
+        self.assertNotIn("../x.pdf", repr(result))
         self.assertEqual(len(calls), 4)
 
     def test_wrong_message_and_unsupported_attachment_fail(self):

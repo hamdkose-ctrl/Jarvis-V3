@@ -4,6 +4,8 @@ from datetime import datetime, timezone
 from hashlib import sha256
 from urllib.parse import quote, urlencode, urlsplit
 
+from scripts.communication_preparation.attachment_evidence import AttachmentObservation
+
 
 ORIGIN = "https://graph.microsoft.com"
 ROOT = ORIGIN + "/v1.0/me"
@@ -113,4 +115,5 @@ class GraphReadCandidate:
         name, mime = _id(item.get("name")), _id(item.get("contentType"))
         self._account()
         # No path selection, logging or file write; this is a source observation.
-        return (self._account_id, mid, aid, name, mime, size, sha256(raw).hexdigest(), raw)
+        return AttachmentObservation("outlook", self._account_id, mid, None, aid,
+                                     name, mime, size, sha256(raw).hexdigest(), raw)

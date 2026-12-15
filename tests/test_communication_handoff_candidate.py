@@ -7,23 +7,12 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 
+from scripts.communication_preparation.attachment_evidence import AttachmentObservation
+
 _SOURCE = Path(__file__).resolve().parents[1] / "scripts" / "communication_preparation" / "handoff_candidate.py"
 _SPEC = importlib.util.spec_from_file_location("communication_handoff_candidate", _SOURCE)
 probe = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(probe)
-
-
-@dataclass(frozen=True)
-class Attachment:
-    mailbox: str = "test@example.invalid"
-    message_id: str = "message"
-    part_id: str = "1"
-    attachment_id: str = "attachment"
-    filename: str = "../untrusted.csv"
-    mime_type: str = "text/csv"
-    content: bytes = b"amount\n42\n"
-    size: int = len(content)
-    digest: str = sha256(content).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -36,7 +25,10 @@ class HandoffPreparationTests(unittest.TestCase):
     def setUp(self):
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.expected = Attachment()
+        raw = b"amount\n42\n"
+        self.expected = AttachmentObservation("gmail", "test@example.invalid", "message", "1",
+                                              "attachment", "../untrusted.csv", "text/csv",
+                                              len(raw), sha256(raw).hexdigest(), raw)
         path = Path(self.temp.name) / "trusted.csv"
         path.write_bytes(self.expected.content)
         self.selection = Selection(path, self.expected.size)
@@ -60,7 +52,7 @@ class HandoffPreparationTests(unittest.TestCase):
         self.assertEqual(list(Path(self.temp.name).iterdir()), [self.selection.path])
 
     def test_wrong_mailbox_message_part_or_attachment_rejected_before_read(self):
-        for field in ("mailbox", "message_id", "part_id", "attachment_id", "filename", "mime_type"):
+        for field in ("provider", "mailbox", "message_id", "part_id", "attachment_id", "filename", "mime_type"):
             with self.subTest(field=field), self.assertRaisesRegex(ValueError, "version_changed"):
                 self.handoff(replace(self.expected, **{field: "other"}))
         self.assertEqual(self.calls, [])

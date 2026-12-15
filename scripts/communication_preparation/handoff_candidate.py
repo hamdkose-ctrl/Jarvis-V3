@@ -5,6 +5,8 @@ alone cannot establish ownership, selection, or a Core-accepted effect.
 """
 from hashlib import sha256
 
+from scripts.communication_preparation.attachment_evidence import AttachmentObservation
+
 
 def read_attachment_document(expected, current, selection, *, read_document, byte_budget,
                              structured_limits=None):
@@ -17,7 +19,9 @@ def read_attachment_document(expected, current, selection, *, read_document, byt
     """
     if type(byte_budget) is not int or byte_budget < 0:
         raise ValueError("invalid_budget")
-    fields = ("mailbox", "message_id", "part_id", "attachment_id", "filename",
+    if not all(isinstance(item, AttachmentObservation) for item in (expected, current)):
+        raise ValueError("invalid_attachment_evidence")
+    fields = ("provider", "mailbox", "message_id", "part_id", "attachment_id", "filename",
               "mime_type", "size", "digest")
     if any(getattr(expected, key) != getattr(current, key) for key in fields):
         raise ValueError("attachment_version_changed")

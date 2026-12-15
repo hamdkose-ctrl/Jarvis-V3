@@ -10,6 +10,8 @@ from datetime import datetime, timezone
 from hashlib import sha256
 from urllib.parse import quote
 
+from scripts.communication_preparation.attachment_evidence import AttachmentObservation
+
 
 class EvidenceError(ValueError):
     """Safe error code, without account, content, or provider response."""
@@ -76,19 +78,6 @@ class MessageObservation:
     message_id: str = field(repr=False)
     thread_id: str = field(repr=False)
     internal_millis: int
-
-
-@dataclass(frozen=True)
-class AttachmentObservation:
-    mailbox: str = field(repr=False)
-    message_id: str = field(repr=False)
-    part_id: str = field(repr=False)
-    attachment_id: str | None = field(repr=False)
-    filename: str = field(repr=False)
-    mime_type: str = field(repr=False)
-    size: int
-    digest: str
-    content: bytes = field(repr=False)
 
 
 class GmailReadCandidate:
@@ -212,5 +201,5 @@ class GmailReadCandidate:
                 raise EvidenceError("attachment_identity_mismatch")
         raw = _decode(body, size, max_bytes)
         self._account()
-        return AttachmentObservation(self._mailbox, message_id, part_id, external,
+        return AttachmentObservation("gmail", self._mailbox, message_id, part_id, external,
                                      filename, mime, size, sha256(raw).hexdigest(), raw)
