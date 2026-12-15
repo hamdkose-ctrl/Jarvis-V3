@@ -1,0 +1,50 @@
+# 15 — isolated document candidate acceptance
+
+This is not the product dependency lock. No package is installed automatically.
+The nine wheel versions and hashes in requirements-win314.txt are taken from
+the corresponding versioned PyPI release file pages (2026-12-15). Native wheels
+target standard Windows CPython 3.14 x64; do not use free-threaded or ARM builds.
+Hash matching is integrity checking, not proof of security. Review distribution
+licenses, notices, native DLLs, and advisories before promoting to the real lock.
+
+## Explicit developer test (Windows)
+
+From the repo root, in PowerShell, with approved CPython 3.14 already installed:
+```powershell
+$root = Join-Path ([System.IO.Path]::GetTempPath()) ("jarvis-doc-probe-" + [guid]::NewGuid())
+py -3.14 -m venv $root
+if ($LASTEXITCODE -ne 0) { throw "venv failed" }
+$python = Join-Path $root "Scripts\python.exe"
+& $python -m pip install --require-hashes --only-binary=:all: -r scripts/document_preparation/requirements-win314.txt
+if ($LASTEXITCODE -ne 0) { throw "candidate dependency resolution failed" }
+& $python -m pip check
+if ($LASTEXITCODE -ne 0) { throw "candidate dependency check failed" }
+$oldPythonPath = $env:PYTHONPATH
+try {
+  $env:PYTHONPATH = (Resolve-Path src).Path
+  & $python -m unittest discover -s scripts/document_preparation -p "test_structured_candidates.py" -v
+  if ($LASTEXITCODE -ne 0) { throw "candidate tests failed" }
+} finally {
+  $env:PYTHONPATH = $oldPythonPath
+}
+```
+Keep the environment path for debugging or remove it yourself after review.
+No global Python or repo lock is modified. Missing wheels, mismatches, missing
+dependencies and failures are hard failures, not accepted skips.
+The fixture suite exercises actual PDF/DOCX/XLSX reading, DOCX run style and
+package retention, CSV-to-XLSX text conversion and PDF rasterization.
+Capture exact HEAD, interpreter version, wheel list, complete test counts and
+exit status. Tesseract engine and language data are separate native candidates;
+record their hashes, license notices and real Turkish OCR measurements.
+A passing fixture suite is not Windows user acceptance or parser confinement.
+
+## Mandatory integration boundaries
+
+- No runtime registry or second task engine in this draft.
+- Only Core may authorize an observed selection and publish a result.
+- Existing Scheduler reserves physical file/folder resources and retains lease
+  until the actual worker exits. Unknown native effect stays uncertain; no retry.
+- Native parser/renderer/OCR worker needs OS process isolation, time/memory/output
+  budgets, restricted file access and no network; a child timeout alone does
+  not establish these guarantees.
+- Exact-head Windows acceptance plus actual user PC evidence remain required.
