@@ -101,20 +101,20 @@ class OllamaTransportTests(unittest.IsolatedAsyncioTestCase):
             self.handlers.discard(task)
 
     async def test_managed_model_never_receives_prompt_when_live_ram_cannot_fit_weights(self):
-        probe = SimpleNamespace(sample=lambda: ResourceSnapshot(None, None))
+        probe = SimpleNamespace(sample=lambda: ResourceSnapshot(None, 3000, 100, 500))
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         session = SchedulerSession(GoalCore(ProfilePaths(Path(folder.name) / 'test')), catalog=None, workers={}, verifiers={},
                                    report=lambda _: None, resource_probe=probe)
         adapter = OllamaAdapter(port=self.port, timeout=10).with_admission(session.acquire_model_load)
         for free in (None, 79):
-            probe.sample = lambda: ResourceSnapshot(free, None)
+            probe.sample = lambda: ResourceSnapshot(free, 3000, 100, 500)
             with self.assertRaises(ProviderError) as denied:
                 await adapter.generate(self.route, self.call, credential=None)
             self.assertIs(denied.exception.problem, ProviderProblem.LOCAL_CAPACITY)
             self.assertFalse(self.chat_started.is_set())
             self.assertTrue(all("messages" not in payload for _, payload in self.requests))
-        probe.sample = lambda: ResourceSnapshot(80, None)
+        probe.sample = lambda: ResourceSnapshot(80, 3000, 100, 500)
         self.inventory_size = True
         with self.assertRaises(ProviderError) as malformed:
             await adapter.generate(self.route, self.call, credential=None)
@@ -129,8 +129,33 @@ class OllamaTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reply.text, self.reply)
         self.assertEqual([path for path, _ in self.requests].count("/api/chat"), 1)
 
+    async def test_cold_local_load_checks_cpu_gpu_and_vram_before_sending_prompt(self):
+        probe = SimpleNamespace(sample=lambda: snapshot)
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        session = SchedulerSession(GoalCore(ProfilePaths(Path(folder.name) / 'test')), catalog=None,
+                                   workers={}, verifiers={}, report=lambda _: None, resource_probe=probe)
+        adapter = OllamaAdapter(port=self.port, timeout=10).with_admission(session.acquire_model_load)
+        for snapshot in (
+            ResourceSnapshot(500, None, 100, 500),  # missing CPU observation
+            ResourceSnapshot(500, 999, 100, 500),  # no one-core equivalent free
+            ResourceSnapshot(500, 3000, None, None),  # unknown placement budget
+            ResourceSnapshot(500, 3000, 79, 500),  # 80 installed model bytes
+            ResourceSnapshot(500, 3000, 100, 0),  # busy GPU
+        ):
+            with self.assertRaises(ProviderError) as denied:
+                await adapter.generate(self.route, self.call, credential=None)
+            self.assertIs(denied.exception.problem, ProviderProblem.LOCAL_CAPACITY)
+            self.assertFalse(self.chat_started.is_set())
+        readings = iter((ResourceSnapshot(500, None, 100, 500),
+                         ResourceSnapshot(500, 1000, 80, 10)))
+        probe.sample = lambda: next(readings)
+        reply = await adapter.generate(self.route, self.call, credential=None)
+        self.assertEqual(reply.text, self.reply)
+        self.assertEqual([path for path, _ in self.requests].count("/api/chat"), 1)
+
     async def test_model_lease_survives_reply_until_release_and_reuses_measured_vram(self):
-        probe = SimpleNamespace(sample=lambda: ResourceSnapshot(500, None, 64, None))
+        probe = SimpleNamespace(sample=lambda: ResourceSnapshot(500, 3000, 100, 500))
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         session = SchedulerSession(GoalCore(ProfilePaths(Path(folder.name) / 'test')), catalog=None,
@@ -145,18 +170,18 @@ class OllamaTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([path for path, _ in self.requests].count("/api/chat"), 1)
         self.resident = False
         self.linger = False
-        probe.sample = lambda: ResourceSnapshot(500, None, 31, None)
+        probe.sample = lambda: ResourceSnapshot(500, 3000, 31, 500)
         with self.assertRaises(ProviderError) as too_little_vram:
             await adapter.generate(self.route, self.call, credential=None)
         self.assertIs(too_little_vram.exception.problem, ProviderProblem.LOCAL_CAPACITY)
         self.assertEqual([path for path, _ in self.requests].count("/api/chat"), 1)
-        probe.sample = lambda: ResourceSnapshot(500, None, 32, None)
+        probe.sample = lambda: ResourceSnapshot(500, 3000, 32, 500)
         reply = await adapter.generate(self.route, self.call, credential=None)
         self.assertEqual(reply.text, self.reply)
         self.assertEqual([path for path, _ in self.requests].count("/api/chat"), 2)
 
     async def test_cancelled_client_does_not_prove_managed_model_released(self):
-        probe = SimpleNamespace(sample=lambda: ResourceSnapshot(500, None, 64, None))
+        probe = SimpleNamespace(sample=lambda: ResourceSnapshot(500, 3000, 100, 500))
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         session = SchedulerSession(GoalCore(ProfilePaths(Path(folder.name) / 'test')), catalog=None,

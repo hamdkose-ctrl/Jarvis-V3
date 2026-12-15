@@ -344,13 +344,23 @@ class CanonicalScheduler:
             raise GoalConflict("step_not_authorized")
         return verdict
 
-    async def capacity_now(self):
+    async def capacity_now(self, *, model_load=False):
         if self._resource_probe is None:
             return ()
         from .resource_probe import ResourceSnapshot
-        observation = await asyncio.to_thread(self._resource_probe.sample)
-        if not isinstance(observation, ResourceSnapshot):
-            raise ValueError("invalid resource snapshot")
+
+        async def sample():
+            observation = await asyncio.to_thread(self._resource_probe.sample)
+            if not isinstance(observation, ResourceSnapshot):
+                raise ValueError("invalid resource snapshot")
+            return observation
+
+        observation = await sample()
+        if model_load and observation.cpu_available_millicores is None:
+            # The first Windows CPU counter is a baseline, not a utilization
+            # value. Take one bounded delta; don't keep polling for capacity.
+            await asyncio.sleep(0.1)
+            observation = await sample()
         return observation.admission_budget()
 
     async def _start_step(self, candidate, authorization, conversation_id, *,
@@ -664,10 +674,16 @@ class SchedulerSession:
             if self._closing or self._capture_active:
                 return None
         try:
-            demand = (CapacityDemand("ram_bytes", installed_bytes),)
-            if measured_vram:
-                demand += (CapacityDemand("vram_bytes", measured_vram),)
-            capacity = await self._scheduler.capacity_now()
+            if measured_vram is not None and (type(measured_vram) is not int or measured_vram < 0):
+                return None
+            # On automatic placement, admission uses measured free resources.
+            # Cold VRAM uses the model bytes as a lower bound, not a prediction
+            # of runtime buffers. Measured positive placement replaces it.
+            demand = (CapacityDemand("ram_bytes", installed_bytes),
+                      CapacityDemand("vram_bytes", measured_vram or installed_bytes),
+                      CapacityDemand("cpu_millicores", 1000),  # one logical core of headroom
+                      CapacityDemand("gpu_millicores", 10))    # one NVML utilization quantum
+            capacity = await self._scheduler.capacity_now(model_load=True)
         except (OSError, ValueError):
             return None
         with self._capture_lock:
