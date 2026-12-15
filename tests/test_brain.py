@@ -156,6 +156,29 @@ class BrainDecideTests(BrainCase):
             self.assertEqual(len(calls), 1)
             self.assertEqual("STYLE_MARKER_725" in calls[0].messages[0].text, consent)
 
+    async def test_background_result_is_not_a_reference_and_requires_recall_consent(self):
+        previous = self.ask("Dosyayı oku").request
+        context = replace(self.ask("İşin sonucu neydi?"),
+                          background_results=((previous.request_id, "BACKGROUND_SYNTHETIC_245"),))
+        remote = ModelRoute("capture", "model", ModelAccess.FREE_REMOTE)
+        for consent in (False, True):
+            calls = []
+            answer = self.decision(context.request)
+
+            class CaptureHub:
+                async def generate(self, call, **kwargs):
+                    calls.append(call)
+                    return ModelReply("model", answer, "capture")
+
+            turn = await decide(CaptureHub(), self.profile, context, self.catalog, route=remote,
+                                allow_remote_recall=consent)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual("BACKGROUND_SYNTHETIC_245" in calls[0].messages[0].text, consent)
+            self.assertEqual(("recall", previous.request_id) in turn.memory_sources, consent)
+            self.assertEqual(context.available_references, ())
+            self.assertEqual(turn.decision.references, ())
+            self.assertIsNone(turn.decision.action)
+
     async def test_recalled_data_requires_remote_consent_and_never_adds_references(self):
         fact = self.memory.set_knowledge("orkide", "private specimen", source="fixture",
                                          updated_at=datetime.now(timezone.utc))

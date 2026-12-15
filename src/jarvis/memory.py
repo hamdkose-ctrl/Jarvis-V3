@@ -466,6 +466,19 @@ class Memory:
         return OpenQuestion(row["conversation_id"], row["request_id"], row["reference_kind"],
                             datetime.fromisoformat(row["asked_at"]), row["answered_by"])
 
+    def existing_turn_ids(self, conversation_id: str, request_ids: tuple[str, ...]) -> frozenset[str]:
+        """Match only requested turn IDs, independently of the history display limit."""
+        require_identifier(conversation_id, "conversation id")
+        if not request_ids:
+            return frozenset()
+        for request_id in request_ids:
+            require_identifier(request_id, "request id")
+        with self._transaction() as db:
+            rows = db.execute("""SELECT request_id FROM turns
+                                 WHERE conversation_id=? AND request_id IN (SELECT value FROM json_each(?))""",
+                              (conversation_id, json.dumps(request_ids)))
+            return frozenset(row[0] for row in rows)
+
     def history(self, conversation_id: str, *, limit=20) -> tuple[HistoryTurn, ...]:
         limit = self._limit(limit)
         with self._transaction() as db:
