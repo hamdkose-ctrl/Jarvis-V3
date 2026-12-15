@@ -28,6 +28,8 @@ REQUIRED_TESTS = frozenset({
     "test_brain.BrainDecideTests.test_explicit_memory_answer_cannot_use_model_guess_or_an_unobserved_source",
     "test_brain.BrainDecideTests.test_memory_answer_refuses_other_records_and_old_questions_after_forget",
     "test_brain.BrainDecideTests.test_missing_memory_disposition_does_not_publish_free_text",
+    "test_brain.BrainDecideTests.test_wrong_conversation_classification_cannot_publish_personal_guess",
+    "test_text_session.TextSessionTests.test_wrong_memory_classification_never_shows_or_saves_guess",
     "test_memory.MemoryTests.test_original_reply_keeps_its_own_source_and_loses_removed_derivatives",
     "test_memory.MemoryTests.test_preference_recreation_rejects_old_snapshot",
     "test_memory.MemoryTests.test_forgetting_preference_removes_replies_across_revisions",

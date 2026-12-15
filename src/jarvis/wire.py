@@ -93,14 +93,24 @@ def _object(value, names):
     return value
 
 
-def _payload(raw: str, kind: str) -> dict:
+def _strict_json(raw: str):
     if type(raw) is not str:
         raise ValueError("JSON text required")
     try:
-        envelope = json.loads(raw, object_pairs_hook=_unique_object,
-                              parse_constant=_reject_constant)
+        return json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_reject_constant)
     except (ValueError, RecursionError, OverflowError):
         raise ValueError("invalid JSON message") from None
+
+
+def decode_publication_check(raw: str) -> tuple[bool, bool]:
+    data = _object(_strict_json(raw), ("safe_reply", "safe_original"))
+    if any(type(value) is not bool for value in data.values()):
+        raise ValueError("publication check requires booleans")
+    return data["safe_reply"], data["safe_original"]
+
+
+def _payload(raw: str, kind: str) -> dict:
+    envelope = _strict_json(raw)
     _object(envelope, ("schema_version", "kind", "payload"))
     if (type(envelope["schema_version"]) is not int
             or envelope["schema_version"] != SCHEMA_VERSION

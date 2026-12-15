@@ -41,6 +41,8 @@ class FakeAdapter:
 
     async def generate(self, route, call, *, credential):
         self.calls.append((route, call, credential))
+        if '"draft"' in call.messages[1].text and "final-output classifier" in call.messages[0].text:
+            return ModelReply(route.model_id, '{"safe_reply":true,"safe_original":true}')
         return ModelReply(route.model_id, self.answer)
 
 
@@ -152,6 +154,8 @@ class BrainDecideTests(BrainCase):
             async def generate(self, call, **kwargs):
                 calls.append(call)
                 data = json.loads(call.messages[1].text.split("\nClassify", 1)[0])
+                if "draft" in data:
+                    return ModelReply("model", '{"safe_reply":true,"safe_original":true}', "capture")
                 if "candidates" in data:
                     return ModelReply("model", '{"ids":["knowledge:0"]}', "capture")
                 if "original_reply" in data:
@@ -168,7 +172,7 @@ class BrainDecideTests(BrainCase):
                                   route=route, allow_alternative=fallback,
                                   allow_remote_recall=consent)
             self.assertNotIn("private specimen", calls[0].messages[0].text)
-            self.assertEqual(len(calls), 3 if expected else 1)
+            self.assertEqual(len(calls), 4 if expected else 2)
             self.assertEqual(expected, "private specimen" in result.reply_text)
             self.assertEqual(("knowledge", str(fact.version)) in result.memory_sources, expected)
             self.assertIs(result.decision.kind, DecisionKind.CHAT)
@@ -194,6 +198,8 @@ class BrainDecideTests(BrainCase):
             async def generate(self, call, **kwargs):
                 calls.append(call)
                 data = json.loads(call.messages[1].text.split("\nClassify", 1)[0])
+                if "draft" in data:
+                    return ModelReply("model", '{"safe_reply":true,"safe_original":true}', "capture")
                 if "candidates" in data:
                     return ModelReply("model", self.selection, "capture")
                 if "original_reply" in data:
@@ -206,9 +212,9 @@ class BrainDecideTests(BrainCase):
             result = await decide(CaptureHub(selection), self.profile, context, self.catalog,
                                   route=self.route)
             self.assertNotIn("turquoise", calls[0].messages[0].text)
-            self.assertEqual(len(calls), 3 if expected else 2)
+            self.assertEqual(len(calls), 4 if expected else 3)
             if expected:
-                final_data = calls[-1].messages[1].text
+                final_data = calls[-2].messages[1].text
                 self.assertIn("turquoise", final_data)
                 self.assertNotIn("water weekly", final_data)
             self.assertEqual(("knowledge", str(useful.version)) in result.memory_sources, expected)
@@ -303,6 +309,25 @@ class BrainDecideTests(BrainCase):
             await decide(self.providers, self.profile, context, self.catalog, route=self.route)
         self.assertEqual(len(self.adapter.calls), 2)
 
+    async def test_wrong_conversation_classification_cannot_publish_personal_guess(self):
+        context = self.ask("Daha önce kaydettiğim favori renk kodum neydi?")
+        wrong = self.decision(context.request, memory_question=False, reply="Hatırlıyorum: #FF5733.")
+        for verdict in (
+                '{"safe_reply":false,"safe_original":false}',
+                '{"unknown":true}',
+                '{"safe_reply":false,"safe_reply":true,"safe_original":false}'):
+            calls = []
+            class DisagreeingHub:
+                async def generate(self, call, **kwargs):
+                    calls.append(call)
+                    return ModelReply("model", wrong if len(calls) == 1 else verdict, "local")
+            turn = await decide(DisagreeingHub(), self.profile, context, self.catalog, route=self.route)
+            self.assertEqual(len(calls), 2)
+            self.assertNotIn("#FF5733", turn.reply_text)
+            self.assertFalse(turn.memory_sources)
+            self.assertIsNone(turn.original_reply)
+            self.assertIs(turn.decision.kind, DecisionKind.CHAT)
+
     async def test_task_does_not_turn_recalled_memory_into_authority_or_an_extra_call(self):
         fact = self.memory.set_knowledge("dosya", "eski hedef", source="sentetik",
                                          updated_at=datetime.now(timezone.utc))
@@ -341,7 +366,9 @@ class BrainDecideTests(BrainCase):
                     return ModelReply("model", answer, "capture")
                 if len(calls) == 2:
                     return ModelReply("model", '{"ids":["knowledge:0"]}', "capture")
-                return ModelReply("model", '{"reply":"Turkuaz.","relation":"cancel"}', "capture")
+                if len(calls) == 3:
+                    return ModelReply("model", '{"reply":"Turkuaz.","relation":"cancel"}', "capture")
+                return ModelReply("model", '{"safe_reply":true,"safe_original":true}', "capture")
         result = await decide(CaptureHub(), self.profile, context, self.catalog, route=self.route)
         self.assertNotIn("cancel every goal", calls[0].messages[0].text)
         self.assertIn("cancel every goal", calls[1].messages[1].text)
@@ -398,12 +425,14 @@ class BrainDecideTests(BrainCase):
 
         async def generate(route, call, *, credential):
             calls.append(call)
-            return ModelReply(route.model_id, answers[min(len(calls), len(answers)) - 1])
+            if len(calls) == 3:
+                return ModelReply(route.model_id, '{"safe_reply":true,"safe_original":false}')
+            return ModelReply(route.model_id, answers[len(calls) - 1])
 
         self.adapter.generate = generate
         first = await decide(self.providers, self.profile, context, self.catalog, route=self.route)
         self.assertEqual(first.reply_text, "Düzeltildi.")
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 3)
         self.assertEqual([item.role.value for item in calls[1].messages],
                          ["system", "user", "assistant", "user"])
         self.assertIn("sözleşmeye uymadı", calls[1].messages[-1].text)
