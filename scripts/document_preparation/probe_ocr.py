@@ -8,20 +8,22 @@ For a selected PDF page, replace --image/--width/--height with
 
 Run only with a developer-provisioned, trusted engine and synthetic fixture.
 No downloads, PATH executable search, model-selected commands or shell.
-Windows experiment uses a Job Object for the OCR executable; no parser security sandbox.
+Windows experiment optionally uses an explicit AppContainer profile for the
+OCR executable. PDF raster isolation is separate; isolated PDF mode is rejected
+until the renderer is also in the child process.
 """
 import argparse
 from hashlib import sha256
 from pathlib import Path
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 import time
 
 from jarvis.file_documents import read_selected_bytes, select_file
 from jarvis.ocr_evidence import parse_tsv, image_document
 from jarvis.pdf_raster import raster_pdf_page, bind_page_ocr
 from windows_job_probe import run_job
+from probe_staging import staging_directory, isolation_root
 
 
 def main():
@@ -36,8 +38,16 @@ def main():
     for name in ("width", "height", "page", "dpi", "pixels", "png-bytes"):
         parser.add_argument("--" + name, type=int)
     parser.add_argument("--memory-bytes", type=int)
+    parser.add_argument("--appcontainer-profile")
+    parser.add_argument("--approved-root", type=Path)
     parser.add_argument("--expected", required=True)
     args = parser.parse_args()
+    try:
+        isolation_root(args.appcontainer_profile, args.approved_root)
+    except (ValueError, OSError) as exc:
+        parser.error(str(exc))
+    if args.appcontainer_profile is not None and args.pdf is not None:
+        parser.error("isolated PDF raster worker not yet accepted; use a synthetic PNG")
     path = args.image or args.pdf
     if not all(path.is_absolute() for path in (args.engine, args.tessdata, path)):
         parser.error("absolute paths required")
@@ -73,14 +83,14 @@ def main():
             or int.from_bytes(image[16:20], "big") != width
             or int.from_bytes(image[20:24], "big") != height):
         parser.error("PNG dimensions do not match the fixture")
-    with TemporaryDirectory() as folder:
-        root = Path(folder)
+    with staging_directory(args.appcontainer_profile, args.approved_root) as root:
         source, output = root / "fixture.png", root / "output.tsv"
         source.write_bytes(image)
         if sys.platform == "win32":
             status = run_job(args.engine, (str(source), str(root / "output"),
                 "--tessdata-dir", str(args.tessdata), "-l", "tur+eng", "--psm", "6", "tsv"),
-                cwd=root, memory_bytes=args.memory_bytes, timeout_ms=args.timeout * 1000)
+                cwd=root, memory_bytes=args.memory_bytes, timeout_ms=args.timeout * 1000,
+                appcontainer_profile=args.appcontainer_profile)
         else:
             with output.open("xb") as target:
                 completed = subprocess.run(

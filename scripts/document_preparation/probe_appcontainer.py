@@ -10,11 +10,9 @@ from pathlib import Path
 import json
 import socket
 import sys
-from contextlib import contextmanager
-from uuid import uuid4
-import shutil
 
 from windows_job_probe import run_job, JobFailure
+from probe_staging import fixture_directory, approved_directory
 
 # This is fixed developer probe code, not a document-derived command.
 _CHILD = """
@@ -47,19 +45,6 @@ Path("result.json").write_text(json.dumps(result), encoding="utf-8")
 """
 
 
-@contextmanager
-def _fixture_directory(root):
-    # Python 3.13+ on Windows treats mkdir mode 0700 specially. Do not
-    # use mkdtemp/TemporaryDirectory here: preserve the explicitly
-    # provisioned parent's inherited access, without changing any ACL.
-    folder = root / ("jarvis-probe-" + uuid4().hex)
-    folder.mkdir(mode=0o777)
-    try:
-        yield folder
-    finally:
-        shutil.rmtree(folder)
-
-
 def run_probe(profile, executable, approved_root, private_root, *, memory_bytes, timeout_ms):
     if sys.platform != "win32":
         raise JobFailure("real Windows AppContainer required")
@@ -67,14 +52,14 @@ def run_probe(profile, executable, approved_root, private_root, *, memory_bytes,
     if (not approved_root.is_absolute() or not private_root.is_absolute()
             or not approved_root.is_dir() or not private_root.is_dir()):
         raise ValueError("two explicit provisioned fixture directories required")
-    approved_root, private_root = approved_root.resolve(), private_root.resolve()
+    approved_root, private_root = approved_directory(approved_root), approved_directory(private_root)
     if (approved_root == private_root or approved_root in private_root.parents
             or private_root in approved_root.parents):
         raise ValueError("fixture directories must not overlap")
     # No user data: create new isolated synthetic fixture directories.
     import os
     from unittest.mock import patch
-    with _fixture_directory(approved_root) as allowed, _fixture_directory(private_root) as denied:
+    with fixture_directory(approved_root) as allowed, fixture_directory(private_root) as denied:
         (allowed / "approved.txt").write_bytes(b"public fixture")
         sentinel = denied / "private.txt"
         sentinel.write_bytes(b"private fixture")
