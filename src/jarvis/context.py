@@ -54,6 +54,7 @@ class ConversationContext:
     recalled_experiences: tuple[Experience, ...] = field(default=(), repr=False)
 
     private_replies: frozenset[str] = field(default_factory=frozenset, repr=False)
+    background_results: tuple[tuple[str, str], ...] = field(default=(), repr=False)
 
     def without_private_replies(self):
         if not self.private_replies:
@@ -80,7 +81,7 @@ class ConversationContext:
                 item for item in candidates.candidates
                 if item.kind is not CandidateKind.LAST_OUTPUT or item.candidate_id in observed))
         return replace(self, preferences=(), history=history, open_question=question,
-                       question_sources=sources, candidates=candidates)
+                       question_sources=sources, candidates=candidates, background_results=())
 
     def __post_init__(self) -> None:
         require_identifier(self.conversation_id, "conversation id")
@@ -92,6 +93,15 @@ class ConversationContext:
                 (self.request.owner_id, self.request.profile_id) and
                 turn.request.request_id != self.request.request_id for turn in self.history):
             raise ValueError("invalid context history")
+        if self.background_results:
+            ids = {turn.request.request_id for turn in self.history}
+            if (type(self.background_results) is not tuple or len(self.background_results) > MAX_HISTORY
+                    or any(type(item) is not tuple or len(item) != 2 or type(item[0]) is not str
+                           or item[0] not in ids or type(item[1]) is not str or not item[1].strip()
+                           for item in self.background_results)):
+                raise ValueError("invalid background result view")
+        elif type(self.background_results) is not tuple:
+            raise ValueError("invalid background result view")
         if type(self.preferences) is not tuple or not all(
                 isinstance(item, Preference) for item in self.preferences):
             raise ValueError("invalid context preferences")

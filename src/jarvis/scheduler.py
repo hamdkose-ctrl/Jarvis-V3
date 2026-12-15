@@ -754,10 +754,10 @@ class SchedulerSession:
         self._submit(state, request, conversation_id, origin=origin, instruction=Instruction(request, step.action))
         return True
 
-    def submit(self, state, request, conversation_id, *, origin):
-        self._submit(state, request, conversation_id, origin=origin)
+    def submit(self, state, request, conversation_id, *, origin, resumed=False):
+        self._submit(state, request, conversation_id, origin=origin, resumed=resumed)
 
-    def _submit(self, state, request, conversation_id, *, origin, instruction=None):
+    def _submit(self, state, request, conversation_id, *, origin, instruction=None, resumed=False):
         plan = state.current_plan
         for key in tuple(self._pending):
             if self._pending[key][1].done():
@@ -770,6 +770,21 @@ class SchedulerSession:
                 self._bindings.pop(state.identity, None)
             return
         key = (state.identity, state.plan_version)
+        if resumed and plan.request_id != request.request_id and (binding is None or binding.key != key):
+            try:
+                state = self._scheduler.core.rebind_read_plan(
+                    state, request, conversation_id, origin=origin, catalog=self._catalog)
+            except GoalConflict as error:
+                if str(error) == "resume_requires_fresh_permission":
+                    self._report("Plan sürdürülmedi: değişiklik yapan adımlar için yeni onay gerekiyor.")
+                else:
+                    self._report("Plan sürdürülmedi: hedef veya plan artık güncel değil.")
+                return
+            except ValueError:
+                self._report("Plan sürdürülmedi: kayıtlı planın yeteneği artık kullanılamıyor.")
+                return
+            plan = state.current_plan
+            key = (state.identity, state.plan_version)
         if plan.request_id == request.request_id and (binding is None or binding.key != key):
             if binding is not None:
                 binding.revoked.set()
@@ -779,6 +794,7 @@ class SchedulerSession:
             return
         if not any(self._workers.get(step.action.capability_id) is not None and
                    callable(self._verifiers.get(step.action.capability_id)) for step in plan.steps):
+            self._report("Plan başlamadı: kayıtlı adımlar için yürütücü veya doğrulayıcı yok.")
             return
         submitted_version, previous = self._pending.get(key, (0, None))
         if state.version <= submitted_version:
@@ -834,6 +850,8 @@ class SchedulerSession:
         if result.plan_version == plan_version and result.lifecycle in (
                 GoalLifecycle.SUCCEEDED, GoalLifecycle.PARTIAL, GoalLifecycle.FAILED, GoalLifecycle.UNKNOWN):
             self._report(result)
+        elif result.plan_version == plan_version and result.lifecycle in RUNNABLE and ready_candidates(result):
+            self._report("Plan tamamlanmadı: sıradaki adım için izin, yürütücü veya kaynak sağlanamadı.")
 
         return result
 

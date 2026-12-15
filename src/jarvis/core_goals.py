@@ -404,8 +404,11 @@ class GoalResolution:
     state: GoalState | None = None
     feedback: BrainFeedback | None = None
     source_answered_by: str | None = None
+    resumed: bool = False
 
     def __post_init__(self):
+        if type(self.resumed) is not bool or (self.resumed and self.state is None):
+            raise ValueError("resume requires a committed goal state")
         if self.state is not None and self.feedback is not None:
             raise ValueError("conflicting goal resolution")
         if self.source_answered_by is not None:
@@ -1190,7 +1193,29 @@ class GoalCore:
                                (request.request_id, question_id))
         except GoalConflict as error:
             return self._feedback(request, str(error))
-        return GoalResolution(state=new)
+        return GoalResolution(state=new, resumed=relation is GoalRelation.RESUME)
+
+    def rebind_read_plan(self, state, request, conversation_id, *, origin, catalog):
+        """Bind a resumed plan to fresh read-only authority, never revive a write grant."""
+        self._scope(request, origin)
+        with self._transaction(write=True) as db:
+            current = self._read(db, state.identity.goal_id)
+            if (current != state or current.conversation_id != conversation_id
+                    or current.last_request_id != request.request_id
+                    or current.lifecycle is not GoalLifecycle.CREATED
+                    or current.current_plan is None):
+                raise GoalConflict("stale_or_inactive_resume")
+            plan = current.current_plan
+            for step, progress in zip(plan.steps, current.steps, strict=True):
+                if progress.lifecycle is GoalLifecycle.CREATED and (
+                        catalog.hub.get(step.action.capability_id).effect_kind is not EffectKind.READ_ONLY):
+                    raise GoalConflict("resume_requires_fresh_permission")
+            rebound = replace(plan, request_id=request.request_id, base_version=current.version,
+                              base_plan_version=current.plan_version)
+            updated = replace(current, version=current.version + 1,
+                              plan_version=current.plan_version + 1, plan=rebound)
+            self._write_state(db, current, updated)
+            return updated
 
     def control(self, request: Request, card: GoalCard, relation: GoalRelation, *,
                 origin: RequestOrigin, conversation_id: str):
@@ -1768,6 +1793,24 @@ class GoalCore:
             except (OSError, TypeError, ValueError):
                 continue
         return tuple(matches)
+
+    def presented_plan_results(self, conversation_id, request_ids):
+        """Read the canonical results for surviving turns in this conversation only."""
+        require_identifier(conversation_id, "conversation id")
+        ids = tuple(dict.fromkeys(request_ids))
+        for request_id in ids:
+            require_identifier(request_id, "result request id")
+        if not ids or not self._path.exists():
+            return ()
+        with self._transaction() as db:
+            rows = db.execute("""SELECT id, conversation, version, state FROM goals
+                WHERE conversation=? AND pending_delivery=0
+                  AND json_extract(state, '$.task_shape') IN ('batch', 'long')
+                  AND json_extract(state, '$.lifecycle') IN ('succeeded', 'partial', 'failed', 'unknown')
+                  AND COALESCE(json_extract(state, '$.last_request_id'),
+                               json_extract(state, '$.original_request_id')) IN (SELECT value FROM json_each(?))
+                ORDER BY rowid""", (conversation_id, json.dumps(ids)))
+            return tuple(state for row in rows if (state := self._row(row)).steps)
 
     def pending_results(self, conversation_id=None):
         """Only the current profile's committed, not yet presented GoalState versions."""
