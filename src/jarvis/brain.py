@@ -13,7 +13,6 @@ from .catalog import Catalog
 from .context import (ConversationContext, RECALL_SELECTED_LIMIT, SHORT_FIELD_LIMIT as MAX_LINE,
                       clip_model_field as _clip)
 from .decision import BrainDecision, DecisionKind
-from .core_goals import TERMINAL
 from .paths import ProfilePaths
 from .provider import (MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage,
                        OutputMode, ProviderError, ProviderHub)
@@ -221,14 +220,14 @@ def system_prompt(catalog: Catalog, context: ConversationContext, *, include_rec
 
 def prompt_memory_sources(context: ConversationContext, *, include_recall: bool):
     """Exact bounded Memory provenance, not a Brain decision or an action reference."""
-    sources = [("preference", item.key) for item in context.preferences[:MAX_PREFERENCES]]
+    sources = [("preference", f"{item.version}:{item.key}") for item in context.preferences[:MAX_PREFERENCES]]
     for turn in context.model_history + context.model_question_sources:
         sources.append(("event", turn.request.request_id))
         if turn.reply is not None:
             sources.append(("reply", turn.request.request_id))
     if include_recall:
         sources.extend(("knowledge", str(item.version)) for item in context.recalled_knowledge[:RECALL_SELECTED_LIMIT])
-        sources.extend(("event", turn.request.request_id) for turn in context.recalled_events[:RECALL_SELECTED_LIMIT])
+        sources.extend(("recall", turn.request.request_id) for turn in context.recalled_events[:RECALL_SELECTED_LIMIT])
         sources.extend(("experience", str(item.version)) for item in context.recalled_experiences[:RECALL_SELECTED_LIMIT])
     return tuple(dict.fromkeys(sources))
 
@@ -342,8 +341,10 @@ async def decide(hub: ProviderHub, profile: ProfilePaths, context: ConversationC
     # An open goal is controlled by the canonical decision on current input
     # and observed Core cards, never by cross-conversation recall. Conversation
     # can still use the latter in a reply-only phase after that decision.
-    protected_goal = any(card.lifecycle not in TERMINAL for card in context.goal_cards)
+    protected_goal = context.protected_goal
     decision_recall = allow_recall and not protected_goal
+    if not decision_recall:
+        context = context.without_private_replies()
     if decision_recall:
         context = await relevant_context(hub, profile, context, route=route,
                                          allow_alternative=allow_alternative, on_event=on_event)

@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, replace
 
 from .candidates import Candidate, CandidateKind, CandidateSnapshot, ReferenceResolution, resolve_reference
 from .catalog import Catalog
-from .core_goals import GoalCard, GoalQuestion, MAX_CARDS
+from .core_goals import GoalCard, GoalQuestion, MAX_CARDS, TERMINAL
 from .memory import Experience, HistoryTurn, Knowledge, Memory, OpenQuestion, Preference
 from .request import ContextReference, Request, RequestOrigin, require_identifier, require_references
 
@@ -52,6 +52,22 @@ class ConversationContext:
     recalled_knowledge: tuple[Knowledge, ...] = field(default=(), repr=False)
     recalled_events: tuple[HistoryTurn, ...] = field(default=(), repr=False)
     recalled_experiences: tuple[Experience, ...] = field(default=(), repr=False)
+
+    private_replies: frozenset[str] = field(default_factory=frozenset, repr=False)
+
+    @property
+    def protected_goal(self):
+        return bool(self.goal_questions or self.more_goal_cards
+                    or any(card.lifecycle not in TERMINAL for card in self.goal_cards))
+
+    def without_private_replies(self):
+        if not self.private_replies:
+            return self
+        def visible(turn):
+            return turn.request.request_id not in self.private_replies
+        return replace(self, history=tuple(t if visible(t) else HistoryTurn(t.request) for t in self.history),
+                       question_sources=tuple(t for t in self.question_sources if visible(t)),
+                       private_replies=frozenset())
 
     def __post_init__(self) -> None:
         require_identifier(self.conversation_id, "conversation id")
@@ -189,22 +205,27 @@ def build_context(memory: Memory, conversation_id: str, request: Request, *,
         raise ValueError("trusted catalog required")
     if type(observe_outputs) is not bool or (observe_outputs and candidates is not None):
         raise ValueError("choose one trusted candidate source")
-    history, preferences, question, sources, recall = memory.context_data(
+    if type(include_recall) is not bool:
+        raise ValueError("invalid recall policy")
+    history, preferences, question, sources, recall, private = memory.context_data(
         conversation_id, request, limit=history_limit, question_limit=MAX_HISTORY,
         recall_limit=RECALL_CANDIDATE_LIMIT if include_recall else None)
+    context = ConversationContext(conversation_id, request, history, preferences, candidates, catalog,
+                                  question, sources, goal_cards, goal_questions, more_goal_cards, *recall, private)
+    if not include_recall or context.protected_goal:
+        context = context.without_private_replies()
     if observe_outputs:
         # Memory is the existing trusted owner of these local output observations.
         # Preserve original question candidates independently of the recent window.
-        observed = {turn.request.request_id: turn for turn in sources}
-        observed.update((turn.request.request_id, turn) for turn in history[-MAX_HISTORY:]
+        observed = {turn.request.request_id: turn for turn in context.question_sources}
+        observed.update((turn.request.request_id, turn) for turn in context.history[-MAX_HISTORY:]
                         if turn.reply_at is not None and turn.reply_at <= request.created_at)
         candidates = CandidateSnapshot(
             request.owner_id, request.profile_id, request.created_at,
             tuple(Candidate(CandidateKind.LAST_OUTPUT, turn.request.request_id,
                             conversation_id + ":" + turn.request.created_at.isoformat(),
                             "local_conversation_history") for turn in observed.values()))
-    context = ConversationContext(conversation_id, request, history, preferences, candidates, catalog,
-                                  question, sources, goal_cards, goal_questions, more_goal_cards, *recall)
+        context = replace(context, candidates=candidates)
     if not set(context.goal_references) <= set(origin.available_references):
         raise ValueError("goal not observed by trusted origin")
     return context

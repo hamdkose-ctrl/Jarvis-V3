@@ -678,8 +678,11 @@ class CorePlanningTests(unittest.TestCase):
 
                 providers = ProviderHub((ProviderBinding(route, Provider(), (ModelClass.BRAIN,)),))
                 output = io.StringIO()
+                # Consent variants are independent. The second case must not
+                # recall the first case's synthetic request in its own prompt.
+                profile = ProfilePaths(self.profile.root.parent / ("allow" if allow else "deny"))
                 with redirect_stdout(output):
-                    code = text_session(self.profile, perf_counter(), hub=providers, route=route,
+                    code = text_session(profile, perf_counter(), hub=providers, route=route,
                         desktop=LocalDesktop(None), catalog=worker.catalog,
                         workers=worker.registry, verifiers=worker.verifiers)
                 self.assertEqual(code, 0)

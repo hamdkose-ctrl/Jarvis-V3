@@ -21,6 +21,10 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_memory.MemoryTests.test_preference_recreation_rejects_old_snapshot",
+    "test_memory.MemoryTests.test_forgetting_preference_removes_replies_across_revisions",
+    "test_memory.MemoryTests.test_concurrent_forget_and_reply_cannot_restore_a_source",
+    "test_memory.MemoryTests.test_private_derivatives_do_not_reenter_unconsented_history",
     "test_llama_cpp_adapter.LocalEngineTests.test_budget_includes_context_compute_and_host_mapped_weights",
     "test_llama_cpp_adapter.LocalEngineTests.test_catalog_has_only_one_local_route",
     "test_llama_cpp_adapter.LocalEngineTests.test_windows_local_listener_pid_matches_only_actual_owner",

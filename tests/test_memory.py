@@ -1,6 +1,8 @@
 """Real SQLite files, isolated temporary profiles; no mock persistence."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from threading import Barrier
 from dataclasses import replace
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
@@ -110,13 +112,14 @@ class MemoryTests(unittest.TestCase):
             db.execute("DROP TABLE reply_sources")
             db.execute("DROP TABLE knowledge")
             db.execute("DROP TABLE questions")
+            db.execute("ALTER TABLE scope DROP COLUMN preference_serial")
             db.execute("PRAGMA user_version = 1")
             db.commit()
         migrated = Memory(self.profile)
         self.assertIsNone(migrated.open_question(conv))
         self.assertEqual([turn.request for turn in migrated.history(conv)], [self.request])
         with closing(sqlite3.connect(migrated._path)) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 6)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 7)
 
     def test_explicit_preference_update_delete_and_profile_isolation(self):
         first = self.memory.set_preference("yanıt_uzunluğu", "kısa", updated_at=self.now)
@@ -161,6 +164,7 @@ class MemoryTests(unittest.TestCase):
             db.execute("DROP TABLE experiences")
             db.execute("DROP TABLE reply_sources")
             db.execute("DROP TABLE knowledge")
+            db.execute("ALTER TABLE scope DROP COLUMN preference_serial")
             db.execute("PRAGMA user_version = 2")
             db.commit()
         reopened = Memory(self.profile)
@@ -168,7 +172,7 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(reopened.preferences(), (preference,))
         self.assertEqual(reopened.history(conv)[0].request, self.request)
         with closing(sqlite3.connect(self.memory._path)) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 6)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 7)
 
     def test_recall_older_relevant_events_and_facts_and_forget_sources(self):
         old_conv = self.memory.create_conversation(self.now)
@@ -231,16 +235,92 @@ class MemoryTests(unittest.TestCase):
         self.assertIsNone(self.memory.history(b)[0].reply)
         self.assertEqual(len(self.memory.history(b)), 2)
 
+    def test_concurrent_forget_and_reply_cannot_restore_a_source(self):
+        conv = self.memory.create_conversation(self.now)
+        fact = self.memory.set_knowledge("renk", "turkuaz", source="kart", updated_at=self.now)
+        self.memory.record_request(conv, self.request, origin=self.origin)
+        other = Memory(self.other).set_knowledge("renk", "mor", source="kart", updated_at=self.now)
+        barrier = Barrier(2, timeout=5)
+
+        def write():
+            barrier.wait()
+            try:
+                Memory(self.profile).record_reply(
+                    conv, self.request.request_id, "turkuaz", provider_id="p", model_id="m",
+                    created_at=self.now, memory_sources=(("knowledge", str(fact.version)),))
+            except ValueError as error:
+                self.assertIn("no longer exists", str(error))
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(write)
+            barrier.wait()
+            self.assertEqual(self.memory.delete_knowledge_source("kart"), 1)
+            future.result(timeout=10)
+        reopened = Memory(self.profile)
+        self.assertEqual(reopened.knowledge(), ())
+        self.assertIsNone(reopened.history(conv)[0].reply)
+        self.assertEqual(Memory(self.other).knowledge(), (other,))
+
+    def test_private_derivatives_do_not_reenter_unconsented_history(self):
+        conv = self.memory.create_conversation(self.now)
+        fact = self.memory.set_knowledge("renk", "turkuaz", source="kart", updated_at=self.now)
+        source = ("knowledge", str(fact.version))
+        for n in range(3):
+            when = self.now + timedelta(seconds=n)
+            req = self.origin.create(uuid4().hex, when, text="Nasıldı?")
+            self.memory.record_request(conv, req, origin=self.origin)
+            if n < 2:
+                self.memory.record_reply(conv, req.request_id, "turkuaz", provider_id="p",
+                                         model_id="m", created_at=when, memory_sources=(source,))
+                source = ("reply", req.request_id)
+        from jarvis.context import build_context
+        reopened = Memory(self.profile)
+        hidden = build_context(reopened, conv, req, origin=self.origin, observe_outputs=True)
+        self.assertEqual([turn.reply for turn in hidden.model_history], [None, None])
+        self.assertFalse(hidden.available_references)
+        visible = build_context(reopened, conv, req, origin=self.origin, include_recall=True)
+        self.assertEqual([turn.reply for turn in visible.model_history], ["turkuaz", "turkuaz"])
+
+    def test_preference_recreation_rejects_old_snapshot(self):
+        from jarvis.context import build_context
+        from jarvis.brain import prompt_memory_sources
+        conv = self.memory.create_conversation(self.now)
+        self.memory.set_preference("biçim", "kısa", updated_at=self.now)
+        self.memory.record_request(conv, self.request, origin=self.origin)
+        old = build_context(self.memory, conv, self.request, origin=self.origin)
+        self.assertTrue(self.memory.delete_preference("biçim"))
+        self.memory.set_preference("biçim", "uzun", updated_at=self.now)
+        with self.assertRaises(ValueError):
+            self.memory.record_reply(conv, self.request.request_id, "kısa", provider_id="p",
+                model_id="m", created_at=self.now,
+                memory_sources=prompt_memory_sources(old, include_recall=False))
+
+    def test_forgetting_preference_removes_replies_across_revisions(self):
+        from jarvis.brain import prompt_memory_sources
+        from jarvis.context import build_context
+        conv = self.memory.create_conversation(self.now)
+        for n, value in enumerate(("a", "b")):
+            when = self.now + timedelta(seconds=n)
+            self.memory.set_preference("tone:color", value, updated_at=when)
+            req = self.origin.create(uuid4().hex, when, text="Cevap ver")
+            self.memory.record_request(conv, req, origin=self.origin)
+            ctx = build_context(self.memory, conv, req, origin=self.origin)
+            self.memory.record_reply(conv, req.request_id, value, provider_id="p", model_id="m",
+                                     created_at=when, memory_sources=prompt_memory_sources(ctx, include_recall=False))
+        self.assertTrue(Memory(self.profile).delete_preference("tone:color"))
+        self.assertEqual([turn.reply for turn in self.memory.history(conv)], [None, None])
+
     def test_v3_migration_preserves_knowledge(self):
         fact = self.memory.set_knowledge("plant", "value", source="source", updated_at=self.now)
         with closing(sqlite3.connect(self.memory._path)) as db:
             db.execute("DROP TABLE experiences")
             db.execute("DROP TABLE reply_sources")
+            db.execute("ALTER TABLE scope DROP COLUMN preference_serial")
             db.execute("PRAGMA user_version = 3")
             db.commit()
         self.assertEqual(Memory(self.profile).knowledge(), (fact,))
         with closing(sqlite3.connect(self.memory._path)) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 6)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 7)
 
     def test_v4_migration_preserves_reply_provenance(self):
         conv = self.memory.create_conversation(self.now)
@@ -260,6 +340,7 @@ class MemoryTests(unittest.TestCase):
             db.execute("INSERT INTO reply_sources SELECT * FROM newer")
             db.execute("DROP TABLE newer")
             db.execute("CREATE INDEX reply_sources_origin ON reply_sources(kind, source_id)")
+            db.execute("ALTER TABLE scope DROP COLUMN preference_serial")
             db.execute("PRAGMA user_version=4")
             db.commit()
         reopened = Memory(self.profile)
@@ -276,7 +357,7 @@ class MemoryTests(unittest.TestCase):
             self.memory.record_request(conv, req, origin=self.origin)
         self.memory.set_preference("length", "old", updated_at=self.now)
         self.memory.record_reply(conv, first.request_id, "first answer", provider_id="p", model_id="m",
-            created_at=self.now + timedelta(seconds=2), memory_sources=(("preference", "length"),))
+            created_at=self.now + timedelta(seconds=2), memory_sources=(("preference", "1:length"),))
         self.memory.set_preference("length", "new", updated_at=self.now + timedelta(seconds=3))
         self.assertEqual(self.memory.history(conv)[0].reply, "first answer")
         history, prefs, *_ = self.memory.context_data(conv, current, question_limit=6)
@@ -319,6 +400,7 @@ class MemoryTests(unittest.TestCase):
             Memory(self.other).conversations()
         path = self.profile.data_dir / "memory.sqlite3"
         with closing(sqlite3.connect(path)) as db:
+            db.execute("ALTER TABLE scope DROP COLUMN preference_serial")
             db.execute("PRAGMA user_version=99")
         with self.assertRaises(ValueError):
             self.memory.conversations()

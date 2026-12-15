@@ -183,7 +183,7 @@ class Memory:
                         answered_by TEXT,
                         UNIQUE (conversation_id, request_id))""")
                     db.execute("PRAGMA user_version = 2")
-                elif version not in (2, 3, 4, 5, 6):
+                elif version not in (2, 3, 4, 5, 6, 7):
                     raise ValueError("unsupported memory schema version")
                 scope = db.execute("SELECT owner_id, profile_id FROM scope").fetchall()
                 if len(scope) != 1 or tuple(scope[0]) != ("local", self._profile_id):
@@ -203,20 +203,24 @@ class Memory:
                         capability_id TEXT NOT NULL,
                         useful INTEGER NOT NULL CHECK(useful IN (0,1)),
                         feedback TEXT NOT NULL, updated_at TEXT NOT NULL)""")
-                if version in (4, 5):
+                if version in (4, 5, 6):
                     db.execute("DROP INDEX reply_sources_origin")
                     db.execute("ALTER TABLE reply_sources RENAME TO old_reply_sources")
-                if version < 6:
+                if version < 7:
                     db.execute("""CREATE TABLE reply_sources (
                         request_id TEXT NOT NULL REFERENCES turns(request_id) ON DELETE CASCADE,
-                        kind TEXT NOT NULL CHECK(kind IN ('knowledge','event','preference','experience','reply')),
+                        kind TEXT NOT NULL CHECK(kind IN ('knowledge','event','preference','experience','reply','recall')),
                         source_id TEXT NOT NULL,
                         PRIMARY KEY(request_id, kind, source_id))""")
                     db.execute("CREATE INDEX reply_sources_origin ON reply_sources(kind, source_id)")
-                    if version in (4, 5):
+                    if version in (4, 5, 6):
                         db.execute("INSERT INTO reply_sources SELECT * FROM old_reply_sources")
                         db.execute("DROP TABLE old_reply_sources")
-                    db.execute("PRAGMA user_version = 6")
+                    # Never recycle a preference revision after deletion. No tombstone
+                    # with the former key or value is necessary.
+                    db.execute("ALTER TABLE scope ADD COLUMN preference_serial INTEGER NOT NULL DEFAULT 0")
+                    db.execute("UPDATE scope SET preference_serial=(SELECT COALESCE(MAX(version),0) FROM preferences)")
+                    db.execute("PRAGMA user_version = 7")
                 yield db
                 db.commit()
             except BaseException:
@@ -330,8 +334,12 @@ class Memory:
                 found = db.execute("SELECT 1 FROM experiences WHERE CAST(version AS TEXT)=?",
                                    (source_id,)).fetchone()
             elif kind == "preference":
-                found = db.execute("SELECT 1 FROM preferences WHERE key=?", (source_id,)).fetchone()
-            elif kind in ("event", "reply"):
+                # Check the exact in-flight revision, then store its stable
+                # key so explicit deletion clears replies across all revisions.
+                revision, _, source_id = source_id.partition(":")
+                found = db.execute("SELECT 1 FROM preferences WHERE key=? AND CAST(version AS TEXT)=?",
+                                   (source_id, revision)).fetchone()
+            elif kind in ("event", "reply", "recall"):
                 require_identifier(source_id, "memory event id")
                 found = db.execute("SELECT reply_at FROM turns WHERE request_id=? AND sequence<?",
                                    (source_id, row["sequence"])).fetchone()
@@ -479,15 +487,33 @@ class Memory:
                 recall = self._recall(db, current, request,
                                       tuple(t.request.request_id for t in history[-question_limit:]),
                                       self._limit(recall_limit), True)
-            return tuple(history), preferences, question, sources, recall
+            # Restrict the ancestry search to replies visible in this snapshot.
+            # A recalled old statement can belong to this very conversation.
+            replies = tuple(t.request.request_id for t in (*history, *sources) if t.reply is not None)
+            restricted = frozenset(row[0] for row in db.execute("""
+                WITH RECURSIVE ancestry(root, id) AS (
+                    SELECT value, value FROM json_each(?)
+                    UNION
+                    SELECT a.root, s.source_id FROM ancestry a JOIN reply_sources s
+                        ON s.request_id=a.id AND s.kind='reply'
+                )
+                SELECT DISTINCT root FROM ancestry a JOIN reply_sources s ON s.request_id=a.id
+                WHERE s.kind IN ('knowledge','experience','recall')
+                   OR (s.kind='event' AND EXISTS (
+                       SELECT 1 FROM turns t WHERE t.request_id=s.source_id AND t.conversation_id<>?))
+                """, (json.dumps(replies), conversation_id))) if replies else frozenset()
+            return tuple(history), preferences, question, sources, recall, restricted
 
     def set_preference(self, key: str, value: str, *, updated_at: datetime) -> Preference:
         require_text(key, "preference key")
         require_text(value, "preference value")
         require_utc(updated_at)
         with self._transaction(write=True) as db:
-            previous = db.execute("SELECT version FROM preferences WHERE key=?", (key,)).fetchone()
-            version = 1 if previous is None else previous[0] + 1
+            previous = db.execute("SELECT updated_at FROM preferences WHERE key=?", (key,)).fetchone()
+            if previous and datetime.fromisoformat(previous[0]) > updated_at:
+                raise ValueError("stale preference")
+            version = db.execute("UPDATE scope SET preference_serial=preference_serial+1 "
+                                 "RETURNING preference_serial").fetchone()[0]
             # Editing a style preference is not a request to erase conversations.
             # Its current version overrides older examples; explicit forget still
             # invalidates replies that may carry the preference.
@@ -650,6 +676,7 @@ class Memory:
                 (conversation_id, conversation_id)))
             self._invalidate_replies(db, "knowledge", versions)
             self._invalidate_replies(db, "event", events)
+            self._invalidate_replies(db, "recall", events)
             self._invalidate_replies(db, "reply", events)
             experience_versions = tuple(row[0] for row in db.execute(
                 "SELECT version FROM experiences WHERE conversation_id=?", (conversation_id,)))
