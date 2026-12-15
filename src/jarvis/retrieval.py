@@ -64,34 +64,43 @@ def _vowel_possessives(word: str) -> set[str]:
     return {stem + "s" + vowel, stem + "m", stem + "m" + vowel}
 
 
+def _compound_owner_endings(final_vowel: str) -> tuple[str, str]:
+    # perdesi ↔ perdesinin / kilidi ↔ kilidimin.
+    vowel = _TURKISH_HIGH_VOWEL[final_vowel]
+    return "n" + vowel + "n", "m" + vowel + "n"
+
 
 def _possessive_forms(query: tuple[str, ...], mention: tuple[str, ...], *,
                       observed: bool) -> set[tuple[str, ...]]:
-    """Recover the last two words of a fully observed Turkish compound name."""
+    """Use the same last-two-word family for each observed compound form."""
     if len(mention) < 2:
         return set()
     owner, field = mention[-2:]
-    # perdesi → perdesinin / kilidi → kilidimin. Do not stem arbitrary words.
     base = owner[:-3]
-    if (not base or base[-1] not in "ıiuü"
-            or owner[-3:] not in ("n" + _TURKISH_HIGH_VOWEL[base[-1]] + "n",
-                                  "m" + _TURKISH_HIGH_VOWEL[base[-1]] + "n")):
+    high_vowels = "ıiuü"
+    if (not base or base[-1] not in high_vowels
+            or owner[-3:] not in _compound_owner_endings(base[-1])):
+        base = owner
+    if base[-1] not in high_vowels or field[-1] not in high_vowels:
         return set()
-    if not observed:
-        # A model may quote the bare possessive, but the entire inflected name
-        # must be present. Never fill in a missing object or qualifier.
-        if field[-1] not in "ıiuü":
-            return set()
-        full = field + "n" + _TURKISH_HIGH_VOWEL[field[-1]]
-        if not contains_words(query, (*mention[:-1], full)):
-            return set()
-    fields = {field}
-    # rengi → rengini; the buffer and high vowel must agree with the base.
-    if (len(field) > 2 and field[-3] in "ıiuü"
+
+    # rengi ↔ rengini. Both spellings use the same field base.
+    bare_field = field
+    if (len(field) > 2 and field[-3] in high_vowels
             and field[-2:] == "n" + _TURKISH_HIGH_VOWEL[field[-3]]):
-        fields.add(field[:-2])
+        bare_field = field[:-2]
+    field_vowel = bare_field[-1]
+    full_field = bare_field + "n" + _TURKISH_HIGH_VOWEL[field_vowel]
+    if not observed:
+        # A clipped quote only counts if the complete inflected name is
+        # present. Never fill in a missing object or qualifier.
+        if (owner == base or field != bare_field
+                or not contains_words(query, (*mention[:-1], full_field))):
+            return set()
+
+    owners = {base, *(base + ending for ending in _compound_owner_endings(base[-1]))}
     return {(*mention[:-2], owner_form, field_form)
-            for owner_form in (owner, base) for field_form in fields}
+            for owner_form in owners for field_form in {bare_field, full_field}}
 
 
 def observed_record_names(query: tuple[str, ...], mention: tuple[str, ...]) -> frozenset[tuple[str, ...]]:

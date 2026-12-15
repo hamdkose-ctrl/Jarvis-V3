@@ -359,13 +359,22 @@ class TextSessionTests(unittest.TestCase):
             self.assertNotIn(other.value, out)
         literal = self.memory.set_knowledge("salon perdesinin rengi", "COLLISION_FIXTURE_761",
                                             source="fixture-collision", updated_at=now)
-        with self.subTest("both observed forms are ambiguous"):
-            out = ask(question, saved.key, mention)
-            self.assertIn("kayıt bulamadım", out)
-            self.assertNotIn(saved.value, out)
-            self.assertNotIn(literal.value, out)
-        self.assertTrue(self.memory.delete_knowledge(literal.key, expected_version=literal.version))
+        for query, quote in (
+            ("Salon perdesi rengi neydi?", "salon perdesi rengi"),
+            ("Salon perdesinin rengi neydi?", "salon perdesinin rengi"),
+            (question, mention),
+            (question, "salon perdesinin rengi"),
+        ):
+            with self.subTest("both spellings are ambiguous", query=query, quote=quote):
+                out = ask(query, quote, quote)
+                self.assertIn("kayıt bulamadım", out)
+                self.assertNotIn(saved.value, out)
+                self.assertNotIn(literal.value, out)
         self.assertTrue(self.memory.delete_knowledge(saved.key, expected_version=saved.version))
+        out = ask("Salon perdesi rengi neydi?", saved.key, saved.key)
+        self.assertIn(literal.value, out)
+        self.assertNotIn(other.value, out)
+        self.assertTrue(self.memory.delete_knowledge(literal.key, expected_version=literal.version))
         out = ask(question, saved.key, mention)
         self.assertIn("kayıt bulamadım", out)
         self.assertNotIn(other.value, out)
