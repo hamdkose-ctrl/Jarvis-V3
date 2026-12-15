@@ -80,6 +80,33 @@ async def check(browser):
                 "valid link absent")
         require(not observed["links_truncated"] and observed["fields_truncated"],
                 "unrelated form field invalidated link inventory")
+        # D14-007–010: editable descendants, token boundaries and collapsed/clipped content.
+        await page.set_content("""<main><p>Count: <span>1</span><span>3</span></p>
+            <p><span>2026-</span><span>12-15</span></p>
+            <div contenteditable="true"><span contenteditable="false">
+              <a href="https://jarvis.invalid/EDIT_SECRET">EDIT_LABEL</a>
+              <input aria-label="FIELD_SECRET"></span></div>
+            <details><summary>Closed summary</summary><p>CLOSED_SECRET</p>
+              <a href="https://jarvis.invalid/CLOSED_LINK">Closed link</a></details>
+            <details open><summary>Open summary</summary><p>Open report</p></details>
+            <p style="color:transparent">TRANSPARENT_SECRET</p>
+            <p style="clip-path:inset(100%)">CLIPPED_SECRET</p>
+            <div style="width:0;height:0;overflow:hidden"><p>OVERFLOW_SECRET</p></div>
+            <button><span>Submit</span></button>
+            <a href="https://jarvis.invalid/public">Public</a></main>""")
+        observed = await page.evaluate(_READ)
+        require("1 3" in observed["text"] and "2026- 12-15" in observed["text"],
+                "separate tokens joined")
+        require("Closed summary" in observed["text"] and "Open report" in observed["text"],
+                "visible details lost")
+        for secret in ("EDIT_SECRET", "EDIT_LABEL", "FIELD_SECRET", "CLOSED_SECRET",
+                       "CLOSED_LINK", "TRANSPARENT_SECRET", "CLIPPED_SECRET", "OVERFLOW_SECRET"):
+            require(secret not in str(observed), "excluded descendant leaked")
+        require(observed["links"] == [{"label": "Public", "url": "https://jarvis.invalid/public"}],
+                "wrong public link inventory")
+        require(observed["fields"] == [{"label": "Submit", "kind": "button",
+                                       "disabled": False, "read_only": False}],
+                "visible button lost or private field returned")
         return round((perf_counter() - started) * 1000, 2)
     finally:
         await context.close()

@@ -25,37 +25,73 @@ _VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}\Z")
 # Fixed read-only code, never supplied by the page or model. Selected region,
 # not a claim that the entire document (or linked sources) has been read.
 _READ = r"""() => {
+    // Conservative observation, not a pixel visibility or security proof.
     const concealed = el => {
         const css = getComputedStyle(el);
         return el.matches('[hidden], [inert], [aria-hidden="true"]') ||
             css.display === 'none' || css.visibility !== 'visible' ||
-            Number(css.opacity) === 0 || css.contentVisibility === 'hidden';
+            Number(css.opacity) === 0 || css.contentVisibility === 'hidden' ||
+            css.clipPath !== 'none' || css.clip !== 'auto' ||
+            css.maskImage !== 'none' || css.filter !== 'none';
     };
-    const visible = el => {
-        if (!el.getClientRects().length) return false;
+    const excluded = el => el.isContentEditable ||
+        el.matches('input, textarea, select, option, datalist, script, style, template, noscript, svg title, svg desc, svg defs');
+    const allowed = (el, field = false, button = false) => {
         for (let node = el; node; node = node.parentElement) {
-            if (concealed(node)) return false;
+            if (concealed(node) || (excluded(node) && !(field && node === el &&
+                    node.matches('input, textarea, select')))) return false;
+            if (node.matches('button') && !button) return false;
+            if (node.matches('details:not([open])') && node !== el) {
+                const summary = Array.from(node.children).find(child => child.tagName === 'SUMMARY');
+                if (!summary || !summary.contains(el)) return false;
+            }
         }
         return true;
     };
-    // Text nodes only, excluding form values/options and editable content.
-    // Preserve block boundaries and inline whitespace for literal evidence.
+    // Exclude text/controls clipped completely by a non-scrolling ancestor.
+    // Do not exclude ordinary below-fold content of a scrollable document.
+    const rendered = (rects, el) => [...rects].some(rect => {
+        let left = rect.left, right = rect.right, top = rect.top, bottom = rect.bottom;
+        for (let node = el; node; node = node.parentElement) {
+            const css = getComputedStyle(node);
+            const bounds = node.getBoundingClientRect();
+            if (['hidden', 'clip'].includes(css.overflowX)) {
+                left = Math.max(left, bounds.left); right = Math.min(right, bounds.right);
+            }
+            if (['hidden', 'clip'].includes(css.overflowY)) {
+                top = Math.max(top, bounds.top); bottom = Math.min(bottom, bounds.bottom);
+            }
+        }
+        return right > left && bottom > top;
+    });
+    const visible = (el, field = false, button = false) =>
+        allowed(el, field, button) && rendered(el.getClientRects(), el.parentElement);
+    const transparent = color => color === 'transparent' ||
+        (/^(?:rgba|hsla)\(/.test(color) && /,\s*0(?:\.0+)?%?\s*\)$/.test(color)) ||
+        /\/\s*0(?:\.0+)?%?\s*\)$/.test(color);
     const textOf = (root, limit, allowButton = false) => {
         let text = '';
         const append = value => { text += value.slice(0, Math.max(0, limit + 1 - text.length)); };
         const visit = node => {
             if (text.length > limit) return;
             if (node.nodeType === Node.TEXT_NODE) {
+                const parent = node.parentElement;
+                const css = getComputedStyle(parent);
+                if (!allowed(parent, false, allowButton) || transparent(css.color) ||
+                    transparent(css.webkitTextFillColor) || parseFloat(css.fontSize) === 0) return;
                 const range = document.createRange();
                 range.selectNodeContents(node);
-                if ([...range.getClientRects()].some(r => r.width > 0 && r.height > 0)) {
-                    append(node.nodeValue || '');
+                if (rendered(range.getClientRects(), parent)) {
+                    const value = (node.nodeValue || '').trim();
+                    if (!value) return;
+                    // Never join separate DOM text nodes into a new word/number/date.
+                    if (text && !/\s$/.test(text)) append(' ');
+                    append(value);
                 }
                 return;
             }
-            if (node.nodeType !== Node.ELEMENT_NODE || concealed(node) ||
-                node.isContentEditable || node.matches('input, textarea, select, option, datalist, script, style, template, noscript, svg title, svg desc, svg defs') ||
-                (node.matches('button') && !(allowButton && node === root))) return;
+            if (node.nodeType !== Node.ELEMENT_NODE ||
+                !allowed(node, false, allowButton)) return;
             if (node.matches('br')) { append('\n'); return; }
             const block = !getComputedStyle(node).display.startsWith('inline') &&
                 node.namespaceURI === 'http://www.w3.org/1999/xhtml';
@@ -69,18 +105,18 @@ _READ = r"""() => {
         visit(root);
         return {text: text.slice(0, limit), truncated: text.length > limit};
     };
-    const primary = [...document.querySelectorAll('main, [role="main"]')].filter(visible);
-    const articles = [...document.querySelectorAll('article')].filter(visible);
+    const primary = [...document.querySelectorAll('main, [role="main"]')].filter(el => visible(el));
+    const articles = [...document.querySelectorAll('article')].filter(el => visible(el));
     const regions = primary.length ? primary : articles;
     if (regions.length !== 1) return null;
     const region = regions[0];
     const content = textOf(region, 50000);
-    const anchors = [...region.querySelectorAll('a[href], a[xlink\\:href]')].filter(visible);
-    const controls = [...region.querySelectorAll('input, textarea, select, button')].filter(visible);
+    const anchors = [...region.querySelectorAll('a[href], a[xlink\\:href]')].filter(el => visible(el));
+    const controls = [...region.querySelectorAll('input, textarea, select, button')].filter(el => visible(el, true, true));
     const labelOf = el => {
         const name = el.getAttribute('aria-label');
         if (name && name.trim()) return name.trim();
-        const result = textOf(el, 513, true);
+        const result = textOf(el, 513, el.matches('button'));
         if (result.truncated) return null;
         const text = result.text.trim();
         if (text) return text;
@@ -93,6 +129,7 @@ _READ = r"""() => {
         const label = labelOf(el);
         try {
             const href = el.getAttribute('href') ?? el.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
+            if (href === null) return null;
             const url = new URL(href, document.baseURI);
             if (!label || label.length > 512 || url.href.length > 4096 ||
                 !['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
@@ -102,7 +139,7 @@ _READ = r"""() => {
     const fields = controls.slice(0, 100).map(el => {
         let label = (el.getAttribute('aria-label') || '').trim();
         if (!label) {
-            const names = Array.from(el.labels || []).filter(visible).map(labelOf);
+            const names = Array.from(el.labels || []).filter(node => visible(node)).map(labelOf);
             if (names.includes(null)) return null;
             label = names.filter(Boolean).join(' ').trim();
         }
