@@ -577,6 +577,41 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(final.lifecycle, GoalLifecycle.SUCCEEDED)
         self.assertEqual(self.count["read_a"], 1)
 
+    async def test_session_defers_plan_during_capture_then_starts_once_without_resubmit(self):
+        request, state = self.plan("read_a")
+        scan_started, finished, early_start = Event(), Event(), Event()
+        session = SchedulerSession(self.core, catalog=self.catalog, workers=self.workers,
+                                   verifiers=self.verifiers, report=lambda _: finished.set())
+        run = session._scheduler.run_ready_reads
+        authorize = session._scheduler._authorize
+
+        async def entered(*args, **kwargs):
+            scan_started.set()
+            return await run(*args, **kwargs)
+
+        async def attempted(*args, **kwargs):
+            early_start.set()
+            return await authorize(*args, **kwargs)
+
+        session._scheduler.run_ready_reads = entered
+        session._scheduler._authorize = attempted
+        capture = session.set_capture_active
+        self.gate.set()
+        capture(True)
+        try:
+            session.submit(state, request, self.conv, origin=self.origin)
+            self.assertTrue(await asyncio.to_thread(scan_started.wait, 3))
+            self.assertFalse(await asyncio.to_thread(early_start.wait, 0.2),
+                             "plan scanned for a new admission during microphone capture")
+            self.assertFalse(finished.is_set())
+            capture(False)
+            self.assertTrue(await asyncio.to_thread(finished.wait, 3))
+        finally:
+            capture(False)
+            await asyncio.to_thread(session.close)
+        self.assertEqual(self.current(request, state).lifecycle, GoalLifecycle.SUCCEEDED)
+        self.assertEqual(self.count["read_a"], 1)
+
     async def test_session_keeps_resume_sent_during_paused_driver_exit(self):
         request, state = self.plan("read_a")
         reports = []

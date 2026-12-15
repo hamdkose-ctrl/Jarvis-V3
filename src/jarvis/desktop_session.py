@@ -19,6 +19,7 @@ class DesktopSession:
         self._audio_lock = RLock()
         self._closed = Event()
         self._capture_stop = self._capture_ready = self._capture_thread = None
+        self._capture_priority = None
         self._busy = False
         self._status = ""
         self._working = False
@@ -30,7 +31,9 @@ class DesktopSession:
         self.view = None
         self.exit_code = 1
 
-    def configure(self, text_origin, voice_origin, output, voice_model_dir, microphone, history):
+    def configure(self, text_origin, voice_origin, output, voice_model_dir, microphone, history,
+                  capture_priority=None):
+        self._capture_priority = capture_priority
         mic = None
         if voice_model_dir is not None:
             try:
@@ -99,6 +102,8 @@ class DesktopSession:
             self._capture_stop, self._capture_ready = Event(), Event()
             self._capture_thread = Thread(target=self._capture, daemon=True,
                                           args=(self._capture_stop, self._capture_ready))
+            if self._capture_priority is not None:
+                self._capture_priority(True)
             self._capture_thread.start()
         elif control is Control.END_CAPTURE:
             if self._capture_stop is not None:
@@ -121,6 +126,8 @@ class DesktopSession:
         self._closed.set()
         if self._capture_stop is not None:
             self._capture_stop.set()
+        if self._capture_priority is not None:
+            self._capture_priority(False)
         self._requests.put(None)
 
     def _detach(self):
@@ -154,6 +161,8 @@ class DesktopSession:
             self._working = value
         elif code in ("final", "mic_error"):
             self._capture_stop = self._capture_ready = None
+            if self._capture_priority is not None:
+                self._capture_priority(False)
             if code == "mic_error":
                 self._status = "Mikrofon akışı tamamlanamadı. Tekrar deneyebilir veya yazabilirsin."
             elif value is not None and not self._closed.is_set():

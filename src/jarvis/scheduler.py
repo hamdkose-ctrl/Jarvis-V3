@@ -483,7 +483,7 @@ class CanonicalScheduler:
     async def run_ready(self, goal: GoalIdentity, request, conversation_id, *,
                         origin, catalog, workers, requirements, verifiers=None,
                         control_pending=lambda: False, allow_local_change=False,
-                        heartbeat_ttl=lambda auth: None):
+                        heartbeat_ttl=lambda auth: None, wait_control=None):
         """Drive one accepted plan through dependency-ready waves.
 
         requirements is a trusted adapter callback taking Authorization and
@@ -511,7 +511,7 @@ class CanonicalScheduler:
             return await asyncio.shield(existing.task)
         task = asyncio.create_task(self._drive(goal, state.plan_version, request, conversation_id,
                     origin, catalog, workers, requirements, verifiers, control_pending,
-                    allow_local_change, heartbeat_ttl))
+                    allow_local_change, heartbeat_ttl, wait_control))
         driver = _PlanDriver(request, task)
         self._plans[key] = driver
         def done(finished):
@@ -528,7 +528,8 @@ class CanonicalScheduler:
         return await self.run_ready(goal, request, conversation_id, **kwargs)
 
     async def _drive(self, goal, plan_version, request, conversation_id, origin, catalog,
-                     workers, requirements, verifiers, control_pending, allow_local_change, heartbeat_ttl):
+                     workers, requirements, verifiers, control_pending, allow_local_change,
+                     heartbeat_ttl, wait_control):
         active = set()
         async def read():
             return await asyncio.to_thread(self.core.read, goal.goal_id,
@@ -542,8 +543,16 @@ class CanonicalScheduler:
             scanned_version = state.version
             attempted = set()
             blocked_on = set()
+            control_deferred = False
+
+            def pending_control():
+                nonlocal control_deferred
+                active_control = control_pending()
+                control_deferred |= active_control
+                return active_control
+
             while (state.plan_version == plan_version and state.lifecycle in RUNNABLE
-                   and not control_pending()):
+                   and not pending_control()):
                 candidate = next((c for c in ready_candidates(state)
                                   if c.step_id not in attempted), None)
                 if candidate is None:
@@ -564,7 +573,7 @@ class CanonicalScheduler:
                     candidate, authorization, conversation_id, origin=origin,
                     catalog=catalog, workers=workers, verifiers=verifiers, exclusive=exclusive,
                     demands=demands, deadline_s=plan_step.wait_limit_s,
-                    control_pending=control_pending, heartbeat_ttl_s=heartbeat_ttl(authorization))
+                    control_pending=pending_control, heartbeat_ttl_s=heartbeat_ttl(authorization))
                 if task is not None:
                     active.add(task)
                     await admitted.wait()
@@ -573,6 +582,12 @@ class CanonicalScheduler:
                     # A competing goal may own the exclusive resource. Wait
                     # for an actual exit event, not a fixed polling interval.
                     blocked_on.update(self._tasks)
+            if (control_deferred and wait_control is not None
+                    and state.plan_version == plan_version and state.lifecycle in RUNNABLE):
+                # Remember deferral even if capture ended during an admission await.
+                # Active work is never cancelled; only the next admission waits.
+                await wait_control()
+                continue
             waiting = active | blocked_on
             if not waiting:
                 latest = await read()
@@ -610,6 +625,19 @@ class SchedulerSession:
         self._pending = {}
         self._loop = None
         self._thread = None
+        self._capture_lock = Lock()
+        self._capture_active = False
+        self._closing = False
+
+    def set_capture_active(self, active):
+        """Only local capture lifecycle, never model output or provider waits."""
+        with self._capture_lock:
+            if self._closing or active == self._capture_active:
+                return
+            self._capture_active = active
+            if self._loop is not None:
+                change = self._capture_released.clear if active else self._capture_released.set
+                self._loop.call_soon_threadsafe(change)
 
     def _start(self):
         if self._loop is not None:
@@ -618,7 +646,11 @@ class SchedulerSession:
 
         def run():
             with asyncio.Runner() as runner:
-                self._loop = runner.get_loop()
+                with self._capture_lock:
+                    self._capture_released = asyncio.Event()
+                    if not self._capture_active:
+                        self._capture_released.set()
+                    self._loop = runner.get_loop()
                 ready.set()
                 self._loop.run_forever()
 
@@ -665,7 +697,9 @@ class SchedulerSession:
             result = await self._scheduler.run_ready_reads(
                 goal, request, conversation_id, origin=origin, catalog=self._catalog,
                 workers=self._workers, verifiers=self._verifiers,
-                requirements=lambda authorization: ((), ()))
+                requirements=lambda authorization: ((), ()),
+                control_pending=lambda: not self._capture_released.is_set(),
+                wait_control=self._capture_released.wait)
         except GoalConflict:
             return  # A newer Core decision owns this goal now.
         except (OSError, ValueError):
@@ -678,8 +712,11 @@ class SchedulerSession:
         return result
 
     def close(self):
-        if self._loop is None:
-            return
+        with self._capture_lock:
+            self._closing = True
+            if self._loop is None:
+                return
+            self._loop.call_soon_threadsafe(self._capture_released.set)
         try:
             for _, future in tuple(self._pending.values()):
                 try:

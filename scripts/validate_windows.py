@@ -47,6 +47,8 @@ REQUIRED_TESTS = frozenset({
     "test_scheduler.SchedulerExecutionTests.test_driver_rescans_after_concurrent_continue_changes_version",
     "test_scheduler.SchedulerExecutionTests.test_session_keeps_resume_sent_during_paused_driver_exit",
     "test_text_session.DesktopSessionTests.test_window_closes_while_pending_work_is_still_draining",
+    "test_text_session.DesktopSessionTests.test_capture_priority_ends_on_final_not_on_button_release",
+    "test_scheduler.SchedulerExecutionTests.test_session_defers_plan_during_capture_then_starts_once_without_resubmit",
     "test_core_planning.CorePlanningTests.test_revision_with_only_verified_reads_completes_without_new_execution",
     "test_core_planning.CorePlanningTests.test_persisted_local_effect_cannot_be_reclassified_as_reusable_read",
     "test_scheduler.SchedulerExecutionTests.test_revised_plan_admits_independent_work_while_old_worker_drains",

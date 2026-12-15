@@ -271,7 +271,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
     on_working = None if desktop is None else desktop.working
     if desktop is not None:
         desktop.configure(text_origin, voice_origin, output, voice_model_dir, microphone,
-                          () if conversation_id is None else memory.history(conversation_id))
+                          () if conversation_id is None else memory.history(conversation_id),
+                          plans.set_capture_active)
         requests = desktop.requests()
     elif source is RequestSource.VOICE:
         requests = microphone_finals(origin, voice_model_dir, microphone, output=output)

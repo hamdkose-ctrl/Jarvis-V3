@@ -12,6 +12,7 @@
 
 - 10.5: Gerçek oturumda pencere kapanışının işi beklediği ve duraklatılmış sürücü dönüşündeki DEVAM sinyalinin kaybolduğu iki ayrı RED testte görüldü. Pencere hemen kapanıyor, arka plan işi normal tamamlanıyor. Aynı sürücü sonrasında yalnız yeni Core sürümü bir kez değerlendirilir. Odaklı Windows doğrulaması: 59/59. Fiziksel mikrofon ve canlı masaüstü kabulü yapılmadı.
 - 10.5: Yazılı plandan sonra bir sesli istek model yanıtını beklerken arka plan işinin gerçek dosya kanıtıyla 63 sonucuna ulaştığı doğrulandı. Plan bildirimi açık sesli isteği sonlandırmıyor ve üçüncü girişi erken açmıyor (RED→GREEN); donanım mikrofonu ve dış model kullanılmadı. İlk Windows RAM/CPU ve NVML GPU/VRAM örneği alındı; donanım yükü altında kabul ayrı.
+- 10.4/10.5: Masaüstünde yerel kayıt başlayınca yeni plan adımı bekler; mevcut iş iptal edilmez. Son ses veya hata geldiğinde tek olayla tekrar taranır; düğmenin bırakılması tek başına erken başlatmaz. Model yanıtı beklenirken bağımsız iş durmaz. Kontrollü kayıt ve Windows oturum testleri geçti; fiziksel mikrofon/kaynak yükü kabulü değil.
 - 10.4 sıradaki: Windows RAM/CPU ve NVML GPU/VRAM okumalarını yerelde ölç; örnek maliyetini ve üretim yolunun gerçek talep bağını ayrı doğrula. Donanım örneği üretim kabulü değil; çıplak saat/tarih çağrılarına kurmaca kota/VRAM gereksinimi eklenmeyecek.
 
 ### Önceki 10 hazırlık kayıtları — 13 Aralık 2026

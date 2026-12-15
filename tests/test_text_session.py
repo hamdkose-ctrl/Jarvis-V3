@@ -13,6 +13,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from jarvis.__main__ import text_session
+from jarvis.conversation_view import Control
 from jarvis.credentials import ProfileSecrets
 from jarvis.desktop_session import DesktopSession
 from jarvis.memory import Memory
@@ -23,6 +24,39 @@ from jarvis.request import RequestOrigin, RequestSource
 
 
 class DesktopSessionTests(unittest.TestCase):
+    def test_capture_priority_ends_on_final_not_on_button_release(self):
+        ui = DesktopSession(None)
+        transitions = []
+        stopping, finish = Event(), Event()
+
+        class Audio:
+            PortAudioError = OSError
+
+        def held_capture(_recognizer, _audio, _device, stop, **_):
+            if stop.wait(3):
+                stopping.set()
+            finish.wait(3)
+            return None, None
+
+        with patch("jarvis.desktop_session.open_microphone",
+                   return_value=(object(), Audio(), None)), patch(
+                       "jarvis.desktop_session.capture", side_effect=held_capture):
+            ui.configure(None, None, None, Path("controlled"), None, (), transitions.append)
+            _, (_, _, _, mic, _) = ui._events.get_nowait()
+            ui._microphone = mic  # Tk rendering is out of scope; use the real capture controls.
+            ui._control(Control.BEGIN_CAPTURE)
+            try:
+                self.assertEqual(transitions, [True])
+                ui._control(Control.END_CAPTURE)
+                self.assertTrue(stopping.wait(3))
+                self.assertEqual(transitions, [True])
+            finally:
+                finish.set()
+                ui._capture_thread.join(timeout=3)
+            self.assertFalse(ui._capture_thread.is_alive())
+            ui._consume(*ui._events.get_nowait())
+            self.assertEqual(transitions, [True, False])
+
     def test_window_closes_while_pending_work_is_still_draining(self):
         started, draining, release, completed = (Event() for _ in range(4))
 
