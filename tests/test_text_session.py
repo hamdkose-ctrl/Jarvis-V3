@@ -208,6 +208,49 @@ class TextSessionTests(unittest.TestCase):
         self.assertEqual(self.answers, [])
         return output.getvalue()
 
+    def test_resume_renders_pending_reply_once_without_replaying_the_effect(self):
+        from unittest.mock import Mock
+        from jarvis.core_goals import GoalCore
+        from jarvis.windows_device import Level
+
+        class ClosedBeforeRender(DesktopSession):
+            def configure(self, origin, *_):
+                self._text_origin = origin
+
+            def requests(self):
+                self._submit("Sesi 45 yap")
+                yield self._requests.get_nowait()
+
+            def reply(self, response, spoken):
+                raise KeyboardInterrupt()
+
+        self.session("Bir renk söyle\n", {"reply": "Mavi"})
+        core = GoalCore(self.profile)
+        with patch("jarvis.__main__.WindowsDevice") as device, redirect_stdout(io.StringIO()):
+            instance = device.return_value
+            instance.read_level.side_effect = [Level("endpoint", 12), Level("endpoint", 45)]
+            self.assertEqual(text_session(self.profile, perf_counter(), hub=None,
+                             desktop=ClosedBeforeRender(None), conversation_id=self.conversation), 130)
+            history = self.memory.history(self.conversation)
+            self.assertIn("gözlenen=45", history[-1].reply)
+            self.assertEqual(len(core.pending_results(self.conversation)), 1)
+            desktop = DesktopSession(Mock())
+            desktop.requests = lambda: iter(())
+            self.assertEqual(text_session(self.profile, perf_counter(), hub=None,
+                             desktop=desktop, conversation_id=self.conversation), 0)
+            self.assertEqual(len(core.pending_results(self.conversation)), 1)
+            with patch("jarvis.desktop_session.ConversationView") as view:
+                view.return_value.render.return_value = True
+                desktop._refresh(Mock())
+                snapshot = view.return_value.render.call_args.args[0]
+            self.assertEqual([m.text for m in snapshot.messages[:3]],
+                             ["Bir renk söyle", history[0].reply, "Sesi 45 yap"])
+            self.assertEqual(len(snapshot.messages), 4)
+            self.assertIn("45", snapshot.messages[-1].text)
+            self.assertFalse(core.pending_results(self.conversation))
+            self.assertEqual(self.memory.history(self.conversation), history)
+            instance.write_level.assert_called_once_with("pc.set_volume", "endpoint", 45)
+
     def test_two_independent_turns_keep_actual_provider(self):
         self.session("Merhaba\nBir renk söyle\n", {}, {"reply": "Mavi"})
         turns = self.memory.history(self.conversation)

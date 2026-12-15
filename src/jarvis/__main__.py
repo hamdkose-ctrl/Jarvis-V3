@@ -18,7 +18,7 @@ from time import perf_counter
 from uuid import uuid4
 
 from .paths import ProfilePaths, development_profile
-from .memory import Memory
+from .memory import HistoryTurn, Memory
 from .brain import BrainContractError, decide as brain_decide, task_preview
 from .context import MAX_HISTORY, build_context
 from .capability import EffectKind, ValueKind
@@ -239,6 +239,23 @@ def run_local_control(profile, started, proposal):
     return 0 if receipt else 1
 
 
+def desktop_history(history, pending_results):
+    # A foreground reply may be in Memory before the first render. Let the
+    # pending Core delivery recheck its output and own that one display.
+    # An asynchronous plan's earlier preview is a distinct message.
+    pending_replies = {
+        state.last_request_id or state.original_request_id: (state.task_shape, message)
+        for state, message in pending_results
+    }
+
+    def displayed_turn(turn):
+        pending = pending_replies.get(turn.request.request_id)
+        if pending and (pending[0] is TaskShape.DIRECT or pending[1] == turn.reply):
+            return HistoryTurn(turn.request)
+        return turn
+    return tuple(displayed_turn(turn) for turn in history)
+
+
 def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                  allow_alternative=False, task_class=None, conversation_id=None,
                  voice_model_dir=None, microphone=None, speech_model_dir=None, speaker=None,
@@ -291,10 +308,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
         else:
             desktop.after_render(lambda: goal_core.presented(state))
 
-    def plan_notice(message):
-        state = message if isinstance(message, GoalState) else None
-        if state is not None:
-            message = goal_core.delivery(state, workers=registered_workers)
+    def show_notice(message, state=None):
         print("JARVIS: " + message, flush=True)
         if desktop is not None:
             if state is None:
@@ -304,6 +318,12 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
         if state is not None:
             acknowledge(state)
 
+    def plan_notice(result):
+        if isinstance(result, GoalState):
+            show_notice(goal_core.delivery(result, workers=registered_workers), result)
+        else:
+            show_notice(result)
+
     plans = SchedulerSession(goal_core, catalog=catalog, workers=registered_workers,
                              verifiers=registered_verifiers, report=plan_notice,
                              resource_probe=WindowsResourceProbe())
@@ -312,10 +332,12 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
             replace(item, adapter=item.adapter.with_admission(plans.acquire_model_load))
             if isinstance(item.adapter, LlamaCppAdapter) else item for item in hub.bindings))
     on_working = None if desktop is None else desktop.working
+    pending_results = tuple((state, goal_core.delivery(state, workers=registered_workers))
+                            for state in goal_core.pending_results(conversation_id))
     if desktop is not None:
+        history = () if conversation_id is None else memory.history(conversation_id)
         desktop.configure(text_origin, voice_origin, output, voice_model_dir, microphone,
-                          () if conversation_id is None else memory.history(conversation_id),
-                          plans.set_capture_active)
+                          desktop_history(history, pending_results), plans.set_capture_active)
         requests = desktop.requests()
     elif source is RequestSource.VOICE:
         requests = microphone_finals(origin, voice_model_dir, microphone, output=output)
@@ -336,8 +358,9 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
             print(f"JARVIS: Ücretsiz alternatifler sırayla izinli: {names}. "
                   "İstek içeriği bu sağlayıcıya gönderilebilir; özel veri kullanma.", flush=True)
         try:
-            for pending_result in goal_core.pending_results(conversation_id):
-                plan_notice(pending_result)
+            for pending_result, message in pending_results:
+                show_notice(message, pending_result)
+            del pending_results
             for item in requests:
                 received = perf_counter()
                 captured = type(item) is FinalSpeech and voice_model_dir is not None
