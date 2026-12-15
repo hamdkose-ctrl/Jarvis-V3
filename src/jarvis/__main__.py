@@ -19,7 +19,7 @@ from uuid import uuid4
 
 from .paths import ProfilePaths, development_profile
 from .memory import HistoryTurn, Memory
-from .brain import BrainContractError, decide as brain_decide, task_preview
+from .brain import BrainContractError, decide as brain_decide, recall_allowed, task_preview
 from .context import MAX_HISTORY, build_context
 from .capability import EffectKind, ValueKind
 from .core import Authorization, Instruction, Receipt, Refusal, Refused, TrustedScope, describe as core_describe
@@ -259,7 +259,7 @@ def desktop_history(history, pending_results):
 def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                  allow_alternative=False, task_class=None, conversation_id=None,
                  voice_model_dir=None, microphone=None, speech_model_dir=None, speaker=None,
-                 desktop=None, catalog=None, workers=None, verifiers=None) -> int:
+                 allow_remote_recall=False, desktop=None, catalog=None, workers=None, verifiers=None) -> int:
     memory = Memory(profile)
     goal_core = GoalCore(profile)
     if conversation_id is not None:
@@ -286,10 +286,17 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
             print("JARVIS: " + message, file=sys.stderr, flush=True)
         output = VoiceOutput.open(speech_model_dir, speaker, on_error=output_error)
 
-    def publish(request, response, receipt=None, *, turn=None, speak=True):
+    model_response_prefix = "Model yanıtı, işlem yürütülmedi: "
+
+    def publish(request, response, receipt=None, *, turn=None, speak=True, model_text=False):
+        original = None if turn is None or not model_text else turn.original_reply
+        if original is not None:
+            original = replace(original, text=model_response_prefix + original.text)
         memory.record_reply(conversation_id, request.request_id, response,
                             provider_id=None if turn is None else turn.provider_id,
                             model_id=None if turn is None else turn.model_id,
+                            memory_sources=turn.memory_sources if turn is not None and model_text else (),
+                            original=original,
                             created_at=datetime.now(timezone.utc))
         print("JARVIS: " + response, flush=True)
         if desktop is not None:
@@ -431,7 +438,9 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 # Memory supplies one atomic snapshot of the observed conversation sources.
                 context = build_context(memory, conversation_id, request, origin=goal_origin,
                                         history_limit=MAX_HISTORY, observe_outputs=True,
-                                        goal_cards=cards, goal_questions=questions, more_goal_cards=more)
+                                        goal_cards=cards, goal_questions=questions, more_goal_cards=more,
+                                        include_recall=recall_allowed(
+                                            route, allow_remote_recall, allow_alternative))
                 request = context.request
                 goal_origin = replace(goal_origin, available_references=tuple(dict.fromkeys(
                     goal_origin.available_references + context.available_references)))
@@ -446,7 +455,9 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 try:
                     turn = asyncio.run(brain_decide(
                         hub, profile, context, catalog, route=route,
-                        allow_alternative=allow_alternative,
+                        allow_alternative=allow_alternative, allow_remote_recall=allow_remote_recall,
+                        lookup_record=lambda target: memory.match_record(
+                            conversation_id, request, label=target.label, mention=target.mention),
                         on_event=lambda event: write_event(log, event)))
                 except ProviderError as error:
                     record(log, session_id, "model.failed", "error", received,
@@ -553,6 +564,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     if sources and not unresolved:
                         resolved = [context.resolve(ref).status.value for ref in sources]
                         print("JARVIS: Kaynak: " + ",".join(resolved), flush=True)
+                    model_text = False
                     if unresolved or ("reference" in decision.missing_fields
                                       and context.requires_user_question()):
                         if pending is None:
@@ -583,8 +595,9 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                    received, request=request, goal=recorded,
                                    error_code=None if receipt else "worker.unverified")
                     else:
-                        response = "Model yanıtı, işlem yürütülmedi: " + turn.reply_text
-                    publish(request, response, receipt, turn=turn)
+                        response = model_response_prefix + turn.reply_text
+                        model_text = True
+                    publish(request, response, receipt, turn=turn, model_text=model_text)
                     if recorded is not None:
                         acknowledge(recorded)
         except KeyboardInterrupt:
@@ -665,18 +678,34 @@ def main() -> int:
         route.provider_id for route in routes if route.access is ModelAccess.FREE_REMOTE
     }), help="Free hesap anahtarını yerel profilde şifreli sakla.")
     parser.add_argument("--resume-conversation", help="Yerel konuşmayı kimliğiyle yeniden aç.")
+    parser.add_argument("--allow-remote-recall", action="store_true",
+                        help="İlgili geçmiş hafıza ve kaynaklı bilgilerin seçilen uzak modele gönderilmesine izin ver.")
     parser.add_argument("--voice-model-dir", type=Path, help="Yerel SEDA modeliyle mikrofon girişi.")
     parser.add_argument("--microphone", type=int, help="Açıkça seçilen yerel mikrofon numarası.")
     parser.add_argument("--speech-model-dir", type=Path, help="Yanıtları seçilen yerel SEDA TTS sesiyle oku.")
     parser.add_argument("--speaker", type=int, help="Açıkça seçilen yerel çıkış aygıtı numarası.")
     parser.add_argument("--desktop", action="store_true", help="Yerel JARVIS konuşma ekranını aç.")
     memory_action = parser.add_mutually_exclusive_group()
+    memory_action.add_argument("--forget-conversation", action="store_true",
+                               help="stdin: konuşma kimliği. Konuşma içeriğini ve bağlı bilgileri sil; hedef kimliğini koru.")
     memory_action.add_argument("--list-conversations", action="store_true", help="Yerel konuşma kimliklerini listele.")
     memory_action.add_argument("--show-conversation", metavar="ID", help="Seçilen yerel konuşmanın son 20 kaydını göster.")
     memory_action.add_argument("--set-preference", metavar="KEY",
                                help="Açık kişisel tercih anahtarını kaydet/düzelt; değeri stdin'den oku.")
     memory_action.add_argument("--list-preferences", action="store_true", help="Yerel kişisel tercihleri göster.")
     memory_action.add_argument("--delete-preference", metavar="KEY", help="Belirtilen yerel tercihi sil.")
+    memory_action.add_argument("--list-knowledge", action="store_true", help="Kaynaklı yerel bilgileri göster.")
+    memory_action.add_argument("--list-experiences", action="store_true", help="Doğrulanmış işlem geri bildirimlerini göster.")
+    memory_action.add_argument("--record-experience", action="store_true",
+                               help="stdin JSON: conversation_id, goal_id, attempt_id, useful, feedback, expected_version (düzeltmede).")
+    memory_action.add_argument("--delete-experience", action="store_true",
+                               help="stdin JSON: attempt_id, expected_version.")
+    memory_action.add_argument("--set-knowledge", action="store_true",
+                               help="stdin JSON: key, value, source, expected_version (düzeltmede).")
+    memory_action.add_argument("--delete-knowledge", action="store_true",
+                               help="stdin JSON: key, expected_version.")
+    memory_action.add_argument("--forget-knowledge-source", action="store_true",
+                               help="stdin JSON: source. Bu kaynaktan türetilen bilgileri sil.")
     memory_action.add_argument("--control", nargs=2, metavar=("YETENEK", "DEGER"),
                                help="Açık Windows kontrolü; model veya doğal komut kullanmaz.")
     args = parser.parse_args()
@@ -704,7 +733,23 @@ def main() -> int:
             parser.error("Görev sınıfı için uygun model yok.")
     managing_memory = (args.list_conversations or args.show_conversation is not None
                        or args.set_preference is not None or args.list_preferences
-                       or args.delete_preference is not None)
+                       or args.delete_preference is not None or args.list_knowledge
+                       or args.set_knowledge or args.delete_knowledge or args.forget_knowledge_source
+                       or args.forget_conversation or args.list_experiences
+                       or args.record_experience or args.delete_experience)
+    default_personal = (route is None and not managing_memory and control is None
+                        and args.configure_free is None)
+    if default_personal:
+        route = hub.route_for(ModelClass.BRAIN)
+    if route is not None and route.provider_id == "gemini" and (
+            task_class is None or args.desktop or args.voice_model_dir is not None
+            or args.resume_conversation is not None or args.allow_remote_recall):
+        parser.error("Gemini kişisel JARVIS rotası değildir; yalnız açık geliştirici denemesi.")
+    # Regular personal prompts may use Cloudflare. A user explicitly sharing saved
+    # memory must separately choose to allow the alternate destination as well.
+    allow_alternative = args.allow_free_alternative or (default_personal and not args.allow_remote_recall)
+    if args.allow_remote_recall and (route is None or managing_memory or args.configure_free is not None):
+        parser.error("Uzak hafıza izni yalnız model oturumunda geçerli.")
     if args.microphone is not None and (args.voice_model_dir is None or args.microphone < 0):
         parser.error("Mikrofon seçimi geçerli bir ses modeli dizini gerektirir.")
     if args.speaker is not None and (args.speech_model_dir is None or args.speaker < 0):
@@ -725,7 +770,7 @@ def main() -> int:
     if args.configure_free is not None and (route is not None or args.allow_free_alternative
                                             or args.resume_conversation is not None):
         parser.error("Anahtar kurulumu ve model denemesi ayrı işlemlerdir.")
-    if args.allow_free_alternative and (route is None or not hub.alternatives_for(route, task_class)):
+    if allow_alternative and (route is None or not hub.alternatives_for(route, task_class)):
         parser.error("Seçilen model için doğrulanmış ücretsiz alternatif yok.")
     try:
         profile = development_profile()
@@ -740,7 +785,12 @@ def main() -> int:
                 return configure_free(profile, args.configure_free)
             if managing_memory:
                 memory = Memory(profile)
-                if args.list_conversations:
+                if args.forget_conversation:
+                    if not memory.forget_conversation(sys.stdin.readline().strip()):
+                        print("JARVIS: Konuşma bulunamadı.", file=sys.stderr)
+                        return 1
+                    print("JARVIS: Konuşma içeriği ve bağlı bilgiler silindi; hedef kimliği korundu.")
+                elif args.list_conversations:
                     for conversation_id in memory.conversations():
                         print(conversation_id)
                 elif args.show_conversation is not None:
@@ -773,15 +823,72 @@ def main() -> int:
                         print("JARVIS: Tercih bulunamadı.", file=sys.stderr)
                         return 1
                     print("JARVIS: Tercih silindi.")
+                elif args.list_experiences:
+                    for entry in memory.experiences(limit=1000):
+                        print(json.dumps({
+                            "attempt_id": entry.attempt_id, "goal_id": entry.goal_id,
+                            "conversation_id": entry.conversation_id,
+                            "execution_request_id": entry.execution_request_id,
+                            "capability_id": entry.capability_id, "useful": entry.useful,
+                            "feedback": entry.feedback, "version": entry.version,
+                            "updated_at": entry.updated_at.isoformat(),
+                        }, ensure_ascii=False))
+                elif args.record_experience or args.delete_experience:
+                    data = json.loads(sys.stdin.readline())
+                    if type(data) is not dict:
+                        raise ValueError("invalid experience input")
+                    if args.record_experience:
+                        required = {"conversation_id", "goal_id", "attempt_id", "useful", "feedback"}
+                        if set(data) not in (required, required | {"expected_version"}):
+                            raise ValueError("invalid experience fields")
+                        origin = RequestOrigin(uuid4().hex, "local", profile.root.name, RequestSource.TEXT)
+                        feedback_request = origin.create(uuid4().hex, datetime.now(timezone.utc),
+                                                         text=data["feedback"])
+                        entry = memory.record_experience(request=feedback_request, origin=origin, **data)
+                        print(f"JARVIS: Geri bildirim kaydedildi. Sürüm: {entry.version}")
+                    else:
+                        if set(data) != {"attempt_id", "expected_version"}:
+                            raise ValueError("invalid experience fields")
+                        if not memory.delete_experience(**data):
+                            print("JARVIS: Deneyim bulunamadı veya sürüm değişti.", file=sys.stderr)
+                            return 1
+                        print("JARVIS: Deneyim silindi.")
+                elif args.list_knowledge:
+                    for entry in memory.knowledge(limit=1000):
+                        print(json.dumps({
+                            "key": entry.key, "value": entry.value, "source": entry.source,
+                            "version": entry.version, "updated_at": entry.updated_at.isoformat(),
+                        }, ensure_ascii=False))
+                elif args.set_knowledge or args.delete_knowledge or args.forget_knowledge_source:
+                    data = json.loads(sys.stdin.readline())
+                    if type(data) is not dict:
+                        raise ValueError("invalid knowledge input")
+                    if args.set_knowledge:
+                        if set(data) not in ({"key", "value", "source"},
+                                             {"key", "value", "source", "expected_version"}):
+                            raise ValueError("invalid knowledge fields")
+                        entry = memory.set_knowledge(**data, updated_at=datetime.now(timezone.utc))
+                        print(f"JARVIS: Bilgi kaydedildi. Sürüm: {entry.version}")
+                    elif args.delete_knowledge:
+                        if set(data) != {"key", "expected_version"}:
+                            raise ValueError("invalid knowledge fields")
+                        if not memory.delete_knowledge(**data):
+                            print("JARVIS: Bilgi bulunamadı veya sürüm değişti.", file=sys.stderr)
+                            return 1
+                        print("JARVIS: Bilgi silindi.")
+                    else:
+                        if set(data) != {"source"}:
+                            raise ValueError("invalid source fields")
+                        print(f"JARVIS: Silinen bilgi: {memory.delete_knowledge_source(**data)}")
                 return 0
             # The OS profile lock proves that no previous profile process is live.
             GoalCore(profile).recover_after_process_exit()
             session = partial(
                 text_session, profile, started, hub=hub, route=route,
-                allow_alternative=args.allow_free_alternative, task_class=task_class,
+                allow_alternative=allow_alternative, task_class=task_class,
                 conversation_id=args.resume_conversation, voice_model_dir=args.voice_model_dir,
                 microphone=args.microphone, speech_model_dir=args.speech_model_dir,
-                speaker=args.speaker,
+                speaker=args.speaker, allow_remote_recall=args.allow_remote_recall,
             )
             if args.desktop:
                 import tkinter as tk

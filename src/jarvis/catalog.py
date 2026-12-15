@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from .capability import Capability, CapabilityCard, CapabilityHub
 from .candidates import Candidate, CandidateKind
 from .request import require_text
+from .retrieval import literal_contains
 from .paths import ProfilePaths
 from .provider import ModelHealth, ProviderHub
 
@@ -77,9 +78,8 @@ class Catalog:
     def search(self, text: str) -> tuple[CatalogEntry, ...]:
         """Literal data lookup over ids and titles; it does not interpret intent."""
         require_text(text, "catalog query")
-        needle = text.strip().casefold()
         return tuple(item for item in self.entries
-                     if needle in item.entry_id.casefold() or needle in item.title.casefold())
+                     if literal_contains(text, item.entry_id, item.title))
 
     def candidate(self, entry_id: str, *, provenance: str = "catalog", version: int = 1) -> Candidate:
         entry = next((item for item in self.entries if item.entry_id == entry_id), None)

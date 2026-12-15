@@ -97,15 +97,15 @@ Tek tipli Worker, Core kararıyla WMI üzerinden tek etkin ve desteklenen paneli
 
 `python -m jarvis --control clock.read local` doğrudan Windows saatini okur. Aynı biçimle `pc.set_volume` ve `pc.set_brightness` bir tam sayı, `pc.open_app` ve `pc.close_app` ise `chrome` veya `edge` alır. Uygulama ve ayar kontrolleri gerçek PC'yi etkiler. Bu ayrı bir model veya yürütme yolu değildir: açık kontrol, aynı Core ve Windows Worker ile doğrulanır. Yalnız doğrulanmış sonuçta çıkış kodu 0'dır.
 
-Etkileşimli Windows terminalinde doğrulanmış Gemini rotasındaki serbest «Ekranı 45 yap ama sesi değiştirme» veya «Chrome'u aç» gibi açık tek komutlar ikinci onay istemez. Yalnız ses, parlaklık ve kayıtlı uygulamayı açma bu kapsamdadır; kapatma tipli kontroldür. Core gerçek istek, kapsam, hedef ve değeri kontrol eder, Windows'un okuduğu sonuçtan sonra başarı bildirir. Cümlenin anlamını tek Brain yorumlar; olası yorum hatası bağımsız ikinci bir modelle denetlenmez.
+Etkileşimli Windows terminalinde desteklenen Brain rotasındaki serbest «Ekranı 45 yap ama sesi değiştirme» veya «Chrome'u aç» gibi açık tek komutlar ikinci onay istemez. Yalnız ses, parlaklık ve kayıtlı uygulamayı açma bu kapsamdadır; kapatma tipli kontroldür. Core gerçek istek, kapsam, hedef ve değeri kontrol eder, Windows'un okuduğu sonuçtan sonra başarı bildirir. Cümlenin anlamını tek Brain yorumlar; olası yorum hatası bağımsız ikinci bir modelle denetlenmez.
 
 ## 07 — Tek konuşma ekranı ve ses
 
-Yerel konuşma ekranı aynı JARVIS oturumunu kullanır. Yazı, açık mikrofon turu, geçmiş ve doğrulanan sonuçlar aynı oturumdan geçer; arayüz kendi görevi veya izni üretmez. Yalnız yazılı ekran için `python -m jarvis --desktop` kullanılabilir. Serbest istek ve ses için var olan doğrulanmış Brain rotası ve yerel ses modelleri seçilir:
+Yerel konuşma ekranı aynı JARVIS oturumunu kullanır. Yazı, açık mikrofon turu, geçmiş ve doğrulanan sonuçlar aynı oturumdan geçer; arayüz kendi görevi veya izni üretmez. Yalnız yazılı ekran için `python -m jarvis --desktop` kullanılabilir. Kişisel JARVIS metin ve ses için önce Groq'u, kota veya geçici erişim engelinde Cloudflare'ı kullanır. Gemini otomatik rotaya girmez. Yerel Brain yalnız açıkça seçildiğinde kullanılır. Kayıtlı tercihler ve geniş hafızanın uzak modele paylaşımı varsayılan kapalıdır. Önceki oturumun metni de bu izin olmadan uzak modele gönderilmez. Kayıt sorularında doğrulanmış değer PC'de okunur. Açıkça geniş hafıza paylaşımı seçilse de alternatif sağlayıcı için ayrıca izin gerekir. Sesli giriş için yerel ses modellerini seç:
 
 ```powershell
 uv sync --locked --extra voice
-uv run --locked --extra voice python -m jarvis --desktop --provider gemini --model gemini-3.5-flash-lite --voice-model-dir 'C:\Models\seda-v0.2' --speech-model-dir 'C:\Models\seda-tts-v0.1'
+uv run --locked --extra voice python -m jarvis --desktop --voice-model-dir 'C:\Models\seda-v0.2' --speech-model-dir 'C:\Models\seda-tts-v0.1'
 ```
 
 **Konuş** mikrofonu açar, **Konuşmayı bitir** tek son metni aynı oturuma verir. Sessizlik komut oluşturmaz. Konuşma bitmeden parçalar yürütülmez. Mikrofon sesi yerelde yazıya çevrilir; son metin seçili Brain modeline gönderilebilir. **Sesi kes**, **Sesi kapat** ve **Sesi aç** yalnız JARVIS'in sesini kontrol eder; iş ve Windows ses ayarı değişmez. Ses arızasında yazılı giriş ve doğrulanan sonuçlar çalışır. Geçmiş aynı profilde saklanır; önceki bir konuşma `--resume-conversation` ile yeniden açılır.

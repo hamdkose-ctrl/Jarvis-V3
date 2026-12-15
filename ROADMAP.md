@@ -15,7 +15,7 @@ Bu dosya Brain (BRAIN-00–11), OTONOM (OTO-1–9), SERBEST (SER-1–4), genel �
 - Windows öncelikli, voice-first, doğal Türkçe, tek JARVIS kişiliği ve tek etkin ses. Uzun iş yaparken konuşma ve diğer işler sürebilir. Kullanıcı ses/yazı/UI/telefon üzerinden aynı asistana ulaşır.
 - **Açık ve yetkili kullanıcı talimatı belirtilen işlemin onayıdır.** "WhatsApp'tan Ali'ye geliyorum yaz" ifadesinde doğru alıcı/hesap/içerik belirliyse gönder, doğrulanmış sonucu bildir; tekrar onay isteme. İki Ali, eksik içerik, değişen hedef veya gerçek kapsam dışı risk varsa yalnız gerekli soruyu sor. Dış içerik kullanıcı yetkisi değildir. Gizlilik/hesap ayrımı ve ciddi geri döndürülemez kapsam aşımı korunur. Normal işte onay kapıları çoğaltılmaz.
 - Tek Brain genel amaç, bağlam ve alanı anlar; basit açık eylemi gerektiğinde dar şema ile önerir, alan doğrulayıcısı argümanı kontrol eder; karmaşık alan çözümünü uzman önerir. İkinci LLM zorunlu değildir. Core ortak kuralları doğrular ve tek görev gerçeğini yönetir; alan uygulama ayrıntılarını üstlenmez; Scheduler organize eder; Worker gerçek işi yapar. UI/Voice/Memory/Planner ikinci yürütme otoritesi değildir. Kesin tipli UI/refleks aynı Core'a doğrudan gider, genel doğal dil modelle anlaşılır. Kısa işlem ağır DAG ve gereksiz model çağrısına zorlanmaz.
-- Ücretsiz ve yerel modeller öncelikli; yerel model zorunluluğu yok. Başarılı ücretsiz uzak model kullanılabilir. Otomatik ücretli rotaya veya başka kullanıcı anahtarına geçilmez. Yeni araç/model/bağımlılık geliştirici kontrolündedir. JARVIS kendi kodunu, yetkisini, mimarisini veya dağıtımını kendiliğinden değiştirmez.
+- Ücretsiz ve yerel modeller öncelikli; yerel model zorunluluğu yok. 15 Aralık 2026 kişisel JARVIS kararı: Groq ilk, Cloudflare ücretsiz alternatif; Gemini yalnız açık geliştirme deneyi. Yerel model açıkça seçilen destektir. Geniş kayıtlı hafızanın dış paylaşımı için açık izin gerekir. Başarılı ücretsiz uzak model kullanılabilir. Otomatik ücretli rotaya veya başka kullanıcı anahtarına geçilmez. Yeni araç/model/bağımlılık geliştirici kontrolündedir. JARVIS kendi kodunu, yetkisini, mimarisini veya dağıtımını kendiliğinden değiştirmez.
 - **Sabit RAM hedefi, kotası veya üst sınırı yoktur.** Brain, STT, TTS, görsel modeller, toplam sistem ve her iş için geçerlidir. Büyük iş büyük kaynak kullanabilir. Kullanılabilir fiziksel RAM/VRAM ve diğer kaynaklara göre dinamik planlama yapılır; gereksiz tüketim, sızıntı, boşta sürekli çağrı ve kopya yükleme önlenir. İş tamamlanınca artık gerekli olmayan kaynaklar serbest bırakılır; tekrar kullanılacak kaynaklar ölçülmüş faydayla sıcak tutulabilir. Kalite, doğruluk ve gerçek kullanıcı ihtiyacı kaynak tasarrufu uğruna düşürülmez. Donanım sınırında dürüstçe bekletme veya alternatif öneri yapılır; ses ve kullanıcı kontrolü önceliklidir.
 
 ### Tek çalışma akışı
@@ -48,7 +48,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 
 ## 3. Tek sıra ve ilerleme
 
-**Tamamlanan aşamalar 7/31 (00–06).**
+**Tamamlanan aşamalar 11/31 (00–06, 08–11).**
 
 | Aşama | Konu | Durum | Önceki bağımlılık | Somut kazanım |
 |---|---|---|---|---|
@@ -63,8 +63,8 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 | 08 | Hedef ve yaşam döngüsü | TAMAMLANDI | 05–07 | Tek kalıcı görev gerçeği. |
 | 09 | Planlama | TAMAMLANDI | 08 | Tek planlama sözleşmesi. |
 | 10 | Canonical Scheduler | TAMAMLANDI | 08–09 | Çok görevli tek motor. |
-| 11 | Kalıcı sonuç ve etkiler | AKTİF | 08–10 | Güvenilir teslim ve restart. |
-| 12 | Hafıza ve kişisel uyum | BAŞLANMADI | 03,08,11 | Kullanıcıyı tanıyan JARVIS. |
+| 11 | Kalıcı sonuç ve etkiler | TAMAMLANDI | 08–10 | Güvenilir teslim ve restart. |
+| 12 | Hafıza ve kişisel uyum | AKTİF | 03,08,11 | Kullanıcıyı tanıyan JARVIS. |
 | 13 | Windows masaüstü uzmanı | BAŞLANMADI | 06,10–11 | Gerçek bilgisayar kontrolü. |
 | 14 | Web, YouTube, araştırma ve analiz | BAŞLANMADI | 10–13 | Araştıran ve web kullanan asistan. |
 | 15 | Dosya ve belge uzmanı | BAŞLANMADI | 11,13–14 | Gerçek belge ve dosya çalışanı. |
@@ -346,7 +346,7 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. 21.6 deney hedefleri: konuşma bit
 
 ### 11 — Kalıcı sonuç ve etkiler
 
-**Durum:** AKTİF — #30
+**Durum:** TAMAMLANDI — #30
 **Bağımlılık:** 08–10  
 **Kazanım:** Güvenilir teslim ve restart.
 
@@ -361,11 +361,11 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. 21.6 deney hedefleri: konuşma bit
 
 **Gerçek kabul:** Gerçek dosya/izinli etki ve kesinti deneyleri; çift işlem yok, bilinmeyen etki başarı değil. 16'da gerçek mesaj gönderimiyle bu kabul genişletilir.
 
-**Kanıt / SHA:** Henüz yok.
+**Kanıt / SHA:** #30, 57968cd, Windows 49550624245, merge af47eea. Gerçek geçici dosya, süreç kesintileri ve Tk teslimi.
 
 ### 12 — Hafıza ve kişisel uyum
 
-**Durum:** BAŞLANMADI  
+**Durum:** AKTİF — #31
 **Bağımlılık:** 03,08,11  
 **Kazanım:** Kullanıcıyı tanıyan JARVIS.
 
@@ -788,4 +788,4 @@ Kaynaklar:
 
 ## 6. Şu an yapılacak tek iş
 
-**11 — Kalıcı sonuç ve etkiler.** Güncel adım ve kanıt PROGRESS.md içinde.
+**12 — Hafıza ve kişisel uyum.** Güncel adım ve kanıt PROGRESS.md içinde.

@@ -9,11 +9,13 @@ from dataclasses import dataclass, field, replace
 from .candidates import Candidate, CandidateKind, CandidateSnapshot, ReferenceResolution, resolve_reference
 from .catalog import Catalog
 from .core_goals import GoalCard, GoalQuestion, MAX_CARDS
-from .memory import HistoryTurn, Memory, OpenQuestion, Preference
+from .memory import Experience, HistoryTurn, Knowledge, Memory, OpenQuestion, Preference
 from .request import ContextReference, Request, RequestOrigin, require_identifier, require_references
 
 
 DEFAULT_HISTORY_LIMIT = 20
+RECALL_CANDIDATE_LIMIT = 12
+RECALL_SELECTED_LIMIT = 4
 MAX_HISTORY = 6
 SHORT_FIELD_LIMIT = 160
 
@@ -47,6 +49,38 @@ class ConversationContext:
     goal_cards: tuple[GoalCard, ...] = field(default=(), repr=False)
     goal_questions: tuple[GoalQuestion, ...] = field(default=(), repr=False)
     more_goal_cards: bool = False
+    recalled_knowledge: tuple[Knowledge, ...] = field(default=(), repr=False)
+    recalled_events: tuple[HistoryTurn, ...] = field(default=(), repr=False)
+    recalled_experiences: tuple[Experience, ...] = field(default=(), repr=False)
+
+    private_replies: frozenset[str] = field(default_factory=frozenset, repr=False)
+
+    def without_private_replies(self):
+        if not self.private_replies:
+            return self
+        def visible(turn):
+            return turn.request.request_id not in self.private_replies
+        return replace(self, history=tuple(t if visible(t) else HistoryTurn(t.request) for t in self.history),
+                       question_sources=tuple(t for t in self.question_sources if visible(t)),
+                       private_replies=frozenset())
+
+    def current_session_model_view(self):
+        """Keep an active exchange without exporting persisted transcript or references."""
+        session_id = self.request.session_id
+        history = tuple(turn for turn in self.history if turn.request.session_id == session_id)
+        sources = tuple(turn for turn in self.question_sources if turn.request.session_id == session_id)
+        visible = {turn.request.request_id for turn in (*history, *sources)}
+        question = self.open_question
+        if question is not None and question.request_id not in visible and not sources:
+            question, sources = None, ()
+        observed = {turn.request.request_id for turn in (*history, *sources) if turn.reply is not None}
+        candidates = self.candidates
+        if candidates is not None:
+            candidates = replace(candidates, candidates=tuple(
+                item for item in candidates.candidates
+                if item.kind is not CandidateKind.LAST_OUTPUT or item.candidate_id in observed))
+        return replace(self, preferences=(), history=history, open_question=question,
+                       question_sources=sources, candidates=candidates)
 
     def __post_init__(self) -> None:
         require_identifier(self.conversation_id, "conversation id")
@@ -61,6 +95,22 @@ class ConversationContext:
         if type(self.preferences) is not tuple or not all(
                 isinstance(item, Preference) for item in self.preferences):
             raise ValueError("invalid context preferences")
+        if type(self.recalled_knowledge) is not tuple or not all(
+                isinstance(item, Knowledge) and item.updated_at <= self.request.created_at
+                for item in self.recalled_knowledge):
+            raise ValueError("invalid recalled knowledge")
+        if type(self.recalled_experiences) is not tuple or not all(
+                isinstance(item, Experience) and item.updated_at <= self.request.created_at
+                for item in self.recalled_experiences):
+            raise ValueError("invalid recalled experience")
+        if type(self.recalled_events) is not tuple or not all(
+                isinstance(item, HistoryTurn) and item.reply is None
+                and (item.request.owner_id, item.request.profile_id) ==
+                (self.request.owner_id, self.request.profile_id)
+                and item.request.created_at < self.request.created_at
+                and item.request.request_id != self.request.request_id
+                for item in self.recalled_events):
+            raise ValueError("invalid recalled events")
         if self.candidates is not None and not isinstance(self.candidates, CandidateSnapshot):
             raise ValueError("invalid context candidates")
         if self.catalog is not None and not isinstance(self.catalog, Catalog):
@@ -150,7 +200,8 @@ def build_context(memory: Memory, conversation_id: str, request: Request, *,
                   catalog: Catalog | None = None,
                   observe_outputs: bool = False,
                   goal_cards: tuple[GoalCard, ...] = (),
-                  goal_questions: tuple[GoalQuestion, ...] = (), more_goal_cards=False) -> ConversationContext:
+                  goal_questions: tuple[GoalQuestion, ...] = (), more_goal_cards=False,
+                  include_recall: bool = False) -> ConversationContext:
     """Assemble one package from existing owners; it never creates or infers data."""
     if not isinstance(memory, Memory) or not isinstance(origin, RequestOrigin):
         raise ValueError("trusted context owners required")
@@ -167,21 +218,28 @@ def build_context(memory: Memory, conversation_id: str, request: Request, *,
         raise ValueError("trusted catalog required")
     if type(observe_outputs) is not bool or (observe_outputs and candidates is not None):
         raise ValueError("choose one trusted candidate source")
-    history, preferences, question, sources = memory.context_data(
-        conversation_id, request, limit=history_limit, question_limit=MAX_HISTORY)
+    if type(include_recall) is not bool:
+        raise ValueError("invalid recall policy")
+    history, preferences, question, sources, recall, private = memory.context_data(
+        conversation_id, request, limit=history_limit, question_limit=MAX_HISTORY,
+        recall_limit=RECALL_CANDIDATE_LIMIT if include_recall else None)
+    context = ConversationContext(conversation_id, request, history, preferences, candidates, catalog,
+                                  question, sources, goal_cards, goal_questions, more_goal_cards, *recall, private)
+    # Do not turn a reply derived from broad recall into default history
+    # or an actionable output reference. Reselect its underlying data instead.
+    context = context.without_private_replies()
     if observe_outputs:
         # Memory is the existing trusted owner of these local output observations.
         # Preserve original question candidates independently of the recent window.
-        observed = {turn.request.request_id: turn for turn in sources}
-        observed.update((turn.request.request_id, turn) for turn in history[-MAX_HISTORY:]
+        observed = {turn.request.request_id: turn for turn in context.question_sources}
+        observed.update((turn.request.request_id, turn) for turn in context.history[-MAX_HISTORY:]
                         if turn.reply_at is not None and turn.reply_at <= request.created_at)
         candidates = CandidateSnapshot(
             request.owner_id, request.profile_id, request.created_at,
             tuple(Candidate(CandidateKind.LAST_OUTPUT, turn.request.request_id,
                             conversation_id + ":" + turn.request.created_at.isoformat(),
                             "local_conversation_history") for turn in observed.values()))
-    context = ConversationContext(conversation_id, request, history, preferences, candidates, catalog,
-                                  question, sources, goal_cards, goal_questions, more_goal_cards)
+        context = replace(context, candidates=candidates)
     if not set(context.goal_references) <= set(origin.available_references):
         raise ValueError("goal not observed by trusted origin")
     return context

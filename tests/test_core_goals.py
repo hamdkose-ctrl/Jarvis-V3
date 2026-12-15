@@ -26,6 +26,7 @@ from jarvis.decision import ActionProposal, Argument, BrainDecision, DecisionKin
 from jarvis.memory import Memory
 from jarvis.paths import ProfilePaths
 from jarvis.permission import apply
+from jarvis.provider import ModelAccess
 from jarvis.request import ContextReference, RequestOrigin, RequestSource, UIInput
 from jarvis.runtime import EffectState, GoalLifecycle, ResultStatus, WorkerResult
 from jarvis.wire import decode_brain_decision, encode_message
@@ -277,6 +278,59 @@ class GoalTests(unittest.TestCase):
         with self.assertRaises(GoalConflict):
             self.core.finish_direct(receipt.authorization, self.conv, receipt)
 
+    def test_experience_requires_real_core_receipt_and_explicit_feedback(self):
+        memory = Memory(self.profile)
+        conversation = memory.create_conversation(datetime.now(timezone.utc))
+        path = self.profile.root.parent / "experience.txt"
+        path.write_text("synthetic observed", encoding="utf-8")
+        capability = Capability("record.read", "records", "records", "Read",
+                                Support.SUPPORTED, (), ValueKind.TEXT, EffectKind.READ_ONLY)
+        catalog = Catalog(CapabilityHub((capability,)),
+                          (CatalogEntry("record.read", "Record", "Read a local test record"),))
+        request = self.request("Kaydı oku")
+        memory.record_request(conversation, request, origin=self.origin)
+        decision = replace(self.decision(request, shape=TaskShape.DIRECT),
+                           action=ActionProposal("record.read"))
+        self.conv = conversation
+        receipt = self.verified_read(decision, catalog, lambda: path.read_text(encoding="utf-8"))
+        goal = self.core.finish_direct(receipt.authorization, conversation, receipt)
+        attempt = receipt.result.correlation.attempt_id
+        feedback = self.request("kayıt okuma yararlı")
+        args = dict(conversation_id=conversation, goal_id=goal.identity.goal_id,
+                    attempt_id=attempt, request=feedback,
+                    origin=self.origin, useful=True, feedback=feedback.text)
+        with self.assertRaises(ValueError):
+            memory.record_experience(**{**args, "attempt_id": uuid4().hex})
+        with self.assertRaises(ValueError):
+            memory.record_experience(**{**args, "feedback": "model suggestion"})
+        with self.assertRaises(ValueError):
+            Memory(ProfilePaths(self.profile.root.parent / "foreign")).record_experience(**args)
+        experience = memory.record_experience(**args)
+        self.assertEqual(Memory(self.profile).experiences(), (experience,))
+        self.assertEqual(experience.execution_request_id, request.request_id)
+        self.assertNotIn("yararlı", repr(experience))
+        self.assertEqual(self.core.read(goal.identity.goal_id, conversation, feedback,
+                                        origin=self.origin), goal)
+        with self.assertRaises(ValueError):
+            memory.record_experience(**args)
+        correction = self.request("kayıt okuma yetersiz")
+        corrected = memory.record_experience(**{**args, "request": correction,
+            "feedback": correction.text, "useful": False, "expected_version": experience.version})
+        self.assertGreater(corrected.version, experience.version)
+        self.assertFalse(corrected.useful)
+        self.assertFalse(memory.delete_experience(attempt, expected_version=experience.version))
+        new_conv = memory.create_conversation(datetime.now(timezone.utc))
+        current = self.request("kayıt okuma")
+        memory.record_request(new_conv, current, origin=self.origin)
+        self.assertEqual(memory.recall(new_conv, current)[2], (corrected,))
+        self.assertTrue(memory.forget_conversation(conversation))
+        self.assertEqual(memory.experiences(), ())
+        self.assertEqual(memory.recall(new_conv, current)[2], ())
+        self.assertEqual(self.core.read(goal.identity.goal_id, conversation, feedback,
+                                        origin=self.origin), goal)
+        with self.assertRaises(ValueError):
+            memory.record_experience(**args)
+
     def test_explicit_goal_selection_cannot_be_overridden_by_model(self):
         first, second = self.create("Bir"), self.create("İki")
         origin = replace(self.origin, available_references=(first.card.reference, second.card.reference))
@@ -334,7 +388,7 @@ class GoalTests(unittest.TestCase):
                 patch("jarvis.__main__.propose_plan", side_effect=PlanUnavailable("fixture_no_planner")), \
                 patch("jarvis.__main__.run_windows_step") as worker, redirect_stdout(output):
             code = text_session(self.profile, perf_counter(), hub=object(),
-                                route=SimpleNamespace(provider_id="test", model_id="test"))
+                                route=SimpleNamespace(provider_id="test", model_id="test", access=ModelAccess.LOCAL))
         self.assertEqual(code, 0)
         worker.assert_not_called()
         self.assertEqual(len(calls), 6)

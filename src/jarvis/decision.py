@@ -99,6 +99,20 @@ class LocalEffect:
 
 
 @dataclass(frozen=True, slots=True)
+class MemoryTarget:
+    """One requested record label and its literal mention, not a value or permission."""
+
+    label: str = field(repr=False)
+    mention: str = field(repr=False)
+
+    def __post_init__(self):
+        require_text(self.label, "memory label")
+        require_text(self.mention, "memory mention")
+        if max(len(self.label), len(self.mention)) > 160:
+            raise ValueError("memory target too long")
+
+
+@dataclass(frozen=True, slots=True)
 class BrainDecision:
     """Semantic proposal bound to the original Request, not a new user request."""
 
@@ -116,6 +130,9 @@ class BrainDecision:
     # acknowledgement. It is presentation bound to this decision, never an effect.
     reply: str | None = field(default=None, repr=False)
     local_effect: LocalEffect | None = field(default=None, repr=False)
+    memory_question: bool = False
+    recall_context: bool = False
+    memory_target: MemoryTarget | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.request, Request) or self.request.text is None:
@@ -123,6 +140,17 @@ class BrainDecision:
         if not isinstance(self.kind, DecisionKind):
             raise ValueError("invalid decision kind")
         require_text(self.intent, "intent")
+        if type(self.memory_question) is not bool or (self.memory_question and (
+                self.kind is not DecisionKind.CHAT or self.relation not in (None, GoalRelation.NEW)
+                or self.task_shape is not None or self.domain_id is not None or self.expert_id is not None
+                or self.references or self.action is not None or self.local_effect is not None)):
+            raise ValueError("memory question requires plain chat without actions or references")
+        if self.memory_target is not None and (
+                not isinstance(self.memory_target, MemoryTarget) or not self.memory_question):
+            raise ValueError("record target requires a memory question")
+        if type(self.recall_context) is not bool or (self.recall_context and (
+                self.kind not in (DecisionKind.CHAT, DecisionKind.EXPLANATION))):
+            raise ValueError("personalization requires a conversational reply")
         if self.relation is not None and not isinstance(self.relation, GoalRelation):
             raise ValueError("invalid goal relation")
         if self.task_shape is not None and not isinstance(self.task_shape, TaskShape):

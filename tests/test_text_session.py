@@ -12,7 +12,7 @@ from time import perf_counter
 from unittest.mock import patch
 from uuid import uuid4
 
-from jarvis.__main__ import text_session
+from jarvis.__main__ import main, text_session
 from jarvis.conversation_view import Control
 from jarvis.credentials import ProfileSecrets
 from jarvis.desktop_session import DesktopSession
@@ -21,6 +21,42 @@ from jarvis.paths import ProfilePaths
 from jarvis.provider import (ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding,
                              ProviderError, ProviderHub, ProviderProblem)
 from jarvis.request import RequestOrigin, RequestSource
+
+
+class PersonalLaunchTests(unittest.TestCase):
+    def test_personal_launch_uses_groq_then_cloudflare_without_expanded_recall(self):
+        with tempfile.TemporaryDirectory() as root:
+            profile = ProfilePaths(Path(root) / "fixture")
+            with (patch("jarvis.__main__.sys.argv", ["jarvis"]),
+                  patch("jarvis.__main__.development_profile", return_value=profile),
+                  patch("jarvis.__main__.text_session", return_value=0) as session):
+                self.assertEqual(main(), 0)
+            args = session.call_args.kwargs
+            self.assertEqual(args["route"].provider_id, "groq")
+            self.assertEqual(tuple(route.provider_id for route in args["hub"].alternatives_for(args["route"])),
+                             ("cloudflare",))
+            self.assertTrue(args["allow_alternative"])
+            self.assertFalse(args["allow_remote_recall"])
+
+    def test_personal_memory_permission_does_not_enable_alternate_by_itself(self):
+        with tempfile.TemporaryDirectory() as root:
+            profile = ProfilePaths(Path(root) / "fixture")
+            with (patch("jarvis.__main__.sys.argv", ["jarvis", "--allow-remote-recall"]),
+                  patch("jarvis.__main__.development_profile", return_value=profile),
+                  patch("jarvis.__main__.text_session", return_value=0) as session):
+                self.assertEqual(main(), 0)
+            args = session.call_args.kwargs
+            self.assertTrue(args["allow_remote_recall"])
+            self.assertFalse(args["allow_alternative"])
+
+    def test_personal_launch_rejects_explicit_gemini_before_opening_profile(self):
+        with (patch("jarvis.__main__.sys.argv", ["jarvis", "--provider", "gemini",
+                                                  "--model", "gemini-3.5-flash-lite"]),
+              patch("jarvis.__main__.development_profile") as profile,
+              patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as error):
+            main()
+        self.assertEqual(error.exception.code, 2)
+        profile.assert_not_called()
 
 
 class DesktopSessionTests(unittest.TestCase):
@@ -191,22 +227,302 @@ class TextSessionTests(unittest.TestCase):
     async def generate(self, route, call, *, credential):
         if route == self.primary:
             raise ProviderError(ProviderProblem.RATE_LIMITED, retry_after=60)
-        payload = dict(kind="chat", intent="sohbet", relation="new", task_shape=None,
+        payload = dict(kind="chat", intent="sohbet", relation="new", task_shape=None, memory_question=False,
                        domain_id=None, expert_id=None, references=[], missing_fields=[],
                        action=None, reply="Merhaba")
         payload.update(self.answers.pop(0))
         return ModelReply(route.model_id, json.dumps(dict(schema_version=1,
                                                          kind="brain_decision", payload=payload)))
 
-    def session(self, text, *answers):
+    def session(self, text, *answers, allow_remote_recall=False):
         self.answers = list(answers)
         output = io.StringIO()
         with patch("sys.stdin", io.StringIO(text)), redirect_stdout(output):
             self.assertEqual(text_session(self.profile, perf_counter(), hub=self.hub,
                                           route=self.primary, allow_alternative=True,
+                                          allow_remote_recall=allow_remote_recall,
                                           conversation_id=self.conversation), 0)
         self.assertEqual(self.answers, [])
         return output.getvalue()
+
+    def test_default_cloud_reads_local_record_without_sending_value(self):
+        fact = self.memory.set_knowledge("favori renk kodum", "VALUE_MARKER_941",
+                                         source="fixture", updated_at=datetime.now(timezone.utc))
+        request = "Kayıtlı favori renk kodum neydi?"
+        choices = {"memory_question": True, "reply": "Tahmin: DUMMY",
+                   "memory_target": {"label": "favori renk kodu", "mention": "favori renk kodum"}}
+        prompts = []
+        original = self.generate
+        async def capture(route, call, **kwargs):
+            prompts.extend(message.text for message in call.messages)
+            return await original(route, call, **kwargs)
+        with patch.object(self, "generate", capture):
+            # ProviderBinding was created with this adapter instance.
+            out = self.session(request + "\n", choices)
+            self.assertIn(fact.value, out)
+            self.assertNotIn("DUMMY", out)
+            self.assertTrue(self.memory.delete_knowledge(fact.key, expected_version=fact.version))
+            after = self.session(request + "\n", choices)
+            self.assertIn("kayıt bulamadım", after)
+            self.assertNotIn(fact.value, after)
+        self.assertTrue(prompts)
+        self.assertNotIn(fact.value, " ".join(prompts))
+
+    def test_memory_target_handles_turkish_inflection_and_refuses_negated_record(self):
+        fact = self.memory.set_knowledge("renk kodu", "VALUE_COLOR_731",
+                                         source="fixture-color", updated_at=datetime.now(timezone.utc))
+        self.memory.set_knowledge("şehir", "VALUE_CITY_682",
+                                  source="fixture-city", updated_at=datetime.now(timezone.utc))
+        choices = {"memory_question": True, "reply": "Tahmin: DUMMY"}
+        out = self.session("Renk kodumu hatırlıyor musun?\n",
+                           dict(choices, memory_target={"label": "renk kodu", "mention": "Renk kodumu"}))
+        self.assertIn(fact.value, out)
+        self.assertNotIn("VALUE_CITY_682", out)
+        self.assertTrue(self.memory.delete_knowledge(fact.key, expected_version=fact.version))
+        out = self.session("Şehir değil, renk kodu neydi?\n",
+                           dict(choices, memory_target={"label": "renk kodu", "mention": "renk kodu"}))
+        self.assertIn("kayıt bulamadım", out)
+        self.assertNotIn("VALUE_CITY_682", out)
+        forged = self.session("Renk kodu neydi?\n",
+                              dict(choices, memory_target={"label": "şehir", "mention": "şehir"}))
+        self.assertIn("kayıt bulamadım", forged)
+        self.assertNotIn("VALUE_CITY_682", forged)
+
+    def test_memory_target_matches_confirmed_turkish_suffix_but_not_neighbouring_records(self):
+        now = datetime.now(timezone.utc)
+        flower = self.memory.set_knowledge("favori çiçek", "FLOWER_FIXTURE_126",
+                                           source="fixture-flower", updated_at=now)
+        self.memory.set_knowledge("bahçe çiçek", "OTHER_FIXTURE_129",
+                                  source="fixture-other", updated_at=now)
+        choice = {"memory_question": True, "reply": "Tahmin",
+                  "memory_target": {"label": "favori çiçeği", "mention": "favori çiçeğimi"}}
+        out = self.session("Sana favori çiçeğimi söylemiştim, hangisiydi?\n", choice)
+        self.assertIn(flower.value, out)
+        self.assertNotIn("OTHER_FIXTURE_129", out)
+        clipped = dict(choice, memory_target={"label": "favori çiçek", "mention": "favori çiçeği"})
+        self.assertIn(flower.value, self.session("Favori çiçeğimi hatırlat.\n", clipped))
+        unrelated = self.session("Bahçe çiçeğimi göster.\n", clipped)
+        self.assertIn("kayıt bulamadım", unrelated)
+        self.assertNotIn(flower.value, unrelated)
+        noun_only = dict(choice, memory_target={"label": "çiçek", "mention": "favori çiçeğimi"})
+        self.assertIn(flower.value, self.session("Favori çiçeğimi hatırlat.\n", noun_only))
+        bare = self.memory.set_knowledge("çiçek", "BARE_FIXTURE_143",
+                                         source="fixture-bare", updated_at=now)
+        ambiguous = self.session("Favori çiçeğimi hatırlat.\n", noun_only)
+        self.assertIn("kayıt bulamadım", ambiguous)
+        self.assertTrue(self.memory.delete_knowledge(bare.key, expected_version=bare.version))
+        collision = self.memory.set_knowledge("favori çiçeği", "COLLISION_137",
+                                              source="fixture-collision", updated_at=now)
+        ambiguous = self.session("Favori çiçeğimi hatırlatır mısın?\n", choice)
+        self.assertIn("kayıt bulamadım", ambiguous)
+        self.assertNotIn(collision.value, ambiguous)
+        self.assertIn("kayıt bulamadım", self.session("Favori çiçeğimi hatırlat.\n", clipped))
+        self.assertTrue(self.memory.delete_knowledge(collision.key, expected_version=collision.version))
+        self.assertTrue(self.memory.delete_knowledge(flower.key, expected_version=flower.version))
+        missing = self.session("Bahçe çiçeği değil, favori çiçeğimi geri söyle.\n", choice)
+        self.assertIn("kayıt bulamadım", missing)
+        self.assertNotIn("OTHER_FIXTURE_129", missing)
+        self.memory.set_knowledge("çiçek", "BARE_FIXTURE_144", source="fixture-bare", updated_at=now)
+        missing = self.session("Favori çiçeğimi hatırlat.\n", noun_only)
+        self.assertIn("kayıt bulamadım", missing)
+        self.assertNotIn("BARE_FIXTURE_144", missing)
+
+    def test_memory_matches_possessive_record_name_without_falling_back(self):
+        now = datetime.now(timezone.utc)
+        saved = self.memory.set_knowledge("salon perdesi rengi", "SALON_FIXTURE_921",
+                                          source="fixture-salon", updated_at=now)
+        other = self.memory.set_knowledge("mutfak perdesi rengi", "MUTFAK_FIXTURE_726",
+                                          source="fixture-kitchen", updated_at=now)
+
+        def ask(text, label, mention):
+            return self.session(text + "\n", {
+                "memory_question": True, "reply": "Tahmin",
+                "memory_target": {"label": label, "mention": mention},
+            })
+
+        question = "Salon perdesinin rengini hatırlatır mısın?"
+        mention = "Salon perdesinin rengini"
+        with self.subTest("observed full name"):
+            for label in (saved.key, "salon perdesinin rengi", mention):
+                out = ask(question, label, mention)
+                self.assertIn(saved.value, out)
+                self.assertNotIn(other.value, out)
+        with self.subTest("the complete inflection is observed despite a clipped quote"):
+            out = ask(question, saved.key, "salon perdesinin rengi")
+            self.assertIn(saved.value, out)
+            out = ask("Mutfak perdesinin rengini söyle.", saved.key, "salon perdesinin rengi")
+            self.assertIn("kayıt bulamadım", out)
+            self.assertNotIn(saved.value, out)
+        with self.subTest("a different qualifier cannot substitute for the target"):
+            out = ask(question, other.key, mention)
+            self.assertIn("kayıt bulamadım", out)
+            self.assertNotIn(other.value, out)
+        literal = self.memory.set_knowledge("salon perdesinin rengi", "COLLISION_FIXTURE_761",
+                                            source="fixture-collision", updated_at=now)
+        for query, quote in (
+            ("Salon perdesi rengi neydi?", "salon perdesi rengi"),
+            ("Salon perdesinin rengi neydi?", "salon perdesinin rengi"),
+            (question, mention),
+            (question, "salon perdesinin rengi"),
+        ):
+            with self.subTest("both spellings are ambiguous", query=query, quote=quote):
+                out = ask(query, quote, quote)
+                self.assertIn("kayıt bulamadım", out)
+                self.assertNotIn(saved.value, out)
+                self.assertNotIn(literal.value, out)
+        self.assertTrue(self.memory.delete_knowledge(saved.key, expected_version=saved.version))
+        out = ask("Salon perdesi rengi neydi?", saved.key, saved.key)
+        self.assertIn(literal.value, out)
+        self.assertNotIn(other.value, out)
+        self.assertTrue(self.memory.delete_knowledge(literal.key, expected_version=literal.version))
+        out = ask(question, saved.key, mention)
+        self.assertIn("kayıt bulamadım", out)
+        self.assertNotIn(other.value, out)
+
+    def test_memory_resolves_possessives_and_rejects_two_spellings_in_both_directions(self):
+        now = datetime.now(timezone.utc)
+
+        def save(key, marker):
+            return self.memory.set_knowledge(key, marker, source="fixture-audit", updated_at=now)
+
+        def ask(mention):
+            return self.session(f"{mention} neydi?\n", {
+                "memory_question": True, "reply": "Tahmin",
+                "memory_target": {"label": mention, "mention": mention},
+            })
+
+        phone = save("telefon numarası", "AUDIT_PHONE_127")
+        colour = save("favori renk", "AUDIT_COLOR_618")
+        unrelated = save("iş telefonu numarası", "AUDIT_OTHER_706")
+        for mention, selected in (("telefon numaramı", phone), ("favori rengimi", colour)):
+            with self.subTest(mention=mention):
+                out = ask(mention)
+                self.assertIn(selected.value, out)
+                self.assertNotIn(unrelated.value, out)
+
+        flower = save("favori çiçek", "AUDIT_FLOWER_418")
+        alias = save("favori çiçeği", "AUDIT_ALIAS_906")
+        for mention in ("favori çiçek", "favori çiçeği", "favori çiçeğimi"):
+            with self.subTest(mention=mention):
+                out = ask(mention)
+                self.assertIn("kayıt bulamadım", out)
+                self.assertNotIn(flower.value, out)
+                self.assertNotIn(alias.value, out)
+        self.assertTrue(self.memory.delete_knowledge(phone.key, expected_version=phone.version))
+        out = ask("telefon numaramı")
+        self.assertIn("kayıt bulamadım", out)
+        self.assertNotIn(unrelated.value, out)
+
+    def test_memory_rejects_ambiguous_single_word_inflections(self):
+        now = datetime.now(timezone.utc)
+        for index, forms in enumerate((("çiçek", "çiçeği", "çiçeğimi"),
+                                       ("renk", "rengi", "rengimi"),
+                                       ("ağaç", "ağacı", "ağacımı"))):
+            for left, right in ((0, 1), (0, 2), (1, 2)):
+                records = [self.memory.set_knowledge(forms[i], f"VALUE_MARKER_{index}_{i}",
+                                                     source="fixture", updated_at=now)
+                           for i in (left, right)]
+                for mention in forms:
+                    with self.subTest(left=forms[left], right=forms[right], mention=mention):
+                        out = self.session(f"{mention} neydi?\n", {
+                            "memory_question": True, "reply": "Tahmin",
+                            "memory_target": {"label": mention, "mention": mention},
+                        })
+                        self.assertIn("kayıt bulamadım", out)
+                        self.assertNotIn("VALUE_MARKER_", out)
+                for record in records:
+                    self.assertTrue(self.memory.delete_knowledge(record.key, expected_version=record.version))
+
+    def test_preference_recall_is_local_unambiguous_and_forgettable(self):
+        now = datetime.now(timezone.utc)
+        key, value = "hitap tercihi", "PREFERENCE_FIXTURE_341"
+        self.memory.set_preference(key, value, updated_at=now)
+        answer = {"memory_question": True, "reply": "Tahmin",
+                  "memory_target": {"label": key, "mention": key}}
+        prompts = []
+        generate = self.generate
+
+        async def capture(route, call, **kwargs):
+            prompts.extend(m.text for m in call.messages)
+            return await generate(route, call, **kwargs)
+
+        def ask():
+            out = self.session("Kayıtlı hitap tercihi neydi?\n", answer)
+            self.assertTrue(prompts)
+            self.assertNotIn(value, "\n".join(prompts))
+            prompts.clear()
+            return out
+
+        with patch.object(self, "generate", capture):
+            first = self.session("Kayıtlı hitap tercihi neydi?\nTeşekkür ederim.\n",
+                                 answer, {"reply": "Rica ederim."})
+            self.assertIn(value, first)
+            self.assertNotIn(value, "\n".join(prompts))
+            prompts.clear()
+            conflicting = self.memory.set_knowledge(key, "CONFLICTING_FIXTURE_333",
+                                                      source="fixture", updated_at=now)
+            out = ask()
+            self.assertIn("kayıt bulamadım", out)
+            self.assertNotIn(value, out)
+            self.assertNotIn(conflicting.value, out)
+            self.assertTrue(self.memory.delete_knowledge(key, expected_version=conflicting.version))
+            self.memory.set_preference(key, "PREFERENCE_UPDATED_521",
+                                       updated_at=datetime.now(timezone.utc))
+            self.assertIn("PREFERENCE_UPDATED_521", ask())
+            self.assertTrue(self.memory.delete_preference(key))
+            self.assertIn("kayıt bulamadım", ask())
+        replies = tuple(turn.reply for turn in self.memory.history(self.conversation) if turn.reply)
+        self.assertTrue(any("Rica ederim" in reply for reply in replies))
+        self.assertFalse(any("PREFERENCE_" in reply for reply in replies))
+
+    def test_memory_target_requires_agreement_and_finds_collisions_before_model_label(self):
+        now = datetime.now(timezone.utc)
+        flower = self.memory.set_knowledge("favori çiçek", "FLOWER_CASE_427",
+                                           source="fixture-flower", updated_at=now)
+        city = self.memory.set_knowledge("şehir", "CITY_CASE_856", source="fixture-city", updated_at=now)
+        def ask(message, label, mention):
+            return self.session(message + "\n", {
+                "memory_question": True, "reply": "Tahmin",
+                "memory_target": {"label": label, "mention": mention},
+            })
+        for message, mention in (("Renk kodu neydi?", "renk kodu"),
+                                 ("Favori çiçeğimi hatırlat.", "favori çiçeğimi")):
+            with self.subTest(message=message):
+                out = ask(message, "şehir", mention)
+                self.assertIn("kayıt bulamadım", out)
+                self.assertNotIn(city.value, out)
+
+        self.assertIn(flower.value, ask("Favori çiçeğimi hatırlat.", "çiçek", "favori çiçeği"))
+        other = self.memory.set_knowledge("favori çiçeği", "AMBIGUOUS_985",
+                                          source="fixture-collision", updated_at=now)
+        for label in ("favori çiçek", "favori çiçeği", "çiçek"):
+            with self.subTest(label=label):
+                out = ask("Favori çiçeğimi hatırlat.", label, "favori çiçeğimi")
+                self.assertIn("kayıt bulamadım", out)
+                self.assertNotIn(flower.value, out)
+                self.assertNotIn(other.value, out)
+
+    def test_reopened_history_stays_local_but_current_session_still_reaches_brain(self):
+        old_origin = RequestOrigin(uuid4().hex, "local", self.profile.root.name, RequestSource.TEXT)
+        past = old_origin.create(uuid4().hex, datetime.now(timezone.utc), text="PAST_MARKER_673")
+        self.memory.record_request(self.conversation, past, origin=old_origin)
+        self.memory.record_reply(self.conversation, past.request_id, "PAST_REPLY_673",
+                                 provider_id=None, model_id=None, created_at=datetime.now(timezone.utc))
+        prompts = []
+        original = self.generate
+        async def capture(route, call, **kwargs):
+            if route != self.primary:
+                prompts.append("\n".join(message.text for message in call.messages))
+            return await original(route, call, **kwargs)
+        with patch.object(self, "generate", capture):
+            self.session("THIS_SESSION_491\nBu neydi?\n", {}, {})
+        self.assertEqual(len(prompts), 2)
+        self.assertIn("THIS_SESSION_491", prompts[1])
+        for prompt in prompts:
+            self.assertNotIn("PAST_MARKER_673", prompt)
+            self.assertNotIn("PAST_REPLY_673", prompt)
+            self.assertNotIn(past.request_id, prompt)
+        self.assertEqual(self.memory.history(self.conversation)[0].reply, "PAST_REPLY_673")
 
     def test_resume_renders_pending_reply_once_without_replaying_the_effect(self):
         from unittest.mock import Mock
@@ -251,6 +567,91 @@ class TextSessionTests(unittest.TestCase):
             self.assertEqual(self.memory.history(self.conversation), history)
             instance.write_level.assert_called_once_with("pc.set_volume", "endpoint", 45)
 
+    def test_forget_keeps_unrelated_chat_and_verified_windows_result(self):
+        from jarvis.brain import BrainTurn
+        from jarvis.decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape
+
+        now = datetime.now(timezone.utc)
+        fact = self.memory.set_knowledge("renk", "turkuaz", source="sentetik kart", updated_at=now)
+        origin = RequestOrigin(uuid4().hex, "local", self.profile.root.name, RequestSource.TEXT)
+        prior = origin.create(uuid4().hex, now, text="Kayıtlı renk neydi?")
+        self.memory.record_request(self.conversation, prior, origin=origin)
+        source = ("knowledge", str(fact.version))
+        self.memory.record_reply(self.conversation, prior.request_id, "turkuaz",
+            provider_id="test", model_id="test", created_at=now, memory_sources=(source,))
+
+        # Ordinary chat uses the real Brain entry and may not receive the
+        # private earlier reply as context, even after the session reopens.
+        self.session("İki artı iki kaç eder?\n", {"reply": "4"})
+
+        async def clock(hub, profile, context, catalog, *, route, **_):
+            self.assertNotIn("turkuaz", str([turn.reply for turn in context.model_history]))
+            decision = BrainDecision(context.request, DecisionKind.TASK, "Yerel saat",
+                relation=GoalRelation.NEW, task_shape=TaskShape.DIRECT,
+                action=ActionProposal("clock.read", (Argument("zone", "local"),)))
+            # Even if an adapter supplies irrelevant provenance, deterministic
+            # Core presentation is not model text or its dependency.
+            return BrainTurn(decision, 20, route.provider_id, route.model_id, (source,))
+
+        output = io.StringIO()
+        with patch("sys.stdin", io.StringIO("Yerel saati söyleyebilir misin?\n")), redirect_stdout(output), patch(
+                "jarvis.__main__.brain_decide", new=clock):
+            self.assertEqual(text_session(self.profile, perf_counter(), hub=self.hub,
+                             route=self.primary, conversation_id=self.conversation), 0)
+        self.assertIn("clock.read; gözlenen=", output.getvalue())
+        before = self.memory.history(self.conversation)
+        self.assertEqual(self.memory.delete_knowledge_source("sentetik kart"), 1)
+        after = Memory(self.profile).history(self.conversation)
+        self.assertIsNone(after[0].reply)
+        self.assertIn("4", after[1].reply)
+        self.assertEqual(after[1:], before[1:])
+        self.assertIn("clock.read; gözlenen=", after[2].reply)
+
+    def test_forget_with_local_recall_restores_original_and_excludes_forgotten_fact(self):
+        route = ModelRoute("local-test", "brain", ModelAccess.LOCAL)
+        self.memory.set_knowledge("renk", "turkuaz", source="sentetik kart",
+                                  updated_at=datetime.now(timezone.utc))
+        captured = []
+        expected = [
+            ("decision", "4"),
+            ("selector", {"ids": ["knowledge:0"]}),
+            ("enrichment", {"reply": "Sonuç dört."}),
+            ("decision", "Bu bilgi elimde yok."),
+        ]
+
+        class LocalModel:
+            async def generate(self, route, call, *, credential):
+                kind, content = expected.pop(0)
+                prompt = "\n".join(message.text for message in call.messages)
+                captured.append((kind, prompt))
+                if kind == "decision":
+                    content = dict(schema_version=1, kind="brain_decision",
+                        payload=dict(kind="chat", intent="sohbet", relation="new",
+                                     task_shape=None, memory_question=False, recall_context=(content == "4"),
+                                     domain_id=None, expert_id=None,
+                                     references=[], missing_fields=[], action=None, reply=content))
+                return ModelReply(route.model_id, json.dumps(content))
+
+        hub = ProviderHub((ProviderBinding(route, LocalModel(), (ModelClass.BRAIN,)),))
+
+        def run(text):
+            output = io.StringIO()
+            with patch("sys.stdin", io.StringIO(text + "\n")), redirect_stdout(output):
+                self.assertEqual(text_session(self.profile, perf_counter(), hub=hub, route=route,
+                                             conversation_id=self.conversation), 0)
+            return output.getvalue()
+
+        self.assertIn("Sonuç dört.", run("İki artı iki kaç eder?"))
+        self.assertNotIn("turkuaz", captured[0][1])
+        self.assertTrue(all("turkuaz" in prompt for _, prompt in captured[1:3]))
+        self.assertEqual(self.memory.delete_knowledge_source("sentetik kart"), 1)
+        restored = Memory(self.profile).history(self.conversation)[0]
+        self.assertTrue((restored.reply or "").endswith("4"))
+        self.assertIn("Bu bilgi elimde yok.", run("Hafızadaki rengim ne?"))
+        self.assertEqual(expected, [])
+        self.assertNotIn("turkuaz", captured[-1][1])
+        self.assertNotIn("Sonuç dört.", captured[-1][1])
+
     def test_two_independent_turns_keep_actual_provider(self):
         self.session("Merhaba\nBir renk söyle\n", {}, {"reply": "Mavi"})
         turns = self.memory.history(self.conversation)
@@ -293,17 +694,17 @@ class TextSessionTests(unittest.TestCase):
                      dict(kind="task", missing_fields=["reference"]))
         first = self.memory.history(self.conversation)[0]
         selected = [{"kind": "last_output", "reference_id": first.request.request_id}]
-        self.session("Başka bir konu\n", dict(references=selected))
+        self.session("Başka bir konu\n", dict(references=selected), allow_remote_recall=True)
         self.assertIsNotNone(self.memory.open_question(self.conversation))
         recent = self.memory.history(self.conversation)[-1].request.request_id
         rejected = self.session("Önceki sorum için onu kastettim\n",
                                 dict(relation="continue", references=[
-                                    {"kind": "last_output", "reference_id": recent}]))
+                                    {"kind": "last_output", "reference_id": recent}]), allow_remote_recall=True)
         self.assertNotIn("Kaynak: resolved", rejected)
         self.assertIn("Hangi önceki yanıtı", rejected)
         self.assertIsNotNone(self.memory.open_question(self.conversation))
         output = self.session("Önceki sorum için ilk yanıtı kastettim\n",
-                              dict(relation="continue", references=selected))
+                              dict(relation="continue", references=selected), allow_remote_recall=True)
         self.assertIn("Kaynak: resolved", output)
         self.assertIsNone(self.memory.open_question(self.conversation))
 
@@ -318,11 +719,11 @@ class TextSessionTests(unittest.TestCase):
         recent = self.memory.history(self.conversation)[-1].request.request_id
         rejected = self.session("Önceki sorum için bunu kastettim\n",
                                 dict(relation="continue", references=[
-                                    {"kind": "last_output", "reference_id": recent}]))
+                                    {"kind": "last_output", "reference_id": recent}]), allow_remote_recall=True)
         self.assertIn("Hangi önceki yanıtı", rejected)
         self.assertIsNotNone(self.memory.open_question(self.conversation))
         output = self.session("İlk renk yanıtını kastettim\n",
-                              dict(relation="continue", references=selected))
+                              dict(relation="continue", references=selected), allow_remote_recall=True)
         self.assertIn("Kaynak: resolved", output)
         self.assertIsNone(self.memory.open_question(self.conversation))
 
