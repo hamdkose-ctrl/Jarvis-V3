@@ -21,6 +21,9 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_document_versions.DocumentVersionTests.test_version_comparison_reports_original_coordinates",
+    "test_document_versions.DocumentVersionTests.test_duplicate_coordinates_and_inconsistent_digest_rejected",
+    "test_document_versions.DocumentVersionTests.test_xlsx_numeric_cells_only_with_source_locations",
     "test_ocr_conversion.OCRConversionTests.test_ocr_word_coordinates_and_confidence",
     "test_ocr_conversion.OCRConversionTests.test_ocr_invalid_empty_and_duplicate_results_rejected",
     "test_ocr_conversion.OCRConversionTests.test_text_export_reopens_and_never_overwrites",

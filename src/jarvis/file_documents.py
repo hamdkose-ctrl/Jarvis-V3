@@ -32,6 +32,7 @@ class SelectedFile:
 class SourceValue:
     location: str
     text: str
+    kind: str = "text"
 
 
 @dataclass(frozen=True, slots=True)

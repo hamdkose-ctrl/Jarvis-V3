@@ -54,12 +54,12 @@ def decode_structured(raw, suffix, limits):
     values, limitations = [], []
     chars = 0
 
-    def emit(location, text):
+    def emit(location, text, kind="text"):
         nonlocal chars
         chars += len(text)
         if len(values) >= limits.values or chars > limits.characters:
             raise FileObservationError("output_budget_exceeded")
-        values.append(SourceValue(location, text))
+        values.append(SourceValue(location, text, kind))
 
     try:
         if suffix == ".pdf":
@@ -118,7 +118,9 @@ def decode_structured(raw, suffix, limits):
                                 location += ":formula"
                             if cell.data_type == "e":
                                 limitations.append(location + ":cell_error")
-                            emit(location, str(cell.value))
+                            kind = {"n": "number", "f": "formula", "e": "error",
+                                    "b": "boolean", "d": "date"}.get(cell.data_type, "text")
+                            emit(location, str(cell.value), kind)
             finally:
                 book.close()
             limitations.append("xlsx_formulas_not_calculated_formats_not_verified")
