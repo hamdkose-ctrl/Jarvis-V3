@@ -432,7 +432,7 @@ raise SystemExit(app.main())
     def test_reflex_does_not_open_configured_model_or_consume_brain_fallback(self):
         calls = []
 
-        async def answer(hub, profile, context, catalog, *, route, allow_alternative, allow_remote_recall, on_event):
+        async def answer(hub, profile, context, catalog, *, route, allow_alternative, allow_remote_recall, lookup_record, on_event):
             calls.append(context.request.text)
             return BrainTurn(BrainDecision(
                 context.request, DecisionKind.CHAT, "chat", reply="Anladım."), 0,
@@ -451,7 +451,7 @@ raise SystemExit(app.main())
     def test_natural_read_uses_worker_receipt_instead_of_model_claim(self):
         from jarvis.decision import ActionProposal, Argument, GoalRelation, TaskShape
 
-        async def answer(hub, profile, context, catalog, *, route, allow_alternative, allow_remote_recall, on_event):
+        async def answer(hub, profile, context, catalog, *, route, allow_alternative, allow_remote_recall, lookup_record, on_event):
             decision = BrainDecision(context.request, DecisionKind.TASK, "clock",
                                      relation=GoalRelation.NEW, task_shape=TaskShape.DIRECT,
                                      action=ActionProposal("clock.read", (Argument("zone", "local"),)),
@@ -487,7 +487,7 @@ raise SystemExit(app.main())
                 gate.release(handle)
                 yield gate.final(handle, text)
 
-        async def answer(hub, profile, context, catalog, *, route, allow_alternative, allow_remote_recall, on_event):
+        async def answer(hub, profile, context, catalog, *, route, allow_alternative, allow_remote_recall, lookup_record, on_event):
             received.append(context.request.source)
             action = (ActionProposal("clock.read", (Argument("zone", "local"),))
                       if len(received) == 1 else
@@ -555,7 +555,7 @@ raise SystemExit(app.main())
             gate.release(handle)
             yield gate.final(handle, text)
 
-        async def answer(hub, profile, context, catalog, *, route, allow_alternative, allow_remote_recall, on_event):
+        async def answer(hub, profile, context, catalog, *, route, allow_alternative, allow_remote_recall, lookup_record, on_event):
             received.append(context.request.request_id)
             result = BrainDecision(
                 context.request, DecisionKind.TASK, "tek ayar", relation=GoalRelation.NEW,
@@ -613,7 +613,7 @@ raise SystemExit(app.main())
         from jarvis.decision import ActionProposal, Argument, GoalRelation, TaskShape
         from jarvis.windows_device import WindowsDevice
 
-        async def answer(hub, profile, context, catalog, *, route, allow_alternative, allow_remote_recall, on_event):
+        async def answer(hub, profile, context, catalog, *, route, allow_alternative, allow_remote_recall, lookup_record, on_event):
             decision = BrainDecision(context.request, DecisionKind.TASK, "device",
                                      relation=GoalRelation.NEW, task_shape=TaskShape.DIRECT,
                                      action=ActionProposal("pc.set_brightness", (Argument("level", 48),)),
@@ -658,7 +658,7 @@ raise SystemExit(app.main())
             date,
         ))
 
-        async def answer(hub, profile, context, catalog, *, route, allow_alternative, allow_remote_recall, on_event):
+        async def answer(hub, profile, context, catalog, *, route, allow_alternative, allow_remote_recall, lookup_record, on_event):
             return BrainTurn(next(outputs)(context.request), 5, route.provider_id, route.model_id)
 
         stdout = StringIO()

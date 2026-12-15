@@ -64,6 +64,24 @@ class ConversationContext:
                        question_sources=tuple(t for t in self.question_sources if visible(t)),
                        private_replies=frozenset())
 
+    def current_session_model_view(self):
+        """Keep an active exchange without exporting persisted transcript or references."""
+        session_id = self.request.session_id
+        history = tuple(turn for turn in self.history if turn.request.session_id == session_id)
+        sources = tuple(turn for turn in self.question_sources if turn.request.session_id == session_id)
+        visible = {turn.request.request_id for turn in (*history, *sources)}
+        question = self.open_question
+        if question is not None and question.request_id not in visible and not sources:
+            question, sources = None, ()
+        observed = {turn.request.request_id for turn in (*history, *sources) if turn.reply is not None}
+        candidates = self.candidates
+        if candidates is not None:
+            candidates = replace(candidates, candidates=tuple(
+                item for item in candidates.candidates
+                if item.kind is not CandidateKind.LAST_OUTPUT or item.candidate_id in observed))
+        return replace(self, preferences=(), history=history, open_question=question,
+                       question_sources=sources, candidates=candidates)
+
     def __post_init__(self) -> None:
         require_identifier(self.conversation_id, "conversation id")
         if not isinstance(self.request, Request):

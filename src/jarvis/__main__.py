@@ -456,6 +456,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     turn = asyncio.run(brain_decide(
                         hub, profile, context, catalog, route=route,
                         allow_alternative=allow_alternative, allow_remote_recall=allow_remote_recall,
+                        lookup_record=lambda: memory.match_knowledge(conversation_id, request),
                         on_event=lambda event: write_event(log, event)))
                 except ProviderError as error:
                     record(log, session_id, "model.failed", "error", received,

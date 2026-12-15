@@ -296,7 +296,7 @@ class MemoryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.memory.record_reply(conv, self.request.request_id, "kısa", provider_id="p",
                 model_id="m", created_at=self.now,
-                memory_sources=prompt_memory_sources(old, include_recall=False))
+                memory_sources=prompt_memory_sources(old))
 
     def test_forgetting_preference_removes_replies_across_revisions(self):
         from jarvis.brain import prompt_memory_sources
@@ -309,7 +309,7 @@ class MemoryTests(unittest.TestCase):
             self.memory.record_request(conv, req, origin=self.origin)
             ctx = build_context(self.memory, conv, req, origin=self.origin)
             self.memory.record_reply(conv, req.request_id, value, provider_id="p", model_id="m",
-                                     created_at=when, memory_sources=prompt_memory_sources(ctx, include_recall=False))
+                                     created_at=when, memory_sources=prompt_memory_sources(ctx))
         self.assertTrue(Memory(self.profile).delete_preference("tone:color"))
         self.assertEqual([turn.reply for turn in self.memory.history(conv)], [None, None])
 

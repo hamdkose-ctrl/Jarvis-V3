@@ -9,7 +9,7 @@ import sqlite3
 from uuid import uuid4
 
 from .datapolicy import contains_secret
-from .retrieval import literal_score, terms
+from .retrieval import has_label, literal_score, terms
 from .paths import ProfilePaths
 from .request import (
     ContextReference, Request, RequestOrigin, RequestSource, UIInput,
@@ -609,6 +609,29 @@ class Memory:
                 "INSERT INTO knowledge (key, value, source, updated_at) VALUES (?, ?, ?, ?)",
                 (key, value, source, updated_at.isoformat()))
             return Knowledge(key, value, source, cursor.lastrowid, updated_at)
+
+    def match_knowledge(self, conversation_id: str, request: Request) -> Knowledge | None:
+        """Read a single explicit label locally; this is not model-context sharing."""
+        if not isinstance(request, Request):
+            raise ValueError("trusted knowledge request required")
+        with self._transaction() as db:
+            self._conversation(db, conversation_id)
+            current = db.execute("SELECT * FROM turns WHERE conversation_id=? AND request_id=?",
+                                 (conversation_id, request.request_id)).fetchone()
+            if current is None or self._turn(current).request != request:
+                raise ValueError("unknown or conflicting knowledge request")
+            matched = None
+            for row in db.execute("SELECT * FROM knowledge WHERE updated_at<=?",
+                                  (request.created_at.isoformat(),)):
+                if not has_label(request.text or "", row["key"]):
+                    continue
+                if matched is not None:
+                    return None  # Ambiguous, even if one record would normally rank lower.
+                entry = self._knowledge(row)
+                if contains_secret(" ".join((entry.key, entry.value, entry.source))):
+                    return None
+                matched = entry
+            return matched
 
     def knowledge(self, *, limit=100) -> tuple[Knowledge, ...]:
         limit = self._limit(limit)

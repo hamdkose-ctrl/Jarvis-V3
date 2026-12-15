@@ -101,7 +101,7 @@ Etkileşimli Windows terminalinde desteklenen Brain rotasındaki serbest «Ekran
 
 ## 07 — Tek konuşma ekranı ve ses
 
-Yerel konuşma ekranı aynı JARVIS oturumunu kullanır. Yazı, açık mikrofon turu, geçmiş ve doğrulanan sonuçlar aynı oturumdan geçer; arayüz kendi görevi veya izni üretmez. Yalnız yazılı ekran için `python -m jarvis --desktop` kullanılabilir. Kişisel JARVIS metin ve ses için önce Groq'u, kota veya geçici erişim engelinde Cloudflare'ı kullanır. Gemini otomatik rotaya girmez. Yerel Brain yalnız açıkça seçildiğinde kullanılır. Kayıtlı tercihler ve geniş hafızanın uzak modele paylaşımı varsayılan kapalıdır. Açıkça geniş hafıza paylaşımı seçilse de alternatif sağlayıcı için ayrıca izin gerekir. Sesli giriş için yerel ses modellerini seç:
+Yerel konuşma ekranı aynı JARVIS oturumunu kullanır. Yazı, açık mikrofon turu, geçmiş ve doğrulanan sonuçlar aynı oturumdan geçer; arayüz kendi görevi veya izni üretmez. Yalnız yazılı ekran için `python -m jarvis --desktop` kullanılabilir. Kişisel JARVIS metin ve ses için önce Groq'u, kota veya geçici erişim engelinde Cloudflare'ı kullanır. Gemini otomatik rotaya girmez. Yerel Brain yalnız açıkça seçildiğinde kullanılır. Kayıtlı tercihler ve geniş hafızanın uzak modele paylaşımı varsayılan kapalıdır. Önceki oturumun metni de bu izin olmadan uzak modele gönderilmez. Kayıt sorularında doğrulanmış değer PC'de okunur. Açıkça geniş hafıza paylaşımı seçilse de alternatif sağlayıcı için ayrıca izin gerekir. Sesli giriş için yerel ses modellerini seç:
 
 ```powershell
 uv sync --locked --extra voice

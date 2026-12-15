@@ -134,7 +134,8 @@ class BrainDecideTests(BrainCase):
 
     async def call(self, context, answer):
         self.adapter.answer = answer
-        return await decide(self.providers, self.profile, context, self.catalog, route=self.route)
+        return await decide(self.providers, self.profile, context, self.catalog, route=self.route,
+                            lookup_record=lambda: self.memory.match_knowledge(self.conversation, context.request))
 
     async def test_remote_reply_does_not_send_saved_preference_without_memory_consent(self):
         self.memory.set_preference("fixture-style", "STYLE_MARKER_725",

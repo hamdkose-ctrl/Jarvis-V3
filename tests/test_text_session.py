@@ -234,15 +234,60 @@ class TextSessionTests(unittest.TestCase):
         return ModelReply(route.model_id, json.dumps(dict(schema_version=1,
                                                          kind="brain_decision", payload=payload)))
 
-    def session(self, text, *answers):
+    def session(self, text, *answers, allow_remote_recall=False):
         self.answers = list(answers)
         output = io.StringIO()
         with patch("sys.stdin", io.StringIO(text)), redirect_stdout(output):
             self.assertEqual(text_session(self.profile, perf_counter(), hub=self.hub,
                                           route=self.primary, allow_alternative=True,
+                                          allow_remote_recall=allow_remote_recall,
                                           conversation_id=self.conversation), 0)
         self.assertEqual(self.answers, [])
         return output.getvalue()
+
+    def test_default_cloud_reads_local_record_without_sending_value(self):
+        fact = self.memory.set_knowledge("favori renk kodum", "VALUE_MARKER_941",
+                                         source="fixture", updated_at=datetime.now(timezone.utc))
+        request = "Kayıtlı favori renk kodum neydi?"
+        choices = {"memory_question": True, "reply": "Tahmin: DUMMY"}
+        prompts = []
+        original = self.generate
+        async def capture(route, call, **kwargs):
+            prompts.extend(message.text for message in call.messages)
+            return await original(route, call, **kwargs)
+        with patch.object(self, "generate", capture):
+            # ProviderBinding was created with this adapter instance.
+            out = self.session(request + "\n", choices)
+            self.assertIn(fact.value, out)
+            self.assertNotIn("DUMMY", out)
+            self.assertTrue(self.memory.delete_knowledge(fact.key, expected_version=fact.version))
+            after = self.session(request + "\n", choices)
+            self.assertIn("kayıt bulamadım", after)
+            self.assertNotIn(fact.value, after)
+        self.assertTrue(prompts)
+        self.assertNotIn(fact.value, " ".join(prompts))
+
+    def test_reopened_history_stays_local_but_current_session_still_reaches_brain(self):
+        old_origin = RequestOrigin(uuid4().hex, "local", self.profile.root.name, RequestSource.TEXT)
+        past = old_origin.create(uuid4().hex, datetime.now(timezone.utc), text="PAST_MARKER_673")
+        self.memory.record_request(self.conversation, past, origin=old_origin)
+        self.memory.record_reply(self.conversation, past.request_id, "PAST_REPLY_673",
+                                 provider_id=None, model_id=None, created_at=datetime.now(timezone.utc))
+        prompts = []
+        original = self.generate
+        async def capture(route, call, **kwargs):
+            if route != self.primary:
+                prompts.append("\n".join(message.text for message in call.messages))
+            return await original(route, call, **kwargs)
+        with patch.object(self, "generate", capture):
+            self.session("THIS_SESSION_491\nBu neydi?\n", {}, {})
+        self.assertEqual(len(prompts), 2)
+        self.assertIn("THIS_SESSION_491", prompts[1])
+        for prompt in prompts:
+            self.assertNotIn("PAST_MARKER_673", prompt)
+            self.assertNotIn("PAST_REPLY_673", prompt)
+            self.assertNotIn(past.request_id, prompt)
+        self.assertEqual(self.memory.history(self.conversation)[0].reply, "PAST_REPLY_673")
 
     def test_resume_renders_pending_reply_once_without_replaying_the_effect(self):
         from unittest.mock import Mock
@@ -414,17 +459,17 @@ class TextSessionTests(unittest.TestCase):
                      dict(kind="task", missing_fields=["reference"]))
         first = self.memory.history(self.conversation)[0]
         selected = [{"kind": "last_output", "reference_id": first.request.request_id}]
-        self.session("Başka bir konu\n", dict(references=selected))
+        self.session("Başka bir konu\n", dict(references=selected), allow_remote_recall=True)
         self.assertIsNotNone(self.memory.open_question(self.conversation))
         recent = self.memory.history(self.conversation)[-1].request.request_id
         rejected = self.session("Önceki sorum için onu kastettim\n",
                                 dict(relation="continue", references=[
-                                    {"kind": "last_output", "reference_id": recent}]))
+                                    {"kind": "last_output", "reference_id": recent}]), allow_remote_recall=True)
         self.assertNotIn("Kaynak: resolved", rejected)
         self.assertIn("Hangi önceki yanıtı", rejected)
         self.assertIsNotNone(self.memory.open_question(self.conversation))
         output = self.session("Önceki sorum için ilk yanıtı kastettim\n",
-                              dict(relation="continue", references=selected))
+                              dict(relation="continue", references=selected), allow_remote_recall=True)
         self.assertIn("Kaynak: resolved", output)
         self.assertIsNone(self.memory.open_question(self.conversation))
 
@@ -439,11 +484,11 @@ class TextSessionTests(unittest.TestCase):
         recent = self.memory.history(self.conversation)[-1].request.request_id
         rejected = self.session("Önceki sorum için bunu kastettim\n",
                                 dict(relation="continue", references=[
-                                    {"kind": "last_output", "reference_id": recent}]))
+                                    {"kind": "last_output", "reference_id": recent}]), allow_remote_recall=True)
         self.assertIn("Hangi önceki yanıtı", rejected)
         self.assertIsNotNone(self.memory.open_question(self.conversation))
         output = self.session("İlk renk yanıtını kastettim\n",
-                              dict(relation="continue", references=selected))
+                              dict(relation="continue", references=selected), allow_remote_recall=True)
         self.assertIn("Kaynak: resolved", output)
         self.assertIsNone(self.memory.open_question(self.conversation))
 
