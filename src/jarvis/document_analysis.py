@@ -44,13 +44,36 @@ class TableReport:
         return not self.problems
 
 
+@dataclass(frozen=True, slots=True)
+class SearchReport:
+    matches: tuple[CitedValue, ...]
+    failures: tuple[ReadFailure, ...]
+    limitations: tuple[tuple[SelectedFile, str], ...]
+
+    @property
+    def complete(self):
+        return not self.failures and not self.limitations
+
+
 def literal_matches(reads, needle):
-    """Literal data search, not semantic routing; report original positions."""
+    """Literal data search with original positions and explicit partial coverage."""
     if not isinstance(needle, str) or not needle:
         raise ValueError("nonempty_search_required")
-    return tuple(CitedValue(doc.source, doc.digest, value)
-                 for doc in reads if isinstance(doc, DocumentRead)
-                 for value in doc.values if needle.casefold() in value.text.casefold())
+    docs = tuple(reads)
+    if not docs:
+        raise ValueError("observed_documents_required")
+    matches, failures, limitations = [], [], []
+    query = needle.casefold()
+    for doc in docs:
+        if isinstance(doc, ReadFailure):
+            failures.append(doc)
+        elif isinstance(doc, DocumentRead):
+            limitations.extend((doc.source, item) for item in doc.limitations)
+            matches.extend(CitedValue(doc.source, doc.digest, value)
+                           for value in doc.values if query in value.text.casefold())
+        else:
+            raise ValueError("observed_documents_required")
+    return SearchReport(tuple(matches), tuple(failures), tuple(limitations))
 
 
 def _csv_records(doc):
@@ -117,6 +140,8 @@ def _group_tables(reads, *, group_column, amount_column, include_identical,
             or group_column == amount_column or type(include_identical) is not bool):
         raise ValueError("explicit_table_schema_required")
     docs = tuple(reads)
+    if not docs:
+        raise ValueError("observed_documents_required")
     seen = {}
     for doc in docs:
         if isinstance(doc, DocumentRead):
@@ -259,8 +284,11 @@ def compare_keyed_tables(reads, *, key_column, value_column, sheet_name=None):
             or (sheet_name is not None and (not isinstance(sheet_name, str)
                                             or not sheet_name or ":" in sheet_name))):
         raise ValueError("explicit_table_schema_required")
+    docs = tuple(reads)
+    if not docs:
+        raise ValueError("observed_documents_required")
     groups, problems, limitations = {}, [], []
-    for doc in reads:
+    for doc in docs:
         if isinstance(doc, ReadFailure):
             problems.append(RowProblem(doc.source, None, doc.reason))
             continue

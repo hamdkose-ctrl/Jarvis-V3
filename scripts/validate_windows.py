@@ -21,6 +21,9 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_document_analysis.DocumentAnalysisTests.test_search_partial_and_empty_input_are_not_success",
+    "test_document_analysis.DocumentAnalysisTests.test_empty_table_input_is_not_success",
+    "test_keyed_tables.KeyedTableTests.test_empty_input_is_not_success",
     "test_keyed_tables.KeyedTableTests.test_real_conflict_across_reordered_columns_and_rows",
     "test_keyed_tables.KeyedTableTests.test_duplicate_keys_are_not_silently_overwritten",
     "test_keyed_tables.KeyedTableTests.test_unreadable_missing_and_blank_values_visible",

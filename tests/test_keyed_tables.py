@@ -63,3 +63,7 @@ class KeyedTableTests(unittest.TestCase):
         self.assertEqual([g.key for g in result.conflicts], ["001"])
         with self.assertRaisesRegex(ValueError, "explicit_table_schema_required"):
             compare_keyed_tables((), key_column="id", value_column="id")
+
+    def test_empty_input_is_not_success(self):
+        with self.assertRaisesRegex(ValueError, "observed_documents_required"):
+            self.compare(())

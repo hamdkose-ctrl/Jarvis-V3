@@ -66,6 +66,22 @@ class DocumentAnalysisTests(unittest.TestCase):
         reads = self.read((("a.txt", "ilk\nAnkara".encode()),
                            ("b.csv", "şehir\nANKARA".encode())))
         found = literal_matches(reads, "ankara")
+        self.assertTrue(found.complete)
+        found = found.matches
         self.assertEqual([(v.source.path.name, v.value.location) for v in found],
                          [("a.txt", "line:2"), ("b.csv", "record:2:column:1")])
         self.assertEqual(len({v.digest for v in found}), 2)
+
+    def test_search_partial_and_empty_input_are_not_success(self):
+        reads = self.read((("a.txt", b"Ankara"), ("bad.txt", b"\xff")))
+        result = literal_matches(reads, "ankara")
+        self.assertEqual([hit.value.text for hit in result.matches], ["Ankara"])
+        self.assertFalse(result.complete)
+        self.assertEqual(result.failures[0].source.path.name, "bad.txt")
+        self.assertEqual(result.failures[0].reason, "unreadable_text")
+        with self.assertRaisesRegex(ValueError, "observed_documents_required"):
+            literal_matches((), "ankara")
+
+    def test_empty_table_input_is_not_success(self):
+        with self.assertRaisesRegex(ValueError, "observed_documents_required"):
+            group_csv((), group_column="team", amount_column="amount", include_identical=True)
