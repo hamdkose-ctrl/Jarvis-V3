@@ -36,6 +36,33 @@ def contains_words(haystack: tuple[str, ...], needle: tuple[str, ...]) -> bool:
 
 _TURKISH_HIGH_VOWEL = dict(zip("aeıioöuü", "ıiıiuüuü"))
 _TURKISH_HARD_CONSONANT = dict(zip("cğbd", "çkpt"))
+_TURKISH_SOFT_CONSONANT = {hard: soft for soft, hard in _TURKISH_HARD_CONSONANT.items()}
+
+
+def _consonant_pair(stem: str, *, softened: bool) -> str | None:
+    """Narrow reversible pairs; -nk/-ng also occurs in a one-vowel stem."""
+    special = "ng" if softened else "nk"
+    if stem.endswith(special):
+        return stem[:-1] + ("k" if softened else "g")
+    if sum(ch in _TURKISH_HIGH_VOWEL for ch in stem) < 2:
+        return None
+    pair = (_TURKISH_HARD_CONSONANT if softened else _TURKISH_SOFT_CONSONANT).get(stem[-1])
+    return stem[:-1] + pair if pair else None
+
+
+def _vowel_possessives(word: str) -> set[str]:
+    """The same vowel-final noun in first/third-person possessive forms."""
+    stem = word
+    if len(word) > 2 and word[-2] in "ms" and word[-3] in _TURKISH_HIGH_VOWEL:
+        if word[-1] == _TURKISH_HIGH_VOWEL[word[-3]]:
+            stem = word[:-2]
+    elif len(word) > 1 and word.endswith("m") and word[-2] in _TURKISH_HIGH_VOWEL:
+        stem = word[:-1]
+    vowel = _TURKISH_HIGH_VOWEL.get(stem[-1])
+    if stem == word or len(stem) < 3 or vowel is None:
+        return set()
+    return {stem + "s" + vowel, stem + "m", stem + "m" + vowel}
+
 
 
 def _possessive_forms(query: tuple[str, ...], mention: tuple[str, ...], *,
@@ -75,6 +102,16 @@ def observed_record_names(query: tuple[str, ...], mention: tuple[str, ...]) -> f
     names = {mention} if observed else set()
     names.update(_possessive_forms(query, mention, observed=observed))
     prefix, final = mention[:-1], mention[-1]
+    if observed and prefix:
+        # Reverse the same narrow inflections for a plain lookup so two
+        # stored spellings remain ambiguous, even when one is an exact hit.
+        names.update((*prefix, form) for form in _vowel_possessives(final))
+        counterpart = _consonant_pair(final, softened=False)
+        last_vowel = next((ch for ch in reversed(final) if ch in _TURKISH_HIGH_VOWEL), None)
+        if counterpart and last_vowel:
+            vowel = _TURKISH_HIGH_VOWEL[last_vowel]
+            possessed = counterpart + vowel
+            names.update((*prefix, form) for form in (possessed, possessed + "m", possessed + "m" + vowel))
     stem, vowel = final[:-1], final[-1]
     if vowel == "m" and len(final) > 2:
         stem, vowel = final[:-2], final[-2]
@@ -87,7 +124,7 @@ def observed_record_names(query: tuple[str, ...], mention: tuple[str, ...]) -> f
         return frozenset(names)
 
     shorter, longer = stem + vowel, stem + vowel + "m" + vowel
-    hardened = _TURKISH_HARD_CONSONANT.get(stem[-1]) if len(vowels) >= 2 else None
+    hardened = _consonant_pair(stem, softened=True)
     if not observed and not (hardened and final == shorter
                              and contains_words(query, (*prefix, longer))):
         return frozenset(names)
@@ -96,7 +133,7 @@ def observed_record_names(query: tuple[str, ...], mention: tuple[str, ...]) -> f
     if prefix or hardened:
         names.update((*prefix, variant) for variant in (shorter, shorter + "m", longer))
     if hardened:
-        names.add((*prefix, stem[:-1] + hardened))
+        names.add((*prefix, hardened))
     return frozenset(names)
 
 

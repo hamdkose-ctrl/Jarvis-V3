@@ -370,6 +370,40 @@ class TextSessionTests(unittest.TestCase):
         self.assertIn("kayıt bulamadım", out)
         self.assertNotIn(other.value, out)
 
+    def test_memory_resolves_possessives_and_rejects_two_spellings_in_both_directions(self):
+        now = datetime.now(timezone.utc)
+
+        def save(key, marker):
+            return self.memory.set_knowledge(key, marker, source="fixture-audit", updated_at=now)
+
+        def ask(mention):
+            return self.session(f"{mention} neydi?\n", {
+                "memory_question": True, "reply": "Tahmin",
+                "memory_target": {"label": mention, "mention": mention},
+            })
+
+        phone = save("telefon numarası", "AUDIT_PHONE_127")
+        colour = save("favori renk", "AUDIT_COLOR_618")
+        unrelated = save("iş telefonu numarası", "AUDIT_OTHER_706")
+        for mention, selected in (("telefon numaramı", phone), ("favori rengimi", colour)):
+            with self.subTest(mention=mention):
+                out = ask(mention)
+                self.assertIn(selected.value, out)
+                self.assertNotIn(unrelated.value, out)
+
+        flower = save("favori çiçek", "AUDIT_FLOWER_418")
+        alias = save("favori çiçeği", "AUDIT_ALIAS_906")
+        for mention in ("favori çiçek", "favori çiçeği", "favori çiçeğimi"):
+            with self.subTest(mention=mention):
+                out = ask(mention)
+                self.assertIn("kayıt bulamadım", out)
+                self.assertNotIn(flower.value, out)
+                self.assertNotIn(alias.value, out)
+        self.assertTrue(self.memory.delete_knowledge(phone.key, expected_version=phone.version))
+        out = ask("telefon numaramı")
+        self.assertIn("kayıt bulamadım", out)
+        self.assertNotIn(unrelated.value, out)
+
     def test_memory_target_requires_agreement_and_finds_collisions_before_model_label(self):
         now = datetime.now(timezone.utc)
         flower = self.memory.set_knowledge("favori çiçek", "FLOWER_CASE_427",
