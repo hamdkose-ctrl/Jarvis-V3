@@ -1,0 +1,6 @@
+[
+ {"id":"quiet-01","wav":"recordings/quiet-01.wav","reference":"sesi yirmi üç yap","critical":true,"condition":"quiet","speech_end_s":2.0},
+ {"id":"pause-01","wav":"recordings/pause-01.wav","reference":"ekranı kırk yap ama sesi değiştirme","critical":true,"condition":"hesitation","speech_end_s":4.0},
+ {"id":"negation-01","wav":"recordings/negation-01.wav","reference":"sesi sakın açma","critical":true,"condition":"noise","speech_end_s":2.0},
+ {"id":"silence-01","wav":"recordings/silence-01.wav","reference":"","critical":false,"condition":"background-noise","speech_end_s":null}
+]

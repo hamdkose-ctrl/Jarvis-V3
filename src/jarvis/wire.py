@@ -15,7 +15,7 @@ from .capability import (
 )
 from .decision import (
     ActionProposal, Argument, BrainDecision, DecisionKind, ExpertProposal,
-    GoalRelation, TaskShape,
+    GoalRelation, LocalEffect, TaskShape,
 )
 from .planning import PlanProposal, PlanStep, StepInput, validate_catalog
 from .request import (
@@ -106,7 +106,10 @@ def _payload(raw: str, kind: str) -> dict:
             or envelope["schema_version"] != SCHEMA_VERSION
             or type(envelope["kind"]) is not str or envelope["kind"] != kind):
         raise ValueError("wrong contract version or kind")
-    return envelope["payload"]
+    payload = envelope["payload"]
+    if type(payload) is not dict:
+        raise ValueError("contract payload object required")
+    return payload
 
 
 def _record(cls, raw_record, **converters):
@@ -150,7 +153,10 @@ def _reference(value):
 
 
 def _references(value):
-    return _array(value, _reference)
+    try:
+        return _array(value, _reference)
+    except ValueError:
+        raise ValueError('references: her öğe yalnız "kind" ve "reference_id" içermeli.') from None
 
 
 def _value(value):
@@ -170,6 +176,8 @@ def _proposal_payload(raw, kind, cls, request):
         raise ValueError("trusted request required")
     names = [item.name for item in fields(cls) if item.name != "request"]
     payload = _payload(raw, kind)
+    if cls is BrainDecision and type(payload) is dict and "local_effect" not in payload:
+        payload = {**payload, "local_effect": None}
     # Correlation is the trusted caller's binding, not model evidence: an echoed id
     # is optional, and a wrong one is still rejected instead of being rewritten.
     expected = set(names)
@@ -194,7 +202,7 @@ def _validate_action(action, hub, references):
     # Goal references are control targets, not domain resource arguments.
     check_references(tuple(arg.value for arg in action.arguments
                            if isinstance(arg.value, ContextReference)),
-                     tuple(ref for ref in references if ref.kind != "goal"))
+                     tuple(ref for ref in references if ref.kind not in ("goal", "goal_question")))
     return entry
 
 
@@ -221,9 +229,16 @@ def decode_brain_decision(raw: str, *, request: Request, hub: CapabilityHub,
         task_shape=_optional(lambda value: _enum(TaskShape, value)),
         references=_references, missing_fields=lambda value: _array(value, lambda item: item),
         action=_optional(_action),
+        local_effect=_optional(lambda value: _record(LocalEffect, value)),
     )
     known = _available(request, available_references)
     check_references(decision.references, known)
+    if decision.kind is DecisionKind.TASK and decision.relation in (
+            GoalRelation.PAUSE, GoalRelation.RESUME, GoalRelation.CANCEL):
+        targets = sum(ref.kind == "goal" for ref in decision.references)
+        missing_goal = "goal" in decision.missing_fields
+        if not ((targets == 1 and not missing_goal) or (targets == 0 and missing_goal)):
+            raise ValueError('Tek gözlenen goal referansı ya da missing_fields=["goal"] gerekli.')
     if decision.domain_id is not None or decision.expert_id is not None:
         if not any((decision.domain_id is None or card.domain_id == decision.domain_id)
                    and (decision.expert_id is None or card.expert_id == decision.expert_id)
@@ -273,6 +288,7 @@ def decode_plan_proposal(raw: str, *, request: Request, goal: GoalIdentity,
                          version: int, plan_version: int, lifecycle: GoalLifecycle,
                          shape: TaskShape, hub: CapabilityHub,
                          expected_expert_id: str | None = None,
+                         expected_domain_id: str | None = None,
                          available_references: tuple[ContextReference, ...] = ()) -> PlanProposal:
     """Decode against caller-owned snapshot and shape; never install or dispatch.
 
@@ -300,7 +316,8 @@ def decode_plan_proposal(raw: str, *, request: Request, goal: GoalIdentity,
         raise ValueError("plan snapshot mismatch")
     validate_catalog(proposal, hub,
                      available_references=_available(request, available_references),
-                     expected_expert_id=expected_expert_id)
+                     expected_expert_id=expected_expert_id,
+                     expected_domain_id=expected_domain_id)
     return proposal
 
 
@@ -314,16 +331,20 @@ def _problem(value):
 
 
 def decode_worker_result(raw: str, *, expected: Correlation, capability: Capability,
+                         proposal: ActionProposal,
                          available_references: tuple[ContextReference, ...] = ()) -> WorkerResult:
-    if not isinstance(expected, Correlation) or not isinstance(capability, Capability):
+    if (not isinstance(expected, Correlation) or not isinstance(capability, Capability)
+            or not isinstance(proposal, ActionProposal)
+            or proposal.capability_id != capability.capability_id):
         raise ValueError("trusted execution identity required")
     result = _record(
         WorkerResult, _payload(raw, "worker_result"), correlation=_correlation,
         status=lambda value: _enum(ResultStatus, value),
         effect=lambda value: _enum(EffectState, value),
         value=_value, evidence=_references, problem=_optional(_problem),
+        arguments=lambda value: _array(value, _argument),
     )
-    if result.correlation != expected or result.capability_id != capability.capability_id:
+    if not result.matches_execution(expected, proposal):
         raise ValueError("worker execution identity mismatch")
     check_references(result.evidence, available_references)
     if isinstance(result.value, ContextReference):

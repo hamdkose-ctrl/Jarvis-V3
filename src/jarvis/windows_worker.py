@@ -1,0 +1,218 @@
+"""One typed Windows Worker. Only observed postconditions can become receipts."""
+
+import asyncio
+from datetime import datetime
+from pathlib import Path
+from threading import Event, Lock
+from time import monotonic
+
+from .capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
+from .catalog import Catalog, CatalogEntry
+from .core import Authorization, Instruction
+from .decision import ActionProposal, Argument
+from .request import ContextReference
+from .runtime import Correlation, EffectState, ResultStatus, RuntimeProblem, WorkerResult
+from .windows_device import APPLICATIONS, Level, Window, WindowsDevice, installation_paths
+
+WINDOW_WAIT = 5.0
+_READ_ONLY = frozenset(("clock.read", "date.read"))
+
+
+def read_instruction(request, proposal):
+    """Bind trusted local clock/date arguments; never grants a write."""
+    if proposal is not None and proposal.capability_id in _READ_ONLY:
+        return Instruction(request, ActionProposal(proposal.capability_id, (Argument("zone", "local"),)))
+    return None
+
+
+def _observation(correlation, capability_id):
+    return ContextReference("windows_observation", correlation.attempt_id + "." + capability_id)
+
+
+def _verify(authorization, result):
+    proposal = authorization.proposal
+    key = proposal.capability_id
+    expected = proposal.arguments[0].value
+    if result.evidence != (_observation(result.correlation, key),):
+        return False
+    if key == "clock.read":
+        try:
+            return expected == "local" and datetime.strptime(result.value, "%H:%M:%S").strftime("%H:%M:%S") == result.value
+        except (TypeError, ValueError):
+            return False
+    if key == "date.read":
+        try:
+            return expected == "local" and datetime.strptime(result.value, "%Y-%m-%d").date().isoformat() == result.value
+        except (TypeError, ValueError):
+            return False
+    if key in ("pc.set_volume", "pc.set_brightness"):
+        return type(result.value) is int and 0 <= expected <= 100 and result.value == expected
+    return key in ("pc.open_app", "pc.close_app") and result.value is (key == "pc.open_app")
+
+_ZONE = ArgumentSpec("zone", ValueKind.TEXT)
+_LEVEL = ArgumentSpec("level", ValueKind.INTEGER, requires_request_percent=True)
+_APP = ArgumentSpec("app", ValueKind.TEXT, literal_ids=tuple(APPLICATIONS))
+
+
+def _capability(key, summary, argument, result, effect, *, level_labels=(), level_subject=None):
+    return Capability(key, "pc", "pc", summary, Support.SUPPORTED, (argument,), result, effect,
+                      allow_direct_local_text=(argument.requires_request_percent or key == "pc.open_app"),
+                      local_level_labels=level_labels, local_level_subject=level_subject)
+
+
+_CAPABILITIES = (
+    _capability("clock.read", "Yerel saat (zone=local)", _ZONE, ValueKind.TEXT, EffectKind.READ_ONLY),
+    _capability("date.read", "Yerel tarih (zone=local)", _ZONE, ValueKind.TEXT, EffectKind.READ_ONLY),
+    _capability("pc.set_volume", "Varsayılan çıkış sesi (level 0–100)", _LEVEL,
+                ValueKind.INTEGER, EffectKind.LOCAL_CHANGE, level_subject="audio",
+                level_labels=("ses", "sesi", "sesini", "sese", "hoparlör", "hoparlörü", "hoparlöre", "hoparlörün")),
+    _capability("pc.set_brightness", "Tek destekli panel (level 0–100)", _LEVEL,
+                ValueKind.INTEGER, EffectKind.LOCAL_CHANGE, level_subject="screen",
+                level_labels=("ekran", "ekranı", "ekrana", "ekranın", "ekranını", "panel", "paneli",
+                              "panele", "panelin", "parlaklık", "parlaklığı", "parlaklığını")),
+    _capability("pc.open_app", "Kurulu tarayıcıyı aç (app: chrome, edge)", _APP,
+                ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
+    _capability("pc.close_app", "Tek tarayıcı penceresini kapat (app: chrome, edge)", _APP,
+                ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
+)
+
+
+def _valid_level(reading):
+    return (isinstance(reading, Level) and type(reading.target) is str and reading.target.strip()
+            and type(reading.value) is int and 0 <= reading.value <= 100)
+
+
+def _valid_windows(windows, path):
+    return type(windows) is tuple and all(
+        isinstance(w, Window) and w.path == path and type(w.pid) is int and w.pid > 0
+        and type(w.handle) is int and w.handle > 0 for w in windows)
+
+
+class WindowsWorker:
+    catalog = Catalog(CapabilityHub(_CAPABILITIES), tuple(
+        CatalogEntry(c.capability_id, c.capability_id, c.summary) for c in _CAPABILITIES), bind_input=read_instruction)
+
+    def __init__(self, device: WindowsDevice):
+        self.device = device
+        self._volume_lock = Lock()
+        self.registry = {c.capability_id: self for c in self.catalog.hub.capabilities}
+        self.verifiers = dict.fromkeys(self.registry, _verify)
+
+    def observe_effect(self, operation, capability):
+        """Current level on the same endpoint, never evidence of a historical write."""
+        if capability in ("pc.set_volume", "pc.set_brightness"):
+            reading = self.device.read_level(capability)
+            if _valid_level(reading):
+                return ActionProposal(capability, (Argument("level", reading.value),)), reading.target
+        return None
+
+    async def run(self, authorization: Authorization, *, correlation: Correlation) -> WorkerResult:
+        if authorization.correlation is not None and authorization.proposal.capability_id not in _READ_ONLY:
+            raise ValueError("planned Windows change requires live effect admission")
+        return await self._run_native(authorization, correlation)
+
+    async def run_guarded(self, authorization: Authorization, admit) -> WorkerResult:
+        if (authorization.correlation is None or not callable(admit)
+                or authorization.proposal.capability_id in _READ_ONLY):
+            raise ValueError("unsupported guarded Windows change")
+        return await self._run_native(authorization, authorization.correlation, admit)
+
+    async def _run_native(self, authorization, correlation, admit=None):
+        cancelled = Event()
+
+        def perform():
+            if authorization.proposal.capability_id == "pc.set_volume":
+                # Share physical access with direct volume controls. The live
+                # Core check then occurs after acquiring this lock and target.
+                with self._volume_lock:
+                    return self._perform(authorization, cancelled, correlation, admit)
+            return self._perform(authorization, cancelled, correlation, admit)
+
+        try:
+            return await asyncio.to_thread(perform)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    def _perform(self, authorization, cancelled, correlation, admit=None):
+        action = authorization.proposal
+        key = action.capability_id
+        value = action.arguments[0].value
+
+        def success(observed):
+            return WorkerResult(
+                correlation, key, ResultStatus.SUCCEEDED,
+                EffectState.NONE if key in _READ_ONLY else EffectState.CONFIRMED,
+                value=observed, evidence=(_observation(correlation, key),),
+                arguments=action.arguments,
+            )
+
+        def failure(code, *, uncertain=False):
+            return WorkerResult(
+                correlation, key,
+                ResultStatus.UNKNOWN if uncertain else ResultStatus.FAILED,
+                EffectState.UNKNOWN if uncertain else EffectState.NONE,
+                problem=RuntimeProblem(code), arguments=action.arguments,
+            )
+
+        attempted = False
+        try:
+            if key in ("clock.read", "date.read"):
+                if value != "local":
+                    return failure("windows_zone_unsupported")
+                now = datetime.now()
+                return success(now.strftime("%H:%M:%S") if key == "clock.read" else now.date().isoformat())
+            if key in ("pc.set_volume", "pc.set_brightness"):
+                if type(value) is not int or not 0 <= value <= 100:
+                    return failure("windows_level_invalid")
+                before = self.device.read_level(key)
+                if not _valid_level(before):
+                    return failure("windows_target_unverified")
+                if cancelled.is_set():
+                    return failure("windows_cancelled")
+                if admit is not None and admit(before.target) is not True:
+                    return failure("windows_effect_not_admitted")
+                if before.value != value:
+                    attempted = True
+                    self.device.write_level(key, before.target, value)
+                after = self.device.read_level(key)
+                if not _valid_level(after) or after.target != before.target:
+                    return failure("windows_same_target_not_observed", uncertain=attempted)
+                if after.value != value:
+                    return failure("windows_level_not_observed", uncertain=attempted)
+                return success(after.value)
+            if key not in ("pc.open_app", "pc.close_app") or value not in APPLICATIONS:
+                return failure("windows_app_unsupported")
+            path = self.device.application(value)
+            if not isinstance(path, Path) or path not in installation_paths(value):
+                return failure("windows_installation_unverified")
+            windows = self.device.windows(path)
+            opening = key == "pc.open_app"
+            if not _valid_windows(windows, path) or (not opening and len(windows) != 1):
+                return failure("windows_window_unverified")
+            if cancelled.is_set():
+                return failure("windows_cancelled")
+            if admit is not None:
+                target = str(path) if opening else f"{path}:{windows[0].pid}:{windows[0].handle}"
+                if admit(target) is not True:
+                    return failure("windows_effect_not_admitted")
+            if opening and not windows:
+                attempted = True
+                self.device.launch(path)
+            elif not opening:
+                attempted = True
+                self.device.close(windows[0])
+            deadline = monotonic() + WINDOW_WAIT
+            while True:
+                observed = self.device.windows(path)
+                if not _valid_windows(observed, path):
+                    break
+                if bool(observed) is opening:
+                    return success(bool(observed))
+                if monotonic() >= deadline or cancelled.wait(0.1):
+                    break
+            return failure("windows_window_state_unknown", uncertain=attempted)
+        except (OSError, ValueError):
+            if not attempted:
+                return failure("windows_read_failed")
+            return failure("windows_effect_unknown", uncertain=True)

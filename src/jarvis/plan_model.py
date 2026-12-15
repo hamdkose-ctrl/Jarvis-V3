@@ -9,6 +9,7 @@ import json
 from .capability import Support
 from .decision import BrainDecision, DecisionKind, GoalRelation, TaskShape
 from .provider import ModelCall, ModelClass, ModelMessage, MessageRole, OutputMode
+from .runtime import GoalLifecycle
 from .wire import decode_plan_proposal
 
 
@@ -24,7 +25,11 @@ async def propose_plan(provider, profile, state, decision: BrainDecision, catalo
             or decision.relation not in (GoalRelation.NEW, GoalRelation.ADD, GoalRelation.CHANGE,
                                          GoalRelation.CONTINUE, GoalRelation.RESUME)
             or state.task_shape not in (TaskShape.BATCH, TaskShape.LONG)
-            or state.current_plan is not None):
+            or state.current_plan is not None
+            or state.lifecycle not in (GoalLifecycle.CREATED, GoalLifecycle.RUNNING)
+            or (state.identity.owner_id, state.identity.profile_id) !=
+               (decision.request.owner_id, decision.request.profile_id)
+            or decision.request.request_id != (state.last_request_id or state.original_request_id)):
         raise PlanUnavailable("plan_not_needed")
     # The Brain's explicit expert choice scopes this proposal. Cross-domain planning
     # is possible only when the Brain did not assign the work to one expert.
@@ -55,13 +60,11 @@ async def propose_plan(provider, profile, state, decision: BrainDecision, catalo
         '"resources":[],"retry_limit":0,"wait_limit_s":60}]}}'
     )
     references = tuple(ref for ref in decision.request.context + tuple(available_references)
-                       if ref.kind != "goal")
-    # Previous plan descriptions/ids are context, not new user authority. Actual
-    # worker results, private file contents and credentials are never sent here.
+                       if ref.kind not in ("goal", "goal_question"))
+    # Prior plan proposals are context, not new user authority. Never include
+    # accepted worker observations, source file contents or credentials here.
     previous = () if state.plan is None else tuple(
-        {"step_id": step.step_id, "capability_id": step.action.capability_id,
-         "description": step.description, "dependencies": step.dependencies}
-        for step in state.plan.steps
+        asdict(step) for step in state.plan.steps
     )
     data = {"goal": state.intent, "task_shape": state.task_shape.value,
             "current_request": decision.request.text,
@@ -80,6 +83,7 @@ async def propose_plan(provider, profile, state, decision: BrainDecision, catalo
                                     version=state.version, plan_version=state.plan_version,
                                     lifecycle=state.lifecycle, shape=state.task_shape,
                                     hub=scoped_hub, expected_expert_id=decision.expert_id,
+                                    expected_domain_id=decision.domain_id,
                                     available_references=tuple(available_references))
     except ValueError:
         raise PlanUnavailable("plan_contract_mismatch") from None

@@ -37,14 +37,14 @@ class GroqAdapterTests(unittest.IsolatedAsyncioTestCase):
                 "choices": [{"finish_reason": finish,
                              "message": {"role": "assistant", "content": content}}]}
 
-    async def test_groq_free_route_works_without_ollama_and_uses_profile_secret(self):
+    async def test_groq_free_route_works_without_local_engine_and_uses_profile_secret(self):
         self.assertEqual(self.route.access, ModelAccess.FREE_REMOTE)
         self.assertEqual(len({(r.provider_id, r.model_id) for r in self.hub.routes()}), len(self.hub.routes()))
         with tempfile.TemporaryDirectory() as directory:
             profile = ProfilePaths(Path(directory) / "default")
             transport = AsyncMock(return_value=self.response())
             with patch("jarvis.groq_adapter.post_json", transport), patch(
-                    "jarvis.ollama_adapter.post_json", new_callable=AsyncMock) as local:
+                    "jarvis.llama_cpp_adapter._request_owned", new_callable=AsyncMock) as local:
                 with self.assertRaises(ProviderError) as error:
                     await self.hub.generate(self.call, profile=profile, provider_id="groq",
                                             model_id=self.route.model_id)

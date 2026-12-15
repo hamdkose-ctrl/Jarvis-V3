@@ -80,6 +80,25 @@ class ActionProposal:
 
 
 @dataclass(frozen=True, slots=True)
+class LocalEffect:
+    """Effect read from the whole request before a tool is chosen. No authority."""
+
+    target: str
+    operation: str
+    value: int | None = field(repr=False)
+
+    def __post_init__(self) -> None:
+        if self.operation == "set":
+            if self.target not in ("screen", "audio") or type(self.value) is not int or not 0 <= self.value <= 100:
+                raise ValueError("invalid read level effect")
+        elif self.operation == "open":
+            if self.target not in ("chrome", "edge") or self.value is not None:
+                raise ValueError("invalid read app effect")
+        else:
+            raise ValueError("unknown read operation")
+
+
+@dataclass(frozen=True, slots=True)
 class BrainDecision:
     """Semantic proposal bound to the original Request, not a new user request."""
 
@@ -96,6 +115,7 @@ class BrainDecision:
     # The one voice: chat/explanation/audit must answer; a task may add a short
     # acknowledgement. It is presentation bound to this decision, never an effect.
     reply: str | None = field(default=None, repr=False)
+    local_effect: LocalEffect | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.request, Request) or self.request.text is None:
@@ -134,6 +154,9 @@ class BrainDecision:
                 or self.missing_fields
                 or self.relation in (GoalRelation.PAUSE, GoalRelation.RESUME, GoalRelation.CANCEL)):
             raise ValueError("action requires a resolved direct task")
+        if self.local_effect is not None and (
+                not isinstance(self.local_effect, LocalEffect) or self.kind is not DecisionKind.TASK):
+            raise ValueError("local effect requires a task")
 
 
 @dataclass(frozen=True, slots=True)
