@@ -73,8 +73,7 @@ async def read_page(page, *, timeout_s: float = 10.0) -> PageRead:
     This is not a lease or a postcondition for an effect. Page content is
     untrusted and must not be executed as instructions.
     """
-    if (type(timeout_s) not in (int, float) or not isfinite(timeout_s)
-            or timeout_s <= 0):
+    if (not _seconds(timeout_s) or timeout_s <= 0):
         raise ValueError("positive finite timeout required")
     before = page.url
     _http_url(before)
@@ -149,6 +148,75 @@ class DatedSource:
         return None if self.event is None else observed_iso_date(*self.event)
 
 
+@dataclass(frozen=True)
+class ReviewedClaim:
+    """A proposed normalized value with observed evidence, not a true fact.
+
+    editorial_group is optional reviewed provenance. Different domains alone
+    never establish independent reporting. A group is an input to review,
+    not something the URL or a model response proves.
+    """
+    value: str
+    evidence: DatedSource
+    editorial_group: str | None = None
+
+    def __post_init__(self):
+        if (not isinstance(self.value, str) or not self.value.strip()
+                or not isinstance(self.evidence, DatedSource)
+                or (self.editorial_group is not None and
+                    (not isinstance(self.editorial_group, str) or
+                     not self.editorial_group.strip()))):
+            raise ValueError("invalid reviewed claim")
+
+
+@dataclass(frozen=True)
+class ClaimAssessment:
+    values: tuple[str, ...]
+    source_urls: tuple[str, ...]
+    reviewed_group_candidates: tuple[tuple[str, str], ...]
+
+    @property
+    def conflicting(self) -> bool:
+        return len(self.values) > 1
+
+
+def assess_claim(claims: tuple[ReviewedClaim, ...]) -> ClaimAssessment:
+    """Preserve competing values and evidence. No majority vote or truth claim.
+
+    Candidate groups are deduplicated within each normalized value by known
+    group, exact host and identical observed region. Near-duplicate syndication
+    and shared ownership still require independent review.
+    """
+    if not isinstance(claims, tuple) or not claims or any(
+        not isinstance(claim, ReviewedClaim) for claim in claims
+    ):
+        raise ValueError("at least one reviewed claim required")
+    values = tuple(dict.fromkeys(claim.value for claim in claims))
+    urls = tuple(dict.fromkeys(claim.evidence.excerpt.page.url for claim in claims))
+    candidates = []
+    for value in values:
+        groups, hosts, texts = set(), set(), set()
+        for claim in claims:
+            if claim.value != value or claim.editorial_group is None:
+                continue
+            page = claim.evidence.excerpt.page
+            group = claim.editorial_group.strip().casefold()
+            host = _http_url(page.url).hostname
+            if group in groups or host in hosts or page.text in texts:
+                continue
+            groups.add(group)
+            hosts.add(host)
+            texts.add(page.text)
+            candidates.append((value, group))
+    return ClaimAssessment(values, urls, tuple(candidates))
+
+
+def _seconds(value) -> bool:
+    # Bounds before isfinite avoid overflow from arbitrary-size Python integers.
+    return (type(value) in (int, float) and 0 <= value <= 10**12
+            and isfinite(value))
+
+
 def video_id(url: str) -> str:
     parts = _http_url(url)
     if parts.scheme != "https" or parts.port not in (None, 443):
@@ -181,8 +249,7 @@ class VideoObservation:
     def __post_init__(self):
         video_id(self.url)
         if (type(self.state) is not int or self.state not in {-1, 0, 1, 2, 3, 5}
-                or any(type(v) not in (int, float) or not isfinite(v) or v < 0
-                       for v in (self.position_s, self.duration_s))
+                or any(not _seconds(v) for v in (self.position_s, self.duration_s))
                 or self.duration_s <= 0 or self.position_s > self.duration_s):
             raise ObservationUnavailable("unknown player state or duration")
 
@@ -193,8 +260,7 @@ class VideoObservation:
 
     def matches_position(self, expected_id: str, target_s: float) -> bool:
         # One second observation tolerance, not a claim of causal effect.
-        return (type(target_s) in (int, float) and isfinite(target_s)
-                and 0 <= target_s <= self.duration_s
+        return (_seconds(target_s) and target_s <= self.duration_s
                 and video_id(self.url) == expected_id
                 and abs(self.position_s - target_s) <= 1.0)
 

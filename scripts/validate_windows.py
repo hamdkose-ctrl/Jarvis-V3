@@ -21,6 +21,8 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_web_research.ClaimTests.test_conflicts_and_duplicate_or_unknown_sources_remain_explicit",
+    "test_web_research.ClaimTests.test_empty_assessment_is_not_success",
     "test_web_research.BrowserReadTests.test_observed_content_once_not_navigation",
     "test_web_research.BrowserReadTests.test_changed_or_empty_or_malformed_page_rejected",
     "test_web_research.BrowserReadTests.test_timeout_and_cancellation_not_success",

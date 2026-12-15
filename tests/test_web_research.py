@@ -5,7 +5,8 @@ from fractions import Fraction
 import unittest
 
 from jarvis.web_research import (
-    DatedSource, ObservationUnavailable, PageRead, SourceExcerpt, VideoObservation,
+    DatedSource, ObservationUnavailable, PageRead, ReviewedClaim, SourceExcerpt, VideoObservation,
+    assess_claim,
     compare_values, observed_iso_date, read_page, video_id,
 )
 
@@ -105,6 +106,31 @@ class EvidenceTests(unittest.TestCase):
                 observed_iso_date(bad, literal)
 
 
+class ClaimTests(unittest.TestCase):
+    def test_conflicts_and_duplicate_or_unknown_sources_remain_explicit(self):
+        def claim(host, text, value, group):
+            page = PageRead("https://" + host + "/article", "T", text, False)
+            return ReviewedClaim(value, DatedSource(SourceExcerpt(page, text)), group)
+
+        report = assess_claim((
+            claim("a.example.org", "Count: 4", "4", "publisher A"),
+            claim("b.example.org", "Count: 4", "4", "publisher B"),
+            claim("a.example.org", "Four reported", "4", "publisher C"),
+            claim("c.example.org", "Four confirmed", "4", None),
+            claim("d.example.org", "Four in report", "4", "publisher D"),
+            claim("e.example.org", "Count: 5", "5", "publisher E"),
+        ))
+        self.assertEqual(report.values, ("4", "5"))
+        self.assertTrue(report.conflicting)
+        self.assertEqual(len(report.source_urls), 5)
+        self.assertEqual(report.reviewed_group_candidates,
+                         (("4", "publisher a"), ("4", "publisher d"), ("5", "publisher e")))
+
+    def test_empty_assessment_is_not_success(self):
+        with self.assertRaises(ValueError):
+            assess_claim(())
+
+
 class VideoTests(unittest.TestCase):
     def test_exact_video_identity_and_host(self):
         self.assertEqual(video_id("https://www.youtube.com/watch?v=" + VIDEO), VIDEO)
@@ -133,6 +159,7 @@ class VideoTests(unittest.TestCase):
         self.assertFalse(state.matches_position(VIDEO, 50))
         self.assertFalse(state.matches_position(VIDEO, float("nan")))
         self.assertFalse(state.matches_position(VIDEO, True))
+        self.assertFalse(state.matches_position(VIDEO, 10**1000))
         for args in ((True, 0, 10), (1, 20, 10), (1, 0, 0), (1, float("inf"), 10)):
             with self.assertRaises(ObservationUnavailable):
                 VideoObservation(url, *args)
