@@ -27,6 +27,7 @@ REQUIRED_TESTS = frozenset({
     "test_text_session.TextSessionTests.test_forget_with_local_recall_restores_original_and_excludes_forgotten_fact",
     "test_brain.BrainDecideTests.test_explicit_memory_answer_cannot_use_model_guess_or_an_unobserved_source",
     "test_text_session.TextSessionTests.test_default_cloud_reads_local_record_without_sending_value",
+    "test_text_session.TextSessionTests.test_memory_target_handles_turkish_inflection_and_refuses_negated_record",
     "test_text_session.TextSessionTests.test_reopened_history_stays_local_but_current_session_still_reaches_brain",
     "test_brain.BrainDecideTests.test_memory_answer_refuses_other_records_and_old_questions_after_forget",
     "test_brain.BrainDecideTests.test_missing_memory_disposition_does_not_publish_free_text",

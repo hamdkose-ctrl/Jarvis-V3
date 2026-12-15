@@ -9,7 +9,7 @@ import sqlite3
 from uuid import uuid4
 
 from .datapolicy import contains_secret
-from .retrieval import has_label, literal_score, terms
+from .retrieval import has_label, literal_score, terms, words
 from .paths import ProfilePaths
 from .request import (
     ContextReference, Request, RequestOrigin, RequestSource, UIInput,
@@ -610,10 +610,16 @@ class Memory:
                 (key, value, source, updated_at.isoformat()))
             return Knowledge(key, value, source, cursor.lastrowid, updated_at)
 
-    def match_knowledge(self, conversation_id: str, request: Request) -> Knowledge | None:
-        """Read a single explicit label locally; this is not model-context sharing."""
+    def match_knowledge(self, conversation_id: str, request: Request,
+                        *, label: str, mention: str) -> Knowledge | None:
+        """Resolve the selected, observed label locally, never substitute a different record."""
         if not isinstance(request, Request):
             raise ValueError("trusted knowledge request required")
+        require_text(label, "memory label")
+        require_text(mention, "memory mention")
+        if not words(label) or not has_label(request.text or "", mention):
+            return None
+        names = {words(label), words(mention)}
         with self._transaction() as db:
             self._conversation(db, conversation_id)
             current = db.execute("SELECT * FROM turns WHERE conversation_id=? AND request_id=?",
@@ -623,7 +629,7 @@ class Memory:
             matched = None
             for row in db.execute("SELECT * FROM knowledge WHERE updated_at<=?",
                                   (request.created_at.isoformat(),)):
-                if not has_label(request.text or "", row["key"]):
+                if words(row["key"]) not in names:
                     continue
                 if matched is not None:
                     return None  # Ambiguous, even if one record would normally rank lower.

@@ -249,7 +249,8 @@ class TextSessionTests(unittest.TestCase):
         fact = self.memory.set_knowledge("favori renk kodum", "VALUE_MARKER_941",
                                          source="fixture", updated_at=datetime.now(timezone.utc))
         request = "Kayıtlı favori renk kodum neydi?"
-        choices = {"memory_question": True, "reply": "Tahmin: DUMMY"}
+        choices = {"memory_question": True, "reply": "Tahmin: DUMMY",
+                   "memory_target": {"label": "favori renk kodu", "mention": "favori renk kodum"}}
         prompts = []
         original = self.generate
         async def capture(route, call, **kwargs):
@@ -266,6 +267,26 @@ class TextSessionTests(unittest.TestCase):
             self.assertNotIn(fact.value, after)
         self.assertTrue(prompts)
         self.assertNotIn(fact.value, " ".join(prompts))
+
+    def test_memory_target_handles_turkish_inflection_and_refuses_negated_record(self):
+        fact = self.memory.set_knowledge("renk kodu", "VALUE_COLOR_731",
+                                         source="fixture-color", updated_at=datetime.now(timezone.utc))
+        self.memory.set_knowledge("şehir", "VALUE_CITY_682",
+                                  source="fixture-city", updated_at=datetime.now(timezone.utc))
+        choices = {"memory_question": True, "reply": "Tahmin: DUMMY"}
+        out = self.session("Renk kodumu hatırlıyor musun?\n",
+                           dict(choices, memory_target={"label": "renk kodu", "mention": "Renk kodumu"}))
+        self.assertIn(fact.value, out)
+        self.assertNotIn("VALUE_CITY_682", out)
+        self.assertTrue(self.memory.delete_knowledge(fact.key, expected_version=fact.version))
+        out = self.session("Şehir değil, renk kodu neydi?\n",
+                           dict(choices, memory_target={"label": "renk kodu", "mention": "renk kodu"}))
+        self.assertIn("kayıt bulamadım", out)
+        self.assertNotIn("VALUE_CITY_682", out)
+        forged = self.session("Renk kodu neydi?\n",
+                              dict(choices, memory_target={"label": "şehir", "mention": "şehir"}))
+        self.assertIn("kayıt bulamadım", forged)
+        self.assertNotIn("VALUE_CITY_682", forged)
 
     def test_reopened_history_stays_local_but_current_session_still_reaches_brain(self):
         old_origin = RequestOrigin(uuid4().hex, "local", self.profile.root.name, RequestSource.TEXT)

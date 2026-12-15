@@ -14,7 +14,7 @@ from .catalog import Catalog
 from .memory import Knowledge, OriginalReply
 from .context import (ConversationContext, RECALL_SELECTED_LIMIT, SHORT_FIELD_LIMIT as MAX_LINE,
                       clip_model_field as _clip)
-from .decision import BrainDecision, DecisionKind
+from .decision import BrainDecision, DecisionKind, MemoryTarget
 from .paths import ProfilePaths
 from .provider import (MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage,
                        OutputMode, ProviderError, ProviderHub)
@@ -30,7 +30,7 @@ REPAIR_PROMPT = ('Önceki yanıtın sözleşmeye uymadı ({reason}). Geçerli te
 
 JSON_SHAPE = (
     '{"schema_version":1,"kind":"brain_decision","payload":{'
-    '"local_effect":null,"memory_question":false,"recall_context":false,"intent":"Kullanıcı selam veriyor.","kind":"chat",'
+    '"local_effect":null,"memory_question":false,"memory_target":null,"recall_context":false,"intent":"Kullanıcı selam veriyor.","kind":"chat",'
     '"relation":"new","task_shape":null,"domain_id":null,"expert_id":null,'
     '"references":[],"missing_fields":[],"action":null,"reply":"kullanıcıya yanıt"}}'
 )
@@ -58,6 +58,12 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
         "Kullanıcı kendi geçmiş beyanını, tercihini veya kayıtlı bilgisini geri istiyorsa "
         "kind=chat, relation=new, memory_question=true; yapı, eylem ve referans verme. "
         "Kayıt değerini reply içinde tahmin etme; doğrulanmış kaydı JARVIS gösterecek. "
+        "Bir kayıt sorusunda memory_target tek istenen bilginin adıdır: "
+        '{"label":"etiketin yalın biçimi","mention":"kullanıcının sözündeki aynen alıntılanan ad"}. '
+        "Etiketi kısa yaz, olumsuzlanan veya yalnız karşılaştırılan bilgiyi seçme. "
+        '«Renk kodumu hatırlıyor musun?» için label="renk kodu", mention="Renk kodumu". '
+        '«Şehir değil, renk kodu neydi?» için label ve mention="renk kodu"; şehir değil. '
+        "Hedef net değilse veya kayıt sorusu değilse memory_target=null. "
         "Örneğin daha önce verdiği bir numarayı sorarsa, görünürde numara olmasa da memory_question=true. "
         "Normal sohbet, açıkça kurgu veya tahmin istenmesi, genel bilgi ve geçmiş işlem denetiminde "
         "memory_question=false. Bu yanıtlarda geçmişten hatırladığını ileri sürerek kişisel değer üretme. "
@@ -325,7 +331,7 @@ NO_MEMORY_ANSWER = "Bu soruyu yanıtlayacak bir kayıt bulamadım."
 async def decide(hub: ProviderHub, profile: ProfilePaths, context: ConversationContext,
                  catalog: Catalog, *, route, allow_alternative: bool = False,
                  on_event=None, allow_remote_recall: bool = False,
-                 lookup_record: Callable[[], Knowledge | None] | None = None) -> BrainTurn:
+                 lookup_record: Callable[[MemoryTarget], Knowledge | None] | None = None) -> BrainTurn:
     """One authoritative decision; optional relevance and reply-only model calls."""
     allow_recall = recall_allowed(route, allow_remote_recall, allow_alternative)
     # Recall may enrich a response, never choose a task or reintroduce a
@@ -367,7 +373,8 @@ async def decide(hub: ProviderHub, profile: ProfilePaths, context: ConversationC
         original_reply = None
         if decision.memory_question:
             # The provider never sees the value: only the local owner can resolve it.
-            fact = None if lookup_record is None else lookup_record()
+            target = decision.memory_target
+            fact = lookup_record(target) if target is not None and lookup_record is not None else None
             if fact is not None:
                 original_reply = OriginalReply(NO_MEMORY_ANSWER, provider_id, model_id)
                 sources = (("knowledge", str(fact.version)),)

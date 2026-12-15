@@ -135,7 +135,8 @@ class BrainDecideTests(BrainCase):
     async def call(self, context, answer):
         self.adapter.answer = answer
         return await decide(self.providers, self.profile, context, self.catalog, route=self.route,
-                            lookup_record=lambda: self.memory.match_knowledge(self.conversation, context.request))
+                            lookup_record=lambda target: self.memory.match_knowledge(
+                                self.conversation, context.request, label=target.label, mention=target.mention))
 
     async def test_remote_reply_does_not_send_saved_preference_without_memory_consent(self):
         self.memory.set_preference("fixture-style", "STYLE_MARKER_725",
@@ -242,7 +243,9 @@ class BrainDecideTests(BrainCase):
             self.memory.record_request(self.conversation, req, origin=self.origin)
             context = build_context(self.memory, self.conversation, req, origin=self.origin,
                                     include_recall=True)
+            name = "renk kodu" if expected else "üyelik numaram"
             first_reply = self.decision(req, memory_question=True, recall_context=True,
+                                        memory_target={"label": name, "mention": name},
                                         reply="Hatırlıyorum: #FF5733.")
             self.adapter.calls.clear()
             result = await self.call(context, first_reply)
@@ -283,6 +286,7 @@ class BrainDecideTests(BrainCase):
         self.assertIn(old.request_id, {turn.request.request_id for turn in context.recalled_events})
         self.assertIn("Ankara", {item.value for item in context.recalled_knowledge})
         wrong = await self.call(context, self.decision(req, memory_question=True,
+                                memory_target={"label": "renk kodu", "mention": "renk kodu"},
                                 reply="Hatırlıyorum: #FF5733."))
         self.assertEqual(len(self.adapter.calls), 1)
         self.assertIn("kayıt bulamadım", wrong.reply_text)
