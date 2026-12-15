@@ -1,4 +1,4 @@
-"""Stage 08: Core's single persistent goal authority.
+"""Core's single persistent goal authority.
 
 Brain proposes a relation and selects a versioned, observed reference. Core alone
 reduces state. No scheduling, external effects, language routing or Memory writes.
@@ -7,6 +7,7 @@ reduces state. No scheduling, external effects, language routing or Memory write
 from collections import Counter
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, field, replace
+from enum import StrEnum
 from heapq import nlargest
 import json
 import re
@@ -14,8 +15,9 @@ import sqlite3
 import unicodedata
 from uuid import uuid4
 
-from .capability import EffectKind
-from .core import Authorization, Receipt, Refusal, Refused, Risk, TrustedScope, authorize
+from .capability import Capability, EffectKind
+from .core import (ArtifactEvidence, Authorization, Receipt, Refusal, Refused, Risk, TrustedScope,
+                   authorize, effect_target)
 from .decision import (ActionProposal, BrainDecision, ContractValue, DecisionKind, ExpertProposal, GoalRelation,
                        TaskShape, require_value)
 from .paths import ProfilePaths
@@ -24,9 +26,6 @@ from .request import (ContextReference, Request, RequestOrigin, RequestSource, r
                       check_references, require_text, require_references)
 from .runtime import Correlation, EffectState, GoalIdentity, GoalLifecycle, Progress, ResultStatus
 from .wire import decode_plan_record
-from .core import ArtifactEvidence
-from hashlib import sha256
-from enum import StrEnum
 
 GOAL_REFERENCE = "goal"
 GOAL_QUESTION_REFERENCE = "goal_question"
@@ -96,13 +95,6 @@ class EffectProof:
             raise ValueError("effect receipt required")
 
 
-def _target_digest(action, target):
-    if type(target) is not str:
-        raise ValueError("invalid physical target")
-    raw = json.dumps([asdict(action), target], sort_keys=True, allow_nan=False, separators=(",", ":"))
-    return sha256(raw.encode("utf-8")).hexdigest()
-
-
 def _require_digest(value):
     if type(value) is not str or len(value) != 64 or any(c not in "0123456789abcdef" for c in value):
         raise ValueError("invalid effect target digest")
@@ -155,12 +147,13 @@ class ExecutionRecord:
             raise ValueError("invalid execution record")
         require_text(self.capability_id, "capability id")
         expected = ContextReference("core_receipt", self.attempt_id)
-        if (self.evidence != expected if self.status is AttemptStatus.ACCEPTED
-                else self.evidence is not None):
+        if self.evidence != (expected if self.status is AttemptStatus.ACCEPTED else None):
             raise ValueError("invalid attempt evidence")
         require_value(self.observed)
-        if self.status is not AttemptStatus.ACCEPTED and self.observed is not None:
-            raise ValueError("unaccepted observation")
+        if (self.status is AttemptStatus.ACCEPTED) != (self.observed is not None):
+            raise ValueError("invalid attempt observation")
+        if isinstance(self.observed, ContextReference) and self.artifact is None:
+            raise ValueError("missing artifact evidence")
         if self.problem is not None:
             from .runtime import require_code
             require_code(self.problem)
@@ -190,7 +183,7 @@ def _observation_json(value):
 
 
 def _observation_from_json(raw):
-    if raw is None:  # historical record without stored observation
+    if raw is None:
         return None
     value = json.loads(raw)
     if type(value) is dict:
@@ -212,7 +205,7 @@ def _create_attempt_table(db):
         status TEXT NOT NULL CHECK(status IN ('started','accepted','rejected','interrupted')),
         observed TEXT,
         problem TEXT,
-        artifact TEXT)""")
+        artifact TEXT, direct_binding TEXT)""")
     db.execute("CREATE INDEX execution_goal ON executions(goal_id)")
 
 
@@ -427,7 +420,6 @@ class GoalResolution:
 
 
 def _encode(state):
-    from dataclasses import asdict
     return json.dumps(asdict(state), ensure_ascii=True, allow_nan=False, separators=(",", ":"))
 
 
@@ -686,11 +678,11 @@ class GoalCore:
                            (AttemptStatus.INTERRUPTED, "attempt_interrupted", step.attempt_id,
                             old.identity.goal_id, AttemptStatus.STARTED))
 
-    def _start_record(self, db, trace, capability_id):
+    def _start_record(self, db, trace, capability_id, *, direct_binding=None):
         db.execute("INSERT INTO executions(attempt, goal_id, plan_version, step_id, "
-                   "request_id, capability, status) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                   "request_id, capability, status, direct_binding) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                    (trace.attempt_id, trace.goal.goal_id, trace.plan_version, trace.step_id,
-                    trace.request_id, capability_id, AttemptStatus.STARTED))
+                    trace.request_id, capability_id, AttemptStatus.STARTED, direct_binding))
 
     def _record_effect_intent(self, db, trace, capability, target_digest):
         """Persist the operation at the authorized physical effect fence.
@@ -698,7 +690,6 @@ class GoalCore:
         Must be called in a write transaction after live permission, lease and
         plan checks. Commit before the physical call. This is not a dispatch API.
         """
-        from .capability import Capability, EffectKind
         _require_digest(target_digest)
         if (not isinstance(trace, Correlation) or trace.goal is None
                 or trace.step_id is None or trace.attempt_id is None
@@ -832,7 +823,9 @@ class GoalCore:
             return 0
         with self._transaction(write=True) as db:
             states = [self._row(row) for row in db.execute(
-                "SELECT id, conversation, version, state FROM goals")]
+                "SELECT id, conversation, version, state FROM goals "
+                "WHERE EXISTS (SELECT 1 FROM json_each(state, '$.steps') "
+                "WHERE json_extract(value,'$.lifecycle')='running')")]
             recovered = 0
             for old in states:
                 if not any(s.lifecycle is GoalLifecycle.RUNNING for s in old.steps):
@@ -1011,7 +1004,6 @@ class GoalCore:
         return tuple(self._question_row(row) for row in rows)
 
     def _ask_target(self, request, conversation_id, relation, intent, sources, cards, versions):
-        from dataclasses import asdict
         question = GoalQuestion(conversation_id, request.request_id, relation, intent, sources)
         with self._transaction(write=True) as db:
             self._no_duplicate(db, request.request_id, allow_question=True)
@@ -1437,7 +1429,6 @@ class GoalCore:
     def claim_step(self, candidate, lease, book, authorization, conversation_id, *,
                         origin: RequestOrigin, catalog):
         """Atomic claim in the single Core CAS; external mutations excluded."""
-        from .core import Authorization, Risk
         from .scheduler import candidate_current, Lease, ReadyCandidate, ReservationBook
         if (not isinstance(candidate, ReadyCandidate) or not isinstance(lease, Lease)
                 or not isinstance(book, ReservationBook)
@@ -1479,7 +1470,6 @@ class GoalCore:
     def revalidate_plan_authorization(self, auth, conversation_id, *, origin, catalog,
                                       lease, book):
         """The existing Worker boundary consumes the claimed, live attempt once."""
-        from .core import Authorization
         from .scheduler import Lease, ReservationBook
         if (not isinstance(auth, Authorization) or not isinstance(lease, Lease)
                 or not isinstance(book, ReservationBook) or auth.correlation != lease.correlation):
@@ -1496,7 +1486,6 @@ class GoalCore:
 
     def renew_attempt(self, auth, conversation_id, *, origin, catalog, lease, book, ttl_s):
         """Renew only the current started read attempt; never extend its deadline."""
-        from .core import Authorization, Risk
         if (not isinstance(auth, Authorization) or auth.correlation != lease.correlation
                 or auth.risk is not Risk.READ):
             return False
@@ -1510,7 +1499,7 @@ class GoalCore:
         except ValueError:
             return False
 
-    def revalidate_local_effect(self, auth, conversation_id, *, origin, catalog, lease, book, target=""):
+    def revalidate_local_effect(self, auth, conversation_id, *, origin, catalog, lease, book, target):
         """Commit the one operation before returning control to the physical adapter."""
         if auth.correlation != lease.correlation or auth.risk is not Risk.LOCAL_CHANGE:
             return False
@@ -1523,7 +1512,7 @@ class GoalCore:
                 if not step.local_effect or not book.effect_once(lease):
                     return False
                 self._record_effect_intent(db, lease.correlation, auth.capability,
-                                           _target_digest(auth.proposal, target))
+                                           effect_target(auth.proposal, target).reference_id)
             return True
         except ValueError:
             return False
@@ -1531,8 +1520,6 @@ class GoalCore:
     def finish_step(self, lease, book, authorization, outcome, conversation_id, *,
                          origin, catalog):
         """Accept a result once, only for the current Core claim and live lease."""
-        from .core import Authorization
-        from .worker import Receipt
         if not isinstance(authorization, Authorization) or authorization.correlation != lease.correlation:
             raise GoalConflict("invalid_step_authorization")
         request = authorization.request
@@ -1543,40 +1530,43 @@ class GoalCore:
                 raise GoalConflict("expired_attempt")
             self._validate_plan_authorization(old, authorization, conversation_id, origin, catalog,
                                               claimed=True)
-            accepted = (book.started(lease) and isinstance(outcome, Receipt)
-                        and outcome.authorization == authorization
-                        and authorization.proposal.matches_arguments(outcome.authorization.proposal.arguments)
-                        and outcome.result.matches_execution(lease.correlation, authorization.proposal)
-                        and (not step.local_effect or book.effect_started(lease))
-                        and outcome.observed is not None
-                        and authorization.capability.result_kind.accepts(outcome.observed))
-            self._complete_attempt(db, lease.correlation, authorization.capability.capability_id,
-                                   outcome if accepted else None, step.local_effect and book.effect_started(lease))
+            admitted = step.local_effect and book.effect_started(lease)
+            accepted = self._complete_attempt(db, authorization, outcome if book.started(lease) else None,
+                                               admitted)
             evidence = (ContextReference("core_receipt", lease.correlation.attempt_id),
                         *outcome.result.evidence) if accepted else ()
-            failure = (GoalLifecycle.UNKNOWN if step.local_effect and book.effect_started(lease)
-                       else GoalLifecycle.FAILED)
+            failure = GoalLifecycle.UNKNOWN if admitted else GoalLifecycle.FAILED
             finished = replace(step, lifecycle=GoalLifecycle.SUCCEEDED if accepted else failure,
                                attempt_id=None, evidence=evidence,
                                observed=outcome.observed if accepted else None)
             steps = tuple(finished if s.step_id == step.step_id else s for s in old.steps)
             return self._commit_steps(db, old, steps)
 
-    def _complete_attempt(self, db, trace, capability_id, receipt, admitted):
-        if receipt is None:
-            if not admitted:  # an admitted, unproven effect is interrupted by _write_state
-                self._finish_record(db, trace, capability_id, AttemptStatus.REJECTED,
-                                    problem="worker_result_not_accepted")
-            return
+    def _complete_attempt(self, db, auth, outcome, admitted):
+        """One result fence for short calls and scheduled work."""
+        trace = auth.correlation
+        accepted = (isinstance(outcome, Receipt) and outcome.authorization == auth
+                    and outcome.result.matches_execution(trace, auth.proposal)
+                    and outcome.result.status is ResultStatus.SUCCEEDED
+                    and auth.capability.result_kind.accepts(outcome.observed)
+                    and (auth.risk is Risk.LOCAL_CHANGE) == admitted
+                    and outcome.result.effect is (EffectState.CONFIRMED if admitted else EffectState.NONE))
         proof = None
-        if admitted:
+        if accepted and admitted:
+            evidence = outcome.result.evidence
+            targets = [ref.reference_id for ref in evidence if ref.kind == "effect_target"]
             row = db.execute("SELECT target_digest FROM effect_journal WHERE operation=?",
                              (trace.attempt_id,)).fetchone()
-            if row is None:
-                raise GoalConflict("effect_intent_missing")
-            proof = EffectProof(trace.attempt_id, row[0], receipt.result.evidence[0])
-        self._finish_record(db, trace, capability_id, AttemptStatus.ACCEPTED,
-                            observed=receipt.observed, artifact=receipt.artifact, effect_receipt=proof)
+            if row is None or targets != [row[0]] or evidence[0].kind == "effect_target":
+                return False
+            proof = EffectProof(trace.attempt_id, targets[0], evidence[0])
+        if accepted:
+            self._finish_record(db, trace, auth.capability.capability_id, AttemptStatus.ACCEPTED,
+                                observed=outcome.observed, artifact=outcome.artifact, effect_receipt=proof)
+        elif not admitted:  # Unconfirmed admissions are closed as interrupted by _write_state.
+            self._finish_record(db, trace, auth.capability.capability_id, AttemptStatus.REJECTED,
+                                problem="worker_result_not_accepted")
+        return accepted
 
     def _commit_steps(self, db, old, steps):
         new = self._aggregate_steps(replace(old, steps=steps, version=old.version + 1,
@@ -1613,7 +1603,7 @@ class GoalCore:
 
     def abandon_step(self, lease, book, request, conversation_id, *, origin, catalog):
         """Close an expired/finished attempt; the scheduler retains physical leases until exit."""
-        from .capability import EffectKind
+        from .capability import Capability, EffectKind
         self._scope(request, origin)
         if not book.contains(lease):
             raise GoalConflict("unknown_reservation")
@@ -1623,21 +1613,25 @@ class GoalCore:
             if catalog.hub.validate(action).effect_kind not in (EffectKind.READ_ONLY, EffectKind.LOCAL_CHANGE):
                 raise GoalConflict("effect_reconciliation_required")
             target = GoalLifecycle.UNKNOWN if step.local_effect and book.effect_started(lease) else GoalLifecycle.FAILED
-            self._complete_attempt(db, lease.correlation, action.capability_id, None,
-                                   target is GoalLifecycle.UNKNOWN)
+            if target is GoalLifecycle.FAILED:
+                self._finish_record(db, lease.correlation, action.capability_id, AttemptStatus.REJECTED,
+                                    problem="attempt_abandoned")
             steps = tuple(replace(s, lifecycle=target, attempt_id=None)
                           if s.step_id == step.step_id else s for s in old.steps)
             return self._commit_steps(db, old, steps)
 
     def begin_direct(self, auth, conversation_id, *, origin):
-        """Bind a short non-reflex call before dispatch, without a plan or a second executor."""
+        """Bind a short call to its Request before dispatch, without creating a plan."""
         if (not isinstance(auth, Authorization) or auth.correlation is not None
-                or not auth.scope.matches(auth.request) or auth.risk not in (Risk.READ, Risk.LOCAL_CHANGE)):
+                or not auth.scope.matches(auth.request) or auth.risk not in (Risk.READ, Risk.LOCAL_CHANGE)
+                or auth.capability.capability_id != auth.proposal.capability_id
+                or (auth.risk is Risk.READ) != (auth.capability.effect_kind is EffectKind.READ_ONLY)
+                or auth.capability.effect_kind is EffectKind.EXTERNAL_CHANGE):
             raise GoalConflict("invalid_direct_authorization")
         request = auth.request
         self._scope(request, origin)
         require_identifier(conversation_id, "conversation id")
-        identity = GoalIdentity(uuid4().hex, self._owner_id, self._profile_id)
+        identity = GoalIdentity(request.request_id, self._owner_id, self._profile_id)
         trace = Correlation.from_request(request, goal=identity, plan_version=1,
                                          step_id=uuid4().hex, attempt_id=uuid4().hex)
         step = GoalStep(trace.step_id, GoalLifecycle.RUNNING, attempt_id=trace.attempt_id,
@@ -1648,19 +1642,32 @@ class GoalCore:
                                                   if ref.kind not in CONTROL_REFERENCES))
         with self._transaction(write=True) as db:
             self._insert(db, state, request.request_id)
-            self._start_record(db, trace, auth.capability.capability_id)
+            self._start_record(db, trace, auth.capability.capability_id,
+                               direct_binding=effect_target(auth.proposal, trace.session_id).reference_id)
         return replace(auth, correlation=trace)
 
     def _direct_claim(self, db, auth, conversation_id):
         trace = auth.correlation
         old = self._read(db, trace.goal.goal_id)
-        if (old.task_shape is not TaskShape.DIRECT or old.lifecycle is not GoalLifecycle.RUNNING
+        binding = db.execute("SELECT direct_binding FROM executions WHERE attempt=? AND status=?",
+                             (trace.attempt_id, AttemptStatus.STARTED)).fetchone()
+        if (trace != Correlation.from_request(auth.request, goal=old.identity,
+                                              plan_version=old.plan_version, step_id=trace.step_id,
+                                              attempt_id=trace.attempt_id)
+                or not auth.scope.matches(auth.request)
+                or binding != (effect_target(auth.proposal, trace.session_id).reference_id,)
+                or old.task_shape is not TaskShape.DIRECT or old.lifecycle is not GoalLifecycle.RUNNING
                 or old.identity != trace.goal or old.conversation_id != conversation_id
                 or old.original_request_id != trace.request_id or old.plan_version != trace.plan_version
                 or old.intent != auth.capability.capability_id or old.steps[0].step_id != trace.step_id
                 or old.steps[0].attempt_id != trace.attempt_id):
             raise GoalConflict("stale_direct_attempt")
         return old
+
+    def direct_current(self, auth, conversation_id):
+        with self._transaction() as db:
+            self._direct_claim(db, auth, conversation_id)
+        return True
 
     def admit_direct(self, auth, conversation_id, target):
         if auth.risk is not Risk.LOCAL_CHANGE:
@@ -1669,7 +1676,7 @@ class GoalCore:
             with self._transaction(write=True) as db:
                 self._direct_claim(db, auth, conversation_id)
                 self._record_effect_intent(db, auth.correlation, auth.capability,
-                                           _target_digest(auth.proposal, target))
+                                           effect_target(auth.proposal, target).reference_id)
             return True
         except GoalConflict:
             return False
@@ -1680,12 +1687,7 @@ class GoalCore:
             old = self._direct_claim(db, auth, conversation_id)
             admitted = db.execute("SELECT 1 FROM effect_journal WHERE attempt=?",
                                   (trace.attempt_id,)).fetchone() is not None
-            accepted = (isinstance(outcome, Receipt) and outcome.authorization == auth
-                        and outcome.result.matches_execution(trace, auth.proposal)
-                        and auth.capability.result_kind.accepts(outcome.observed)
-                        and (auth.risk is Risk.READ or admitted))
-            self._complete_attempt(db, trace, auth.capability.capability_id,
-                                   outcome if accepted else None, admitted)
+            accepted = self._complete_attempt(db, auth, outcome, admitted)
             observed = outcome.observed if accepted else None
             ref = ContextReference("core_receipt", trace.attempt_id) if accepted else None
             artifact = (observed,) if isinstance(observed, ContextReference) else ()
@@ -1699,6 +1701,37 @@ class GoalCore:
             self._write_state(db, old, new)
             return new
 
+    def artifacts_available(self, state, *, workers):
+        """Re-open through the registered domain, never by trusting a stored path as permission."""
+        outputs = [step for step in state.steps if isinstance(step.observed, ContextReference)]
+        if not outputs:
+            return True
+        checks = []
+        with self._transaction() as db:
+            if self._read(db, state.identity.goal_id) != state:
+                raise GoalConflict("stale_goal")
+            for step in outputs:
+                row = db.execute("SELECT capability, request_id, artifact FROM executions "
+                                 "WHERE goal_id=? AND step_id=? AND attempt=? AND status=?",
+                                 (state.identity.goal_id, step.step_id, step.evidence[0].reference_id,
+                                  AttemptStatus.ACCEPTED)).fetchone()
+                if row is None:
+                    return False
+                artifact = _artifact_from_json(row[2])
+                if (artifact is None or artifact.reference != step.observed
+                        or (artifact.owner_id, artifact.profile_id, artifact.request_id) !=
+                        (self._owner_id, self._profile_id, row[1])):
+                    return False
+                checks.append((workers.get(row[0]), artifact))
+        for worker, artifact in checks:
+            inspect = getattr(worker, "inspect_artifact", None)
+            try:
+                if not callable(inspect) or inspect(artifact.reference) != (artifact.source, artifact.version):
+                    return False
+            except (OSError, ValueError):
+                return False
+        return True
+
     def reconcile(self, state, *, workers):
         """Observe unknown targets without dispatching or turning a match into a receipt.
 
@@ -1711,8 +1744,8 @@ class GoalCore:
             if self._read(db, state.identity.goal_id) != state:
                 raise GoalConflict("stale_goal")
             rows = db.execute("SELECT operation, capability, target_digest FROM effect_journal "
-                              "WHERE goal_id=? AND plan_version=? AND status=?",
-                              (state.identity.goal_id, state.plan_version, EffectStatus.UNKNOWN)).fetchall()
+                              "WHERE goal_id=? AND status=?",
+                              (state.identity.goal_id, EffectStatus.UNKNOWN)).fetchall()
         matches = []
         for operation, capability, expected in rows:
             probe = getattr(workers.get(capability), "observe_effect", None)
@@ -1721,7 +1754,7 @@ class GoalCore:
             try:
                 action, target = probe(operation, capability)
                 if (isinstance(action, ActionProposal) and action.capability_id == capability
-                        and _target_digest(action, target) == expected):
+                        and effect_target(action, target).reference_id == expected):
                     matches.append(operation)
             except (OSError, TypeError, ValueError):
                 continue
@@ -1792,6 +1825,12 @@ def describe_resolution(resolution: GoalResolution) -> str:
     }
     summary = f"Hedef {state.identity.goal_id}: {labels[state.lifecycle]} (sürüm {state.version})."
     if state.steps:
+        values = [step.observed for step in state.steps if step.lifecycle is GoalLifecycle.SUCCEEDED
+                  and step.observed is not None]
+        if values:
+            summary += " Doğrulanan sonuç: " + ", ".join(
+                value.reference_id if isinstance(value, ContextReference) else str(value)
+                for value in values) + "."
         counts = tuple((label, sum(step.lifecycle is lifecycle for step in state.steps))
                        for lifecycle, label in (
                            (GoalLifecycle.SUCCEEDED, "kanıtlı"),

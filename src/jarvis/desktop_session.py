@@ -225,7 +225,9 @@ class DesktopSession:
             self._audio_busy = False
 
     def _refresh(self, thread):
-        while not self._events.empty():
+        # Render each durable delivery before draining the next one. A full
+        # bounded history must never evict an unseen message before its ack.
+        while not self._events.empty() and not self._after_render:
             self._consume(*self._events.get_nowait())
         if self.view is not None:
             activities = set()
@@ -251,9 +253,12 @@ class DesktopSession:
                      self._status)
             if state != self._previous:
                 self._revision += 1
-                self.view.render(Snapshot(self._text_origin.profile_id, self._text_origin.session_id,
-                                          self._revision, *state))
-                self._previous = state
+                if self.view.render(Snapshot(self._text_origin.profile_id, self._text_origin.session_id,
+                                             self._revision, *state)) is True:
+                    self._previous = state
+                else:
+                    # No delivery ack. The persisted result remains pending.
+                    self._after_render.clear()
             while self._after_render and not self._closed.is_set():
                 callback = self._after_render.popleft()
                 try:

@@ -24,6 +24,39 @@ from jarvis.request import RequestOrigin, RequestSource
 
 
 class DesktopSessionTests(unittest.TestCase):
+    def test_delivery_ack_follows_visible_message_even_with_full_history(self):
+        from unittest.mock import Mock
+        ui = DesktopSession(Mock())
+        ui.view = Mock()
+        ui._text_origin = RequestOrigin(uuid4().hex, "local", "p", RequestSource.TEXT)
+        seen, delivered = set(), []
+        def render(snapshot):
+            seen.update(m.text for m in snapshot.messages)
+            return True
+
+        ui.view.render.side_effect = render
+
+        def acknowledge(text):
+            self.assertIn(text, seen)
+            delivered.append(text)
+
+        messages = [str(i) for i in range(41)]
+        for text in messages:
+            ui.result(text)
+            ui.after_render(lambda text=text: acknowledge(text))
+        thread = Mock()
+        for _ in messages:
+            ui._refresh(thread)
+        self.assertEqual(delivered, messages)
+        ui.view.render.side_effect = lambda snapshot: False
+        ui.result("rejected")
+        ui.after_render(lambda: self.fail("no acknowledgement on rejected render"))
+        ui._refresh(thread)
+        ui.close()
+        ui.result("closed")
+        ui.after_render(lambda: self.fail("no acknowledgement after close"))
+        ui._refresh(thread)
+
     def test_desktop_confirmation_previews_exact_volume_and_rejects_close(self):
         ui = DesktopSession(None)
         confirmed = []

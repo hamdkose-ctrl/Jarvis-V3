@@ -8,7 +8,7 @@ from time import monotonic
 
 from .capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
 from .catalog import Catalog, CatalogEntry
-from .core import Authorization, Instruction
+from .core import Authorization, Instruction, effect_target
 from .decision import ActionProposal, Argument
 from .request import ContextReference
 from .runtime import Correlation, EffectState, ResultStatus, RuntimeProblem, WorkerResult
@@ -33,7 +33,10 @@ def _verify(authorization, result):
     proposal = authorization.proposal
     key = proposal.capability_id
     expected = proposal.arguments[0].value
-    if result.evidence != (_observation(result.correlation, key),):
+    bound_effect = authorization.correlation is not None and key not in _READ_ONLY
+    if (len(result.evidence) != (2 if bound_effect else 1)
+            or result.evidence[0] != _observation(result.correlation, key)
+            or bound_effect and result.evidence[1].kind != "effect_target"):
         return False
     if key == "clock.read":
         try:
@@ -139,11 +142,14 @@ class WindowsWorker:
         key = action.capability_id
         value = action.arguments[0].value
 
-        def success(observed):
+        def success(observed, target=None):
+            evidence = (_observation(correlation, key),)
+            if admit is not None:
+                evidence += (effect_target(action, target),)
             return WorkerResult(
                 correlation, key, ResultStatus.SUCCEEDED,
                 EffectState.NONE if key in _READ_ONLY else EffectState.CONFIRMED,
-                value=observed, evidence=(_observation(correlation, key),),
+                value=observed, evidence=evidence,
                 arguments=action.arguments,
             )
 
@@ -180,7 +186,7 @@ class WindowsWorker:
                     return failure("windows_same_target_not_observed", uncertain=attempted)
                 if after.value != value:
                     return failure("windows_level_not_observed", uncertain=attempted)
-                return success(after.value)
+                return success(after.value, after.target)
             if key not in ("pc.open_app", "pc.close_app") or value not in APPLICATIONS:
                 return failure("windows_app_unsupported")
             path = self.device.application(value)
@@ -192,8 +198,8 @@ class WindowsWorker:
                 return failure("windows_window_unverified")
             if cancelled.is_set():
                 return failure("windows_cancelled")
+            target = str(path) if opening else f"{path}:{windows[0].pid}:{windows[0].handle}"
             if admit is not None:
-                target = str(path) if opening else f"{path}:{windows[0].pid}:{windows[0].handle}"
                 if admit(target) is not True:
                     return failure("windows_effect_not_admitted")
             if opening and not windows:
@@ -208,7 +214,7 @@ class WindowsWorker:
                 if not _valid_windows(observed, path):
                     break
                 if bool(observed) is opening:
-                    return success(bool(observed))
+                    return success(bool(observed), target)
                 if monotonic() >= deadline or cancelled.wait(0.1):
                     break
             return failure("windows_window_state_unknown", uncertain=attempted)

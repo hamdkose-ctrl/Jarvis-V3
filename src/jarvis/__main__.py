@@ -21,8 +21,8 @@ from .paths import ProfilePaths, development_profile
 from .memory import Memory
 from .brain import BrainContractError, decide as brain_decide, task_preview
 from .context import MAX_HISTORY, build_context
-from .capability import ValueKind
-from .core import Authorization, Instruction, Refusal, Refused, TrustedScope, describe as core_describe
+from .capability import EffectKind, ValueKind
+from .core import Authorization, Instruction, Receipt, Refusal, Refused, TrustedScope, describe as core_describe
 from .core_goals import (
     CONTROL_REFERENCES, TERMINAL, BrainFeedback, GoalConflict, GoalCore, GoalResolution, GoalState, GoalStorageError,
     describe_resolution,
@@ -33,7 +33,7 @@ from .resource_probe import WindowsResourceProbe
 from .scheduler import SchedulerSession
 from .windows_device import WindowsDevice
 from .windows_worker import WindowsWorker
-from .worker import Receipt, describe as step_describe, execute
+from .worker import describe as step_describe, execute
 from .permission import apply as permission_apply
 from .credentials import CredentialError, ProfileSecrets
 from .llama_cpp_adapter import LlamaCppAdapter
@@ -46,7 +46,7 @@ from .voice_input import (
     FinalSpeech, VoiceInputError, microphone_finals, request_from_final,
 )
 from .voice_output import VoiceOutput
-from .runtime import Correlation, EventStatus, RuntimeEvent, RuntimeProblem
+from .runtime import Correlation, EventStatus, GoalLifecycle, RuntimeEvent, RuntimeProblem
 
 
 _WINDOWS_WAIT_NOTICE_SECONDS = 0.5
@@ -113,12 +113,14 @@ async def run_windows_step(verdict, workers, verifiers, scope, *, direct=None):
     started = perf_counter()
     try:
         if direct is None:
+            if verdict.capability.effect_kind is not EffectKind.READ_ONLY:
+                raise GoalConflict("effect_intent_required")
             step = await execute(verdict, workers, scope, verifiers=verifiers)
             return step, started, perf_counter(), None
         core, conversation_id, origin = direct
         bound = core.begin_direct(verdict, conversation_id, origin=origin)
         step = await execute(bound, workers, scope, verifiers=verifiers,
-                             revalidate_plan=lambda auth: auth is bound,
+                             revalidate_plan=lambda auth: core.direct_current(auth, conversation_id),
                              admit_local=lambda target: core.admit_direct(bound, conversation_id, target))
         state = core.finish_direct(bound, conversation_id, step)
         return step, started, perf_counter(), state
@@ -149,12 +151,17 @@ def report_core_verdict(log, decision, catalog, scope, received, *, workers, ver
         finally:
             if on_working is not None:
                 on_working(False)
-        if isinstance(step, Receipt):
+        if isinstance(step, Receipt) and (state is None or state.lifecycle is GoalLifecycle.SUCCEEDED):
             receipt = step
         record(log, decision.request.session_id, "worker.result", "ok" if receipt else "error",
                started, finished=finished, request=decision.request,
                error_code=None if receipt else "worker.unverified")
-        response = step_describe(step)
+        if state is not None and state.lifecycle is GoalLifecycle.UNKNOWN:
+            response = "Sonuç kabul edilmedi: etki belirsiz. İşlem tekrarlanmadı."
+        elif state is not None and isinstance(step, Receipt) and receipt is None:
+            response = "Sonuç kabul edilmedi: geçerli bir işlem kaydı yok."
+        else:
+            response = step_describe(step)
     if isinstance(verdict, Refused) and verdict.reason is Refusal.MISSING_DATA:
         response = response.rstrip(".") + ". Netleştirir misin?"
     elif not isinstance(verdict, Authorization) and isinstance(decision, BrainDecision):
@@ -215,7 +222,8 @@ def run_local_control(profile, started, proposal):
         record(log, origin.session_id, "request.received", "ok", started, request=request)
         try:
             response, receipt, recorded = report_core_verdict(
-                log, Instruction(request, proposal), worker.catalog, scope, started, workers=worker.registry, verifiers=worker.verifiers,
+                log, Instruction(request, proposal), worker.catalog, scope, started,
+                workers=worker.registry, verifiers=worker.verifiers,
                 direct=(core, request.request_id, origin),
             )
         except KeyboardInterrupt:
@@ -247,8 +255,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
     scope = TrustedScope(origin.profile_id, origin.session_id, origin.owner_id)
     worker = WindowsWorker(WindowsDevice())
     catalog = worker.catalog if catalog is None else catalog
-    planning_workers = worker.registry if workers is None else workers
-    planning_verifiers = (worker.verifiers if workers is None else {}) if verifiers is None else verifiers
+    registered_workers = worker.registry if workers is None else workers
+    registered_verifiers = (worker.verifiers if workers is None else {}) if verifiers is None else verifiers
     interactive = desktop is None and source is RequestSource.TEXT and sys.stdin is not None and sys.stdin.isatty()
     output = None
     if speech_model_dir is not None:
@@ -285,8 +293,10 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
         state = message if isinstance(message, GoalState) else None
         if state is not None:
             message = describe_resolution(GoalResolution(state=state))
-            if state.lifecycle.value == "unknown":
-                matches = goal_core.reconcile(state, workers=planning_workers)
+            if not goal_core.artifacts_available(state, workers=registered_workers):
+                message += " Kaydedilen çıktı şu anda aynı sürümle açılamıyor."
+            if state.lifecycle is GoalLifecycle.UNKNOWN:
+                matches = goal_core.reconcile(state, workers=registered_workers)
                 if matches:
                     message += " Salt okunur kontrolde hedefle eşleşen güncel durum görüldü. İşlem makbuzu eksik."
         print("JARVIS: " + message, flush=True)
@@ -298,8 +308,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
         if state is not None:
             acknowledge(state)
 
-    plans = SchedulerSession(goal_core, catalog=catalog, workers=planning_workers,
-                             verifiers=planning_verifiers, report=plan_notice,
+    plans = SchedulerSession(goal_core, catalog=catalog, workers=registered_workers,
+                             verifiers=registered_verifiers, report=plan_notice,
                              resource_probe=WindowsResourceProbe())
     if isinstance(hub, ProviderHub) and any(isinstance(item.adapter, LlamaCppAdapter) for item in hub.bindings):
         hub = replace(hub, bindings=tuple(
@@ -365,9 +375,14 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     else:
                         control = Instruction(request, proposal)
                         response, receipt, recorded = report_core_verdict(
-                            log, control, catalog, scope, received, workers=worker.registry, verifiers=worker.verifiers, on_working=on_working,
+                            log, control, catalog, scope, received, workers=worker.registry,
+                            verifiers=worker.verifiers, on_working=on_working,
+                            direct=(None if catalog.hub.get(proposal.capability_id).effect_kind is EffectKind.READ_ONLY
+                                    else (goal_core, conversation_id, request_origin)),
                         )
                         publish(request, response, receipt)
+                        if recorded is not None:
+                            acknowledge(recorded)
                     continue
                 recorded = None
                 cards, more, questions, goal_store_failed = (), False, (), False
@@ -476,7 +491,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                     on_event=lambda event: write_event(log, event)))
                                 state = goal_core.install_plan(
                                     proposal, request, conversation_id, origin=goal_origin,
-                                    catalog=catalog, workers=planning_workers,
+                                    catalog=catalog, workers=registered_workers,
                                     expected_expert_id=decision.expert_id,
                                     expected_domain_id=decision.domain_id)
                                 installed = True
@@ -537,7 +552,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             instruction = ingress
                         response, receipt, recorded = report_core_verdict(
                             log, decision, catalog, scoped, received,
-                            workers=planning_workers, verifiers=planning_verifiers,
+                            workers=registered_workers, verifiers=registered_verifiers,
                             instruction=instruction, on_working=on_working,
                             direct=(goal_core, conversation_id, goal_origin),
                         )

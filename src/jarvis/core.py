@@ -5,7 +5,9 @@ trusted Request, the same Catalog every other component reads, and the profile s
 It never executes an effect; the domain owns the observation and Core accepts it.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+from hashlib import sha256
+import json
 from enum import StrEnum
 
 from .capability import Capability, EffectKind
@@ -140,6 +142,13 @@ class Refused:
 type Verdict = Authorization | PendingConfirmation | Refused
 
 
+def effect_target(action: ActionProposal, target: str) -> ContextReference:
+    """Bind the exact typed arguments to an observed endpoint without storing its raw name."""
+    require_text(target, "physical target")
+    raw = json.dumps([asdict(action), target], sort_keys=True, allow_nan=False, separators=(",", ":"))
+    return ContextReference("effect_target", sha256(raw.encode("utf-8")).hexdigest())
+
+
 @dataclass(frozen=True, slots=True)
 class ArtifactEvidence:
     """Domain-verified output identity and provenance, not permission to open it."""
@@ -172,7 +181,6 @@ class Receipt:
 
     authorization: Authorization = field(repr=False)
     result: WorkerResult = field(repr=False)
-
     artifact: ArtifactEvidence | None = field(default=None, repr=False)
 
     @property

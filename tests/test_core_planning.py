@@ -547,11 +547,13 @@ class CorePlanningTests(unittest.TestCase):
         calls = []
         class Writer:
             async def run_guarded(self, auth, admit):
-                if not admit():
+                from jarvis.core import effect_target
+                if not admit(str(path)):
                     raise RuntimeError("not admitted")
                 path.write_text("saved", encoding="utf-8")
-                return replace(fixture_observation(auth, auth.correlation, path.read_text(encoding="utf-8")),
-                               effect=EffectState.CONFIRMED)
+                result = fixture_observation(auth, auth.correlation, path.read_text(encoding="utf-8"))
+                return replace(result, effect=EffectState.CONFIRMED,
+                               evidence=result.evidence + (effect_target(auth.proposal, str(path)),))
             async def run(self, auth):
                 raise AssertionError("effect must not be rerun as read")
             def verify_observation(self, auth, observed, evidence):

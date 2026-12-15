@@ -440,7 +440,7 @@ class CanonicalScheduler:
             worker = asyncio.create_task(execute(authorization, workers, authorization.scope, verifiers=verifiers,
                 revalidate_plan=lambda auth: asyncio.to_thread(core.revalidate_plan_authorization,
                     auth, conversation_id, origin=origin, catalog=catalog, lease=lease, book=book),
-                admit_local=lambda target="": core.revalidate_local_effect(authorization, conversation_id, target=target,
+                admit_local=lambda target: core.revalidate_local_effect(authorization, conversation_id, target=target,
                     origin=origin, catalog=catalog, lease=lease, book=book),
                 heartbeat=heartbeat if heartbeat_ttl_s is not None else None))
             while True:

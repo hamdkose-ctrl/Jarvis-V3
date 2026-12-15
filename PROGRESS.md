@@ -42,6 +42,8 @@ Bu kart birleşmiş [#33](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/33) i�
 - 11.1–11.5 yerel entegrasyon. Yedi çakışma çözüldü. Gerçek Scheduler altında fsync öncesi/sonrası, kabul transaction içinde ve sonrasında dört kesinti; --control ve WindowsWorker ile dosyaya bağlı panelde yazma öncesi/sonrası ve kabulden sonra üç kesinti. Ayrı süreçlerde restart, tekrar uygulamama ve tek teslim geçti. İki salt okuma kesintisi de geçti. 240 hedefli Windows testinde 239 geçti, 1 beklenen atlama. Canlı ekrana veya gerçek cihaza etki yapılmadı. Salt okunur durum eşleşmesi geçmiş işlemin makbuzu sayılmıyor.
 - 11.6 sıradaki adım: yerel birleştirme commit'inde bağımsız Core/etki denetimi. Ortak yürütücü ve ekran kapanışı, geç sonuç, yetki, tekil kimlik, veri geçişi ve sunum kontrolü. Gelecekteki zamanlı/OTO/SER tetikleyicileri eklenmez. #30 teslimi ve exact-head kabulü henüz yok.
 
+- 11.6 / 15 Aralık · Bağımsız denetim `79f83d0`. Ses düzeyi refleksi makbuzu atlıyordu. Yanlış hedef gözlemi ve kesilen refleks gerçek giriş karşıtında RED. Aynı kısa Core yolunda Request kimliği, zorunlu fiziksel hedef özeti ve geri okuma eşleşmesiyle GREEN. Okuma refleksleri GoalState üretmez. Doğrudan yanıt yalnız kalıcı kabulden sonra başarı verir. Plan sürümü değişse de belirsiz işlem kimliğiyle okunur, geç sonuç reddedilir. Ekran kapalı/red veya 40 satırın üstünde toplu teslim için çizimden önce onay yok. Artifact önceki kimlik, kaynak ve sürümle yeniden kontrol edilir. Dar karşıtlar geçti. Sıradaki işlem değişen farkın denetimi, yerel birleşik regresyon ve son SHA üzerinde kontrollü kesinti kanıtı.
+
 ## Geçmiş — 08–10
 
 08 #27, 09 #25 ve 10 #28 ana dalda. Ayrıntılar ilgili PR kayıtlarında. 07 dar teslim, kalan ses 21.6.

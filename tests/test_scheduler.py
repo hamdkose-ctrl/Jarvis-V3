@@ -12,7 +12,7 @@ from threading import Barrier, Event
 import unittest
 from uuid import uuid4
 
-from jarvis.core import Instruction, ArtifactEvidence
+from jarvis.core import Instruction, ArtifactEvidence, effect_target
 from jarvis.core_goals import AttemptStatus, EffectStatus, GoalConflict, GoalResolution, describe_resolution
 from jarvis.core_goals import GoalCore, GoalState, GoalStep
 from jarvis.capability import Capability, CapabilityHub, EffectKind, Support, ValueKind
@@ -486,10 +486,14 @@ asyncio.run(work())
             async def run(self, auth, *, correlation):
                 return fixture_result(auth, correlation, ref)
 
+            def inspect_artifact(self, reference):
+                if reference == ref:
+                    return str(path), sha256(path.read_bytes()).hexdigest()
+                return None
+
         def verify(auth, result):
             return ArtifactEvidence(result.value, auth.request.owner_id, auth.request.profile_id,
-                                    auth.request.request_id, str(path),
-                                    sha256(path.read_bytes()).hexdigest())
+                                    auth.request.request_id, *self.workers["read_a"].inspect_artifact(result.value))
 
         self.verifiers = {"read_a": verify}
         self.workers = {"read_a": Reader()}
@@ -506,7 +510,11 @@ asyncio.run(work())
         self.assertEqual(records[0].artifact.version, sha256(path.read_bytes()).hexdigest())
         self.assertEqual(reopened.read(state.identity.goal_id, self.conv, request,
                                        origin=self.origin).steps[0].observed, ref)
+        self.assertTrue(reopened.artifacts_available(result, workers=self.workers))
+        path.write_text("changed", encoding="utf-8")
+        self.assertFalse(reopened.artifacts_available(result, workers=self.workers))
         path.unlink()
+        self.assertFalse(reopened.artifacts_available(result, workers=self.workers))
         request, state = self.plan("read_a")
         failed = await self.run_step(request, ready_candidates(state)[0], "read_a")
         self.assertEqual(failed.lifecycle, GoalLifecycle.FAILED)
@@ -523,7 +531,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from jarvis.capability import Capability, CapabilityHub, EffectKind, Support, ValueKind
 from jarvis.catalog import Catalog, CatalogEntry
-from jarvis.core import Instruction
+from jarvis.core import Instruction, effect_target
 from jarvis.core_goals import GoalCore
 from jarvis.paths import ProfilePaths
 from jarvis.request import ContextReference, RequestOrigin, RequestSource
@@ -555,7 +563,8 @@ class Writer:
         if phase == "after_effect":
             os._exit(42)
         return WorkerResult(auth.correlation, key, ResultStatus.SUCCEEDED, EffectState.CONFIRMED,
-                            op, (ContextReference("file", op),), arguments=auth.proposal.arguments)
+                            op, (ContextReference("file", op), effect_target(auth.proposal, str(path))),
+                            arguments=auth.proposal.arguments)
 
 def verify(auth, result):
     return (result.value == auth.correlation.attempt_id
@@ -819,12 +828,13 @@ with profile_owner(profile):
         calls = []
         class Writer:
             async def run_guarded(self, auth, admit):
-                calls.append(admit())
+                calls.append(admit(str(path)))
                 if calls[-1] is not True:
                     raise RuntimeError("not admitted")
                 path.write_text("observed", encoding="utf-8")
-                calls.append(admit())
-                return fixture_result(auth, auth.correlation, path.read_text(encoding="utf-8"))
+                calls.append(admit(str(path)))
+                result = fixture_result(auth, auth.correlation, path.read_text(encoding="utf-8"))
+                return replace(result, evidence=result.evidence + (effect_target(auth.proposal, str(path)),))
         workers = {"fixture.local": Writer()}
         candidate = ready_candidates(state)[0]
         kwargs = dict(origin=self.origin, catalog=self.catalog, workers=workers, verifiers={"fixture.local": file_verifier(path)},
@@ -837,6 +847,62 @@ with profile_owner(profile):
         self.assertEqual(result.lifecycle, GoalLifecycle.SUCCEEDED)
         self.assertEqual(result.steps[0].observed, "observed")
 
+    async def test_revised_unknown_step_keeps_original_operation_for_read_only_probe(self):
+        request, state = self.local_plan()
+        path = self.root / "original"
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        class Writer:
+            async def run_guarded(self, auth, admit):
+                if not admit(str(path)):
+                    raise RuntimeError("not admitted")
+                path.write_text(auth.correlation.attempt_id)
+                entered.set()
+                await release.wait()
+                result = fixture_result(auth, auth.correlation, path.read_text())
+                return replace(result, evidence=result.evidence + (effect_target(auth.proposal, str(path)),))
+
+            def observe_effect(self, operation, capability):
+                if path.read_text() == operation:
+                    return ActionProposal(capability), str(path)
+                return None
+
+        workers = {"fixture.local": Writer()}
+        task = asyncio.create_task(self.scheduler.run_step(
+            ready_candidates(state)[0], request, self.conv, origin=self.origin, catalog=self.catalog,
+            workers=workers, verifiers={"fixture.local": file_verifier(path)},
+            allow_local_change=True, exclusive=("file:fixture",)))
+        try:
+            await asyncio.wait_for(entered.wait(), 4)
+            revised = self.control(self.current(request, state), GoalRelation.CHANGE)
+        finally:
+            release.set()
+        self.assertIsNone(await task)
+        self.assertEqual(revised.lifecycle, GoalLifecycle.UNKNOWN)
+        self.assertGreater(revised.plan_version, state.plan_version)
+        self.assertEqual(self.core.reconcile(revised, workers=workers), (path.read_text(),))
+        self.assertEqual(self.current(request, state), revised)
+
+    async def test_wrong_effect_target_cannot_confirm_an_admitted_operation(self):
+        request, state = self.local_plan()
+        path = self.root / "effect"
+        class Writer:
+            async def run_guarded(self, auth, admit):
+                if not admit(str(path)):
+                    raise RuntimeError("not admitted")
+                path.write_text("actual")
+                result = fixture_result(auth, auth.correlation, path.read_text())
+                return replace(result, evidence=result.evidence + (ContextReference("effect_target", "0" * 64),))
+        result = await self.scheduler.run_step(
+            ready_candidates(state)[0], request, self.conv, origin=self.origin, catalog=self.catalog,
+            workers={"fixture.local": Writer()}, verifiers={"fixture.local": file_verifier(path)},
+            allow_local_change=True, exclusive=("file:fixture",))
+        self.assertEqual(result.lifecycle, GoalLifecycle.UNKNOWN)
+        row, = self.core.effect_records(state.identity.goal_id, self.conv, request, origin=self.origin)
+        self.assertEqual(row.status, EffectStatus.UNKNOWN)
+        self.assertIsNone(row.receipt)
+        self.assertFalse(ready_candidates(result))
+
     async def test_cancel_before_local_effect_prevents_real_write(self):
         request, state = self.local_plan()
         path = self.root / "local-effect.txt"
@@ -846,7 +912,7 @@ with profile_owner(profile):
             async def run_guarded(self, auth, admit):
                 started.set()
                 await proceed.wait()
-                calls.append(admit())
+                calls.append(admit(str(path)))
                 if calls[-1]:
                     path.write_text("unexpected", encoding="utf-8")
                 return fixture_result(auth, auth.correlation, None)
@@ -869,10 +935,11 @@ with profile_owner(profile):
         path = self.root / "auto-local.txt"
         class Writer:
             async def run_guarded(self, auth, admit):
-                if not admit():
+                if not admit(str(path)):
                     raise RuntimeError("not admitted")
                 path.write_text("saved", encoding="utf-8")
-                return fixture_result(auth, auth.correlation, path.read_text(encoding="utf-8"))
+                result = fixture_result(auth, auth.correlation, path.read_text(encoding="utf-8"))
+                return replace(result, evidence=result.evidence + (effect_target(auth.proposal, str(path)),))
         kwargs = dict(origin=self.origin, catalog=self.catalog,
                       workers={"fixture.local": Writer()}, verifiers={"fixture.local": file_verifier(path)}, requirements=lambda auth: (("file:auto",), ()))
         blocked = await self.scheduler.run_ready_reads(state.identity, request, self.conv, **kwargs)

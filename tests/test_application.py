@@ -60,20 +60,21 @@ class FilePanel:
     def read_level(self, key):
         return Level(str(path), int(path.read_text().splitlines()[-1]) if path.exists() else 10)
     def write_level(self, key, target, value):
-        assert key == "pc.set_brightness" and target == str(path)
+        assert key in ("pc.set_brightness", "pc.set_volume") and target == str(path)
         if phase == "before":
             os._exit(41)
         with path.open("a") as out:
             out.write(str(value) + "\n")
             out.flush()
             os.fsync(out.fileno())
-        if phase == "after":
+        if phase in ("after", "reflex"):
             os._exit(41)
 
 app.WindowsDevice = FilePanel
 sys.argv = ["jarvis"]
 if phase != "restart":
-    sys.argv.extend(["--control", "pc.set_brightness", "45"])
+    if phase != "reflex":
+        sys.argv.extend(["--control", "pc.set_brightness", "45"])
     original = app.GoalCore.finish_direct
     def finish(*args):
         state = original(*args)
@@ -82,7 +83,7 @@ if phase != "restart":
     app.GoalCore.finish_direct = finish
 raise SystemExit(app.main())
 """
-        for phase in ("before", "after", "commit"):
+        for phase in ("before", "after", "commit", "reflex"):
             with self.subTest(phase=phase):
                 root = Path(self.temp.name) / phase
                 panel = root / "panel"
@@ -90,7 +91,8 @@ raise SystemExit(app.main())
 
                 def run(mode):
                     return subprocess.run([sys.executable, "-c", child, mode, str(panel)],
-                                          input="", capture_output=True, encoding="utf-8",
+                                          input="Sesi 45 yap\n" if mode == "reflex" else "",
+                                          capture_output=True, encoding="utf-8",
                                           env=env, timeout=20)
 
                 crashed = run(phase)
@@ -98,8 +100,9 @@ raise SystemExit(app.main())
                 restarted = run("restart")
                 self.assertEqual(restarted.returncode, 0, restarted.stderr)
                 self.assertEqual(restarted.stdout.count("1/1 adım doğrulandı"), int(phase == "commit"))
+                self.assertEqual("Doğrulanan sonuç: 45." in restarted.stdout, phase == "commit")
                 self.assertEqual("sonuç bilinmiyor" in restarted.stdout, phase != "commit")
-                self.assertEqual("eşleşen güncel durum" in restarted.stdout, phase == "after")
+                self.assertEqual("eşleşen güncel durum" in restarted.stdout, phase in ("after", "reflex"))
                 again = run("restart")
                 self.assertEqual(again.returncode, 0, again.stderr)
                 self.assertNotIn("adım doğrulandı", again.stdout)
@@ -122,6 +125,26 @@ raise SystemExit(app.main())
         self.assertEqual(len({event["request_id"] for event in steps}), 1)
         self.assertTrue(all(not event["event"].startswith(("brain.", "model."))
                             for event in events))
+
+    def test_direct_unadmitted_claim_never_reports_success(self):
+        from jarvis.__main__ import main
+        from jarvis.windows_worker import WindowsWorker
+        from jarvis.windows_device import Level
+
+        async def skip_admission(worker, auth, admit):
+            # An adapter can observe the requested value without entering the effect fence.
+            return worker._perform(auth, threading.Event(), auth.correlation)
+
+        stdout = StringIO()
+        with patch.dict(os.environ, {"LOCALAPPDATA": self.temp.name}), redirect_stdout(stdout), \
+                patch("sys.argv", ["jarvis", "--control", "pc.set_brightness", "45"]), \
+                patch("jarvis.__main__.WindowsDevice") as device, \
+                patch.object(WindowsWorker, "run_guarded", skip_admission):
+            device.return_value.read_level.return_value = Level("panel", 45)
+            self.assertEqual(main(), 1)
+            device.return_value.write_level.assert_not_called()
+        self.assertNotIn("Yapıldı", stdout.getvalue())
+        self.assertEqual(self.records()[-1]["status"], "error")
 
     def test_typed_control_fails_when_windows_does_not_verify_the_effect(self):
         from jarvis.__main__ import main
