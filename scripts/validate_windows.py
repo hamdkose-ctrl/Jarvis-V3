@@ -39,6 +39,7 @@ REQUIRED_TESTS = frozenset({
     "test_scheduler.SchedulerExecutionTests.test_worker_self_cancel_does_not_leave_running_state",
     "test_scheduler.SchedulerExecutionTests.test_manual_dispatch_respects_accepted_plan_deadline",
     "test_scheduler.SchedulerExecutionTests.test_guarded_local_worker_checks_effect_once_and_observes_real_file",
+    "test_scheduler.SchedulerExecutionTests.test_windows_volume_uses_live_effect_fence_after_reading_target",
     "test_scheduler.SchedulerExecutionTests.test_cancel_before_local_effect_prevents_real_write",
     "test_scheduler.SchedulerExecutionTests.test_ready_driver_runs_guarded_local_worker",
     "test_scheduler.SchedulerExecutionTests.test_worker_heartbeat_extends_ttl_but_not_deadline",

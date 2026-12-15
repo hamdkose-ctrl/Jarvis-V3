@@ -417,6 +417,68 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
         request, state = self.plan("fixture.local")
         return request, state
 
+    async def test_windows_volume_uses_live_effect_fence_after_reading_target(self):
+        from jarvis.decision import Argument
+        from jarvis.windows_device import Level
+        from jarvis.windows_worker import WindowsWorker
+
+        class Device:
+            value = 25
+            writes = []
+
+            def read_level(self, key):
+                first_read.set()
+                if not proceed.wait(4):
+                    raise RuntimeError("test device did not release")
+                return Level("test endpoint", self.value)
+
+            def write_level(self, key, target, value):
+                self.writes.append((key, target, value))
+                self.value = value
+
+        first_read, proceed = Event(), Event()
+        device = Device()
+        worker = WindowsWorker(device)
+
+        def setup():
+            request = self.origin.create(uuid4().hex, datetime.now(timezone.utc), text="Sesi %26 yap")
+            decision = BrainDecision(request, DecisionKind.TASK, "Ses", GoalRelation.NEW,
+                                     task_shape=TaskShape.LONG)
+            state = self.core.resolve(decision, self.conv, origin=self.origin, cards=()).state
+            action = ActionProposal("pc.set_volume", (Argument("level", 26),))
+            plan = PlanProposal(state.identity, state.version, TaskShape.LONG, request.request_id,
+                                steps=(PlanStep(uuid4().hex, action, "Ses", "observed"),))
+            # Test-owned independently bound input; do not trust a model plan as its own proof.
+            catalog = replace(worker.catalog, bind_input=lambda req, _: Instruction(req, action))
+            state = self.core.install_plan(plan, request, self.conv, origin=self.origin, catalog=catalog)
+            return request, state, catalog
+
+        async def drive(request, state, catalog):
+            return await self.scheduler.run_ready(state.identity, request, self.conv,
+                origin=self.origin, catalog=catalog, workers=worker.registry, verifiers=worker.verifiers,
+                requirements=lambda auth: (("windows:output-volume",), ()), allow_local_change=True)
+
+        request, state, catalog = setup()
+        cancelled = asyncio.create_task(drive(request, state, catalog))
+        try:
+            self.assertTrue(await asyncio.to_thread(first_read.wait, 1),
+                            "guarded plan did not reach Windows observation")
+            self.cancel(self.current(request, state))
+        finally:
+            proceed.set()
+            await cancelled
+        self.assertEqual(device.writes, [])
+        request, state, catalog = setup()
+        finished = await drive(request, state, catalog)
+        self.assertEqual(device.writes, [("pc.set_volume", "test endpoint", 26)])
+        self.assertEqual(finished.steps[0].observed, 26)
+        self.assertEqual(finished.lifecycle, GoalLifecycle.SUCCEEDED)
+        request, state, catalog = setup()
+        already_set = await drive(request, state, catalog)
+        self.assertEqual(already_set.lifecycle, GoalLifecycle.SUCCEEDED)
+        self.assertEqual(already_set.steps[0].observed, 26)
+        self.assertEqual(len(device.writes), 1)
+
     async def test_guarded_local_worker_checks_effect_once_and_observes_real_file(self):
         request, state = self.local_plan()
         path = self.root / "local-effect.txt"
