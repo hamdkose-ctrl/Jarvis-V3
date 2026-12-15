@@ -1136,6 +1136,52 @@ with profile_owner(profile):
         self.assertEqual(self.current(request, state).lifecycle, GoalLifecycle.SUCCEEDED)
         self.assertEqual(self.count["read_a"], 1)
 
+    async def test_session_retires_finished_goals_without_waiting_for_another_submit(self):
+        request, state = self.plan("read_a")
+        session = SchedulerSession(self.core, catalog=self.catalog, workers=self.workers,
+                                   verifiers=self.verifiers, report=lambda _: None)
+        self.gate.set()
+        try:
+            session.submit(state, request, self.conv, origin=self.origin)
+            async def wait_for_retirement():
+                while session._bindings or session._pending:
+                    await asyncio.sleep(0.01)
+            try:
+                await asyncio.wait_for(wait_for_retirement(), 2)
+            except TimeoutError:
+                self.fail(f"Finished runtime records retained: {len(session._bindings)}, {len(session._pending)}")
+            final = self.current(request, state)
+            self.assertEqual(final.lifecycle, GoalLifecycle.SUCCEEDED)
+            self.assertEqual(final.steps[0].observed, "read_a")
+            self.assertEqual(self.count["read_a"], 1)
+        finally:
+            await asyncio.to_thread(session.close)
+
+    async def test_session_duplicate_terminal_submission_does_not_replay_notice_or_worker(self):
+        request, state = self.plan("read_a")
+        reports, drive_count = [], []
+        done, replay_done = Event(), Event()
+        session = SchedulerSession(self.core, catalog=self.catalog, workers=self.workers,
+                                   verifiers=self.verifiers, report=reports.append)
+        drive = session._drive
+        async def observed(*args, **kwargs):
+            try:
+                return await drive(*args, **kwargs)
+            finally:
+                drive_count.append(1)
+                (done if len(drive_count) == 1 else replay_done).set()
+        session._drive = observed
+        self.gate.set()
+        try:
+            session.submit(state, request, self.conv, origin=self.origin)
+            self.assertTrue(await asyncio.to_thread(done.wait, 3))
+            session.submit(state, request, self.conv, origin=self.origin)
+            await asyncio.to_thread(replay_done.wait, 0.3)
+        finally:
+            await asyncio.to_thread(session.close)
+        self.assertEqual(self.count["read_a"], 1)
+        self.assertEqual(len(reports), 1)
+
     async def test_session_keeps_resume_sent_during_paused_driver_exit(self):
         request, state = self.plan("read_a")
         reports = []
