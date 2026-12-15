@@ -286,11 +286,17 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
             print("JARVIS: " + message, file=sys.stderr, flush=True)
         output = VoiceOutput.open(speech_model_dir, speaker, on_error=output_error)
 
+    model_response_prefix = "Model yanıtı, işlem yürütülmedi: "
+
     def publish(request, response, receipt=None, *, turn=None, speak=True, model_text=False):
+        original = None if turn is None or not model_text else turn.original_reply
+        if original is not None:
+            original = replace(original, text=model_response_prefix + original.text)
         memory.record_reply(conversation_id, request.request_id, response,
                             provider_id=None if turn is None else turn.provider_id,
                             model_id=None if turn is None else turn.model_id,
                             memory_sources=turn.memory_sources if turn is not None and model_text else (),
+                            original=original,
                             created_at=datetime.now(timezone.utc))
         print("JARVIS: " + response, flush=True)
         if desktop is not None:
@@ -587,7 +593,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                    received, request=request, goal=recorded,
                                    error_code=None if receipt else "worker.unverified")
                     else:
-                        response = "Model yanıtı, işlem yürütülmedi: " + turn.reply_text
+                        response = model_response_prefix + turn.reply_text
                         model_text = True
                     publish(request, response, receipt, turn=turn, model_text=model_text)
                     if recorded is not None:

@@ -116,6 +116,16 @@ class OpenQuestion:
             require_identifier(self.answered_by, "answering request id")
 
 
+@dataclass(frozen=True, slots=True)
+class OriginalReply:
+    """The same turn's reply before optional broad recall, with independent provenance."""
+
+    text: str = field(repr=False)
+    provider_id: str
+    model_id: str
+    sources: tuple[tuple[str, str], ...] = field(default=(), repr=False)
+
+
 class Memory:
     """Local SQLite only; the trusted caller supplies the actual profile.
 
@@ -183,7 +193,7 @@ class Memory:
                         answered_by TEXT,
                         UNIQUE (conversation_id, request_id))""")
                     db.execute("PRAGMA user_version = 2")
-                elif version not in (2, 3, 4, 5, 6, 7):
+                elif version not in (2, 3, 4, 5, 6, 7, 8):
                     raise ValueError("unsupported memory schema version")
                 scope = db.execute("SELECT owner_id, profile_id FROM scope").fetchall()
                 if len(scope) != 1 or tuple(scope[0]) != ("local", self._profile_id):
@@ -220,7 +230,11 @@ class Memory:
                     # with the former key or value is necessary.
                     db.execute("ALTER TABLE scope ADD COLUMN preference_serial INTEGER NOT NULL DEFAULT 0")
                     db.execute("UPDATE scope SET preference_serial=(SELECT COALESCE(MAX(version),0) FROM preferences)")
-                    db.execute("PRAGMA user_version = 7")
+                if version < 8:
+                    db.execute("ALTER TABLE turns ADD COLUMN original_reply TEXT")
+                    db.execute("ALTER TABLE reply_sources ADD COLUMN is_original INTEGER "
+                               "NOT NULL DEFAULT 1 CHECK(is_original IN (0,1))")
+                    db.execute("PRAGMA user_version = 8")
                 yield db
                 db.commit()
             except BaseException:
@@ -293,7 +307,8 @@ class Memory:
 
     def record_reply(self, conversation_id: str, request_id: str, text: str, *,
                      provider_id: str | None, model_id: str | None, created_at: datetime,
-                     memory_sources: tuple[tuple[str, str], ...] = ()):
+                     memory_sources: tuple[tuple[str, str], ...] = (),
+                     original: OriginalReply | None = None):
         require_identifier(request_id, "request id")
         with self._transaction(write=True) as db:
             self._conversation(db, conversation_id)
@@ -305,17 +320,30 @@ class Memory:
             previous = self._turn(row)
             require_text(text, "reply")
             entry = HistoryTurn(previous.request, text, provider_id, model_id, created_at)
+            original_payload = None
+            original_sources = sources
+            if original is not None:
+                HistoryTurn(previous.request, original.text, original.provider_id,
+                            original.model_id, created_at)
+                original_sources = self._reply_source_set(db, row, original.sources)
+                if not original_sources < sources:
+                    raise ValueError("original reply must precede additional recall")
+                original_payload = json.dumps([original.text, original.provider_id, original.model_id])
+            edges = {(kind, source_id, int((kind, source_id) in original_sources))
+                     for kind, source_id in sources}
             if previous.reply is not None:
                 recorded = set(tuple(item) for item in db.execute(
-                    "SELECT kind, source_id FROM reply_sources WHERE request_id=?", (request_id,)))
-                if previous != entry or recorded != sources:
+                    "SELECT kind, source_id, is_original FROM reply_sources WHERE request_id=?",
+                    (request_id,)))
+                if previous != entry or recorded != edges or row["original_reply"] != original_payload:
                     raise ValueError("conflicting historical reply")
                 return
-            db.execute("""UPDATE turns SET reply=?, reply_provider=?, reply_model=?, reply_at=?
-                          WHERE conversation_id=? AND request_id=?""",
-                       (text, provider_id, model_id, created_at.isoformat(), conversation_id, request_id))
-            db.executemany("INSERT INTO reply_sources VALUES (?, ?, ?)",
-                           ((request_id, kind, source_id) for kind, source_id in sorted(sources)))
+            db.execute("""UPDATE turns SET reply=?, reply_provider=?, reply_model=?, reply_at=?,
+                          original_reply=? WHERE conversation_id=? AND request_id=?""",
+                       (text, provider_id, model_id, created_at.isoformat(), original_payload,
+                        conversation_id, request_id))
+            db.executemany("INSERT INTO reply_sources VALUES (?, ?, ?, ?)",
+                           ((request_id, *edge) for edge in sorted(edges)))
 
     @staticmethod
     def _reply_source_set(db, row, sources):
@@ -364,13 +392,23 @@ class Memory:
             if edge in visited:
                 continue
             visited.add(edge)
-            dependents = tuple(row[0] for row in db.execute(
-                "SELECT request_id FROM reply_sources WHERE kind=? AND source_id=?", edge))
-            for request_id in dependents:
+            dependents = db.execute(
+                "SELECT source.request_id, source.is_original, turn.original_reply "
+                "FROM reply_sources source JOIN turns turn ON turn.request_id=source.request_id "
+                "WHERE source.kind=? AND source.source_id=?", edge).fetchall()
+            for request_id, is_original, original in dependents:
                 pending.append(("reply", request_id))
-                db.execute("UPDATE turns SET reply=NULL, reply_provider=NULL, reply_model=NULL, reply_at=NULL "
-                           "WHERE request_id=?", (request_id,))
-                db.execute("DELETE FROM reply_sources WHERE request_id=?", (request_id,))
+                if not is_original and original is not None:
+                    # Only the answer authored with broad recall is invalid.
+                    # A later reply that actually saw it still invalidates.
+                    db.execute("UPDATE turns SET reply=?, reply_provider=?, reply_model=?, original_reply=NULL "
+                               "WHERE request_id=?", (*json.loads(original), request_id))
+                    db.execute("DELETE FROM reply_sources WHERE request_id=? AND is_original=0",
+                               (request_id,))
+                else:
+                    db.execute("UPDATE turns SET reply=NULL, reply_provider=NULL, reply_model=NULL, "
+                               "reply_at=NULL, original_reply=NULL WHERE request_id=?", (request_id,))
+                    db.execute("DELETE FROM reply_sources WHERE request_id=?", (request_id,))
 
     def ask(self, conversation_id: str, request_id: str, *, reference_kind: str,
             asked_at: datetime) -> OpenQuestion:

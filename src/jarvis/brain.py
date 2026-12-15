@@ -10,6 +10,7 @@ import json
 
 from .capability import Support
 from .catalog import Catalog
+from .memory import OriginalReply
 from .context import (ConversationContext, RECALL_SELECTED_LIMIT, SHORT_FIELD_LIMIT as MAX_LINE,
                       clip_model_field as _clip)
 from .decision import BrainDecision, DecisionKind
@@ -246,6 +247,8 @@ class BrainTurn:
     model_id: str
     memory_sources: tuple[tuple[str, str], ...] = field(default=(), repr=False)
 
+    original_reply: OriginalReply | None = field(default=None, repr=False)
+
     @property
     def reply_text(self) -> str:
         return self.decision.reply or ""
@@ -372,6 +375,7 @@ async def decide(hub: ProviderHub, profile: ProfilePaths, context: ConversationC
             continue
         sources = prompt_memory_sources(context, include_recall=False)
         provider_id, model_id = reply.provider_id, reply.model_id
+        original_reply = None
         if (allow_recall and decision.kind in (DecisionKind.CHAT, DecisionKind.EXPLANATION)
                 and recall_rows(context)):
             selected = await relevant_context(hub, profile, context, route=route,
@@ -397,12 +401,13 @@ async def decide(hub: ProviderHub, profile: ProfilePaths, context: ConversationC
                         raise ValueError("invalid reply-only result")
                     if type(value["reply"]) is not str or not value["reply"].strip():
                         raise ValueError("invalid reply-only text")
+                    original_reply = OriginalReply(decision.reply, provider_id, model_id, sources)
                     decision = replace(decision, reply=value["reply"])
                     provider_id, model_id = enriched.provider_id, enriched.model_id
                     sources = prompt_memory_sources(selected, include_recall=True)
                 except (ProviderError, ValueError):
                     pass  # Retain the canonical response without old recall.
-        return BrainTurn(decision, len(prompt), provider_id, model_id, sources)
+        return BrainTurn(decision, len(prompt), provider_id, model_id, sources, original_reply)
     raise BrainContractError("contract_mismatch")
 
 

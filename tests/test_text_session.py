@@ -291,6 +291,50 @@ class TextSessionTests(unittest.TestCase):
         self.assertEqual(after[1:], before[1:])
         self.assertIn("clock.read; gözlenen=", after[2].reply)
 
+    def test_forget_with_local_recall_restores_original_and_excludes_forgotten_fact(self):
+        route = ModelRoute("local-test", "brain", ModelAccess.LOCAL)
+        self.memory.set_knowledge("renk", "turkuaz", source="sentetik kart",
+                                  updated_at=datetime.now(timezone.utc))
+        captured = []
+        expected = [
+            ("decision", "4"),
+            ("selector", {"ids": ["knowledge:0"]}),
+            ("enrichment", {"reply": "Sonuç dört."}),
+            ("decision", "Bu bilgi elimde yok."),
+        ]
+
+        class LocalModel:
+            async def generate(self, route, call, *, credential):
+                kind, content = expected.pop(0)
+                prompt = "\n".join(message.text for message in call.messages)
+                captured.append((kind, prompt))
+                if kind == "decision":
+                    content = dict(schema_version=1, kind="brain_decision",
+                        payload=dict(kind="chat", intent="sohbet", relation="new",
+                                     task_shape=None, domain_id=None, expert_id=None,
+                                     references=[], missing_fields=[], action=None, reply=content))
+                return ModelReply(route.model_id, json.dumps(content))
+
+        hub = ProviderHub((ProviderBinding(route, LocalModel(), (ModelClass.BRAIN,)),))
+
+        def run(text):
+            output = io.StringIO()
+            with patch("sys.stdin", io.StringIO(text + "\n")), redirect_stdout(output):
+                self.assertEqual(text_session(self.profile, perf_counter(), hub=hub, route=route,
+                                             conversation_id=self.conversation), 0)
+            return output.getvalue()
+
+        self.assertIn("Sonuç dört.", run("İki artı iki kaç eder?"))
+        self.assertNotIn("turkuaz", captured[0][1])
+        self.assertTrue(all("turkuaz" in prompt for _, prompt in captured[1:3]))
+        self.assertEqual(self.memory.delete_knowledge_source("sentetik kart"), 1)
+        restored = Memory(self.profile).history(self.conversation)[0]
+        self.assertTrue((restored.reply or "").endswith("4"))
+        self.assertIn("Bu bilgi elimde yok.", run("Hafızadaki rengim ne?"))
+        self.assertEqual(expected, [])
+        self.assertNotIn("turkuaz", captured[-1][1])
+        self.assertNotIn("Sonuç dört.", captured[-1][1])
+
     def test_two_independent_turns_keep_actual_provider(self):
         self.session("Merhaba\nBir renk söyle\n", {}, {"reply": "Mavi"})
         turns = self.memory.history(self.conversation)

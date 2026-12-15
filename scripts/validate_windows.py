@@ -24,6 +24,8 @@ REQUIRED_TESTS = frozenset({
     "test_memory.MemoryTests.test_dotted_turkish_i_reaches_bounded_memory_candidates",
     "test_brain.BrainDecideTests.test_task_does_not_turn_recalled_memory_into_authority_or_an_extra_call",
     "test_text_session.TextSessionTests.test_forget_keeps_unrelated_chat_and_verified_windows_result",
+    "test_text_session.TextSessionTests.test_forget_with_local_recall_restores_original_and_excludes_forgotten_fact",
+    "test_memory.MemoryTests.test_original_reply_keeps_its_own_source_and_loses_removed_derivatives",
     "test_memory.MemoryTests.test_preference_recreation_rejects_old_snapshot",
     "test_memory.MemoryTests.test_forgetting_preference_removes_replies_across_revisions",
     "test_memory.MemoryTests.test_concurrent_forget_and_reply_cannot_restore_a_source",
