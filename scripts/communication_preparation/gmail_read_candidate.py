@@ -12,6 +12,7 @@ from urllib.parse import quote
 
 from scripts.communication_preparation.attachment_evidence import AttachmentObservation
 from scripts.communication_preparation.mail_message import gmail_plain_message
+from scripts.communication_preparation.provider_evidence import successful_object
 
 
 class EvidenceError(ValueError):
@@ -57,7 +58,7 @@ def _message_millis(value):
 
 
 def _decode(body, expected_size, max_bytes):
-    if type(body) is not dict or _size(body.get("size")) != expected_size:
+    if not successful_object(body) or _size(body.get("size")) != expected_size:
         raise EvidenceError("attachment_size_changed")
     if expected_size > max_bytes:
         raise EvidenceError("attachment_budget_exceeded")
@@ -97,7 +98,7 @@ class GmailReadCandidate:
 
     def _read(self, suffix, **params):
         result = self._get(self._root + suffix, params)
-        if type(result) is not dict or "error" in result:
+        if not successful_object(result):
             raise EvidenceError("invalid_provider_response")
         return result
 
@@ -134,7 +135,7 @@ class GmailReadCandidate:
             if type(items) is not list:
                 raise EvidenceError("invalid_message_page")
             for item in items:
-                if type(item) is not dict:
+                if not successful_object(item):
                     raise EvidenceError("invalid_message_page")
                 mid, tid = _id(item.get("id")), _id(item.get("threadId"))
                 if mid in messages and messages[mid] != tid:
@@ -190,7 +191,7 @@ class GmailReadCandidate:
         pending, matches = [message.get("payload")], []
         while pending:
             part = pending.pop()
-            if type(part) is not dict or type(part.get("parts", [])) is not list:
+            if not successful_object(part) or type(part.get("parts", [])) is not list:
                 raise EvidenceError("invalid_mime_tree")
             if part.get("partId") == part_id:
                 matches.append(part)
@@ -200,7 +201,7 @@ class GmailReadCandidate:
         part = matches[0]
         filename, mime = _id(part.get("filename")), _id(part.get("mimeType"))
         body = part.get("body")
-        if type(body) is not dict:
+        if not successful_object(body):
             raise EvidenceError("invalid_attachment_body")
         size = _size(body.get("size"))
         if size > max_bytes:

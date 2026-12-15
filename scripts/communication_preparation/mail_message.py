@@ -6,6 +6,8 @@ from email import policy
 from email.parser import BytesParser
 from hashlib import sha256
 
+from scripts.communication_preparation.provider_evidence import successful_object
+
 
 @dataclass(frozen=True)
 class MailMessage:
@@ -42,7 +44,7 @@ def matches_claimed_from(message, address):
 
 def gmail_plain_message(payload, mailbox, message_id, *, max_bytes):
     _budget(max_bytes)
-    if type(payload) is not dict or payload.get("id") != message_id:
+    if not successful_object(payload) or payload.get("id") != message_id:
         raise ValueError("message_identity_mismatch")
     encoded = payload.get("raw")
     if type(encoded) is not str or len(encoded) > 4 * ((max_bytes + 2) // 3):
@@ -78,11 +80,11 @@ def gmail_plain_message(payload, mailbox, message_id, *, max_bytes):
 
 def graph_plain_message(payload, mailbox, message_id, *, max_bytes):
     _budget(max_bytes)
-    if type(payload) is not dict or payload.get("id") != message_id:
+    if not successful_object(payload) or payload.get("id") != message_id:
         raise ValueError("message_identity_mismatch")
     origin, body, subject = payload.get("from"), payload.get("body"), payload.get("subject")
-    if (type(origin) is not dict or type(origin.get("emailAddress")) is not dict
-            or type(body) is not dict or body.get("contentType") != "text"
+    if (not successful_object(origin) or not successful_object(origin.get("emailAddress"))
+            or not successful_object(body) or body.get("contentType") != "text"
             or type(body.get("content")) is not str or type(subject) is not str):
         raise ValueError("plain_body_unavailable")
     sender = _address(origin["emailAddress"].get("address"))

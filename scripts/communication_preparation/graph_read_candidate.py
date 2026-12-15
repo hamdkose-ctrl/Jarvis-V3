@@ -1,11 +1,11 @@
 """Offline Graph read candidate. Inject a trusted, account-bound GET transport."""
 import base64
-from datetime import datetime, timezone
 from hashlib import sha256
 from urllib.parse import quote, urlencode, urlsplit
 
 from scripts.communication_preparation.attachment_evidence import AttachmentObservation
 from scripts.communication_preparation.mail_message import graph_plain_message
+from scripts.communication_preparation.provider_evidence import successful_object, utc_instant
 
 
 ORIGIN = "https://graph.microsoft.com"
@@ -22,12 +22,7 @@ def _id(value):
 
 
 def _instant(value):
-    if type(value) is not str or "T" not in value:
-        raise ValueError("invalid_time")
-    dt = datetime.fromisoformat(value)
-    if dt.utcoffset() is None:
-        raise ValueError("invalid_time")
-    return dt.astimezone(timezone.utc)
+    return utc_instant(value, graph_precision=True)
 
 
 def _next(url):
@@ -54,7 +49,7 @@ class GraphReadCandidate:
     def _read(self, url, *, plain=False):
         prefer = PREFER + ', outlook.body-content-type="text"' if plain else PREFER
         value = self._get(url, {"Prefer": prefer})
-        if type(value) is not dict or "error" in value:
+        if not successful_object(value):
             raise ValueError("invalid_response")
         return value
 
@@ -79,7 +74,7 @@ class GraphReadCandidate:
             if type(page.get("value")) is not list:
                 raise ValueError("invalid_page")
             for item in page["value"]:
-                if type(item) is not dict:
+                if not successful_object(item):
                     raise ValueError("invalid_page")
                 mid, received = _id(item.get("id")), _instant(item.get("receivedDateTime"))
                 if mid in items and items[mid] != received:

@@ -1,6 +1,8 @@
 """TDLib personal-account read experiment; no login, send, read-receipt or SDK."""
 from dataclasses import dataclass, field
 
+from scripts.communication_preparation.provider_evidence import successful_object
+
 
 def _id(value, *, positive=False):
     if type(value) is not int or not 0 < abs(value) < 2**53 or (positive and value < 0):
@@ -37,7 +39,7 @@ class TelegramReadCandidate:
 
     def _read(self, method, expected, **arguments):
         result = self._call(dict(arguments, **{"@type": method}))
-        if type(result) is not dict or result.get("@type") != expected:
+        if not successful_object(result) or result.get("@type") != expected:
             raise ValueError("unexpected_tdlib_result")
         return result
 
@@ -46,7 +48,7 @@ class TelegramReadCandidate:
         user = self._read("getMe", "user")
         kind = user.get("type")
         if (_id(user.get("id"), positive=True) != self._account_id
-                or type(kind) is not dict or kind.get("@type") != "userTypeRegular"):
+                or not successful_object(kind) or kind.get("@type") != "userTypeRegular"):
             raise ValueError("account_mismatch")
 
     def _chat(self, chat_id, peer_kind, peer_id):
@@ -55,7 +57,7 @@ class TelegramReadCandidate:
         fields = {"chatTypePrivate": "user_id", "chatTypeBasicGroup": "basic_group_id",
                   "chatTypeSupergroup": "supergroup_id"}
         if (peer_kind not in fields or _id(chat.get("id")) != chat_id
-                or type(kind) is not dict or kind.get("@type") != peer_kind
+                or not successful_object(kind) or kind.get("@type") != peer_kind
                 or _id(kind.get(fields[peer_kind]), positive=True) != peer_id
                 or (peer_kind == "chatTypeSupergroup" and kind.get("is_channel") is not False)):
             raise ValueError("chat_identity_mismatch")
@@ -78,12 +80,12 @@ class TelegramReadCandidate:
         items = []
         previous = from_message_id + 1 if from_message_id else 2**53
         for item in messages:
-            if (type(item) is not dict or item.get("@type") != "message"
+            if (not successful_object(item) or item.get("@type") != "message"
                     or _id(item.get("chat_id")) != chat_id):
                 raise ValueError("wrong_message_chat")
             mid = _id(item.get("id"), positive=True)
             stamp, content = item.get("date"), item.get("content")
-            if mid >= previous or type(stamp) is not int or stamp <= 0 or type(content) is not dict:
+            if mid >= previous or type(stamp) is not int or stamp <= 0 or not successful_object(content):
                 raise ValueError("invalid_history_item")
             kind = content.get("@type")
             if type(kind) is not str or not kind:
@@ -91,7 +93,7 @@ class TelegramReadCandidate:
             text = None
             if kind == "messageText":
                 formatted = content.get("text")
-                if (type(formatted) is not dict or formatted.get("@type") != "formattedText"
+                if (not successful_object(formatted) or formatted.get("@type") != "formattedText"
                         or type(formatted.get("text")) is not str):
                     raise ValueError("invalid_message_text")
                 text = formatted["text"]

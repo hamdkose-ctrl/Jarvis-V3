@@ -1,6 +1,8 @@
 """16.4 offline time and event evidence; no transport, writes or scheduler."""
 from datetime import date, datetime, timedelta, timezone, tzinfo
 
+from scripts.communication_preparation.provider_evidence import successful_object
+
 
 def local_instant(wall, zone, *, offset=None):
     """Convert an explicit local wall time; never silently choose a DST fold."""
@@ -41,7 +43,7 @@ def event_version_observation(payload, *, account, observed_account, calendar, o
     """
     if (not all(_id(x) for x in (account, observed_account, calendar, observed_calendar, event_id, etag))
             or account != observed_account or calendar != observed_calendar
-            or type(payload) is not dict or payload.get("id") != event_id
+            or not successful_object(payload) or payload.get("id") != event_id
             or not _id(payload.get("etag"))):
         return "unknown"
     if payload.get("status") not in ("confirmed", "tentative", "cancelled"):

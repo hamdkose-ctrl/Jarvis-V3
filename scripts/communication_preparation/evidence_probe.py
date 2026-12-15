@@ -25,6 +25,11 @@ def submission_observation(provider, http_status, payload, *, expected_peer=None
     if http_status != 200 or not successful_object(payload):
         return "unknown"
     if provider == "gmail":
+        if "labelIds" in payload:
+            labels = payload["labelIds"]
+            if (type(labels) is not list or not all(_identity(label) for label in labels)
+                    or "DRAFT" in labels or "SENT" not in labels):
+                return "unknown"
         if _identity(payload.get("id")) and _identity(payload.get("threadId")):
             return "submission_with_identity"
     elif provider == "telegram_bot":
