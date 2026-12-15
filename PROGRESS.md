@@ -6,6 +6,9 @@
 
 ## 10 aktif kartı — #28
 
+- Bağımsız denetim, `d434c4a`: Windows Actions #49471727367 (380 başarılı, 1 beklenen atlama). D10-002: yeni kaynaklı CONTINUE eskimiş attempt kimliğini mevcut Core revizyonunda düşürür; kaynak değişmeyen CONTINUE kimliği korur. D10-003: öncelik yalnız fiziksel kayıt çağrısından dönülünce bırakılır; pencere kapanışı ve Scheduler drain bunu erken bırakamaz. İki bulgunun karşıt testleri eski kodda RED; yeni adayda yerel Windows doğrulaması.
+- D10-001 açık: ağırlık boyutuna tam eşit kapasiteyi mevcut yol kabul ediyor; bu, bağlam ve çalışma tamponlarının sığdığını kanıtlamıyor. Yerel daemonun aynı model, çalışma seçenekleri ve motor için RAM/VRAM hesabı doğrulanmadan kapanış yok; sabit RAM kotası, sessiz model/kalite değişikliği veya 11 kapsamı yok.
+
 - 15 Aralık: #25 ana dal `212337e` (Windows 333 başarılı, 1 beklenen atlama, bağımsız denetim); #37 ayrı temizlikle ana dal `ed419cc` (Windows 334 başarılı, 1 beklenen atlama). 08→09 geçişinde bekleyen soru ve doğrulanmış kayıt korundu.
 - Güncel ana dal mevcut 10 taslağında uzlaştırıldı. Tek Scheduler ortak oturuma, tek Core/Worker üzerinden salt okumalar için bağlandı. Alan doğrulayıcısı olmadan adım başlatılmaz. Eski plan sonucu, iptal, tek başlatma ve fiziksel kaynak ayrımı korunur.
 - Açık: Üretim masaüstü yerel etkilerinin güvenilir girdi ve kaynakla bağlanması, gerçek kapasite/ses/UI ve bağımsız inceleme. Dosya etkisi sadece geçici testte. Eski hazırlık kanıtları güncel kabul değildir.

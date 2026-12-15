@@ -645,6 +645,12 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result.steps[0].evidence)
 
     async def test_revised_plan_admits_independent_work_while_old_worker_drains(self):
+        await self._independent_revision_while_old_worker_drains(GoalRelation.CHANGE)
+
+    async def test_continue_with_new_source_replans_while_old_worker_drains(self):
+        await self._independent_revision_while_old_worker_drains(GoalRelation.CONTINUE)
+
+    async def _independent_revision_while_old_worker_drains(self, relation):
         request, state = self.plan("read_a")
         kwargs = dict(catalog=self.catalog, workers=self.workers, verifiers=self.verifiers,
                       requirements=lambda auth: (("file:" + auth.capability.capability_id,), ()))
@@ -653,12 +659,23 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
         try:
             await self.wait_started("read_a")
             live = self.current(request, state)
-            origin = replace(self.origin, available_references=(live.card.reference,))
+            if relation is GoalRelation.CONTINUE:
+                unchanged = self.control(live, GoalRelation.CONTINUE)
+                self.assertEqual(unchanged.plan_version, live.plan_version)
+                self.assertIsNotNone(live.steps[0].attempt_id)
+                self.assertEqual(unchanged.steps[0], live.steps[0])
+                live = unchanged
+            source = ContextReference("receipt", uuid4().hex)
+            references = (live.card.reference, source) if relation is GoalRelation.CONTINUE else (live.card.reference,)
+            origin = replace(self.origin, available_references=references)
             revision = origin.create(uuid4().hex, datetime.now(timezone.utc), text="Diğer dosyayı oku")
             decision = BrainDecision(revision, DecisionKind.TASK, "Diğer dosyayı oku",
-                                     GoalRelation.CHANGE, task_shape=TaskShape.DIRECT,
-                                     references=(live.card.reference,))
+                                     relation, task_shape=TaskShape.DIRECT, references=references)
             changed = self.core.resolve(decision, self.conv, origin=origin, cards=(live.card,)).state
+            if relation is GoalRelation.CONTINUE:
+                self.assertEqual(changed.source_references, (source,))
+                self.assertEqual(changed.steps[0].lifecycle, GoalLifecycle.CREATED)
+                self.assertIsNone(changed.steps[0].attempt_id)
             proposal = PlanProposal(changed.identity, changed.version, TaskShape.LONG,
                                     revision.request_id, changed.plan_version,
                                     (PlanStep(uuid4().hex, ActionProposal("read_b"), "Oku", "observed"),))
@@ -697,6 +714,12 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.count["read_a"], 1)
 
     async def test_session_defers_plan_during_capture_then_starts_once_without_resubmit(self):
+        await self._session_defers_plan_until_capture_returns(close=False)
+
+    async def test_session_shutdown_does_not_admit_plan_until_capture_returns(self):
+        await self._session_defers_plan_until_capture_returns(close=True)
+
+    async def _session_defers_plan_until_capture_returns(self, *, close):
         request, state = self.plan("read_a")
         scan_started, finished, early_start = Event(), Event(), Event()
         session = SchedulerSession(self.core, catalog=self.catalog, workers=self.workers,
@@ -717,17 +740,25 @@ class SchedulerExecutionTests(unittest.IsolatedAsyncioTestCase):
         capture = session.set_capture_active
         self.gate.set()
         capture(True)
+        closing = None
         try:
             session.submit(state, request, self.conv, origin=self.origin)
             self.assertTrue(await asyncio.to_thread(scan_started.wait, 3))
             self.assertFalse(await asyncio.to_thread(early_start.wait, 0.2),
                              "plan scanned for a new admission during microphone capture")
             self.assertFalse(finished.is_set())
+            if close:
+                closing = asyncio.create_task(asyncio.to_thread(session.close))
+                self.assertFalse(await asyncio.to_thread(early_start.wait, 0.2),
+                                 "draining the session bypassed physical capture")
             capture(False)
             self.assertTrue(await asyncio.to_thread(finished.wait, 3))
         finally:
             capture(False)
-            await asyncio.to_thread(session.close)
+            if closing is None:
+                await asyncio.to_thread(session.close)
+            else:
+                await asyncio.wait_for(closing, 5)
         self.assertEqual(self.current(request, state).lifecycle, GoalLifecycle.SUCCEEDED)
         self.assertEqual(self.count["read_a"], 1)
 

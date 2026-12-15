@@ -43,6 +43,12 @@ class DesktopSessionTests(unittest.TestCase):
         self.assertFalse(ask(26))
 
     def test_capture_priority_ends_on_final_not_on_button_release(self):
+        self._capture_priority_waits_for_stream_return(close=False)
+
+    def test_window_close_does_not_release_active_capture(self):
+        self._capture_priority_waits_for_stream_return(close=True)
+
+    def _capture_priority_waits_for_stream_return(self, *, close):
         ui = DesktopSession(None)
         transitions = []
         stopping, finish = Event(), Event()
@@ -65,7 +71,10 @@ class DesktopSessionTests(unittest.TestCase):
             ui._control(Control.BEGIN_CAPTURE)
             try:
                 self.assertEqual(transitions, [True])
-                ui._control(Control.END_CAPTURE)
+                if close:
+                    ui.close()
+                else:
+                    ui._control(Control.END_CAPTURE)
                 self.assertTrue(stopping.wait(3))
                 self.assertEqual(transitions, [True])
             finally:

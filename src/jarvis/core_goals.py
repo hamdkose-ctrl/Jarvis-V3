@@ -360,7 +360,7 @@ def _reduce(state: GoalState, relation: GoalRelation, intent: str, sources=()) -
     # occupied until actual physical exit. Reads can resume; an interrupted
     # local mutation is uncertain and cannot be blindly repeated.
     steps = state.steps
-    if relation in (GoalRelation.PAUSE, GoalRelation.CANCEL, GoalRelation.ADD, GoalRelation.CHANGE):
+    if relation in (GoalRelation.PAUSE, GoalRelation.CANCEL) or plan_version != state.plan_version:
         target = GoalLifecycle.CANCELLED if relation is GoalRelation.CANCEL else GoalLifecycle.CREATED
         steps = tuple(replace(step, lifecycle=GoalLifecycle.UNKNOWN if step.local_effect else target,
                               attempt_id=None)

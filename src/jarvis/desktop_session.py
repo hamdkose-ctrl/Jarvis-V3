@@ -84,17 +84,21 @@ class DesktopSession:
 
     def _capture(self, stop, ready):
         rec, sd, device = self._microphone
+        event = ("final", None)
         try:
             with self._audio_lock:
                 if self._output is not None and not self._output.stop():
                     raise VoiceInputError("Önceki ses akışı kapanmadı.")
-            if self._closed.is_set() or stop.is_set():
-                self._events.put(("final", None))
-                return
-            final, _ = capture(rec, sd, device, stop, ready=ready, origin=self._voice_origin)
-            self._events.put(("final", final))
+            if not self._closed.is_set() and not stop.is_set():
+                final, _ = capture(rec, sd, device, stop, ready=ready, origin=self._voice_origin)
+                event = ("final", final)
         except (OSError, ValueError, RuntimeError, sd.PortAudioError):
-            self._events.put(("mic_error", None))
+            event = ("mic_error", None)
+        finally:
+            # capture() owns the stream context; close/stop only requests exit.
+            if self._capture_priority is not None:
+                self._capture_priority(False)
+        self._events.put(event)
 
     def _control(self, control):
         if self._closed.is_set() or not isinstance(control, Control):
@@ -107,7 +111,13 @@ class DesktopSession:
                                           args=(self._capture_stop, self._capture_ready))
             if self._capture_priority is not None:
                 self._capture_priority(True)
-            self._capture_thread.start()
+            try:
+                self._capture_thread.start()
+            except RuntimeError:
+                self._capture_thread = None
+                if self._capture_priority is not None:
+                    self._capture_priority(False)
+                self._events.put(("mic_error", None))
         elif control is Control.END_CAPTURE:
             if self._capture_stop is not None:
                 self._capture_stop.set()
@@ -147,8 +157,6 @@ class DesktopSession:
             self._answer_confirmation(decision, False)
         if self._capture_stop is not None:
             self._capture_stop.set()
-        if self._capture_priority is not None:
-            self._capture_priority(False)
         self._requests.put(None)
 
     def _detach(self):
@@ -182,8 +190,6 @@ class DesktopSession:
             self._working = value
         elif code in ("final", "mic_error"):
             self._capture_stop = self._capture_ready = None
-            if self._capture_priority is not None:
-                self._capture_priority(False)
             if code == "mic_error":
                 self._status = "Mikrofon akışı tamamlanamadı. Tekrar deneyebilir veya yazabilirsin."
             elif value is not None and not self._closed.is_set():

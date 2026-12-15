@@ -698,7 +698,7 @@ class SchedulerSession:
     def set_capture_active(self, active):
         """Only local capture lifecycle, never model output or provider waits."""
         with self._capture_lock:
-            if self._closing or active == self._capture_active:
+            if (self._closing and active) or active == self._capture_active:
                 return
             self._capture_active = active
             if self._loop is not None:
@@ -841,18 +841,20 @@ class SchedulerSession:
     def close(self):
         with self._capture_lock:
             self._closing = True
-            if self._loop is None:
+            loop = self._loop
+            if loop is None:
                 return
-            self._loop.call_soon_threadsafe(self._capture_released.set)
         try:
             for _, future in tuple(self._pending.values()):
                 try:
                     future.result()
                 except Exception:
                     self._report("Planın sonucu doğrulanamadı.")
-            asyncio.run_coroutine_threadsafe(self._scheduler.drain(), self._loop).result()
+            asyncio.run_coroutine_threadsafe(self._scheduler.drain(), loop).result()
         finally:
-            self._loop.call_soon_threadsafe(self._loop.stop)
+            with self._capture_lock:
+                self._loop = None
+                loop.call_soon_threadsafe(loop.stop)
             self._thread.join()
             self._pending.clear()
             self._bindings.clear()
