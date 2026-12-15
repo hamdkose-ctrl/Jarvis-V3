@@ -137,7 +137,6 @@ class ReservationBook:
         with self._lock:
             # Even an expired/revoked attempt can still be executing physically.
             # It continues to occupy resources until the actual worker exits.
-            used = {}
             for entry in self._active.values():
                 old = entry.lease.correlation
                 if old.goal == correlation.goal and (
@@ -146,10 +145,7 @@ class ReservationBook:
                     return None
                 if keys & entry.exclusive:
                     return None
-                for key, amount in entry.demands.items():
-                    used[key] = used.get(key, 0) + amount
-            if any(used.get(key, 0) + amount > budget.get(key, 0)
-                   for key, amount in need.items()):
+            if not self._capacity_fits(need, budget):
                 return None
             now = self._clock()
             lease = Lease(correlation, uuid4().hex)
@@ -157,6 +153,19 @@ class ReservationBook:
             self._active[lease.token] = _Reservation(
                 lease, keys, need, min(now + ttl, deadline), deadline)
             return lease
+
+    def capacity_fits(self, demands, capacity) -> bool:
+        """Check the same current budget without claiming a side-effect lease."""
+        need, budget = _quantities(demands), _quantities(capacity)
+        with self._lock:
+            return self._capacity_fits(need, budget)
+
+    def _capacity_fits(self, need, budget) -> bool:
+        used = {}
+        for entry in self._active.values():
+            for key, amount in entry.demands.items():
+                used[key] = used.get(key, 0) + amount
+        return all(used.get(key, 0) + amount <= budget.get(key, 0) for key, amount in need.items())
 
     def _lookup(self, lease: Lease) -> _Reservation | None:
         if not isinstance(lease, Lease):
@@ -332,6 +341,15 @@ class CanonicalScheduler:
             raise GoalConflict("step_not_authorized")
         return verdict
 
+    async def capacity_now(self):
+        if self._resource_probe is None:
+            return ()
+        from .resource_probe import ResourceSnapshot
+        observation = await asyncio.to_thread(self._resource_probe.sample)
+        if not isinstance(observation, ResourceSnapshot):
+            raise ValueError("invalid resource snapshot")
+        return observation.admission_budget()
+
     async def _start_step(self, candidate, authorization, conversation_id, *,
                                origin, catalog, workers, verifiers=None, exclusive=(), demands=(),
                                capacity=None, deadline_s=60, control_pending=lambda: False, heartbeat_ttl_s=None):
@@ -365,14 +383,7 @@ class CanonicalScheduler:
         # Measure outside the event loop and reservation lock. An absent or
         # unmeasured resource cannot grant admission for a declared demand.
         if capacity is None:
-            if demands and self._resource_probe is not None:
-                from .resource_probe import ResourceSnapshot
-                observation = await asyncio.to_thread(self._resource_probe.sample)
-                if not isinstance(observation, ResourceSnapshot):
-                    raise ValueError("invalid resource snapshot")
-                capacity = observation.admission_budget()
-            else:
-                capacity = ()
+            capacity = await self.capacity_now() if demands else ()
         if control_pending():
             return None, None
         lease = self.reservations.try_reserve(
@@ -643,6 +654,20 @@ class SchedulerSession:
         self._capture_lock = Lock()
         self._capture_active = False
         self._closing = False
+
+    async def admit_model_load(self, installed_bytes):
+        """Conservative RAM preflight, not a promise of daemon memory use."""
+        with self._capture_lock:
+            if self._closing or self._capture_active:
+                return False
+        try:
+            demands = (CapacityDemand("ram_bytes", installed_bytes),)
+            capacity = await self._scheduler.capacity_now()
+        except (OSError, ValueError):
+            return False
+        with self._capture_lock:
+            return (not self._closing and not self._capture_active
+                    and self._scheduler.reservations.capacity_fits(demands, capacity))
 
     def set_capture_active(self, active):
         """Only local capture lifecycle, never model output or provider waits."""

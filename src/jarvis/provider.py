@@ -119,6 +119,7 @@ class ModelReply:
 
 
 class ProviderProblem(StrEnum):
+    LOCAL_CAPACITY = "local_capacity"
     SENSITIVE_INPUT = "sensitive_input"
     UNAVAILABLE = "provider_unavailable"
     PROFILE_MISMATCH = "profile_mismatch"

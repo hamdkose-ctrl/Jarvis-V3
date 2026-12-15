@@ -36,7 +36,8 @@ from .windows_worker import WindowsWorker
 from .worker import Receipt, describe as step_describe, execute
 from .permission import apply as permission_apply
 from .credentials import CredentialError, ProfileSecrets
-from .provider import ModelAccess, ModelClass, ProviderError
+from .ollama_adapter import OllamaAdapter
+from .provider import ModelAccess, ModelClass, ProviderError, ProviderHub, ProviderProblem
 from .provider_catalog import provider_hub
 from .provider_http import valid_bearer, valid_cloudflare_account
 from .reflex import propose_reflex
@@ -268,6 +269,10 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
     plans = SchedulerSession(goal_core, catalog=catalog, workers=planning_workers,
                              verifiers=planning_verifiers, report=plan_notice,
                              resource_probe=WindowsResourceProbe())
+    if isinstance(hub, ProviderHub) and any(isinstance(item.adapter, OllamaAdapter) for item in hub.bindings):
+        hub = replace(hub, bindings=tuple(
+            replace(item, adapter=item.adapter.with_admission(plans.admit_model_load))
+            if isinstance(item.adapter, OllamaAdapter) else item for item in hub.bindings))
     on_working = None if desktop is None else desktop.working
     if desktop is not None:
         desktop.configure(text_origin, voice_origin, output, voice_model_dir, microphone,
@@ -379,7 +384,10 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                            request=request, error_code=error.problem.value)
                     wait = (f" Yaklaşık {error.retry_after} saniye sonra tekrar denenebilir."
                             if error.retry_after is not None else "")
-                    request_status("Model yanıtı alınamadı (" + error.problem.value + ")." + wait)
+                    if error.problem is ProviderProblem.LOCAL_CAPACITY:
+                        request_status("Yerel model başlatılmadı: kayıt sürüyor veya yeterli boş bellek doğrulanamadı.")
+                    else:
+                        request_status("Model yanıtı alınamadı (" + error.problem.value + ")." + wait)
                 except KeyboardInterrupt:
                     record(log, session_id, "model.cancelled", "cancelled", received, request=request)
                     raise

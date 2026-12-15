@@ -3,21 +3,29 @@
 import asyncio
 import json
 import unittest
+from tempfile import TemporaryDirectory
+from pathlib import Path
 from datetime import datetime, timezone
 from uuid import uuid4
+from types import SimpleNamespace
 
+from jarvis.core_goals import GoalCore
+from jarvis.paths import ProfilePaths
 from jarvis.ollama_adapter import OllamaAdapter
 from jarvis.provider_catalog import provider_hub
 from jarvis.provider import (
     MessageRole, ModelCall, ModelMessage, OutputMode, ProviderError, ProviderProblem,
 )
 from jarvis.request import RequestOrigin, RequestSource
+from jarvis.resource_probe import ResourceSnapshot
+from jarvis.scheduler import SchedulerSession
 
 
 class OllamaTransportTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.requests = []
         self.remote = False
+        self.inventory_size = 80
         self.reply = "Merhaba, nasıl yardımcı olabilirim?"
         self.bad_reply = False
         self.delay = False
@@ -45,14 +53,16 @@ class OllamaTransportTests(unittest.IsolatedAsyncioTestCase):
             header = await reader.readuntil(b"\r\n\r\n")
             lines = header.decode("ascii").split("\r\n")
             path = lines[0].split()[1]
-            size = next(int(line.split(":", 1)[1]) for line in lines
-                        if line.lower().startswith("content-length:"))
-            payload = json.loads(await reader.readexactly(size))
+            size = next((int(line.split(":", 1)[1]) for line in lines
+                         if line.lower().startswith("content-length:")), 0)
+            payload = json.loads(await reader.readexactly(size)) if size else {}
             self.requests.append((path, payload))
             if path == "/api/show":
                 response = {"details": {"format": "gguf"}, "model_info": {"general.architecture": "qwen2"}}
                 if self.remote:
                     response["remote_host"] = "https://example.invalid"
+            elif path == "/api/tags":
+                response = {"models": [{"name": self.route.model_id, "size": self.inventory_size}]}
             elif path == "/api/chat":
                 self.chat_started.set()
                 if self.delay:
@@ -84,6 +94,35 @@ class OllamaTransportTests(unittest.IsolatedAsyncioTestCase):
             except OSError:
                 pass
             self.handlers.discard(task)
+
+    async def test_managed_model_never_receives_prompt_when_live_ram_cannot_fit_weights(self):
+        probe = SimpleNamespace(sample=lambda: ResourceSnapshot(None, None))
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        session = SchedulerSession(GoalCore(ProfilePaths(Path(folder.name) / 'test')), catalog=None, workers={}, verifiers={},
+                                   report=lambda _: None, resource_probe=probe)
+        adapter = OllamaAdapter(port=self.port, timeout=10).with_admission(session.admit_model_load)
+        for free in (None, 79):
+            probe.sample = lambda: ResourceSnapshot(free, None)
+            with self.assertRaises(ProviderError) as denied:
+                await adapter.generate(self.route, self.call, credential=None)
+            self.assertIs(denied.exception.problem, ProviderProblem.LOCAL_CAPACITY)
+            self.assertFalse(self.chat_started.is_set())
+            self.assertTrue(all("messages" not in payload for _, payload in self.requests))
+        probe.sample = lambda: ResourceSnapshot(80, None)
+        self.inventory_size = True
+        with self.assertRaises(ProviderError) as malformed:
+            await adapter.generate(self.route, self.call, credential=None)
+        self.assertIs(malformed.exception.problem, ProviderProblem.UNAVAILABLE)
+        self.inventory_size = 80
+        session.set_capture_active(True)
+        with self.assertRaises(ProviderError):
+            await adapter.generate(self.route, self.call, credential=None)
+        self.assertFalse(self.chat_started.is_set())
+        session.set_capture_active(False)
+        reply = await adapter.generate(self.route, self.call, credential=None)
+        self.assertEqual(reply.text, self.reply)
+        self.assertEqual([path for path, _ in self.requests].count("/api/chat"), 1)
 
     async def test_real_http_text_and_json_contract(self):
         adapter = OllamaAdapter(port=self.port, timeout=10)

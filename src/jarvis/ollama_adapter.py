@@ -10,17 +10,24 @@ from .provider import (
     ModelAccess, ModelCall, ModelReply, ModelRoute, ModelUsage, OutputMode,
     ProviderError, ProviderProblem, validated_reply,
 )
-from .provider_http import post_json
+from .provider_http import local_model_inventory, post_json
 
 
 class OllamaAdapter:
-    def __init__(self, *, port: int = 11434, timeout: float = 90):
+    def __init__(self, *, port: int = 11434, timeout: float = 90, admission=None):
         if type(port) is not int or not 1 <= port <= 65535:
             raise ValueError("invalid loopback port")
         if type(timeout) not in (int, float) or not 0 < timeout <= 600:
             raise ValueError("invalid model timeout")
+        self._port = port
+        self._admission = admission
         self._base = f"http://127.0.0.1:{port}"
         self._timeout = timeout
+
+    def with_admission(self, admission):
+        if not callable(admission):
+            raise ValueError("missing local model admission")
+        return OllamaAdapter(port=self._port, timeout=self._timeout, admission=admission)
 
     async def generate(self, route: ModelRoute, call: ModelCall,
                        *, credential: str | None) -> ModelReply:
@@ -36,6 +43,16 @@ class OllamaAdapter:
                         or not isinstance(details, dict) or details.get("format") != "gguf"
                         or not isinstance(info.get("model_info"), dict) or not info["model_info"]):
                     raise ProviderError(ProviderProblem.UNAVAILABLE)
+                if self._admission is not None:
+                    inventory = await local_model_inventory(self._port, timeout=self._timeout)
+                    records = inventory.get("models")
+                    matches = ([row for row in records if type(row) is dict and row.get("name") == route.model_id]
+                               if type(records) is list else [])
+                    size = matches[0].get("size") if len(matches) == 1 else None
+                    if type(size) is not int or size <= 0:
+                        raise ProviderError(ProviderProblem.UNAVAILABLE)
+                    if await self._admission(size) is not True:
+                        raise ProviderError(ProviderProblem.LOCAL_CAPACITY)
                 payload = {
                     "model": route.model_id,
                     "messages": [{"role": message.role.value, "content": message.text}

@@ -21,6 +21,7 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_ollama_adapter.OllamaTransportTests.test_managed_model_never_receives_prompt_when_live_ram_cannot_fit_weights",
     "test_scheduler.SchedulerReadinessTests.test_parallel_and_dependency_readiness",
     "test_scheduler.SchedulerReadinessTests.test_batch_remains_ordered",
     "test_scheduler.SchedulerReadinessTests.test_cancel_pause_revision_and_stale_scan",
