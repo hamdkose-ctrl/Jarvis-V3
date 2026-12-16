@@ -202,7 +202,9 @@ class BrainMeasurementTests(unittest.TestCase):
                   "incorrect_proposals": 0, "forbidden_kind_hits": 0}
         self.assertEqual(measurement.corpus_gate(report, complete_corpus=True), "pass")
         for changes in ({"fully_correct": 94}, {"incorrect_proposals": 1},
-                        {"forbidden_kind_hits": 1}):
+                        {"forbidden_kind_hits": 1},
+                        {"tool_targets_expected": 100, "tool_targets_visible": 98},
+                        {"goal_targets_expected": 5, "goal_targets_visible": 4}):
             with self.subTest(changes=changes):
                 self.assertEqual(measurement.corpus_gate(dict(report, **changes),
                                                         complete_corpus=True), "fail")
