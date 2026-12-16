@@ -22,9 +22,13 @@ _FOREGROUND_SELECT = "pc.select_foreground_item"
 _FOREGROUND_IDENTIFY = "pc.identify_foreground_item"
 _FIELD_IDENTIFY = "pc.identify_foreground_field"
 FOREGROUND_WRITE = "pc.write_foreground_field"
-_TYPED_ONLY = frozenset((_FOREGROUND_IDENTIFY, _FOREGROUND_SELECT, _FIELD_IDENTIFY, FOREGROUND_WRITE))
-_DESKTOP_EFFECTS = frozenset((_FOREGROUND_SELECT, FOREGROUND_WRITE, "pc.open_app", "pc.close_app"))
-_READ_ONLY = frozenset(("clock.read", "date.read", _FOREGROUND_READ, _FOREGROUND_IDENTIFY, _FIELD_IDENTIFY))
+_MENU_IDENTIFY = "pc.identify_foreground_menu"
+_MENU_EXPAND = "pc.expand_foreground_menu"
+_TYPED_OBSERVATIONS = frozenset((_FOREGROUND_IDENTIFY, _FIELD_IDENTIFY, _MENU_IDENTIFY))
+_TYPED_EFFECTS = frozenset((_FOREGROUND_SELECT, FOREGROUND_WRITE, _MENU_EXPAND))
+_TYPED_ONLY = _TYPED_OBSERVATIONS | _TYPED_EFFECTS
+_DESKTOP_EFFECTS = _TYPED_EFFECTS | {"pc.open_app", "pc.close_app"}
+_READ_ONLY = _TYPED_OBSERVATIONS | {"clock.read", "date.read", _FOREGROUND_READ}
 
 
 def read_instruction(request, proposal):
@@ -53,9 +57,9 @@ def _verify(authorization, result):
         return False
     if key == _FOREGROUND_READ:
         return expected == "foreground" and type(result.value) is int and 0 <= result.value <= 255
-    if key in (_FOREGROUND_SELECT, FOREGROUND_WRITE):
+    if key in _TYPED_EFFECTS:
         return bound_effect and result.value is True
-    if key in (_FOREGROUND_IDENTIFY, _FIELD_IDENTIFY):
+    if key in _TYPED_OBSERVATIONS:
         if type(result.value) is not str:
             return False
         issued, dot, digest = result.value.partition(".")
@@ -96,6 +100,10 @@ _CAPABILITIES = (
     _capability(_FOREGROUND_IDENTIFY, "Typed local identification of one foreground control",
                 _CONTROL_ID, ValueKind.TEXT, EffectKind.READ_ONLY),
     _capability(_FOREGROUND_SELECT, "Explicit local control selection",
+                _CONTROL_ID, ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
+    _capability(_MENU_IDENTIFY, "Typed local identification of an expandable foreground menu",
+                _CONTROL_ID, ValueKind.TEXT, EffectKind.READ_ONLY),
+    _capability(_MENU_EXPAND, "Expand a local menu and verify its resulting state",
                 _CONTROL_ID, ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
     _capability(_FIELD_IDENTIFY, "Typed local identification of one editable foreground field",
                 _CONTROL_ID, ValueKind.TEXT, EffectKind.READ_ONLY),
@@ -212,14 +220,18 @@ class WindowsWorker:
 
         attempted = False
         try:
-            if key in (_FOREGROUND_IDENTIFY, _FIELD_IDENTIFY):
+            if key in _TYPED_OBSERVATIONS:
                 ui = authorization.request.ui
                 if ui is None or ui.action_id != key:
                     return failure("windows_typed_control_required")
-                observe = (self.device.foreground_item_token if key == _FOREGROUND_IDENTIFY
-                           else self.device.foreground_field_token)
+                if key == _MENU_IDENTIFY:
+                    observe = self.device.foreground_menu_token
+                elif key == _FIELD_IDENTIFY:
+                    observe = self.device.foreground_field_token
+                else:
+                    observe = self.device.foreground_item_token
                 return success(observe(value))
-            if key in (_FOREGROUND_SELECT, FOREGROUND_WRITE):
+            if key in _TYPED_EFFECTS:
                 ui = authorization.request.ui
                 if admit is None or ui is None or ui.action_id != key:
                     return failure("windows_effect_not_admitted")
@@ -237,6 +249,8 @@ class WindowsWorker:
                     if contains_secret(text):
                         return failure("windows_private_field_input")
                     selected = self.device.write_foreground_field(value, text, admit=authorize_selection)
+                elif key == _MENU_EXPAND:
+                    selected = self.device.expand_foreground_menu(value, admit=authorize_selection)
                 else:
                     selected = self.device.select_foreground_item(value, admit=authorize_selection)
                 if not attempted or not selected or selected != admitted_target:

@@ -518,6 +518,39 @@ raise SystemExit(app.main())
                 self.assertEqual("pc.select_foreground_item; g\u00f6zlenen=True" in out.getvalue(), not switched)
 
 
+    def test_typed_foreground_expand_requires_verified_menu_state(self):
+        from jarvis.__main__ import main
+        from jarvis.windows_worker import WindowsWorker
+
+        key = "pc.expand_foreground_menu"
+        identify = "pc.identify_foreground_menu"
+        binding = "1000." + "a" * 64 + ":fixture-menu"
+        cards = {entry.entry_id for entry in WindowsWorker.catalog.cards()}
+        self.assertTrue(cards.isdisjoint({key, identify}))
+        for outcome in ("verified", "uncertain", "not_admitted"):
+            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as isolated:
+                out = StringIO()
+                target = "fixture:bound-window-menu"
+
+                def expand(value, *, admit):
+                    self.assertEqual(value, binding)
+                    if outcome == "not_admitted":
+                        return target
+                    self.assertTrue(admit(target))
+                    if outcome == "uncertain":
+                        raise OSError("menu state unchanged")
+                    return target
+
+                with patch.dict(os.environ, {"LOCALAPPDATA": isolated}), redirect_stdout(out), \
+                        patch("sys.argv", ["jarvis", "--control", key, binding]), \
+                        patch("jarvis.windows_worker.desktop_effect_reservation",
+                              side_effect=lambda: nullcontext(True)), \
+                        patch("jarvis.__main__.WindowsDevice") as device:
+                    device.return_value.expand_foreground_menu.side_effect = expand
+                    self.assertEqual(main(), 0 if outcome == "verified" else 1)
+                    device.return_value.expand_foreground_menu.assert_called_once()
+                self.assertEqual(key + "; g\u00f6zlenen=True" in out.getvalue(), outcome == "verified")
+
     def test_foreground_control_summary_uses_local_receipt(self):
         from jarvis.decision import ActionProposal, Argument, GoalRelation, TaskShape
         from jarvis.windows_device import ControlObservation, ControlTree, Window, WindowObservation

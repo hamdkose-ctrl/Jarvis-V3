@@ -262,6 +262,31 @@ class ControlObservationTests(unittest.TestCase):
             native.assert_not_called()
 
 
+    def test_menu_binding_is_limited_to_menu_item_and_expand_operation(self):
+        node = {**self.row, "control_type": "ControlType.MenuItem", "patterns": ["expand"]}
+        root = {**self.row, "runtime_id": [42, 100], "control_type": "ControlType.Window"}
+        device = desktop.WindowsDevice()
+
+        def tree(row):
+            return desktop._parse_controls(self.window, {"complete": True, "controls": [root, row]})
+
+        with patch.object(desktop, "_inspect_window", return_value=self.item), \
+                patch.object(desktop, "_foreground_handle", return_value=self.window.handle), \
+                patch.object(device, "observe_controls", return_value=tree(node)):
+            binding = device.foreground_menu_token("entry") + ":entry"
+            with patch.object(desktop, "_uia_apply", return_value="menu") as native:
+                self.assertEqual(device.expand_foreground_menu(binding, admit=lambda _: True), "menu")
+                self.assertEqual(native.call_args.args[0].pattern, "expand")
+                with self.assertRaises(OSError):
+                    device.select_foreground_item(binding, admit=lambda _: True)
+                native.assert_called_once()
+        with patch.object(desktop, "_inspect_window", return_value=self.item), \
+                patch.object(desktop, "_foreground_handle", return_value=self.window.handle), \
+                patch.object(device, "observe_controls",
+                             return_value=tree({**node, "control_type": "ControlType.ComboBox"})):
+            with self.assertRaises(OSError):
+                device.foreground_menu_token("entry")
+
     def test_action_target_excludes_root_and_rejects_pattern_or_identity_changes(self):
         root = {**self.row, "runtime_id": [42, 100], "control_type": "ControlType.Window",
                 "automation_id": "root"}
