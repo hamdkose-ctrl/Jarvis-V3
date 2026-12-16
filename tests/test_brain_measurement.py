@@ -1,8 +1,12 @@
 """Live measurement gate is tested without calling a provider."""
 
+import asyncio
+from datetime import datetime, timezone
 import importlib.util
 from pathlib import Path
 import unittest
+from tempfile import TemporaryDirectory
+from unittest.mock import AsyncMock, patch
 
 
 spec = importlib.util.spec_from_file_location(
@@ -32,6 +36,33 @@ class BrainMeasurementTests(unittest.TestCase):
             if other != route:
                 with self.assertRaises(ValueError):
                     measurement.comparison_hub(hub, other, "budget")
+
+    def test_rate_limit_is_recorded_by_real_provider_event_and_measurement(self):
+        hub = measurement.provider_hub()
+        route = hub.route_for(measurement.ModelClass.BRAIN, provider_id="groq",
+                              model_id="openai/gpt-oss-20b")
+        hub, _ = measurement.comparison_hub(hub, route, "budget")
+        problem = measurement.ProviderProblem.RATE_LIMITED
+        case = {"id": "quota", "category": "question", "text": "Merhaba.",
+                "expect_kind": ["chat"]}
+        transport = AsyncMock(side_effect=measurement.ProviderError(problem, retry_after=60))
+        with TemporaryDirectory() as directory, patch(
+                "jarvis.provider.ProfileSecrets.read", return_value="synthetic-free-key"), patch(
+                "jarvis.groq_adapter.post_json", transport):
+            profile = measurement.ProfilePaths(Path(directory) / "default")
+            row = asyncio.run(measurement.run_case(
+                hub, profile, route, case, datetime.now(timezone.utc)))
+        self.assertEqual(row["outcome"], "error")
+        self.assertEqual(row["reason"], problem.value)
+        self.assertEqual(row["retry_after"], 60)
+        self.assertEqual(len(row["model_events"]), 1)
+        event = row["model_events"][0]
+        self.assertEqual(event["event"], "model.attempt")
+        self.assertEqual(event["status"], "error")
+        self.assertEqual(event["problem"], problem.value)
+        self.assertEqual(event["retry_after_s"], 60)
+        self.assertIsNone(event["usage"])
+        self.assertEqual(transport.await_count, 1)
 
     def test_corpus_gate_distinguishes_complete_failed_and_unmeasured(self):
         report = {"cases": 100, "parsed": 100, "fully_correct": 95,
