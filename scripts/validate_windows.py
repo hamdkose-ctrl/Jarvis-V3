@@ -242,6 +242,7 @@ REQUIRED_TESTS = frozenset({
     "test_brain_measurement.BrainMeasurementTests.test_large_catalog_exposes_all_200_cards_in_each_order",
     "test_brain.BrainDecideTests.test_catalog_overflow_fails_before_model_call",
     "test_brain.BrainDecideTests.test_last_catalog_capability_uses_normal_decision_contract",
+    "test_brain.BrainDecideTests.test_semantic_catalog_retrieval_is_bounded_and_not_a_decision",
     "test_brain_measurement.BrainMeasurementTests.test_rate_limit_is_recorded_by_real_provider_event_and_measurement",
     "test_brain_measurement.BrainMeasurementTests.test_corpus_gate_distinguishes_complete_failed_and_unmeasured",
     "test_brain_measurement.BrainMeasurementTests.test_acceptance_requires_exact_clean_source_and_complete_measurement",
