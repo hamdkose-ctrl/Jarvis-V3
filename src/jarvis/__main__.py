@@ -507,12 +507,15 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 except KeyboardInterrupt:
                     record(log, session_id, "model.cancelled", "cancelled", received, request=request)
                     raise
-                except BrainContractError:
-                    # One bounded repair already ran; guessing further is not a decision.
+                except BrainContractError as error:
+                    code = str(error)
                     record(log, session_id, "brain.invalid", "not_processed", received,
-                           request=request, error_code="contract_mismatch")
-                    request_status("Kararı sözleşmeye uymadı. Hiçbir eylem yapılmadı. "
-                                   "Soruyu daha açık yazar mısınız?")
+                           request=request, error_code=code)
+                    if code == "catalog_context_limit":
+                        request_status("Araç kataloğu model bağlamı sınırını aşıyor. Hiçbir eylem yapılmadı.")
+                    else:
+                        request_status("Kararı sözleşmeye uymadı. Hiçbir eylem yapılmadı. "
+                                       "Soruyu daha açık yazar mısınız?")
                 else:
                     decision = turn.decision
                     receipt = None
