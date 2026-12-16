@@ -189,6 +189,8 @@ class PublicLinks:
     document: DocumentState = field(repr=False)
     links: tuple[LinkCandidate, ...] = field(repr=False)
     omitted: int
+    region: str
+    max_links: int
 
     def __post_init__(self):
         if not isinstance(self.document, DocumentState):
@@ -198,6 +200,10 @@ class PublicLinks:
             raise ValueError("invalid link candidates")
         if type(self.omitted) is not int or self.omitted < 0:
             raise ValueError("invalid omitted link count")
+        if type(self.region) is not str or self.region not in ("main", "article"):
+            raise ValueError("invalid link observation region")
+        if type(self.max_links) is not int or not 1 <= self.max_links <= 100 or len(self.links) > self.max_links:
+            raise ValueError("invalid link observation limit")
 
 
 _LINKS = """(selector, limit) => {
@@ -254,7 +260,8 @@ def observe_public_links(cdp, *, expected: DocumentState, region: str,
         raise ValueError("source link region unavailable")
     if any(type(item) is not dict or item.keys() != {"label", "url"} for item in raw):
         raise ValueError("invalid native link candidate")
-    return PublicLinks(document, tuple(LinkCandidate(**item) for item in raw), value.get("omitted"))
+    return PublicLinks(document, tuple(LinkCandidate(**item) for item in raw), value.get("omitted"),
+                       region, max_links)
 
 
 def navigate(cdp, *, expected: DocumentState, destination: str, admit,

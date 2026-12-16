@@ -113,6 +113,7 @@ class BrowserObservationTests(unittest.TestCase):
         self.assertEqual([(link.label, link.url) for link in result.links],
                          [("Haberler", "https://example.invalid/news")])
         self.assertEqual(result.omitted, 2)
+        self.assertEqual((result.region, result.max_links), ("main", 1))
         self.assertNotIn("Haberler", repr(result))
         self.assertNotIn("https://example.invalid/news", repr(result.links[0]))
 

@@ -3,7 +3,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from jarvis.browser_observation import DocumentState, LinkCandidate, PublicLinks
 from jarvis.web_targets import (SearchService, search_destination, selected_destination,
-                                selected_youtube_video, youtube_video_id, youtube_watch_destination)
+                                selected_youtube_video, youtube_video_id, youtube_watch_destination,
+                                navigate_search, navigate_selected_result)
 
 
 VIDEO = "AbCdEf12_-3"
@@ -13,7 +14,7 @@ WATCH = "https://www.youtube.com/watch?v=" + VIDEO
 
 def links(*candidates):
     return PublicLinks(DocumentState("frame", "loader", "https://example.invalid/", "complete"),
-                       candidates, 0)
+                       candidates, 0, "main", 10)
 
 
 class WebTargetTests(unittest.TestCase):
@@ -75,6 +76,51 @@ class WebTargetTests(unittest.TestCase):
         unrelated = LinkCandidate("Video", "https://example.invalid/video")
         with self.assertRaises(ValueError):
             selected_youtube_video(links(unrelated), unrelated)
+
+
+    def test_search_uses_existing_navigation_and_exact_encoded_query(self):
+        from unittest.mock import patch
+        expected = links().document
+        admission = lambda _: False
+        query = "İstanbul & hava"
+        with patch("jarvis.web_targets.navigate", return_value=None) as navigation:
+            self.assertIsNone(navigate_search(object(), expected=expected, service=SearchService.GOOGLE,
+                                              query=query, admit=admission, wait_s=0))
+            navigation.assert_called_once()
+            self.assertEqual(navigation.call_args.kwargs, {
+                "expected": expected, "destination": search_destination(SearchService.GOOGLE, query),
+                "admit": admission, "wait_s": 0})
+
+    def test_selected_result_rechecks_original_region_and_bound(self):
+        from unittest.mock import patch
+        from dataclasses import replace
+        candidate = LinkCandidate("Haber", "https://example.invalid/one")
+        observed = replace(links(candidate), region="article", max_links=1)
+        cdp = object()
+        admit = lambda _: False
+        with patch("jarvis.web_targets.observe_public_links", return_value=observed) as refresh, \
+                patch("jarvis.web_targets.navigate", return_value=None) as navigation:
+            self.assertIsNone(navigate_selected_result(cdp, observed=observed, candidate=candidate,
+                                                       admit=admit, wait_s=0))
+            refresh.assert_called_once_with(cdp, expected=observed.document, region="article", max_links=1)
+            navigation.assert_called_once_with(cdp, expected=observed.document, destination=candidate.url,
+                                               admit=admit, wait_s=0)
+
+    def test_stale_selected_result_never_navigates_or_retargets(self):
+        from unittest.mock import patch
+        candidate = LinkCandidate("Haber", "https://example.invalid/one")
+        observed = links(candidate)
+        changed = links(LinkCandidate("Haber", "https://example.invalid/two"))
+        for current in (changed, links(LinkCandidate("Değişti", candidate.url)), links()):
+            with patch("jarvis.web_targets.observe_public_links", return_value=current), \
+                    patch("jarvis.web_targets.navigate") as navigation:
+                with self.assertRaises(ValueError):
+                    navigate_selected_result(object(), observed=observed, candidate=candidate, admit=lambda _: True)
+                navigation.assert_not_called()
+        with patch("jarvis.web_targets.observe_public_links") as refresh:
+            with self.assertRaises(ValueError):
+                navigate_selected_result(object(), observed=observed, candidate=changed.links[0], admit=lambda _: True)
+            refresh.assert_not_called()
 
 
 if __name__ == "__main__":

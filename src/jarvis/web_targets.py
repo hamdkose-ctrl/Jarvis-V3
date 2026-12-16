@@ -8,7 +8,8 @@ The existing Core must authorize the exact destination and data exit.
 from enum import StrEnum
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
-from .browser_observation import LinkCandidate, PublicLinks
+from .browser_observation import (DocumentState, LinkCandidate, PublicLinks, navigate,
+                                  observe_public_links)
 from .request import require_text
 from .web_evidence import require_web_url
 
@@ -88,3 +89,33 @@ def youtube_watch_destination(video_id: str) -> str:
 def selected_youtube_video(observed: PublicLinks, candidate: LinkCandidate) -> str:
     """Return the video ID of an explicitly selected observed link."""
     return youtube_video_id(selected_destination(observed, candidate))
+
+
+def navigate_search(cdp, *, expected: DocumentState, service: SearchService,
+                    query: str, admit, wait_s: float = 5.0) -> DocumentState | None:
+    """Send an explicitly authorized search through the sole navigation path.
+
+    Core must authorize the exact query, URL, network scope and tab lease.
+    No automatic provider choice or retries.
+    """
+    return navigate(cdp, expected=expected, destination=search_destination(service, query),
+                    admit=admit, wait_s=wait_s)
+
+
+def navigate_selected_result(cdp, *, observed: PublicLinks, candidate: LinkCandidate,
+                             admit, wait_s: float = 5.0) -> DocumentState | None:
+    """Refresh the original scope; never substitute a changed search result.
+
+    The destination is a literal URL, not a click on a possibly replaced node.
+    A changed page or missing exact candidate is refused before admission.
+    This is not proof of public network permission or platform media identity.
+    """
+    destination = selected_destination(observed, candidate)
+    if not callable(admit):
+        raise ValueError("navigation admission required")
+    current = observe_public_links(cdp, expected=observed.document,
+                                   region=observed.region, max_links=observed.max_links)
+    if selected_destination(current, candidate) != destination:
+        raise ValueError("selected result changed")
+    return navigate(cdp, expected=current.document, destination=destination,
+                    admit=admit, wait_s=wait_s)
