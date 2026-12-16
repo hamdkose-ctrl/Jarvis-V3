@@ -112,6 +112,12 @@ def _payload(raw: str, kind: str) -> dict:
     return payload
 
 
+def decode_research_draft(raw: str, *, observations):
+    """Strict shared JSON envelope; domain validation binds observed excerpts."""
+    from .research_draft import bind_research_draft
+    return bind_research_draft(_payload(raw, "research_draft"), observations)
+
+
 def _record(cls, raw_record, **converters):
     data = _object(raw_record, (item.name for item in fields(cls)))
     return cls(**{name: converters[name](item) if name in converters else item
