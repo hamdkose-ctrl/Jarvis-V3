@@ -159,6 +159,36 @@ class DesktopObservationTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 desktop.WindowsDevice().packaged_window_token("calculator")
 
+    def test_calculator_display_proof_rejects_changed_binding_or_value(self):
+        from dataclasses import replace
+        device = desktop.WindowsDevice()
+        window = observation()
+        child = observation(handle=202, pid=84).identity
+        bound = (window, child)
+        changed = (window, replace(child, process_started=555))
+        good = {"complete": True, "matches": 1, "matched": True, "root_id": [1, 2], "runtime_id": [1, 3]}
+        variants = (
+            (good, good, bound, True),
+            (good, dict(good, matches=2), bound, False),
+            (good, dict(good, complete=False), bound, False),
+            (good, dict(good, matched=False), bound, False),
+            (good, dict(good, root_id=[1, 5]), bound, False),
+            (good, dict(good, runtime_id=[1, 5]), bound, False),
+            (good, good, changed, False),
+        )
+        for i, (first, second, latest, expected) in enumerate(variants):
+            with self.subTest(case=i), \
+                    patch.object(device, "_packaged_foreground", side_effect=(bound, bound, latest)) as verify, \
+                    patch.object(desktop, "_uia_read", side_effect=(first, second)) as read:
+                if expected:
+                    self.assertTrue(device.verify_calculator_display("Synthetic display: 42"))
+                    self.assertEqual(verify.call_count, 3)
+                    self.assertTrue(all(call.args == ("calculator",) for call in verify.call_args_list))
+                    self.assertTrue(all(call.args == (child,) for call in read.call_args_list))
+                else:
+                    with self.assertRaises(OSError):
+                        device.verify_calculator_display("Synthetic display: 42")
+
     def test_packaged_window_can_minimize_then_restore_only_same_observed_window(self):
         from dataclasses import replace
         from unittest.mock import Mock

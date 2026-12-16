@@ -29,6 +29,7 @@ FOREGROUND_INVOKE = "pc.invoke_foreground_button"
 SAVE_NEW_TEXT = "pc.save_new_text"
 _RENAME_TEXT_FILE = "pc.rename_text_file"
 VERIFY_TEXT_FILE = "pc.verify_text_file"
+VERIFY_CALCULATOR_DISPLAY = "pc.verify_calculator_display"
 _VERIFY_PACKAGED_FOREGROUND = "pc.verify_foreground_app"
 _WINDOW_IDENTIFY = "pc.identify_foreground_window"
 _WINDOW_MINIMIZE = "pc.minimize_window"
@@ -39,10 +40,11 @@ _BOX_IDENTIFY = "pc.identify_foreground_box"
 _BOX_CHECK = "pc.check_foreground_box"
 _TYPED_OBSERVATIONS = frozenset((_FOREGROUND_IDENTIFY, _FIELD_IDENTIFY, _MENU_IDENTIFY, _BOX_IDENTIFY, _BUTTON_IDENTIFY))
 _TYPED_EFFECTS = frozenset((_FOREGROUND_SELECT, FOREGROUND_WRITE, FOREGROUND_FORM, _FIELD_COPY, _MENU_EXPAND, _BOX_CHECK, FOREGROUND_INVOKE, SAVE_NEW_TEXT, _WINDOW_MINIMIZE, _WINDOW_RESTORE, _RENAME_TEXT_FILE))
-_TYPED_ONLY = _TYPED_OBSERVATIONS | _TYPED_EFFECTS | {VERIFY_TEXT_FILE, _VERIFY_PACKAGED_FOREGROUND, _WINDOW_IDENTIFY}
+_TYPED_ONLY = _TYPED_OBSERVATIONS | _TYPED_EFFECTS | {VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY,
+                                                      _VERIFY_PACKAGED_FOREGROUND, _WINDOW_IDENTIFY}
 _DESKTOP_EFFECTS = _TYPED_EFFECTS | {"pc.open_app", "pc.close_app"}
 _READ_ONLY = _TYPED_OBSERVATIONS | {"clock.read", "date.read", _FOREGROUND_READ,
-                                    VERIFY_TEXT_FILE, _VERIFY_PACKAGED_FOREGROUND, _WINDOW_IDENTIFY}
+                                    VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY, _VERIFY_PACKAGED_FOREGROUND, _WINDOW_IDENTIFY}
 
 
 def read_instruction(request, proposal):
@@ -73,7 +75,7 @@ def _verify(authorization, result):
         return expected == "foreground" and type(result.value) is int and 0 <= result.value <= 255
     if key in _TYPED_EFFECTS:
         return bound_effect and result.value is True
-    if key in (VERIFY_TEXT_FILE, _VERIFY_PACKAGED_FOREGROUND):
+    if key in (VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY, _VERIFY_PACKAGED_FOREGROUND):
         return result.value is True
     if key == _WINDOW_IDENTIFY:
         try:
@@ -153,6 +155,9 @@ _CAPABILITIES = (
     Capability(VERIFY_TEXT_FILE, "pc", "pc", "Verify an explicit, existing local text file",
                Support.SUPPORTED, (_DOCUMENT_PATH, ArgumentSpec("text", ValueKind.TEXT)),
                ValueKind.BOOLEAN, EffectKind.READ_ONLY),
+    Capability(VERIFY_CALCULATOR_DISPLAY, "pc", "pc", "Verify only the exact local Calculator display",
+               Support.SUPPORTED, (ArgumentSpec("scope", ValueKind.TEXT, literal_ids=("foreground",)),
+                                   ArgumentSpec("text", ValueKind.TEXT)), ValueKind.BOOLEAN, EffectKind.READ_ONLY),
     _capability(_VERIFY_PACKAGED_FOREGROUND, "Verify the actual Windows foreground application",
                 _PACKAGED_APP, ValueKind.BOOLEAN, EffectKind.READ_ONLY),
     _capability(_WINDOW_IDENTIFY, "Identify a specific foreground packaged window",
@@ -287,12 +292,16 @@ class WindowsWorker:
                 if verified is not True or cancelled.is_set():
                     return failure("windows_foreground_app_unverified")
                 return success(True)
-            if key == VERIFY_TEXT_FILE:
+            if key in (VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY):
                 ui = authorization.request.ui
                 text = action.arguments[1].value
                 if ui is None or ui.action_id != key or contains_secret(text) or cancelled.is_set():
                     return failure("windows_typed_control_required")
-                self.device.verify_text_file(value, text)
+                if key == VERIFY_CALCULATOR_DISPLAY:
+                    if value != "foreground" or self.device.verify_calculator_display(text) is not True:
+                        return failure("windows_calculator_display_unverified")
+                else:
+                    self.device.verify_text_file(value, text)
                 if cancelled.is_set():
                     return failure("windows_cancelled")
                 return success(True)

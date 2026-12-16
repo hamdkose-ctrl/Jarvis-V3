@@ -29,6 +29,8 @@ REQUIRED_TESTS = frozenset({
     "test_application.ApplicationTests.test_typed_packaged_app_receipt_requires_verified_identity",
     "test_desktop_observation.DesktopObservationTests.test_packaged_foreground_checks_app_identity_twice_without_using_title",
     "test_desktop_observation.DesktopObservationTests.test_hosted_calculator_read_requires_one_stable_packaged_child",
+    "test_desktop_observation.DesktopObservationTests.test_calculator_display_proof_rejects_changed_binding_or_value",
+    "test_application.ApplicationTests.test_typed_calculator_display_verifies_without_disclosing_label",
     "test_application.ApplicationTests.test_typed_existing_text_checks_expected_bytes_without_disclosing_read_content",
     "test_application.ApplicationTests.test_typed_save_new_text_verifies_file_and_refuses_overwrite",
     "test_application.ApplicationTests.test_save_new_text_requires_live_admission_and_rejects_invalid_targets",

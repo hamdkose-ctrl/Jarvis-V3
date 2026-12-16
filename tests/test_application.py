@@ -780,6 +780,31 @@ raise SystemExit(app.main())
                 device.verify_packaged_foreground.assert_called_once_with("notepad")
                 device.launch.assert_not_called()
 
+    def test_typed_calculator_display_verifies_without_disclosing_label(self):
+        from jarvis.__main__ import main
+        from jarvis.windows_worker import WindowsWorker
+
+        capability = "pc.verify_calculator_display"
+        label = "Synthetic Calculator result forty-two"
+        self.assertNotIn(capability, {entry.entry_id for entry in WindowsWorker.catalog.cards()})
+        for match in (True, False):
+            with tempfile.TemporaryDirectory() as isolated, \
+                    patch.dict(os.environ, {"LOCALAPPDATA": isolated}), redirect_stdout(StringIO()) as out, \
+                    patch("sys.stdin", StringIO(label + "\n")), \
+                    patch("sys.argv", ["jarvis", "--control", capability, "foreground"]), \
+                    patch("jarvis.__main__.WindowsDevice") as cls:
+                device = cls.return_value
+                if match:
+                    device.verify_calculator_display.return_value = True
+                else:
+                    device.verify_calculator_display.side_effect = OSError("test mismatch")
+                self.assertEqual(main(), 0 if match else 1)
+                device.verify_calculator_display.assert_called_once_with(label)
+                self.assertNotIn(label, out.getvalue())
+                for path in Path(isolated).rglob("*"):
+                    if path.is_file():
+                        self.assertNotIn(label.encode(), path.read_bytes())
+
     def test_typed_window_effect_uses_one_admission_and_verified_receipt(self):
         from contextlib import nullcontext
         from jarvis.__main__ import main

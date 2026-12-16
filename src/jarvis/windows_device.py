@@ -468,7 +468,11 @@ try {
     }
     $root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr][long]$request.handle)
     if ($null -eq $root -or $root.Current.ProcessId -ne $request.pid) { throw 'wrong root' }
-    $walker = [Windows.Automation.TreeWalker]::ControlViewWalker
+    $calculator = $null -ne $request.calculator_label
+    $calculatorMatches = 0
+    $calculatorResult = $null
+    $walker = if ($calculator) { [Windows.Automation.TreeWalker]::RawViewWalker }
+              else { [Windows.Automation.TreeWalker]::ControlViewWalker }
     $queue = [Collections.Generic.Queue[Windows.Automation.AutomationElement]]::new()
     $queue.Enqueue($root)
     $controls = [Collections.Generic.List[object]]::new()
@@ -484,52 +488,62 @@ try {
         $visited++
         $current = $element.Current
         if ($current.ProcessId -ne $request.pid) { $complete = $false; continue }
-        $password = [bool]$current.IsPassword
-        $patterns = @()
-        $knownPatterns = @{
-            invoke = [Windows.Automation.InvokePattern]::Pattern
-            value = [Windows.Automation.ValuePattern]::Pattern
-            select = [Windows.Automation.SelectionItemPattern]::Pattern
-            expand = [Windows.Automation.ExpandCollapsePattern]::Pattern
-            toggle = [Windows.Automation.TogglePattern]::Pattern
-        }
-        foreach ($kind in $knownPatterns.Keys) {
-            $supported = $null
-            if ($element.TryGetCurrentPattern($knownPatterns[$kind], [ref]$supported)) {
-                $patterns += $kind
+        if ($calculator) {
+            if ($current.AutomationId -ceq 'CalculatorResults') {
+                $calculatorMatches++
+                if (-not $current.IsPassword -and -not $current.IsOffscreen -and
+                    $current.ControlType.ProgrammaticName -ceq 'ControlType.Text') {
+                    $calculatorResult = $element
+                }
             }
-        }
-        $runtimeId = @($element.GetRuntimeId())
-        if ($null -ne $request.selection -and $current.AutomationId -ceq $request.selection.automation_id) {
-            $matches++
-        }
-        if ($null -ne $request.selection -and
-            ($runtimeId -join ',') -ceq ($request.selection.runtime_id -join ',')) {
-            if ($null -ne $chosen) { throw 'ambiguous selection' }
-            $chosen = $element
-        }
-        if ($null -ne $request.peer) {
-            if ($current.AutomationId -ceq $request.peer.automation_id) { $peerMatches++ }
-            if (($runtimeId -join ',') -ceq ($request.peer.runtime_id -join ',')) {
-                if ($null -ne $peer) { throw 'ambiguous second field' }
-                $peer = $element
+        } else {
+            $password = [bool]$current.IsPassword
+            $patterns = @()
+            $knownPatterns = @{
+                invoke = [Windows.Automation.InvokePattern]::Pattern
+                value = [Windows.Automation.ValuePattern]::Pattern
+                select = [Windows.Automation.SelectionItemPattern]::Pattern
+                expand = [Windows.Automation.ExpandCollapsePattern]::Pattern
+                toggle = [Windows.Automation.TogglePattern]::Pattern
             }
+            foreach ($kind in $knownPatterns.Keys) {
+                $supported = $null
+                if ($element.TryGetCurrentPattern($knownPatterns[$kind], [ref]$supported)) {
+                    $patterns += $kind
+                }
+            }
+            $runtimeId = @($element.GetRuntimeId())
+            if ($null -ne $request.selection -and $current.AutomationId -ceq $request.selection.automation_id) {
+                $matches++
+            }
+            if ($null -ne $request.selection -and
+                ($runtimeId -join ',') -ceq ($request.selection.runtime_id -join ',')) {
+                if ($null -ne $chosen) { throw 'ambiguous selection' }
+                $chosen = $element
+            }
+            if ($null -ne $request.peer) {
+                if ($current.AutomationId -ceq $request.peer.automation_id) { $peerMatches++ }
+                if (($runtimeId -join ',') -ceq ($request.peer.runtime_id -join ',')) {
+                    if ($null -ne $peer) { throw 'ambiguous second field' }
+                    $peer = $element
+                }
+            }
+            $controlType = [string]$current.ControlType.ProgrammaticName
+            # UIA proxies can expose editable text as the Name of a generic pane.
+            $nameAllowed = -not $password -and $patterns.Count -gt 0 -and
+                $patterns -cnotcontains 'value' -and
+                @('ControlType.Pane', 'ControlType.Custom', 'ControlType.Edit', 'ControlType.Document') -cnotcontains $controlType
+            $controls.Add(@{
+                runtime_id = $runtimeId
+                automation_id = $(if ($password) { '' } else { [string]$current.AutomationId })
+                name = $(if ($nameAllowed) { [string]$current.Name } else { '' })
+                control_type = $controlType
+                enabled = [bool]$current.IsEnabled
+                offscreen = [bool]$current.IsOffscreen
+                password = $password
+                patterns = @($patterns)
+            })
         }
-        $controlType = [string]$current.ControlType.ProgrammaticName
-        # UIA proxies can expose editable text as the Name of a generic pane.
-        $nameAllowed = -not $password -and $patterns.Count -gt 0 -and
-            $patterns -cnotcontains 'value' -and
-            @('ControlType.Pane', 'ControlType.Custom', 'ControlType.Edit', 'ControlType.Document') -cnotcontains $controlType
-        $controls.Add(@{
-            runtime_id = $runtimeId
-            automation_id = $(if ($password) { '' } else { [string]$current.AutomationId })
-            name = $(if ($nameAllowed) { [string]$current.Name } else { '' })
-            control_type = $controlType
-            enabled = [bool]$current.IsEnabled
-            offscreen = [bool]$current.IsOffscreen
-            password = $password
-            patterns = @($patterns)
-        })
         $child = $walker.GetFirstChild($element)
         while ($null -ne $child) {
             if ($visited + $queue.Count -ge 256) { $complete = $false; break }
@@ -539,6 +553,27 @@ try {
     }
     if ($process.HasExited -or $root.Current.ProcessId -ne $request.pid) {
         throw 'process changed'
+    }
+    if ($calculator) {
+        $rootId = @($root.GetRuntimeId())
+        $verified = $false
+        $resultId = @()
+        if ($complete -and $calculatorMatches -eq 1 -and $null -ne $calculatorResult) {
+            $result = $calculatorResult.Current
+            if ($result.ProcessId -eq $request.pid -and -not $result.IsPassword -and -not $result.IsOffscreen -and
+                $result.AutomationId -ceq 'CalculatorResults' -and
+                $result.ControlType.ProgrammaticName -ceq 'ControlType.Text') {
+                $resultId = @($calculatorResult.GetRuntimeId())
+                $verified = [string]::Equals($result.Name, [string]$request.calculator_label,
+                                             [StringComparison]::Ordinal)
+            }
+        }
+        $currentRoot = [Windows.Automation.AutomationElement]::FromHandle([IntPtr][long]$request.handle)
+        if ($process.HasExited -or $null -eq $currentRoot -or $currentRoot.Current.ProcessId -ne $request.pid -or
+            ($currentRoot.GetRuntimeId() -join ',') -cne ($rootId -join ',')) { throw 'calculator root changed' }
+        @{complete=$complete; matches=$calculatorMatches; matched=$verified; root_id=$rootId; runtime_id=$resultId} |
+            ConvertTo-Json -Depth 4 -Compress
+        return
     }
     if ($null -ne $request.selection) {
         if (-not $complete -or $matches -ne 1 -or $null -eq $chosen -or
@@ -712,10 +747,12 @@ try {
 """
 
 
-def _uia_read(window):
+def _uia_read(window, *, calculator_label=None):
     _require_window_identity(window)
     request = {"handle": window.handle, "pid": window.pid,
                "process_started": window.process_started}
+    if calculator_label is not None:
+        request["calculator_label"] = calculator_label
     try:
         result = subprocess.run(
             [str(_system_powershell()), "-NoProfile", "-NonInteractive",
@@ -939,14 +976,41 @@ class WindowsDevice:
         if (current.identity != first.identity or current_child != first_child
                 or _foreground_handle() != handle):
             raise OSError("foreground application changed during verification")
-        return current
+        return current, current_child or current.identity
 
     def verify_packaged_foreground(self, app):
         self._packaged_foreground(app, observe_hosted=True)
         return True
 
+    def verify_calculator_display(self, expected_label):
+        """Compare only the trusted Calculator display; never disclose its contents."""
+        if (type(expected_label) is not str or not expected_label.strip()
+                or len(expected_label) > 128 or not expected_label.isprintable()):
+            raise ValueError("invalid expected Calculator display label")
+
+        def read(child):
+            result = _uia_read(child, calculator_label=expected_label)
+            if (not isinstance(result, dict) or result.get("complete") is not True
+                    or type(result.get("matches")) is not int or result["matches"] != 1
+                    or result.get("matched") is not True):
+                raise OSError("Calculator display did not match")
+            ids = (result.get("root_id"), result.get("runtime_id"))
+            if any(not isinstance(item, list) or not 1 <= len(item) <= 32
+                   or any(type(part) is not int for part in item) for item in ids):
+                raise OSError("Calculator display identity unavailable")
+            return tuple(tuple(item) for item in ids)
+
+        binding = self._packaged_foreground("calculator", observe_hosted=True)
+        first = read(binding[1])
+        if self._packaged_foreground("calculator", observe_hosted=True) != binding:
+            raise OSError("Calculator window changed during observation")
+        second = read(binding[1])
+        if (self._packaged_foreground("calculator", observe_hosted=True) != binding or first != second):
+            raise OSError("Calculator window or result control changed during observation")
+        return True
+
     def packaged_window_token(self, app):
-        selected = self._packaged_foreground(app)
+        selected, _ = self._packaged_foreground(app)
         issued = int(time())
         digest = sha256(f"{issued}:{_packaged_window_identity(selected)}".encode()).hexdigest()
         return f"{issued}.{selected.identity.handle}.{digest}"
