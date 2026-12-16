@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from jarvis.brain import MAX_CARDS, MAX_LINE, system_prompt
+from jarvis.brain import MAX_CATALOG_BYTES, MAX_LINE, system_prompt
 from jarvis.capability import (ArgumentSpec, Capability, CapabilityHub, EffectKind, Support,
                                ValueKind)
 from jarvis.catalog import Catalog, CatalogEntry
@@ -52,12 +52,11 @@ class PromptBudgetTests(unittest.TestCase):
         small = budget(1, 0)
         large = budget(200, 0)
         cards = [line for line in large.splitlines() if line.startswith("- files.op")]
-        self.assertEqual(len(cards), MAX_CARDS)
+        self.assertEqual(len(cards), 200)
         for line in cards:
             self.assertLessEqual(len(line), 3 * MAX_LINE + 12)
-        # 200 capabilities must not grow the prompt like the retired 49k-character era.
-        self.assertLess(len(large), 12000)
-        self.assertLess(len(large) - len(small), 12000)
+        self.assertLessEqual(sum(len(line.encode('utf-8')) + 1 for line in cards), MAX_CATALOG_BYTES)
+        self.assertGreater(len(large), len(small))
 
     def test_history_is_capped_and_trimmed_per_field(self):
         none = budget(1, 0)
