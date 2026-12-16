@@ -791,6 +791,47 @@ class GoalTests(unittest.TestCase):
             self.assertEqual(self.core.read(other.identity.goal_id, self.conv, self.request(),
                                            origin=self.origin).card, other)
 
+    def test_semantic_goal_candidates_cannot_invent_or_refresh_a_version(self):
+        import json
+        from jarvis.brain import BrainContractError, shortlist_goals
+        from jarvis.provider import ModelReply, ModelRoute
+        self.conv = Memory(self.profile).create_conversation(datetime.now(timezone.utc))
+        goals = [self.create(f"Arşiv {index}") for index in range(MAX_CARDS + 1)]
+        target = max(goals, key=lambda goal: goal.identity.goal_id)
+        request = self.request("Bir çalışmayı duraklat")
+        observation = self.core.observe(self.conv, request, origin=self.origin, include_candidates=True)
+        memory = Memory(self.profile)
+        memory.record_request(self.conv, request, origin=self.origin)
+        origin = replace(self.origin, available_references=tuple(
+            item.reference for item in observation.cards))
+        context = build_context(memory, self.conv, request, origin=origin,
+                                goal_cards=observation.cards, more_goal_cards=True)
+        route = ModelRoute("capture", "model", ModelAccess.LOCAL)
+
+        class CaptureHub:
+            async def generate(self, call, **kwargs):
+                return ModelReply("model", json.dumps({"ids": self.ids}), "capture")
+
+        hub = CaptureHub()
+        for ids in (["not-observed"], [target.card.reference.reference_id] * 2,
+                    [card.reference.reference_id for card in observation.candidates]):
+            hub.ids = ids
+            with self.assertRaisesRegex(BrainContractError, "goal_selection_invalid"):
+                asyncio.run(shortlist_goals(hub, self.profile, context, observation, route=route))
+        hub.ids = [target.card.reference.reference_id]
+        changed = self.propose(target.card, GoalRelation.CHANGE, text="Yeni sürüm").state
+        picked = asyncio.run(shortlist_goals(hub, self.profile, context, observation, route=route))
+        self.assertEqual(picked.cards, (target.card,))
+        self.assertEqual(picked.versions, observation.versions)
+        trusted = replace(self.origin, available_references=(target.card.reference,))
+        decision = self.decision(request, GoalRelation.PAUSE, refs=(target.card.reference,),
+                                 shape=TaskShape.DIRECT)
+        result = self.core.resolve(decision, self.conv, origin=trusted, cards=picked.cards,
+                                   observation=picked)
+        self.assertEqual(result.feedback.reason, "stale_goal")
+        self.assertEqual(self.core.read(target.identity.goal_id, self.conv, self.request(),
+                                       origin=self.origin), changed)
+
     def test_overflow_target_remains_answerable_after_clarification(self):
         from jarvis.__main__ import text_session
         memory = Memory(self.profile)
