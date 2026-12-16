@@ -120,6 +120,7 @@ class ModelReply:
 
 class ProviderProblem(StrEnum):
     LOCAL_CAPACITY = "local_capacity"
+    CONTEXT_LIMIT = "model_context_limit"
     SENSITIVE_INPUT = "sensitive_input"
     UNAVAILABLE = "provider_unavailable"
     PROFILE_MISMATCH = "profile_mismatch"
@@ -348,9 +349,10 @@ class ProviderHub:
                 problem=None if error is None else RuntimeProblem(error.problem.value),
                 model=ModelDiagnostic(route.provider_id, route.model_id, usage,
                                       None if error is None else error.retry_after))
-            # A blocked sensitive request or user cancellation is not a provider
-            # health observation. All other outcomes use the existing event.
-            if not cancelled and (error is None or error.problem is not ProviderProblem.SENSITIVE_INPUT):
+            # Request-specific policy/context refusal or cancellation is not a
+            # provider health observation. Retain the actual attempt event.
+            if not cancelled and (error is None or error.problem not in (
+                    ProviderProblem.SENSITIVE_INPUT, ProviderProblem.CONTEXT_LIMIT)):
                 self._last_observations[(profile.root.resolve(), route)] = event
             if on_event is not None:
                 on_event(event)

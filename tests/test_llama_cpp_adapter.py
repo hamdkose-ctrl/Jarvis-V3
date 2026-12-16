@@ -4,6 +4,7 @@ import http.client
 import os
 import socket
 from contextlib import ExitStack
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 import tempfile
@@ -19,7 +20,7 @@ from jarvis.scheduler import SchedulerSession
 from unittest.mock import AsyncMock, Mock, patch
 
 from jarvis.llama_cpp_adapter import LlamaCppAdapter, _owns_loopback, memory_demand
-from jarvis.provider import MessageRole, ModelCall, ModelMessage, OutputMode, ProviderError, ProviderProblem
+from jarvis.provider import MessageRole, ModelCall, ModelClass, ModelMessage, OutputMode, ProviderError, ProviderProblem
 from jarvis.provider_catalog import provider_hub
 
 
@@ -194,3 +195,60 @@ class LocalEngineTests(unittest.IsolatedAsyncioTestCase):
                 await self.invoke()
             self.assertIs(err.exception.problem, ProviderProblem.INVALID_RESPONSE)
             self.http.return_value = good
+
+
+    async def test_research_counts_template_once_and_caps_generation_on_same_engine(self):
+        self.call = replace(self.call, task_class=ModelClass.RESEARCH)
+        good = self.http.return_value
+        self.http.side_effect = [{"object": "response.input_tokens", "input_tokens": 2048}, good]
+        result = await self.invoke()
+        self.assertEqual(result.text, "{}")
+        self.spawn.assert_called_once()
+        self.stop.assert_called_once_with(self.process)
+        self.assertEqual(self.http.await_count, 2)
+        count, generate = self.http.await_args_list
+        self.assertEqual(count.kwargs, {"endpoint": "/v1/chat/completions/input_tokens"})
+        self.assertEqual(count.args[:2], generate.args[:2])
+        self.assertEqual(count.args[3], generate.args[3])
+        self.assertEqual(generate.args[2], dict(count.args[2], max_tokens=2047))
+        self.assertEqual(generate.kwargs, {})
+
+    async def test_research_context_limit_and_invalid_count_never_generate(self):
+        self.call = replace(self.call, task_class=ModelClass.RESEARCH)
+        for response, problem in (
+            ({"object": "response.input_tokens", "input_tokens": 3072}, ProviderProblem.CONTEXT_LIMIT),
+            ({"object": "response.input_tokens", "input_tokens": 4096}, ProviderProblem.CONTEXT_LIMIT),
+            ({"object": "response.input_tokens", "input_tokens": True}, ProviderProblem.INVALID_RESPONSE),
+            ({"object": "response.input_tokens", "input_tokens": 0}, ProviderProblem.INVALID_RESPONSE),
+            ({"input_tokens": 100}, ProviderProblem.INVALID_RESPONSE),
+        ):
+            self.http.reset_mock()
+            self.http.return_value = response
+            with self.subTest(response=response), self.assertRaises(ProviderError) as err:
+                await self.invoke()
+            self.assertIs(err.exception.problem, problem)
+            self.http.assert_awaited_once()
+            self.assertEqual(self.http.await_args.kwargs, {"endpoint": "/v1/chat/completions/input_tokens"})
+        self.assertEqual(self.stop.call_count, 5)
+        # The exact minimum is permitted; no second model or hidden retry.
+        self.http.reset_mock()
+        self.http.side_effect = [{"object": "response.input_tokens", "input_tokens": 3071},
+                                 {"model": self.route.model_id,
+                                  "choices": [{"finish_reason": "stop", "message": {
+                                      "role": "assistant", "content": "{}"}}],
+                                  "usage": {"prompt_tokens": 3071, "completion_tokens": 2}}]
+        self.assertEqual((await self.invoke()).text, "{}")
+        self.assertEqual(self.http.await_args.args[2]["max_tokens"], 1024)
+
+    def test_token_count_endpoint_uses_same_peer_fence(self):
+        from jarvis.llama_cpp_adapter import _post_owned
+        connection = Mock()
+        connection.sock.getsockname.return_value = ("127.0.0.1", 12345)
+        connection.sock.getpeername.return_value = ("127.0.0.1", 12346)
+        with patch("jarvis.llama_cpp_adapter.http.client.HTTPConnection", return_value=connection), patch(
+                "jarvis.llama_cpp_adapter._owns_loopback", return_value=False):
+            with self.assertRaises(ProviderError):
+                _post_owned(Mock(pid=77, poll=Mock(return_value=None)), 12346,
+                            {"synthetic": True}, "a" * 64,
+                            endpoint="/v1/chat/completions/input_tokens")
+            connection.request.assert_not_called()

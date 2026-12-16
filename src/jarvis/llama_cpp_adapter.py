@@ -13,14 +13,20 @@ import socket
 import struct
 import subprocess
 
-from .provider import ModelAccess, ModelUsage, OutputMode, ProviderError, ProviderProblem, validated_reply
+from .provider import (ModelAccess, ModelClass, ModelUsage, OutputMode, ProviderError,
+                       ProviderProblem, validated_reply)
 from .provider_http import local_engine_health
 
 _MIB = 1 << 20
 _BUILD = "aa16847d7"
 MODEL = "qwen2.5-coder:7b"
 _MODEL_SHA = "60e05f2100071479f596b964f89f510f057ce397ea22f2833a0cfe029bfc2463"
-_FLAGS = ("-fit", "off", "-c", "4096", "-np", "1", "-b", "512", "-ub", "512",
+_CONTEXT_TOKENS = 4096
+# Reserve room for a structured research answer, not a whole-task limit.
+_RESEARCH_MIN_OUTPUT = 1024
+_CHAT_PATH = "/v1/chat/completions"
+_COUNT_PATH = "/v1/chat/completions/input_tokens"
+_FLAGS = ("-fit", "off", "-c", str(_CONTEXT_TOKENS), "-np", "1", "-b", "512", "-ub", "512",
           "-ngl", "99", "-ctk", "f16", "-ctv", "f16", "-fa", "on", "--device", "CUDA0")
 
 
@@ -109,8 +115,10 @@ def _owns_loopback(port, pid, peer_port=None):
     return False
 
 
-def _post_owned(process, port, payload, key):
+def _post_owned(process, port, payload, key, *, endpoint=_CHAT_PATH):
     """No application bytes leave before the connected peer is verified."""
+    if endpoint not in (_CHAT_PATH, _COUNT_PATH):
+        raise ValueError("unsupported local model endpoint")
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
     try:
         connection.connect()
@@ -121,7 +129,7 @@ def _post_owned(process, port, payload, key):
             raise ProviderError(ProviderProblem.UNAVAILABLE)
         # Fail closed if this socket disappears: never connect a second time.
         connection.auto_open = False
-        connection.request("POST", "/v1/chat/completions",
+        connection.request("POST", endpoint,
                            body=json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8"),
                            headers={"Content-Type": "application/json", "Connection": "close",
                                     "Authorization": "Bearer " + key})
@@ -145,8 +153,26 @@ def _post_owned(process, port, payload, key):
         connection.close()
 
 
-async def _request_owned(process, port, payload, key):
-    return await asyncio.to_thread(_post_owned, process, port, payload, key)
+async def _request_owned(process, port, payload, key, *, endpoint=_CHAT_PATH):
+    return await asyncio.to_thread(_post_owned, process, port, payload, key, endpoint=endpoint)
+
+
+async def _research_output_budget(process, port, payload, key):
+    """Count the actual chat template in the same pinned, loaded local engine.
+
+    No character-to-token guess, extra model load or silent source truncation.
+    The pinned server's input_tokens endpoint uses the same chat parser and
+    tokenizer as generation. Leave one context position as a safety margin.
+    """
+    counted = await _request_owned(process, port, payload, key, endpoint=_COUNT_PATH)
+    tokens = counted.get("input_tokens")
+    if (counted.get("object") != "response.input_tokens"
+            or type(tokens) is not int or tokens <= 0):
+        raise ProviderError(ProviderProblem.INVALID_RESPONSE)
+    remaining = _CONTEXT_TOKENS - tokens - 1
+    if remaining < _RESEARCH_MIN_OUTPUT:
+        raise ProviderError(ProviderProblem.CONTEXT_LIMIT)
+    return remaining
 
 
 def _stop(process):
@@ -196,6 +222,9 @@ class LlamaCppAdapter:
                            for m in call.messages], "stream": False}
                 if call.output is OutputMode.JSON:
                     payload["response_format"] = {"type": "json_object"}
+                if call.task_class is ModelClass.RESEARCH:
+                    payload = dict(payload, max_tokens=await _research_output_budget(
+                        process, port, payload, key))
                 result = await _request_owned(process, port, payload, key)
                 return self._result(route, call, result)
         except TimeoutError:
