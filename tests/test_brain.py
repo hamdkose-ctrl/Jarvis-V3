@@ -182,6 +182,54 @@ class BrainDecideTests(BrainCase):
         self.assertEqual(len(self.adapter.calls), 1)
         self.assertIn("files.open | (target:text)", self.adapter.calls[0][1].messages[0].text)
 
+    async def test_semantic_catalog_retrieval_is_bounded_and_not_a_decision(self):
+        from jarvis.brain import MAX_CARDS
+        target = capability()
+        caps = tuple(replace(target, capability_id=f"other.read{i}")
+                     for i in range(199)) + (target,)
+        catalog = Catalog(CapabilityHub(caps), tuple(
+            CatalogEntry(cap.capability_id, cap.summary, "Dosya işlemi") for cap in caps))
+        context = self.ask("a.txt dosyasını aç")
+        answer = self.decision(
+            context.request, kind="task", relation="new", task_shape="direct",
+            domain_id="files", expert_id="files", intent="Dosya aç",
+            action={"capability_id": target.capability_id,
+                    "arguments": [{"name": "target", "value": "a.txt"}]})
+        class CaptureHub:
+            def __init__(self, responses):
+                self.responses = iter(responses)
+                self.calls = []
+            async def generate(self, call, **kwargs):
+                self.calls.append(call)
+                return ModelReply("model", next(self.responses), "capture")
+
+        capture = CaptureHub([json.dumps({"ids": [target.capability_id]}), answer])
+        turn = await decide(capture, self.profile, context, catalog, route=self.route,
+                            catalog_retrieval=True)
+        self.assertEqual(turn.decision.action.capability_id, target.capability_id)
+        self.assertEqual(len(capture.calls), 2)
+        data = model_user_data(capture.calls[0])
+        self.assertEqual(len(data["candidates"]), 200)
+        self.assertEqual(data["candidates"][-1]["id"], target.capability_id)
+        self.assertIn("files.open | (target:text)", capture.calls[1].messages[0].text)
+        self.assertNotIn("other.read0 |", capture.calls[1].messages[0].text)
+        for ids in (["invented"], [target.capability_id] * 2,
+                    [cap.capability_id for cap in caps[:MAX_CARDS + 1]]):
+            capture = CaptureHub([json.dumps({"ids": ids})])
+            with self.assertRaisesRegex(BrainContractError, "catalog_selection_invalid"):
+                await decide(capture, self.profile, context, catalog, route=self.route,
+                             catalog_retrieval=True)
+            self.assertEqual(len(capture.calls), 1)
+        capture = CaptureHub(['{"ids":["other.read0"]}', answer, answer])
+        with self.assertRaisesRegex(BrainContractError, "contract_mismatch"):
+            await decide(capture, self.profile, context, catalog, route=self.route,
+                         catalog_retrieval=True)
+        self.assertEqual(len(capture.calls), 3)
+        capture = CaptureHub([answer])
+        await decide(capture, self.profile, context, self.catalog, route=self.route,
+                     catalog_retrieval=True)
+        self.assertEqual(len(capture.calls), 1)
+
     async def test_remote_reply_does_not_send_saved_preference_without_memory_consent(self):
         self.memory.set_preference("fixture-style", "STYLE_MARKER_725",
                                    updated_at=datetime.now(timezone.utc))
