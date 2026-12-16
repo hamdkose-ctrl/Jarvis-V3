@@ -192,6 +192,52 @@ async def probe(executable):
                     result["fragment_preserved_document"] = await document_identity() == original
                 finally:
                     await cdp.detach()
+                # Exercise the actual production form metadata/binding expressions
+                # in a native isolated world; no live page or HTTP request.
+                from jarvis.browser_observation import _FORM_FIELDS, _FORM_BIND, _FORM_CALL
+                cdp = await context.new_cdp_session(page)
+                try:
+                    form = ('<form id="f" action="https://example.invalid/search">'
+                            '<label for="q">Ara</label><input id="q" name="q" type="search"></form>')
+                    async def form_fields(form_id):
+                        frame = (await cdp.send("Page.getFrameTree"))["frameTree"]["frame"]
+                        world = await cdp.send("Page.createIsolatedWorld", {
+                            "frameId": frame["id"], "worldName": "jarvis-native-observation"})
+                        ctx = world["executionContextId"]
+                        raw = await cdp.send("Runtime.evaluate", {
+                            "expression": f"({_FORM_FIELDS})({json.dumps(form_id)})",
+                            "contextId": ctx, "returnByValue": True})
+                        return ctx, raw["result"]["value"]["fields"]
+
+                    for key, duplicate in (("form", '<form id="f"></form>'),
+                                           ("field", '<input id="q" name="other">')):
+                        await page.set_content(form)
+                        ctx, fields = await form_fields("f")
+                        if len(fields) != 1:
+                            raise RuntimeError("unique fixture form not observed")
+                        bound = await cdp.send("Runtime.evaluate", {
+                            "expression": f"({_FORM_BIND})({json.dumps(fields[0])})",
+                            "contextId": ctx, "returnByValue": False})
+                        object_id = bound["result"]["objectId"]
+                        try:
+                            await page.evaluate(
+                                '(html) => document.body.insertAdjacentHTML("beforeend",html)', duplicate)
+                            raw = await cdp.send("Runtime.callFunctionOn", {
+                                "objectId": object_id, "functionDeclaration": _FORM_CALL,
+                                "arguments": [{"value": "fill"}, {"value": "test"}],
+                                "returnByValue": True})
+                            result[f"duplicate_{key}_after_binding_rejected"] = (
+                                raw["result"]["value"] is False and
+                                await page.locator("form input").first.input_value() == "")
+                            _, fields = await form_fields("f")
+                            result[f"duplicate_{key}_metadata_rejected"] = not fields
+                        finally:
+                            await cdp.send("Runtime.releaseObject", {"objectId": object_id})
+                    await page.set_content(form.replace('id="f"', 'id="f:1"').replace('for="q"', 'for="q.1"').replace('id="q"', 'id="q.1"'))
+                    _, fields = await form_fields("f:1")
+                    result["escaped_unique_form_field_supported"] = len(fields) == 1
+                finally:
+                    await cdp.detach()
                 return result
             finally:
                 await context.close()

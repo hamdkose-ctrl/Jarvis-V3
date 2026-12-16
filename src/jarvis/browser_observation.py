@@ -477,8 +477,9 @@ class FormField:
 
 
 _FORM_META = """(f, e) => {
-    if (!(f instanceof HTMLFormElement) || document.getElementById(f.id) !== f ||
-        !f.isConnected || !e.isConnected || e.form !== f || !e.name ||
+    if (!(f instanceof HTMLFormElement) || !f.id || f.id.length > 500 ||
+        document.querySelectorAll('#' + CSS.escape(f.id)).length !== 1 ||
+        document.getElementById(f.id) !== f || !f.isConnected || !e.isConnected || e.form !== f || !e.name ||
         document.designMode === 'on' || e.matches(':disabled') || e.readOnly ||
         e.closest('[inert],[aria-hidden="true" i],[contenteditable]') ||
         !e.checkVisibility({opacityProperty:true, visibilityProperty:true,
@@ -488,7 +489,9 @@ _FORM_META = """(f, e) => {
     if (!['text','search','textarea'].includes(kind)) return null;
     if (e.hasAttribute('autocomplete') && !['off','on'].includes(e.autocomplete)) return null;
     if (Array.from(f.elements).filter(x => x.name === e.name).length !== 1) return null;
-    if (!e.labels || e.labels.length !== 1 || !e.id || e.labels[0].htmlFor !== e.id) return null;
+    if (!e.labels || e.labels.length !== 1 || !e.id ||
+        document.querySelectorAll('#' + CSS.escape(e.id)).length !== 1 ||
+        e.labels[0].htmlFor !== e.id || e.labels[0].control !== e) return null;
     const safeText = """ + _PUBLIC_TEXT + """;
     const label = safeText(e.labels[0], 500, 100, true);
     if (label === null || e.hasAttribute('aria-labelledby') ||
