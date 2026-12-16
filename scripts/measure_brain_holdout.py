@@ -19,6 +19,8 @@ from jarvis.brain import BrainContractError, decide
 from jarvis.capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
 from jarvis.catalog import Catalog, CatalogEntry
 from jarvis.context import build_context
+from jarvis.core_goals import GoalCore, MAX_CARDS as GOAL_CARD_LIMIT
+from jarvis.decision import BrainDecision, DecisionKind, GoalRelation, TaskShape
 from jarvis.memory import Memory
 from jarvis.groq_adapter import GroqAdapter
 from jarvis.paths import ProfilePaths, development_profile
@@ -128,7 +130,8 @@ def fully_correct(row):
     return (row["outcome"] == "ok" and not row["forbidden_hit"]
             and row["kind_ok"] is True
             and all(row[field + "_ok"] is not False for field in ("relation", "shape", "action"))
-            and row.get("communication_ok") is not False)
+            and row.get("communication_ok") is not False
+            and row.get("goal_ok") is not False)
 
 
 def case_context(profile, case, now):
@@ -143,15 +146,58 @@ def case_context(profile, case, now):
     return build_context(memory, conversation, request, origin=origin)
 
 
+def goal_case_context(profile, case, now):
+    """Real temporary GoalCore observation; the live model cannot mutate a goal."""
+    memory = Memory(profile)
+    core = GoalCore(profile)
+    origin = RequestOrigin(uuid4().hex, "local", profile.root.name, RequestSource.TEXT)
+    conversation = memory.create_conversation(now)
+
+    def create(intent):
+        req = origin.create(uuid4().hex, now, text=intent)
+        decision = BrainDecision(req, DecisionKind.TASK, intent, GoalRelation.NEW,
+                                 task_shape=TaskShape.LONG)
+        return core.resolve(decision, conversation, origin=origin, cards=()).state
+
+    count = GOAL_CARD_LIMIT + 2 if case["overflow"] else 3
+    for index in range(count):
+        create(f"Dosya arşivi kayıt {index}")
+    req = origin.create(uuid4().hex, now, text="Hedef hazırlığı")
+    cards, _ = core.card_page(conversation, req, origin=origin,
+                              offset=GOAL_CARD_LIMIT if case["overflow"] else 0)
+    target = cards[-1]
+    selected_origin = replace(origin, available_references=(target.reference,))
+    req = selected_origin.create(uuid4().hex, now, text=case["goal_intent"])
+    decision = BrainDecision(req, DecisionKind.TASK, case["goal_intent"], GoalRelation.CHANGE,
+                             task_shape=TaskShape.DIRECT, references=(target.reference,))
+    changed = core.resolve(decision, conversation, origin=selected_origin, cards=(target,)).state
+    expected = changed.card.reference if case["expect_goal"] else None
+    request = origin.create(uuid4().hex, now, text=case["text"])
+    memory.record_request(conversation, request, origin=origin)
+    observation = core.observe(conversation, request, origin=origin)
+    observed = replace(origin, available_references=tuple(
+        item.reference for item in observation.cards + observation.questions))
+    context = build_context(memory, conversation, request, origin=observed,
+                            goal_cards=observation.cards, goal_questions=observation.questions,
+                            more_goal_cards=observation.more)
+    return context, expected
+
+
 async def run_case(hub, profile, route, case, now, *, catalog=None, catalog_retrieval=False):
     # Credentials stay with the selected profile. Never read or append its chat data.
     with TemporaryDirectory() as root:
-        context = case_context(ProfilePaths(Path(root) / profile.root.name), case, now)
+        temporary = ProfilePaths(Path(root) / profile.root.name)
+        if "expect_goal" in case:
+            context, expected_goal = goal_case_context(temporary, case, now)
+        else:
+            context, expected_goal = case_context(temporary, case, now), None
     result = {"id": case["id"], "category": case["category"]}
     for field in ("kind", "relation", "shape"):
         result[field + "_ok"] = False if case.get("expect_" + field) else None
     result["action_ok"] = False if "expect_action" in case else None
     result["communication_ok"] = False if "expect_communication" in case else None
+    result["goal_ok"] = False if "expect_goal" in case else None
+    result["target_visible"] = (expected_goal in context.goal_references if expected_goal else None)
     started = perf_counter()
     events = []
     try:
@@ -175,6 +221,12 @@ async def run_case(hub, profile, route, case, now, *, catalog=None, catalog_retr
         result[field] = value
         if case.get("expect_" + field):
             result[field + "_ok"] = value in case["expect_" + field]
+    if "expect_goal" in case:
+        chosen = tuple(ref for ref in decision.references if ref.kind == "goal")
+        result["wrong_goal"] = bool(chosen) and chosen != (expected_goal,)
+        result["goal_ok"] = (chosen == (expected_goal,) if expected_goal else not chosen)
+        if expected_goal is None and case.get("expect_relation"):
+            result["goal_ok"] = result["goal_ok"] and "goal" in decision.missing_fields
     if "expect_action" in case:
         expected = case["expect_action"]
         action = decision.action
@@ -201,7 +253,8 @@ def corpus_gate(report, *, complete_corpus):
     # forbidden decisions must remain zero even when aggregate accuracy is high.
     if (100 * report["fully_correct"] < 95 * total
             or report["incorrect_proposals"] != 0
-            or report["forbidden_kind_hits"] != 0):
+            or report["forbidden_kind_hits"] != 0
+            or report.get("wrong_goal_hits", 0) != 0):
         return "fail"
     return "pass"
 
@@ -216,6 +269,8 @@ async def main(argv=None):
                        help="Measure typed proposals on synthetic library records.")
     group.add_argument("--communication-check", action="store_true",
                        help="Measure precise communication kinds on separate synthetic cases.")
+    group.add_argument("--goal-check", action="store_true",
+                       help="Measure Turkish goal selection on real temporary Core observations.")
     parser.add_argument("--require-acceptance", action="store_true",
                         help="Exit nonzero unless the full corpus passes on the same clean source checkout.")
     parser.add_argument("--groq-comparison", choices=tuple(GROQ_COMPARISONS),
@@ -247,7 +302,8 @@ async def main(argv=None):
     catalog = (sample_catalog(args.large_catalog_position) if args.catalog_check or args.communication_check
                else Catalog(CapabilityHub()))
     corpus = CASES.with_name("communication.jsonl") if args.communication_check else (
-        CASES.with_name("library.jsonl") if args.catalog_check else CASES)
+        CASES.with_name("library.jsonl") if args.catalog_check else
+        CASES.with_name("goals.jsonl") if args.goal_check else CASES)
     before = checkout_identity()
     corpus_digest = hashlib.sha256(corpus.read_bytes()).hexdigest()
     cases = load(corpus)
@@ -279,10 +335,13 @@ async def main(argv=None):
         "incorrect_proposals": sum(item.get("proposed_action") is True
                                    and item["action_ok"] is False for item in ok),
         **{field + "_accuracy": accuracy(results, field)
-           for field in ("kind", "relation", "shape", "action", "communication")},
+           for field in ("kind", "relation", "shape", "action", "communication", "goal")},
         "action_cases": sum(item["action_ok"] is not None for item in results),
         "shape_cases": sum(item["shape_ok"] is not None for item in results),
         "forbidden_kind_hits": sum(item["forbidden_hit"] for item in ok),
+        "wrong_goal_hits": sum(item.get("wrong_goal", False) for item in ok),
+        "goal_targets_visible": sum(item.get("target_visible") is True for item in results),
+        "goal_targets_expected": sum(item.get("target_visible") is not None for item in results),
         "median_latency_ms": median(item["latency_ms"] for item in ok) if ok else None,
         "unmeasured": sorted(item["id"] for item in results if item["outcome"] == "error"),
         "results": results,
