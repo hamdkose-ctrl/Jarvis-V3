@@ -3,9 +3,9 @@
 from .provider import ModelCall, ModelRoute, ModelUsage, OutputMode, ProviderError, ProviderProblem, validated_reply
 
 
-def chat_payload(route: ModelRoute, call: ModelCall, *, token_field: str) -> dict:
+def chat_payload(route: ModelRoute, call: ModelCall, *, token_field: str, max_tokens: int = 2048) -> dict:
     messages = [{"role": message.role.value, "content": message.text} for message in call.messages]
-    payload = {"model": route.model_id, "messages": messages, "stream": False, token_field: 2048}
+    payload = {"model": route.model_id, "messages": messages, "stream": False, token_field: max_tokens}
     if call.output is OutputMode.JSON:
         payload["response_format"] = {"type": "json_object"}
         messages.insert(0, {"role": "system", "content": "Return only a valid JSON object."})
