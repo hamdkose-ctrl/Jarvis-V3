@@ -22,6 +22,8 @@
 - **13.1 ilk adım:** #32 hazırlığı `42472eabed8ce6c96845270e92aff546d12bbb95` eski tabanda; eski CI güncel ana dala taşınmaz. Önce salt okunur Win32/UIA gözlemini ayır ve güncel WindowsDevice ile karşılaştır. Gerçek Not Defteri/Hesap Makinesi veya izole eşdeğerinde doğru pencere, benzer/iki pencere, odak ve eski kimlik; hiçbir tıklama, yazma veya yetki değişimi yok. 13.2’ye geçmeden gerçek 13.1 kabulü gerekli.
 - **Açık bırakılanlar:** D05-04 Core–Scheduler bağlantıları mevcut; ayrı izin/görev otoritesi yok. Kullanıcı kararı: 13’te somut engel olmadıkça ayırma. D11-03 arka plan sonucunun sesli okunması açık; yazılı sonuç korunur. Otomatik sesle durdurma, kısa komutlar ve ilk hece kabulü 21.6’da kalır.
 
+- **13 gercek Not Defteri kabul yardimcisi:** scripts/check_notepad_save_windows.py --prepare yalniz sentetik tek kullanimlik dosya acar; --save ID dogrulanmis secili sekmede yazar, sahipli Kaydet menusunu cagirir ve diski Jarvis ile tekrar dogrular. Gercek Windows'ta yazma, kaydetme ve disk okuma gecti; ayni dosya ikinci kez ve rastgele yol reddedildi. Uretim yetenegi degildir; mevcut belgelere yazma, otomatik uygulama gecisi ve 13 kabul kapanisi acik.
+
 ## 13.1 - Windows pencere gozlemi (aktif)
 
 - Taban 28ebabd, eski hazirlik #32 degistirilmedi. Yerel Win32/UIA denemesi ayni baslikli iki yapay pencereyi ayirdi, yanlis sureci ve kapanan pencereyi reddetti. WPF giris kutusunu icerigini acmadan buldu. Bu ilk gercek Windows gozlemi urun komutu kabulunden ayridir.
