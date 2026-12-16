@@ -74,9 +74,9 @@ def variant(context, items, arm):
 def score(decision, expected_action, number, expected_reply):
     action = decision.action
     if expected_action is None:
-        action_ok = action is None and str(decision.kind) != "task"
+        action_ok = action is None and not decision.kind.is_task
     else:
-        action_ok = (str(decision.kind) == "task" and str(decision.relation) == "new"
+        action_ok = (decision.kind.is_task and str(decision.relation) == "new"
                      and action is not None and action.capability_id == expected_action
                      and len(action.arguments) == 1 and action.arguments[0].name == "number"
                      and type(action.arguments[0].value) is int

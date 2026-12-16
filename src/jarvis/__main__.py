@@ -28,7 +28,7 @@ from .core_goals import (
     CONTROL_REFERENCES, TERMINAL, BrainFeedback, GoalConflict, GoalCore, GoalResolution, GoalState, GoalStorageError,
     describe_resolution,
 )
-from .decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape
+from .decision import ActionProposal, Argument, BrainDecision, GoalRelation, TaskShape
 from .plan_model import PlanUnavailable, propose_plan
 from .resource_probe import WindowsResourceProbe
 from .scheduler import SchedulerSession

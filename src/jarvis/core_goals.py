@@ -16,7 +16,7 @@ from uuid import uuid4
 from .capability import Capability, EffectKind
 from .core import (ArtifactEvidence, Authorization, Receipt, Refusal, Refused, Risk, TrustedScope,
                    authorize, effect_target)
-from .decision import (ActionProposal, BrainDecision, ContractValue, DecisionKind, ExpertProposal, GoalRelation,
+from .decision import (ActionProposal, BrainDecision, ContractValue, ExpertProposal, GoalRelation,
                        TaskShape, require_value)
 from .paths import ProfilePaths
 from .planning import PlanProposal, describe_plan, reusable_step_candidates, validate_catalog

@@ -113,7 +113,8 @@ def accuracy(rows, field):
 def fully_correct(row):
     return (row["outcome"] == "ok" and not row["forbidden_hit"]
             and row["kind_ok"] is True
-            and all(row[field + "_ok"] is not False for field in ("relation", "shape", "action")))
+            and all(row[field + "_ok"] is not False for field in ("relation", "shape", "action"))
+            and row.get("communication_ok") is not False)
 
 
 def case_context(profile, case, now):
@@ -136,6 +137,7 @@ async def run_case(hub, profile, route, case, now, *, catalog=None):
     for field in ("kind", "relation", "shape"):
         result[field + "_ok"] = False if case.get("expect_" + field) else None
     result["action_ok"] = False if "expect_action" in case else None
+    result["communication_ok"] = False if "expect_communication" in case else None
     started = perf_counter()
     events = []
     try:
@@ -150,6 +152,8 @@ async def run_case(hub, profile, route, case, now, *, catalog=None):
     decision = turn.decision
     kind = str(decision.kind.family)
     result["communication_kind"] = decision.kind.value
+    if "expect_communication" in case:
+        result["communication_ok"] = decision.kind.value in case["expect_communication"]
     relation = None if decision.relation is None else str(decision.relation)
     shape = None if decision.task_shape is None else str(decision.task_shape)
     for field, value in (("kind", kind), ("relation", relation), ("shape", shape)):
@@ -192,8 +196,11 @@ async def main(argv=None):
     parser.add_argument("--provider", required=True)
     parser.add_argument("--model", required=True)
     parser.add_argument("--out", help="Write the JSON report here.")
-    parser.add_argument("--catalog-check", action="store_true",
-                        help="Measure typed proposals on synthetic library records.")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--catalog-check", action="store_true",
+                       help="Measure typed proposals on synthetic library records.")
+    group.add_argument("--communication-check", action="store_true",
+                       help="Measure precise communication kinds on separate synthetic cases.")
     parser.add_argument("--require-acceptance", action="store_true",
                         help="Exit nonzero unless the full corpus passes on the same clean source checkout.")
     parser.add_argument("--groq-comparison", choices=tuple(GROQ_COMPARISONS),
@@ -214,8 +221,9 @@ async def main(argv=None):
         parser.error("Groq comparison requires at least 20 seconds between cases")
     now = datetime.now(timezone.utc)
     results = []
-    catalog = sample_catalog() if args.catalog_check else Catalog(CapabilityHub())
-    corpus = CASES.with_name("library.jsonl") if args.catalog_check else CASES
+    catalog = sample_catalog() if args.catalog_check or args.communication_check else Catalog(CapabilityHub())
+    corpus = CASES.with_name("communication.jsonl") if args.communication_check else (
+        CASES.with_name("library.jsonl") if args.catalog_check else CASES)
     before = checkout_identity()
     corpus_digest = hashlib.sha256(corpus.read_bytes()).hexdigest()
     cases = load(corpus)
@@ -244,7 +252,7 @@ async def main(argv=None):
         "incorrect_proposals": sum(item.get("proposed_action") is True
                                    and item["action_ok"] is False for item in ok),
         **{field + "_accuracy": accuracy(results, field)
-           for field in ("kind", "relation", "shape", "action")},
+           for field in ("kind", "relation", "shape", "action", "communication")},
         "action_cases": sum(item["action_ok"] is not None for item in results),
         "shape_cases": sum(item["shape_ok"] is not None for item in results),
         "forbidden_kind_hits": sum(item["forbidden_hit"] for item in ok),
@@ -260,7 +268,7 @@ async def main(argv=None):
                               and hashlib.sha256(corpus.read_bytes()).hexdigest() == corpus_digest)
     report["corpus"] = corpus.name
     report["corpus_sha256"] = corpus_digest
-    report["measurement_complete"] = len(ok) == total
+    report["measurement_complete"] = len(ok) == total == len(cases)
     report["corpus_gate"] = corpus_gate(report, complete_corpus=total == len(cases))
     text = json.dumps(report, ensure_ascii=False, indent=2)
     if args.out:

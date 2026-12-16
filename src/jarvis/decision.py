@@ -20,7 +20,7 @@ class DecisionKind(StrEnum):
 
     @property
     def family(self):
-        """Compatibility of behavior, not a second model decision."""
+        """Broad behavior group derived from the sole communication label."""
         if self in (DecisionKind.REPORT, DecisionKind.PROHIBITION):
             return DecisionKind.CHAT
         if self in (DecisionKind.METHOD, DecisionKind.EXAMPLE):
@@ -200,9 +200,8 @@ class BrainDecision:
             # A reported, hypothetical, prohibited or deferred effect is not a
             # current effect. Never let it change an observed existing goal.
             if (self.relation not in (None, GoalRelation.NEW)
-                    or any(ref.kind in ("goal", "goal_question") for ref in self.references)
-                    or self.action is not None or self.local_effect is not None):
-                raise ValueError("communication kind cannot authorize an immediate effect or goal control")
+                    or any(ref.kind in ("goal", "goal_question") for ref in self.references)):
+                raise ValueError("communication kind cannot control an existing goal")
             if self.kind is DecisionKind.CONDITIONAL_TASK:
                 if self.relation is not GoalRelation.NEW or self.task_shape is not TaskShape.SCHEDULED:
                     raise ValueError("conditional task requires a new deferred goal")

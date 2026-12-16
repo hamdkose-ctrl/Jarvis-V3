@@ -14,7 +14,7 @@ from .catalog import Catalog
 from .memory import Knowledge, OriginalReply, Preference
 from .context import (ConversationContext, RECALL_SELECTED_LIMIT, SHORT_FIELD_LIMIT as MAX_LINE,
                       clip_model_field as _clip)
-from .decision import BrainDecision, DecisionKind, MemoryTarget
+from .decision import BrainDecision, MemoryTarget
 from .paths import ProfilePaths
 from .provider import (MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage,
                        OutputMode, ProviderError, ProviderHub)
@@ -54,7 +54,7 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
         "2. kind: amaç tek etikette. chat sohbet/yaratıcı yanıt; report yalnız aktarma veya durum bildirimi; "
         "prohibition yalnız bir işlemi yapmama isteği (mevcut görevi açıkça durdurma/iptal etme task); "
         "method nasıl yapılacağını öğrenme; example varsayımsal gösterim; explanation diğer açıklamalar; "
-        "audit geçmiş işlem/sonuç denetimi. task şimdi işlem/dış bilgi isteği veya mevcut görev kontrolü; "
+        "audit geçmiş işlem/sonuç denetimi. task işlem/dış bilgi isteği veya mevcut görev kontrolü; "
         "rica/soru da task olabilir. Aktarma yanında uygulama isteniyorsa, olumsuz sınırla birlikte "
         "olumlu iş isteniyorsa olumlu hedef task. conditional_task yalnız gerçekleşmemiş koşula bağlı "
         "gerçek gelecek işi; relation=new, task_shape=scheduled, action/local_effect=null, mevcut goal kontrolü yok. "
@@ -83,7 +83,7 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
         "Diğer turlarda memory_question=false, memory_target=null. Selam, kurgu, tahmin, genel bilgi "
         "ve işlem denetiminde kişisel değer uydurma. recall_context yalnız chat/explanation için eski "
         "bağlam kişiselleştirmeye gerçekten gerekliyse true; selam, kurgu, genel bilgi ve doğrudan "
-        "kayıt sorusunda, task ve audit'te false.",
+        "kayıt sorusunda ve diğer iletişim türlerinde false.",
         "5. Hedef ve eylem: yalnız gösterilen katalog ve referans kimliklerini kullan. "
         "Belirsiz hedefi veya eksik bilgiyi uydurma; missing_fields ve reply ile açıkla. "
         "Uygun araç yoksa action=null.",
@@ -96,8 +96,8 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
             "Niyet, ilişki ve kapsamı belirledikten sonra, kart seçmeden önce local_effect alanını doldur. "
             'Yalnız şimdi yapılması istenen tek açık cihaz etkisi: '
             '{"target":"screen|audio|chrome|edge","operation":"set|open","value":null}. '
-            "set için açık 0–100 tam sayı, open için null. Aktarma, yöntem, örnek, henüz uygulanmayan "
-            "koşul/sonraki iş, belirsiz hedef veya yalnız olumsuzlanan işlemde local_effect=null. "
+            "set için açık 0–100 tam sayı, open için null. Yalnız kind=task ve şimdi yapılacak "
+            "tek açık işlemde değer ver; diğerlerinde null. "
             "Korunacak hedefi seçme. Etki ve action aynı hedef/işlem değilse action=null."
         )
     lines.append("Katalog:")

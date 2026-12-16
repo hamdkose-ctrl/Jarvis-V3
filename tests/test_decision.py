@@ -10,6 +10,8 @@ from jarvis.decision import (
     GoalRelation, TaskShape,
 )
 from jarvis.request import ContextReference, Request, RequestSource, UIInput
+from jarvis.capability import CapabilityHub
+from jarvis.wire import brain_output_schema, decode_brain_decision, encode_message
 
 
 class DecisionTests(unittest.TestCase):
@@ -92,6 +94,13 @@ class DecisionTests(unittest.TestCase):
         deferred = BrainDecision(self.request, DecisionKind.CONDITIONAL_TASK, "later",
                                  GoalRelation.NEW, task_shape=TaskShape.SCHEDULED)
         self.assertIs(deferred.kind.family, DecisionKind.TASK)
+        enum = brain_output_schema()["properties"]["payload"]["properties"]["kind"]["enum"]
+        self.assertEqual(set(enum), {kind.value for kind in DecisionKind})
+        for decision in (deferred, *(BrainDecision(self.request, kind, "describe", reply="Anladım.")
+                                     for kind in (DecisionKind.REPORT, DecisionKind.PROHIBITION,
+                                                  DecisionKind.METHOD, DecisionKind.EXAMPLE))):
+            self.assertEqual(decode_brain_decision(encode_message(decision), request=self.request,
+                                                   hub=CapabilityHub()), decision)
         self.assertIsNone(deferred.action)
         for changes in ({"task_shape": TaskShape.DIRECT},
                         {"action": self.action},

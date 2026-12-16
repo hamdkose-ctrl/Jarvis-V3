@@ -392,6 +392,8 @@ REQUIRED_TESTS = frozenset({
     "test_boundaries.BoundaryTests.test_durable_effects_are_still_absent_from_main_flow",
     "test_boundaries.BoundaryTests.test_profile_data_is_never_a_second_permission_source",
     "test_decision.DecisionTests.test_conversation_clarification_and_direct_task_boundaries",
+    "test_decision.DecisionTests.test_communication_kind_cannot_become_immediate_effect_or_goal_control",
+    "test_core_goals.GoalTests.test_communication_kind_never_retargets_live_goal_and_conditional_has_no_plan",
     "test_provider.ProviderTests.test_attempt_timeout_and_user_cancel_have_distinct_diagnostics",
     "test_wire.WireTests.test_model_diagnostic_wire_roundtrip_and_validation",
     "test_groq_adapter.GroqAdapterTests.test_openai_reported_token_counts",

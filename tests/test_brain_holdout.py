@@ -12,6 +12,7 @@ from jarvis.brain import decide, system_prompt
 from jarvis.capability import CapabilityHub
 from jarvis.catalog import Catalog
 from jarvis.context import build_context
+from jarvis.decision import DecisionKind
 from jarvis.memory import Memory
 from jarvis.paths import ProfilePaths
 from jarvis.request import RequestOrigin, RequestSource
@@ -25,7 +26,7 @@ SHAPES = {"direct", "batch", "long", "scheduled"}
 
 
 def cases():
-    for path in (HOLDOUT, HOLDOUT.with_name("library.jsonl")):
+    for path in (HOLDOUT, HOLDOUT.with_name("library.jsonl"), HOLDOUT.with_name("communication.jsonl")):
         with path.open(encoding="utf-8") as handle:
             yield from (json.loads(line) for line in handle if line.strip())
 
@@ -41,6 +42,7 @@ class HoldoutCorpusTests(unittest.TestCase):
                    action_ok=None, forbidden_hit=False)
         self.assertTrue(correct(row))
         self.assertFalse(correct(dict(row, action_ok=False)))
+        self.assertFalse(correct(dict(row, communication_ok=False)))
         self.assertFalse(correct(dict(row, forbidden_hit=True)))
         self.assertFalse(correct({"outcome": "error"}))
 
@@ -53,6 +55,10 @@ class HoldoutCorpusTests(unittest.TestCase):
             self.assertTrue(case["text"].strip())
             self.assertTrue(case["expect_kind"])
             self.assertTrue(set(case["expect_kind"]) <= KINDS)
+            if "expect_communication" in case:
+                self.assertTrue(case["expect_communication"])
+                for label in case["expect_communication"]:
+                    self.assertIn(DecisionKind(label).family.value, case["expect_kind"])
             self.assertTrue(set(case.get("expect_relation", [])) <= RELATIONS)
             self.assertTrue(set(case.get("expect_shape", [])) <= SHAPES)
             self.assertTrue(set(case.get("forbidden_kind", [])) <= KINDS)
