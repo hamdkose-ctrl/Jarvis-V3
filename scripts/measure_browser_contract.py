@@ -170,6 +170,28 @@ async def probe(executable):
                     result["trial_not_authority_for_later_click"] = True
                 result["trial_and_disabled_click_no_effect"] = await page.evaluate(
                     "!document.body.dataset.clicked")
+                # A live document can change its content without navigating.
+                # No external or synthetic HTTP navigation is required here.
+                await page.set_content('<main>First report</main>')
+                cdp = await context.new_cdp_session(page)
+                try:
+                    async def document_identity():
+                        frame = (await cdp.send("Page.getFrameTree"))["frameTree"]["frame"]
+                        return frame["id"], frame["loaderId"]
+
+                    original = await document_identity()
+                    original_url = page.url
+                    original_text = await page.locator('main').inner_text()
+                    await page.evaluate("document.querySelector('main').textContent = 'Changed report'")
+                    result["same_document_same_url_changed_content"] = (
+                        await document_identity() == original and page.url == original_url and
+                        await page.locator('main').inner_text() != original_text)
+                    await page.evaluate("location.hash = 'fixture-section'")
+                    await page.wait_for_url("**#fixture-section", timeout=1000)
+                    result["fragment_url_changed"] = page.url != original_url
+                    result["fragment_preserved_document"] = await document_identity() == original
+                finally:
+                    await cdp.detach()
                 return result
             finally:
                 await context.close()
