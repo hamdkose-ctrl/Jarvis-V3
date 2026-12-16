@@ -20,7 +20,7 @@ from .provider import (MessageRole, ModelAccess, ModelCall, ModelClass, ModelMes
                        OutputMode, ProviderError, ProviderHub)
 from .wire import BRAIN_PAYLOAD_ORDER, decode_brain_decision
 
-MAX_CARDS = 24
+MAX_CATALOG_BYTES = 48_000
 MAX_PREFERENCES = 8
 REPAIR_ECHO_LIMIT = 600
 REPAIR_PROMPT = ('Önceki yanıtın sözleşmeye uymadı ({reason}). Geçerli tek JSON nesnesi döndür. '
@@ -101,21 +101,24 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
             "Korunacak hedefi seçme. Etki ve action aynı hedef/işlem değilse action=null."
         )
     lines.append("Katalog:")
-    for item in catalog.cards()[:MAX_CARDS]:
+    # Catalog visibility is independent of registration order. The entire
+    # supported catalog must fit; never quietly hide later capabilities.
+    catalog_lines = []
+    for item in catalog.cards():
         cap = capabilities.get(item.entry_id)
         description = _clip(item.title + " " + item.summary)
         if cap is None:
-            lines.append(f"- {_clip(item.entry_id)} | {description} (bilgi, eylem yok)")
+            catalog_lines.append(f"- {_clip(item.entry_id)} | {description} (bilgi, eylem yok)")
             continue
         if cap.support is not Support.SUPPORTED:
             continue
         fields = ", ".join(f"{arg.name}:{arg.kind.value}{'' if arg.required else '?'}"
                            for arg in cap.arguments)
         schema = f"{cap.capability_id} | ({fields})"
-        if len(schema) <= MAX_LINE:
-            lines.append(f"- {schema} | {description}")
-        else:
-            lines.append(f"- {description} (şema sığmadı, action=null)")
+        catalog_lines.append(f"- {schema} | {description}")
+    if sum(len(line.encode("utf-8")) + 1 for line in catalog_lines) > MAX_CATALOG_BYTES:
+        raise BrainContractError("catalog_context_limit")
+    lines.extend(catalog_lines)
     if catalog.entries:
         lines.extend((
             "Kartların varlığı görev yaratmaz. Kullanıcı doğrudan sorgu istiyorsa task. "
@@ -240,7 +243,7 @@ def recall_row_source(group, item):
 
 
 class BrainContractError(ValueError):
-    """The model could not produce a valid decision even after one bounded repair."""
+    """A bounded Brain input or output cannot satisfy the decision contract."""
 
 
 @dataclass(frozen=True, slots=True)
