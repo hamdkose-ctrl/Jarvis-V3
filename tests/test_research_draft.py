@@ -1,0 +1,102 @@
+import unittest
+from datetime import datetime, timezone
+
+from jarvis.research_draft import CitationRole, DateRole, bind_research_draft
+from jarvis.web_evidence import PageObservation
+
+
+NOW = datetime(2026, 12, 16, tzinfo=timezone.utc)
+
+
+def page(text, url="https://example.invalid/news"):
+    return PageObservation(url, "doc-1", NOW, text)
+
+
+def citation(observation, quote, role="support"):
+    start = observation.text.index(quote)
+    return dict(role=role, fingerprint=observation.fingerprint,
+                start=start, end=start + len(quote), quote=quote)
+
+
+def draft(findings=(), dates=(), gaps=(), queries=()):
+    return dict(findings=list(findings), dates=list(dates), gaps=list(gaps), queries=list(queries))
+
+
+def finding(*citations):
+    return dict(statement="Önerilen bulgu", citations=list(citations))
+
+
+class ResearchDraftTests(unittest.TestCase):
+    def test_support_and_conflict_remain_separate_model_proposals(self):
+        a = page("İlk veri: 12.")
+        b = page("İkinci veri: 15.", "https://other.invalid/news")
+        raw = draft([finding(citation(a, "12"), citation(b, "15", "contradiction"))],
+                    gaps=["Farkın nedeni bilinmiyor"], queries=["ölçüm yöntemleri"])
+        result = bind_research_draft(raw, (a, b))
+        first, second = result.findings[0].citations
+        self.assertEqual(first.role, CitationRole.SUPPORT)
+        self.assertEqual(second.role, CitationRole.CONTRADICTION)
+        self.assertEqual(first.span.extract(a), "12")
+        self.assertEqual(second.span.extract(b), "15")
+        self.assertEqual(result.gaps, ("Farkın nedeni bilinmiyor",))
+        self.assertEqual(result.queries, ("ölçüm yöntemleri",))
+
+    def test_date_roles_keep_literal_mentions_without_inferred_date(self):
+        a = page("Olay: 14 Aralık. Yayın: 15 Aralık.")
+        result = bind_research_draft(draft(dates=[citation(a, "14 Aralık", "event"),
+                                                 citation(a, "15 Aralık", "publication")],
+                                           gaps=["Yıl bilinmiyor"]), (a,))
+        self.assertEqual(tuple(d.role for d in result.dates), (DateRole.EVENT, DateRole.PUBLICATION))
+        self.assertEqual(tuple(d.span.extract(a) for d in result.dates), ("14 Aralık", "15 Aralık"))
+
+    def test_unknown_or_stale_observations_and_fabricated_quotes_rejected(self):
+        a = page("Değer 12")
+        b = page("Değer 15")
+        good = citation(a, "12")
+        for wrong in (good | {"quote": "13"}, good | {"start": 0},
+                      good | {"fingerprint": b.fingerprint}, good | {"end": True}):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                bind_research_draft(draft([finding(wrong)]), (a,))
+        with self.assertRaises(ValueError):
+            bind_research_draft(draft([finding(good)]), (b,))
+
+    def test_duplicate_and_uncited_findings_are_rejected(self):
+        a = page("12")
+        good = citation(a, "12")
+        for raw in (draft([finding()]), draft([finding(good, good)]),
+                    draft([finding(good, good | {"role": "contradiction"})]),
+                    draft(dates=[good | {"role": "event"}] * 2, gaps=["eksik"])):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                bind_research_draft(raw, (a,))
+        with self.assertRaises(ValueError):
+            bind_research_draft(draft([finding(good)]), (a, a))
+
+    def test_empty_or_incomplete_research_cannot_be_marked_complete(self):
+        for raw in (draft(), draft(queries=["arama"]), draft(gaps=[" "]),
+                    draft(gaps=["eksik"]) | {"complete": True}):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                bind_research_draft(raw, ())
+        self.assertEqual(bind_research_draft(draft(gaps=["Kaynak okunamadı"],
+                                                   queries=["başka kaynak"]), ()).findings, ())
+
+    def test_invalid_roles_shapes_and_oversized_proposals_rejected(self):
+        a = page("12")
+        good = citation(a, "12")
+        for raw in (draft([finding(good | {"role": "verified"})]),
+                    draft([finding(good | {"role": True})]),
+                    draft([finding(good | {"url": a.url})]),
+                    draft([finding(good)]) | {"dates": {}},
+                    draft(gaps=["x" * 1001]), draft(gaps=["eksik"], queries=["x"] * 17)):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                bind_research_draft(raw, (a,))
+
+    def test_repr_hides_proposed_text_and_source_fingerprints(self):
+        a = page("PRIVATE_FIXTURE")
+        result = bind_research_draft(draft([finding(citation(a, a.text))], gaps=["PRIVATE_GAP"]), (a,))
+        for value in (result, result.findings[0], result.findings[0].citations[0]):
+            for secret in (a.text, a.fingerprint, "PRIVATE_GAP", "Önerilen bulgu"):
+                self.assertNotIn(secret, repr(value))
+
+
+if __name__ == "__main__":
+    unittest.main()
