@@ -50,7 +50,8 @@ _MESSAGE_KINDS = {
 }
 _RECORD_TYPES = frozenset((*_MESSAGE_KINDS, ContextReference, UIInput, Argument,
                           ActionProposal, ArgumentSpec, Correlation, GoalIdentity,
-                          RuntimeProblem, Progress, ModelDiagnostic, ModelUsage, PlanStep, StepInput))
+                          RuntimeProblem, Progress, ModelDiagnostic, ModelUsage, PlanStep, StepInput,
+                          LocalEffect, MemoryTarget))
 
 
 def brain_output_schema() -> dict:
