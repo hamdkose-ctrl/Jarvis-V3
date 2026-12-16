@@ -682,6 +682,52 @@ raise SystemExit(app.main())
                 self.assertEqual(key + "; g\u00f6zlenen=True" in out.getvalue(), verified)
                 self.assertNotIn("Synthetic 731", out.getvalue())
 
+    @unittest.skipUnless(os.name == "nt", "Windows file API")
+    def test_typed_save_new_text_verifies_file_and_refuses_overwrite(self):
+        from jarvis.__main__ import main
+        from jarvis.windows_worker import WindowsWorker
+
+        capability = "pc.save_new_text"
+        text = "Sentetik \u00e7i\u00e7ek 731"
+        self.assertNotIn(capability, {item.entry_id for item in WindowsWorker.catalog.cards()})
+        with tempfile.TemporaryDirectory() as isolated:
+            dest = Path(isolated) / "controlled.txt"
+            with patch.dict(os.environ, {"LOCALAPPDATA": isolated}):
+                for value, status in ((text, 0), ("replacement", 1)):
+                    out = StringIO()
+                    with redirect_stdout(out), patch("sys.stdin", StringIO(value + "\n")), \
+                            patch("sys.argv", ["jarvis", "--control", capability, str(dest)]):
+                        self.assertEqual(main(), status)
+                    self.assertEqual(dest.read_bytes(), text.encode("utf-8"))
+                    self.assertNotIn(value, out.getvalue())
+            for record in Path(isolated).rglob("*"):
+                if record.is_file() and record != dest:
+                    self.assertNotIn(text.encode("utf-8"), record.read_bytes())
+
+    @unittest.skipUnless(os.name == "nt", "Windows file API")
+    def test_save_new_text_requires_live_admission_and_rejects_invalid_targets(self):
+        from jarvis.windows_device import WindowsDevice
+
+        device = WindowsDevice()
+        with tempfile.TemporaryDirectory() as isolated:
+            base = Path(isolated)
+            dest = base / "not-created.txt"
+            admitted = []
+            def deny(target):
+                admitted.append(target)
+                return False
+            with self.assertRaises(OSError):
+                device.save_new_text(str(dest), "text", admit=deny)
+            self.assertEqual(admitted, [str(dest)])
+            self.assertFalse(dest.exists())
+            for path in ("relative.txt", str(base / ".." / "escaped.txt"),
+                         str(base / "CON.txt"), str(base / "a:stream.txt"),
+                         str(base / "executable.exe"), str(base / "missing" / "leaf.txt")):
+                with self.subTest(path=path), self.assertRaises((ValueError, OSError)):
+                    device.save_new_text(path, "text", admit=deny)
+            self.assertEqual(admitted, [str(dest)])
+            self.assertEqual(list(base.iterdir()), [])
+
     def test_foreground_control_summary_uses_local_receipt(self):
         from jarvis.decision import ActionProposal, Argument, GoalRelation, TaskShape
         from jarvis.windows_device import ControlObservation, ControlTree, Window, WindowObservation

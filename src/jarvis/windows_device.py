@@ -1,4 +1,4 @@
-"""Windows I/O for one authorized operation. No commands or paths from user text."""
+"""Windows I/O for one authorized operation; no shell commands from user text."""
 
 import ctypes as ct
 from ctypes import wintypes as wt
@@ -6,7 +6,9 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
+import stat
 from queue import Empty, Queue
 import subprocess
 from threading import Thread
@@ -950,6 +952,64 @@ class WindowsDevice:
             raise ValueError("one explicit result value required")
         button, observed_result, expires_at = self._bound_form_fields(bindings, first_pattern="invoke")
         return _uia_apply(button, admit, expires_at=expires_at, peer=observed_result, peer_text=expected)
+
+    def save_new_text(self, value, text, *, admit):
+        """Create only the explicit local file; never replace an existing entry."""
+        if type(value) is not str or not value.isprintable():
+            raise ValueError("one explicit local file required")
+        path = Path(value)
+        if (not path.is_absolute() or len(path.drive) != 2 or not path.drive[0].isascii()
+                or not path.drive[0].isalpha() or path.drive[1] != ":"
+                or path.suffix.casefold() != ".txt" or ".." in path.parts
+                or any(os.path.isreserved(part) for part in path.parts[1:])):
+            raise ValueError("only an absolute local text document is supported")
+        if type(text) is not str or not 1 <= len(text) <= 512 or not text.isprintable():
+            raise ValueError("one printable document line required")
+        kernel = ct.windll.kernel32
+        drive_type = _signature(kernel, "GetDriveTypeW", wt.UINT, wt.LPCWSTR)
+        if drive_type(path.anchor) != 3:  # DRIVE_FIXED
+            raise OSError("not a fixed local drive")
+        open_dir = _signature(kernel, "CreateFileW", wt.HANDLE, wt.LPCWSTR, wt.DWORD,
+                              wt.DWORD, wt.LPVOID, wt.DWORD, wt.DWORD, wt.HANDLE)
+        close = _signature(kernel, "CloseHandle", wt.BOOL, wt.HANDLE)
+        pinned = []
+        data = text.encode("utf-8")
+        try:
+            for parent in reversed(path.parents):
+                # Hold ancestors without share-delete and never follow a reparse point.
+                handle = open_dir(str(parent), 0x80, 3, None, 3, 0x02200000, None)
+                if not handle or handle == ct.c_void_p(-1).value:
+                    raise OSError("document directory unavailable")
+                pinned.append(handle)
+                entry = parent.lstat()
+                if (not stat.S_ISDIR(entry.st_mode)
+                        or entry.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                    raise OSError("document directory is redirected")
+            if path.parent.resolve(strict=True) != path.parent:
+                raise OSError("document directory changed")
+            try:
+                path.lstat()
+            except FileNotFoundError:
+                pass
+            else:
+                raise OSError("document already exists")
+            identity = str(path)
+            if not admit(identity):
+                raise OSError("document creation not admitted")
+            with path.open("xb") as stream:
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+                saved = os.fstat(stream.fileno())
+                with path.open("rb") as reopened:
+                    if (not os.path.samestat(saved, os.fstat(reopened.fileno()))
+                            or reopened.read(len(data) + 1) != data
+                            or not os.path.samestat(saved, path.lstat())):
+                        raise OSError("saved document not verified")
+            return identity
+        finally:
+            for handle in reversed(pinned):
+                close(handle)
 
     def launch(self, path):
         if path.resolve(strict=True) != path:

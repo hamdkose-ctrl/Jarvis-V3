@@ -26,12 +26,13 @@ FOREGROUND_FORM = "pc.write_foreground_form"
 _FIELD_COPY = "pc.copy_foreground_field"
 _BUTTON_IDENTIFY = "pc.identify_foreground_button"
 FOREGROUND_INVOKE = "pc.invoke_foreground_button"
+SAVE_NEW_TEXT = "pc.save_new_text"
 _MENU_IDENTIFY = "pc.identify_foreground_menu"
 _MENU_EXPAND = "pc.expand_foreground_menu"
 _BOX_IDENTIFY = "pc.identify_foreground_box"
 _BOX_CHECK = "pc.check_foreground_box"
 _TYPED_OBSERVATIONS = frozenset((_FOREGROUND_IDENTIFY, _FIELD_IDENTIFY, _MENU_IDENTIFY, _BOX_IDENTIFY, _BUTTON_IDENTIFY))
-_TYPED_EFFECTS = frozenset((_FOREGROUND_SELECT, FOREGROUND_WRITE, FOREGROUND_FORM, _FIELD_COPY, _MENU_EXPAND, _BOX_CHECK, FOREGROUND_INVOKE))
+_TYPED_EFFECTS = frozenset((_FOREGROUND_SELECT, FOREGROUND_WRITE, FOREGROUND_FORM, _FIELD_COPY, _MENU_EXPAND, _BOX_CHECK, FOREGROUND_INVOKE, SAVE_NEW_TEXT))
 _TYPED_ONLY = _TYPED_OBSERVATIONS | _TYPED_EFFECTS
 _DESKTOP_EFFECTS = _TYPED_EFFECTS | {"pc.open_app", "pc.close_app"}
 _READ_ONLY = _TYPED_OBSERVATIONS | {"clock.read", "date.read", _FOREGROUND_READ}
@@ -88,6 +89,7 @@ def _verify(authorization, result):
 _ZONE = ArgumentSpec("zone", ValueKind.TEXT)
 _FOREGROUND = ArgumentSpec("scope", ValueKind.TEXT)
 _CONTROL_ID = ArgumentSpec("control_id", ValueKind.TEXT)
+_DOCUMENT_PATH = ArgumentSpec("path", ValueKind.TEXT)
 _LEVEL = ArgumentSpec("level", ValueKind.INTEGER, requires_request_percent=True)
 _APP = ArgumentSpec("app", ValueKind.TEXT, literal_ids=tuple(APPLICATIONS))
 
@@ -128,6 +130,9 @@ _CAPABILITIES = (
                 _CONTROL_ID, ValueKind.TEXT, EffectKind.READ_ONLY),
     Capability(FOREGROUND_INVOKE, "pc", "pc", "Invoke a scoped button which changes a separate result field",
                Support.SUPPORTED, (_CONTROL_ID, ArgumentSpec("text", ValueKind.TEXT)),
+               ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
+    Capability(SAVE_NEW_TEXT, "pc", "pc", "Create a new explicit local text file without overwriting",
+               Support.SUPPORTED, (_DOCUMENT_PATH, ArgumentSpec("text", ValueKind.TEXT)),
                ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
     _capability("pc.set_volume", "Varsayılan çıkış sesi (level 0–100)", _LEVEL,
                 ValueKind.INTEGER, EffectKind.LOCAL_CHANGE, level_subject="audio",
@@ -268,7 +273,12 @@ class WindowsWorker:
                     attempted, admitted_target = True, target
                     return True
 
-                if key == FOREGROUND_WRITE:
+                if key == SAVE_NEW_TEXT:
+                    text = action.arguments[1].value
+                    if contains_secret(text):
+                        return failure("windows_private_field_input")
+                    selected = self.device.save_new_text(value, text, admit=authorize_selection)
+                elif key == FOREGROUND_WRITE:
                     text = action.arguments[1].value
                     if contains_secret(text):
                         return failure("windows_private_field_input")
