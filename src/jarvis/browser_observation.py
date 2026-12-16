@@ -675,3 +675,72 @@ def navigate_search_form(cdp, *, expected: DocumentState, selected: FormField,
         raise ValueError("navigation effect admission required")
     destination = search_form_destination(cdp, expected=expected, selected=selected, text=text)
     return navigate(cdp, expected=expected, destination=destination, admit=admit, wait_s=wait_s)
+
+
+@dataclass(frozen=True, slots=True)
+class TabCandidate:
+    """One page in an explicitly supplied browser context, not tab authority."""
+
+    context_id: str = field(repr=False)
+    target_id: str = field(repr=False)
+    title: str = field(repr=False)
+    url: str = field(repr=False)
+
+    def __post_init__(self):
+        require_text(self.context_id, "browser context")
+        require_text(self.target_id, "browser target")
+        if type(self.title) is not str or len(self.title) > 500:
+            raise ValueError("unsupported tab title")
+        if self.url != "about:blank":
+            require_web_url(self.url)
+        if len(self.url) > 4096:
+            raise ValueError("unsupported tab URL")
+
+
+def _tab_candidate(raw, context_id):
+    if (type(raw) is not dict or raw.get("type") != "page"
+            or raw.get("browserContextId") != context_id):
+        return None
+    try:
+        return TabCandidate(context_id, raw.get("targetId"), raw.get("title"), raw.get("url"))
+    except ValueError:
+        return None
+
+
+def observe_tabs(browser_cdp, *, context_id: str) -> tuple[TabCandidate, ...]:
+    """Enumerate supported pages of a trusted, already authorized context only.
+
+    The browser-level session is owned by the caller; no context or connection
+    is created. Unsupported pages are omitted, never selected by title alone.
+    Titles and URLs may still be private; the caller owns data-exit policy.
+    """
+    require_text(context_id, "browser context")
+    raw = browser_cdp.send("Target.getTargets").get("targetInfos")
+    if type(raw) is not list:
+        raise ValueError("browser targets unavailable")
+    tabs = tuple(tab for item in raw if (tab := _tab_candidate(item, context_id)) is not None)
+    if len(tabs) > 100 or len({tab.target_id for tab in tabs}) != len(tabs):
+        raise ValueError("ambiguous or oversized tab observation")
+    return tabs
+
+
+def bind_tab(cdp, *, context_id: str, selected: TabCandidate) -> DocumentState:
+    """Verify the caller-owned page session matches the selected observed tab.
+
+    The context must come from the trusted caller, not the model. The caller
+    must retain the exclusive tab lease and use this same session for the
+    subsequent document-bound operation. No connection, switch or lease grant.
+    """
+    require_text(context_id, "browser context")
+    if not isinstance(selected, TabCandidate) or selected.context_id != context_id:
+        raise ValueError("selected tab outside browser context")
+
+    def current():
+        return _tab_candidate(cdp.send("Target.getTargetInfo").get("targetInfo"), context_id)
+
+    if current() != selected:
+        raise ValueError("selected tab no longer matches page session")
+    document = observe_document(cdp)
+    if document.url != selected.url or current() != selected:
+        raise ValueError("selected tab changed during binding")
+    return document
