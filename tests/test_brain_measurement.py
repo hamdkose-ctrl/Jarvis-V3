@@ -106,6 +106,40 @@ class BrainMeasurementTests(unittest.TestCase):
                       forbidden_kind_hits=0, incorrect_local_effects=1)
         self.assertEqual(measurement.corpus_gate(report, complete_corpus=True), "fail")
 
+    def test_catalog_measurement_reports_visibility_even_when_decision_misses_action(self):
+        import json
+        from jarvis.decision import BrainDecision, DecisionKind, GoalRelation, TaskShape
+        from jarvis.provider import ModelReply, ModelRoute, ModelAccess
+        from jarvis.wire import encode_message
+        class Hub:
+            def __init__(self, ids):
+                self.ids = ids
+                self.calls = 0
+
+            async def generate(self, call, **kwargs):
+                self.calls += 1
+                if self.calls == 1:
+                    return ModelReply("model", json.dumps({"ids": self.ids}), "capture")
+                decision = BrainDecision(call.request, DecisionKind.TASK, "Kitap sorgusu",
+                                         GoalRelation.NEW, task_shape=TaskShape.DIRECT)
+                return ModelReply("model", encode_message(decision), "capture")
+
+        case = {"id": "coverage", "category": "command", "text": "Kitabın yazarını getir.",
+                "expect_kind": ["task"], "expect_action": {"id": "book.author", "arguments": {"number": 2}}}
+        with TemporaryDirectory() as root:
+            for ids, visible in ((["book.author"], True), (["book.title"], False)):
+                with self.subTest(ids=ids):
+                    hub = Hub(ids)
+                    row = asyncio.run(measurement.run_case(hub,
+                        measurement.ProfilePaths(Path(root) / "default"),
+                        ModelRoute("capture", "model", ModelAccess.LOCAL), case,
+                        datetime.now(timezone.utc), catalog=measurement.sample_catalog("last"),
+                        catalog_retrieval=True))
+                    self.assertEqual(row["outcome"], "ok")
+                    self.assertEqual(row["tool_visible"], visible)
+                    self.assertFalse(row["action_ok"])
+                    self.assertEqual(hub.calls, 2)
+
     def test_english_experiment_preserves_turkish_data_and_canonical_schema(self):
         from jarvis.provider import ModelReply, ModelRoute, ModelAccess
         from jarvis.wire import encode_message
