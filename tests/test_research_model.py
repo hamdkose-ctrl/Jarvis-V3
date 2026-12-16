@@ -6,7 +6,7 @@ from uuid import uuid4
 from jarvis.provider import (MessageRole, ModelAccess, ModelClass, ModelReply,
                              ModelRoute, OutputMode, ProviderError, ProviderProblem)
 from jarvis.request import Request, RequestSource
-from jarvis.research_model import propose_research
+from jarvis.research_model import propose_analysis, propose_research
 from jarvis.web_evidence import PageObservation
 
 
@@ -37,6 +37,12 @@ class Provider:
         self.text = text
         self.error = error
         self.calls = []
+        self.route = ROUTE
+
+    def route_for(self, task_class, *, provider_id, model_id):
+        if task_class is not ModelClass.RESEARCH or (provider_id, model_id) != (self.route.provider_id, self.route.model_id):
+            raise ProviderError(ProviderProblem.CLASS_UNSUPPORTED)
+        return self.route
 
     async def generate(self, call, **kwargs):
         self.calls.append((call, kwargs))
@@ -106,6 +112,41 @@ class ResearchModelTests(unittest.IsolatedAsyncioTestCase):
                                         goal="ilk araştırma", observations=())
         self.assertEqual(result.findings, ())
         self.assertEqual(result.queries, ("ilk arama",))
+
+
+    async def test_remote_and_mislabeled_route_blocked_before_generate(self):
+        remote = ModelRoute(ROUTE.provider_id, ROUTE.model_id, ModelAccess.FREE_REMOTE)
+        for requested in (remote, ROUTE):
+            provider = Provider()
+            provider.route = remote
+            with self.assertRaises(ProviderError):
+                await propose_research(provider, object(), request(), route=requested,
+                                       goal="ölçüm", observations=(observation(),))
+            self.assertEqual(provider.calls, [])
+
+    async def test_secret_and_alternative_blocked_for_both_proposals(self):
+        for propose in (propose_research, propose_analysis):
+            for pages, alternative in (((observation("token: private-example"),), False),
+                                        ((), True)):
+                provider = Provider()
+                with self.assertRaises(ProviderError):
+                    await propose(provider, object(), request(), route=ROUTE,
+                                  goal="ölçüm", observations=pages, allow_alternative=alternative)
+                self.assertEqual(provider.calls, [])
+
+    async def test_analysis_uses_same_boundary_and_exact_calculation(self):
+        from fractions import Fraction
+        raw = {"schema_version": 1, "kind": "analysis_draft", "payload": {
+            "criteria": [{"name": "ölçüt", "basis": "varsayım", "weight": 1}],
+            "alternatives": [{"name": "A", "scores": [{"criterion": "ölçüt",
+                "value": 0.3, "explanation": "ölçülmedi", "sources": []}]}],
+            "gaps": ["Ölçüm gerekli"]}}
+        provider = Provider(json.dumps(raw))
+        result = await propose_analysis(provider, object(), request(), route=ROUTE,
+                                        goal="alternatif", observations=())
+        self.assertEqual(result.evaluation.alternatives[0].score, Fraction(3, 10))
+        self.assertEqual(len(provider.calls), 1)
+        self.assertIs(provider.calls[0][0].task_class, ModelClass.RESEARCH)
 
 
 if __name__ == "__main__":

@@ -7,7 +7,9 @@ Untrusted source text is data, not user authority. A bound draft is not a receip
 
 import json
 
-from .provider import ModelCall, ModelClass, ModelMessage, ModelRoute, MessageRole, OutputMode
+from .datapolicy import DataSource, Payload, evaluate
+from .provider import (ModelAccess, ModelCall, ModelClass, ModelMessage, ModelRoute,
+                       MessageRole, OutputMode, ProviderError, ProviderProblem)
 from .request import Request, require_text
 from .web_evidence import PageObservation
 from .wire import decode_analysis_draft, decode_research_draft
@@ -65,6 +67,29 @@ async def _propose(provider, profile, request: Request, *, route: ModelRoute,
         raise ValueError("invalid research observation batch")
     if len({item.fingerprint for item in observations}) != len(observations):
         raise ValueError("duplicate research observation")
+    # Verify the catalog binding, not the supplied route's claimed access.
+    actual = provider.route_for(ModelClass.RESEARCH, provider_id=route.provider_id,
+                                model_id=route.model_id)
+    if actual != route:
+        raise ProviderError(ProviderProblem.UNAVAILABLE)
+    # The existing policy treats a model-derived goal and external observations
+    # as data, never as the user's own words. Do not re-label them to send them.
+    payloads = [Payload(DataSource.MODEL, goal, request.profile_id)]
+    if request.text is not None:
+        payloads.append(Payload(DataSource.USER, request.text, request.profile_id))
+    for item in observations:
+        payloads.extend((Payload(DataSource.WEB, item.url, request.profile_id),
+                         Payload(DataSource.WEB, item.text, request.profile_id)))
+    policy = evaluate(payloads, scope_profile=request.profile_id,
+                      target_profile=request.profile_id,
+                      external_recipient=actual.access is ModelAccess.FREE_REMOTE,
+                      explicit_user_instruction=False)
+    if not policy.allowed:
+        raise ProviderError(ProviderProblem.SENSITIVE_INPUT)
+    # Local catalog routes cannot have remote alternatives; reject rather
+    # than silently override a requested fallback policy.
+    if type(allow_alternative) is not bool or allow_alternative:
+        raise ProviderError(ProviderProblem.UNAVAILABLE)
     data = {
         "goal": goal,
         "user_request": request.text,
