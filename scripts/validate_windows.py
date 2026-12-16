@@ -240,6 +240,7 @@ REQUIRED_TESTS = frozenset({
     "test_voice_probe.ProbeMetrics.test_turkish",
     "test_brain_measurement.BrainMeasurementTests.test_comparison_is_explicit_and_leaves_other_routes_unchanged",
     "test_brain_measurement.BrainMeasurementTests.test_large_catalog_exposes_all_200_cards_in_each_order",
+    "test_brain_measurement.BrainMeasurementTests.test_goal_measurement_distinguishes_visibility_from_wrong_selection",
     "test_brain.BrainDecideTests.test_catalog_overflow_fails_before_model_call",
     "test_brain.BrainDecideTests.test_last_catalog_capability_uses_normal_decision_contract",
     "test_brain.BrainDecideTests.test_semantic_catalog_retrieval_is_bounded_and_not_a_decision",
