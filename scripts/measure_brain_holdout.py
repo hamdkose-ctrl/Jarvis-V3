@@ -287,6 +287,8 @@ async def run_case(hub, profile, route, case, now, *, catalog=None, catalog_retr
         if goal_retrieval and observation is not None:
             selected = await brain_module.shortlist_goals(
                 hub, profile, context, observation, route=route,
+                # These fixtures contain only synthetic, temporary goal data.
+                allow_remote_recall=True,
                 on_event=lambda event: collect_model_event(events, event))
             context = replace(context, goal_cards=selected.cards)
             result["target_visible"] = expected_goal in context.goal_references if expected_goal else None
