@@ -342,7 +342,9 @@ class WindowsWorker:
 
                 def authorize_selection(target):
                     nonlocal attempted, admitted_target
-                    if cancelled.is_set() or attempted or admit(target) is not True:
+                    if cancelled.is_set() or attempted:
+                        return False
+                    if admit(target) is not True or cancelled.is_set():
                         return False
                     attempted, admitted_target = True, target
                     return True

@@ -872,6 +872,43 @@ raise SystemExit(app.main())
                     self.assertEqual(main(), 0 if allowed else 1)
                 device.activate_packaged_window.assert_called_once()
 
+    def test_cancellation_during_desktop_admission_prevents_native_effect(self):
+        from contextlib import nullcontext
+        from jarvis.__main__ import main
+        from jarvis.windows_worker import WindowsWorker
+
+        key = "pc.invoke_calculator_digit"
+        original = WindowsWorker._perform
+        invokes = []
+
+        def perform(worker, authorization, cancelled, correlation, admit=None):
+            def cancel_while_admitting(target):
+                accepted = admit(target)
+                self.assertIs(accepted, True)
+                cancelled.set()
+                return accepted
+
+            return original(worker, authorization, cancelled, correlation, cancel_while_admitting)
+
+        def native(value, expected, *, admit):
+            if not admit("synthetic button"):
+                raise OSError("cancelled before native effect")
+            invokes.append((value, expected))
+            return "synthetic button"
+
+        with tempfile.TemporaryDirectory() as isolated, \
+                patch.dict(os.environ, {"LOCALAPPDATA": isolated}), redirect_stdout(StringIO()), \
+                patch("sys.argv", ["jarvis", "--control", key, "1|1000.101." + "0" * 64]), \
+                patch("sys.stdin", StringIO("Synthetic 1\n")), \
+                patch("jarvis.windows_worker.desktop_effect_reservation",
+                      side_effect=lambda: nullcontext(True)), \
+                patch.object(WindowsWorker, "_perform", perform), \
+                patch("jarvis.__main__.WindowsDevice") as fixture:
+            fixture.return_value.invoke_calculator_digit.side_effect = native
+            self.assertEqual(main(), 1)
+        self.assertEqual(invokes, [])
+
+
     def test_typed_switch_distinguishes_windows_denial_from_uncertain_effect(self):
         from contextlib import nullcontext
         from jarvis import windows_device as desktop

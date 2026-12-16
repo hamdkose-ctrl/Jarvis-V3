@@ -36,6 +36,7 @@ REQUIRED_TESTS = frozenset({
     "test_application.ApplicationTests.test_typed_calculator_display_verifies_without_disclosing_label",
     "test_application.ApplicationTests.test_typed_calculator_digit_uses_one_guarded_effect_without_model_or_result_text",
     "test_application.ApplicationTests.test_typed_switch_distinguishes_windows_denial_from_uncertain_effect",
+    "test_application.ApplicationTests.test_cancellation_during_desktop_admission_prevents_native_effect",
     "test_desktop_observation.DesktopObservationTests.test_calculator_digit_binds_host_button_and_read_only_result_before_admission",
     "test_application.ApplicationTests.test_typed_existing_text_checks_expected_bytes_without_disclosing_read_content",
     "test_application.ApplicationTests.test_typed_save_new_text_verifies_file_and_refuses_overwrite",
