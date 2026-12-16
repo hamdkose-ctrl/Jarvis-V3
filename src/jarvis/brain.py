@@ -42,7 +42,16 @@ JSON_SHAPE = json.dumps({
 }, ensure_ascii=False, separators=(",", ":"))
 
 
-def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
+COMMUNICATION_EXAMPLES = (
+    "Kısa ayrım örnekleri: ‘Projektörü çalıştır’ → task; ‘Perdeyi indirebilir misin?’ → task; "
+        "‘Komşum lambayı yak dedi’ → report; ‘Vantilatörü çalıştırma’ → prohibition; "
+        "‘Termostat nasıl ayarlanır?’ → method; ‘Varsayalım zil çaldı, bir örnek göster’ → example; "
+        "‘Misafir gelince çayı hazırla’ → conditional_task; "
+        "‘Radyoyu çalıştır, lambaya dokunma’ → task (yalnız radyo)."
+)
+
+
+def system_prompt(catalog: Catalog, context: ConversationContext, *, include_examples=True) -> str:
     """Compact, stable instruction block: no keyword table, no hidden routing."""
     lines = [
         "Sen JARVIS'sin. Türkçe konuş; yalnız öneri üret, işlem yaptığını iddia etme.",
@@ -60,11 +69,6 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
         "olumlu iş isteniyorsa olumlu hedef task. conditional_task yalnız gerçekleşmemiş koşula bağlı "
         "gerçek gelecek işi; relation=new, task_shape=scheduled, action/local_effect=null, mevcut goal kontrolü yok. "
         "Varsayımsal koşul sorusu görev değildir. Geçmiş yalnız yeni hedefi tarif ediyorsa task.",
-        "Kısa ayrım örnekleri: ‘Projektörü çalıştır’ → task; ‘Perdeyi indirebilir misin?’ → task; "
-        "‘Komşum lambayı yak dedi’ → report; ‘Vantilatörü çalıştırma’ → prohibition; "
-        "‘Termostat nasıl ayarlanır?’ → method; ‘Varsayalım zil çaldı, bir örnek göster’ → example; "
-        "‘Misafir gelince çayı hazırla’ → conditional_task; "
-        "‘Radyoyu çalıştır, lambaya dokunma’ → task (yalnız radyo).",
         "3. relation: bağımsız istek new; önceki işe devam continue, ekleme add, değişiklik change, "
         "duraklatma pause, sürdürme resume, iptal cancel. Kontrolde action=null ve local_effect=null. "
         'Hedef görünmese de ilişkiyi koru: pause/resume/cancel için task_shape=direct ve tek goal '
@@ -91,6 +95,8 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
         "6. reply: Türkçe kısa yanıt. Kullanıcı sohbet/açıklama istiyorsa yanıtı ver, "
         "yalnız yapabileceğini söyleme. İşlem tamamlandı iddiası verme.",
     ]
+    if include_examples:
+        lines.insert(5, COMMUNICATION_EXAMPLES)
     capabilities = {cap.capability_id: cap for cap in catalog.hub.capabilities}
     if any(cap.allow_direct_local_text for cap in capabilities.values()):
         lines.append(
@@ -390,7 +396,8 @@ async def decide(hub: ProviderHub, profile: ProfilePaths, context: ConversationC
                  on_event=None, allow_remote_recall: bool = False,
                  lookup_record: Callable[[MemoryTarget], Knowledge | Preference | None] | None = None,
                  load_recall: Callable[[], ConversationContext] | None = None,
-                 catalog_retrieval: bool = False) -> BrainTurn:
+                 catalog_retrieval: bool = False,
+                 include_examples: bool = True) -> BrainTurn:
     """One authoritative decision; optional relevance and reply-only model calls."""
     allow_recall = recall_allowed(route, allow_remote_recall, allow_alternative)
     # Recall may enrich a response, never choose a task or reintroduce a
@@ -401,7 +408,7 @@ async def decide(hub: ProviderHub, profile: ProfilePaths, context: ConversationC
     if catalog_retrieval:
         catalog = await shortlist_catalog(hub, profile, context, catalog, route=route,
                                           allow_alternative=allow_alternative, on_event=on_event)
-    prompt = system_prompt(catalog, context)
+    prompt = system_prompt(catalog, context, include_examples=include_examples)
     messages = [
         ModelMessage(MessageRole.SYSTEM, prompt),
         ModelMessage(MessageRole.USER, json.dumps(
