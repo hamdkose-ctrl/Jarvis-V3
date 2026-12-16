@@ -133,6 +133,43 @@ async def probe(executable):
                         result["old_document_handle_matches"] = False
                 finally:
                     await handle.dispose()
+                # Node identity is not semantic identity: a connected node can
+                # change its label and effect after it was observed.
+                await page.set_content('''<button id="action" data-target="first"
+                    onclick="document.body.dataset.clicked=this.dataset.target">Onayla</button>''')
+                old = await page.get_by_role("button", name="Onayla", exact=True).element_handle()
+                try:
+                    await page.evaluate('''() => {
+                        const node = document.querySelector('#action');
+                        node.dataset.target = 'second'; node.textContent = 'Farklı işlem';
+                    }''')
+                    result["same_node_still_connected"] = await old.evaluate("el => el.isConnected")
+                    result["old_name_no_longer_matches"] = await page.get_by_role(
+                        "button", name="Onayla", exact=True).count() == 0
+                    await old.click(timeout=1000)
+                    result["old_handle_acted_on_mutated_target"] = await page.evaluate(
+                        "document.body.dataset.clicked === 'second'")
+                finally:
+                    await old.dispose()
+                await page.set_content('''<button onclick="document.body.dataset.clicked='yes'">Onayla</button>
+                    <div style="position:fixed;inset:0;background:rgba(0,0,0,.2)"></div>''')
+                try:
+                    await page.get_by_role("button", name="Onayla", exact=True).click(timeout=500)
+                    result["covered_click_rejected"] = False
+                except Error:
+                    result["covered_click_rejected"] = True
+                result["covered_click_no_effect"] = await page.evaluate("!document.body.dataset.clicked")
+                await page.set_content('''<button onclick="document.body.dataset.clicked='yes'">Onayla</button>''')
+                target = page.get_by_role("button", name="Onayla", exact=True)
+                await target.click(trial=True, timeout=1000)
+                await page.evaluate("document.querySelector('button').disabled = true")
+                try:
+                    await target.click(timeout=500)
+                    result["trial_not_authority_for_later_click"] = False
+                except Error:
+                    result["trial_not_authority_for_later_click"] = True
+                result["trial_and_disabled_click_no_effect"] = await page.evaluate(
+                    "!document.body.dataset.clicked")
                 return result
             finally:
                 await context.close()
