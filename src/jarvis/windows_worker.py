@@ -24,12 +24,14 @@ _FIELD_IDENTIFY = "pc.identify_foreground_field"
 FOREGROUND_WRITE = "pc.write_foreground_field"
 FOREGROUND_FORM = "pc.write_foreground_form"
 _FIELD_COPY = "pc.copy_foreground_field"
+_BUTTON_IDENTIFY = "pc.identify_foreground_button"
+FOREGROUND_INVOKE = "pc.invoke_foreground_button"
 _MENU_IDENTIFY = "pc.identify_foreground_menu"
 _MENU_EXPAND = "pc.expand_foreground_menu"
 _BOX_IDENTIFY = "pc.identify_foreground_box"
 _BOX_CHECK = "pc.check_foreground_box"
-_TYPED_OBSERVATIONS = frozenset((_FOREGROUND_IDENTIFY, _FIELD_IDENTIFY, _MENU_IDENTIFY, _BOX_IDENTIFY))
-_TYPED_EFFECTS = frozenset((_FOREGROUND_SELECT, FOREGROUND_WRITE, FOREGROUND_FORM, _FIELD_COPY, _MENU_EXPAND, _BOX_CHECK))
+_TYPED_OBSERVATIONS = frozenset((_FOREGROUND_IDENTIFY, _FIELD_IDENTIFY, _MENU_IDENTIFY, _BOX_IDENTIFY, _BUTTON_IDENTIFY))
+_TYPED_EFFECTS = frozenset((_FOREGROUND_SELECT, FOREGROUND_WRITE, FOREGROUND_FORM, _FIELD_COPY, _MENU_EXPAND, _BOX_CHECK, FOREGROUND_INVOKE))
 _TYPED_ONLY = _TYPED_OBSERVATIONS | _TYPED_EFFECTS
 _DESKTOP_EFFECTS = _TYPED_EFFECTS | {"pc.open_app", "pc.close_app"}
 _READ_ONLY = _TYPED_OBSERVATIONS | {"clock.read", "date.read", _FOREGROUND_READ}
@@ -122,6 +124,11 @@ _CAPABILITIES = (
                ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
     _capability(_FIELD_COPY, "Copy between two identified fields in one window without the clipboard",
                 _CONTROL_ID, ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
+    _capability(_BUTTON_IDENTIFY, "Identify a button or menu option with a scoped local action",
+                _CONTROL_ID, ValueKind.TEXT, EffectKind.READ_ONLY),
+    Capability(FOREGROUND_INVOKE, "pc", "pc", "Invoke a scoped button which changes a separate result field",
+               Support.SUPPORTED, (_CONTROL_ID, ArgumentSpec("text", ValueKind.TEXT)),
+               ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
     _capability("pc.set_volume", "Varsayılan çıkış sesi (level 0–100)", _LEVEL,
                 ValueKind.INTEGER, EffectKind.LOCAL_CHANGE, level_subject="audio",
                 level_labels=("ses", "sesi", "sesini", "sese", "hoparlör", "hoparlörü", "hoparlöre", "hoparlörün")),
@@ -237,7 +244,9 @@ class WindowsWorker:
                 ui = authorization.request.ui
                 if ui is None or ui.action_id != key:
                     return failure("windows_typed_control_required")
-                if key == _BOX_IDENTIFY:
+                if key == _BUTTON_IDENTIFY:
+                    observe = self.device.foreground_button_token
+                elif key == _BOX_IDENTIFY:
                     observe = self.device.foreground_box_token
                 elif key == _MENU_IDENTIFY:
                     observe = self.device.foreground_menu_token
@@ -264,13 +273,15 @@ class WindowsWorker:
                     if contains_secret(text):
                         return failure("windows_private_field_input")
                     selected = self.device.write_foreground_field(value, text, admit=authorize_selection)
-                elif key in (FOREGROUND_FORM, _FIELD_COPY):
+                elif key in (FOREGROUND_FORM, _FIELD_COPY, FOREGROUND_INVOKE):
                     bindings = tuple(value.split("|"))
                     texts = tuple(argument.value for argument in action.arguments[1:])
                     if len(bindings) != 2 or any(contains_secret(text) for text in texts):
                         return failure("windows_form_input_invalid")
                     if key == _FIELD_COPY:
                         selected = self.device.copy_foreground_field(bindings, admit=authorize_selection)
+                    elif key == FOREGROUND_INVOKE:
+                        selected = self.device.invoke_foreground_button(bindings, texts[0], admit=authorize_selection)
                     else:
                         selected = self.device.write_foreground_form(bindings, texts, admit=authorize_selection)
                 elif key == _BOX_CHECK:

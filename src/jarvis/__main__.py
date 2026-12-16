@@ -33,7 +33,7 @@ from .plan_model import PlanUnavailable, propose_plan
 from .resource_probe import WindowsResourceProbe
 from .scheduler import SchedulerSession
 from .windows_device import WindowsDevice
-from .windows_worker import FOREGROUND_FORM, FOREGROUND_WRITE, WindowsWorker
+from .windows_worker import FOREGROUND_FORM, FOREGROUND_INVOKE, FOREGROUND_WRITE, WindowsWorker
 from .worker import describe as step_describe, execute
 from .permission import apply as permission_apply
 from .credentials import CredentialError, ProfileSecrets
@@ -199,7 +199,7 @@ def spoken_response(response, receipt):
 def control_proposal(capability_id, value):
     """Translate explicit CLI fields using the registered Windows schema, never stdin text."""
     capability = WindowsWorker.typed_catalog.hub.get(capability_id)
-    if capability_id in (FOREGROUND_WRITE, FOREGROUND_FORM):
+    if capability_id in (FOREGROUND_WRITE, FOREGROUND_FORM, FOREGROUND_INVOKE):
         # Input text stays out of the process command line and the model path.
         fields = [Argument("control_id", value)]
         for spec in capability.arguments[1:]:

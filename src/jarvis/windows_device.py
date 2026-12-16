@@ -475,7 +475,8 @@ try {
             ($null -eq $peer -or $peerMatches -ne 1 -or
              ($request.peer.runtime_id -join ',') -ceq ($request.selection.runtime_id -join ',') -or
              ($request.peer.root_id -join ',') -cne ($request.selection.root_id -join ',') -or
-             $request.peer.pattern -cne 'value' -or $request.selection.pattern -cne 'value')) {
+             $request.peer.pattern -cne 'value' -or
+             @('value', 'invoke') -cnotcontains $request.selection.pattern)) {
             throw 'incomplete or mismatched form'
         }
         function SelectionIsCurrent {
@@ -490,6 +491,7 @@ try {
         }
         if (-not (SelectionCanApply)) { throw 'selection changed or expired before admission' }
         $pattern = $null
+        $resultPattern = $null
         if ($request.selection.pattern -ceq 'value') {
             if (-not $chosen.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$pattern) -or
                 ($pattern.Current.IsReadOnly -and -not $request.copy_field)) {
@@ -499,6 +501,13 @@ try {
             if ($null -ne $request.peer -and
                 (-not $peer.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$peerPattern) -or
                  $peerPattern.Current.IsReadOnly)) { throw 'second editable field unavailable' }
+        } elseif ($request.selection.pattern -ceq 'invoke') {
+            if ($null -eq $peer -or
+                -not $peer.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$resultPattern) -or
+                -not $chosen.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+                throw 'button or observable result unavailable'
+            }
+            if ($resultPattern.Current.Value -ceq $request.peer.text) { throw 'result already present' }
         } elseif ($request.selection.pattern -ceq 'select') {
             if (-not $chosen.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) {
                 throw 'selection pattern unavailable'
@@ -553,6 +562,18 @@ try {
                         throw 'earlier field changed during form write'
                     }
                 }
+            }
+        } elseif ($request.selection.pattern -ceq 'invoke') {
+            if ($resultPattern.Current.Value -ceq $request.peer.text -or -not (SelectionCanApply)) {
+                throw 'button target or result changed before invoke'
+            }
+            $pattern.Invoke()
+            $elapsed = [Diagnostics.Stopwatch]::StartNew()
+            while ($true) {
+                if (-not (SelectionIsCurrent)) { throw 'button outcome unverified' }
+                if ($resultPattern.Current.Value -ceq $request.peer.text -and (SelectionIsCurrent)) { break }
+                if ($elapsed.ElapsedMilliseconds -ge 800) { throw 'button outcome unverified' }
+                Start-Sleep -Milliseconds 25
             }
         } elseif ($request.selection.pattern -ceq 'expand') {
             if ($pattern.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Expanded) {
@@ -642,7 +663,7 @@ def _uia_apply(target, admit, *, expires_at, text=None, peer=None, peer_text=Non
     if peer is not None:
         if (peer.window != window or peer.root_runtime_id != target.root_runtime_id
                 or peer.control.runtime_id == target.control.runtime_id
-                or target.pattern != "value" or peer.pattern != "value"):
+                or target.pattern not in ("value", "invoke") or peer.pattern != "value"):
             raise OSError("form requires distinct fields in one observed window")
         request["peer"] = _field_payload(peer, peer_text)
         request["copy_field"] = copy_field
@@ -824,19 +845,21 @@ class WindowsDevice:
             raise OSError("incomplete control observation")
         kinds = {
             "value": ("ControlType.Edit",),
+            "invoke": ("ControlType.Button", "ControlType.MenuItem"),
             "select": ("ControlType.ListItem", "ControlType.TabItem"),
             "expand": ("ControlType.MenuItem",),
             "toggle": ("ControlType.CheckBox",),
-        }[pattern]
+        }
+        patterns = (pattern,) * len(control_ids) if type(pattern) is str else pattern
         by_id = {control_id: [] for control_id in control_ids}
         for item in tree.controls[1:]:
             if item.automation_id in by_id:
                 by_id[item.automation_id].append(item)
         targets = []
-        for candidates in by_id.values():
-            if len(candidates) != 1 or candidates[0].control_type not in kinds:
+        for candidates, operation in zip(by_id.values(), patterns, strict=True):
+            if len(candidates) != 1 or candidates[0].control_type not in kinds[operation]:
                 raise OSError("selection target ambiguous or changed")
-            targets.append(select_control(tree, candidates[0].runtime_id, pattern=pattern))
+            targets.append(select_control(tree, candidates[0].runtime_id, pattern=operation))
         return tuple(targets)
 
     def foreground_item_token(self, control_id):
@@ -845,6 +868,9 @@ class WindowsDevice:
 
     def foreground_field_token(self, control_id):
         return _selection_token(self._foreground_item(control_id, pattern="value"), int(time()))
+
+    def foreground_button_token(self, control_id):
+        return _selection_token(self._foreground_item(control_id, pattern="invoke"), int(time()))
 
     def foreground_menu_token(self, control_id):
         return _selection_token(self._foreground_item(control_id, pattern="expand"), int(time()))
@@ -879,11 +905,11 @@ class WindowsDevice:
         target = self._foreground_item(control_id, pattern=pattern)
         return target, self._verify_control_binding(target, token, timestamp)
 
-    def _bound_form_fields(self, bindings):
+    def _bound_form_fields(self, bindings, *, first_pattern="value"):
         if len(bindings) != 2:
             raise ValueError("two field bindings required")
         parsed = tuple(self._parse_control_binding(binding) for binding in bindings)
-        targets = self._foreground_items(tuple(data[2] for data in parsed), pattern="value")
+        targets = self._foreground_items(tuple(data[2] for data in parsed), pattern=(first_pattern, "value"))
         expires_at = min(self._verify_control_binding(target, token, issued)
                          for target, (token, issued, _) in zip(targets, parsed, strict=True))
         return targets[0], targets[1], expires_at
@@ -918,6 +944,12 @@ class WindowsDevice:
     def copy_foreground_field(self, bindings, *, admit):
         source, destination, expires_at = self._bound_form_fields(bindings)
         return _uia_apply(source, admit, expires_at=expires_at, peer=destination, copy_field=True)
+
+    def invoke_foreground_button(self, bindings, expected, *, admit):
+        if type(expected) is not str or not 1 <= len(expected) <= 512 or not expected.isprintable():
+            raise ValueError("one explicit result value required")
+        button, observed_result, expires_at = self._bound_form_fields(bindings, first_pattern="invoke")
+        return _uia_apply(button, admit, expires_at=expires_at, peer=observed_result, peer_text=expected)
 
     def launch(self, path):
         if path.resolve(strict=True) != path:

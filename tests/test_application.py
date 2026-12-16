@@ -651,6 +651,37 @@ raise SystemExit(app.main())
                     self.assertEqual(main(), 0 if verified else 1)
                 self.assertEqual(key + "; g\u00f6zlenen=True" in out.getvalue(), verified)
 
+    def test_typed_button_only_succeeds_with_bound_verified_result(self):
+        from jarvis.__main__ import main
+        from jarvis.windows_worker import WindowsWorker
+
+        key = "pc.invoke_foreground_button"
+        bindings = ("1000." + "a" * 64 + ":button", "1000." + "b" * 64 + ":result")
+        self.assertNotIn(key, {entry.entry_id for entry in WindowsWorker.catalog.cards()})
+        for verified in (True, False):
+            with self.subTest(verified=verified), tempfile.TemporaryDirectory() as isolated:
+                out = StringIO()
+
+                def invoke(endpoints, expected, *, admit):
+                    self.assertEqual(endpoints, bindings)
+                    self.assertEqual(expected, "Synthetic 731")
+                    endpoint = "fixture:button-and-result"
+                    self.assertTrue(admit(endpoint))
+                    if not verified:
+                        raise OSError("no result change")
+                    return endpoint
+
+                with patch.dict(os.environ, {"LOCALAPPDATA": isolated}), redirect_stdout(out), \
+                        patch("sys.stdin", StringIO("Synthetic 731\n")), \
+                        patch("sys.argv", ["jarvis", "--control", key, "|".join(bindings)]), \
+                        patch("jarvis.windows_worker.desktop_effect_reservation",
+                              side_effect=lambda: nullcontext(True)), \
+                        patch("jarvis.__main__.WindowsDevice") as device:
+                    device.return_value.invoke_foreground_button.side_effect = invoke
+                    self.assertEqual(main(), 0 if verified else 1)
+                self.assertEqual(key + "; g\u00f6zlenen=True" in out.getvalue(), verified)
+                self.assertNotIn("Synthetic 731", out.getvalue())
+
     def test_foreground_control_summary_uses_local_receipt(self):
         from jarvis.decision import ActionProposal, Argument, GoalRelation, TaskShape
         from jarvis.windows_device import ControlObservation, ControlTree, Window, WindowObservation
