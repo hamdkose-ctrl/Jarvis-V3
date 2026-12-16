@@ -805,6 +805,39 @@ raise SystemExit(app.main())
                     if path.is_file():
                         self.assertNotIn(label.encode(), path.read_bytes())
 
+    def test_typed_window_switch_obeys_verification_and_stays_out_of_brain(self):
+        from contextlib import nullcontext
+        from jarvis.__main__ import main
+        from jarvis.windows_worker import WindowsWorker
+
+        identify, activate = "pc.identify_switch_window", "pc.activate_window"
+        token = "1000.101." + "a" * 64
+        self.assertTrue({identify, activate}.isdisjoint(
+            entry.entry_id for entry in WindowsWorker.catalog.cards()))
+        for allowed in (True, False):
+            with tempfile.TemporaryDirectory() as isolated, \
+                    patch.dict(os.environ, {"LOCALAPPDATA": isolated}), redirect_stdout(StringIO()), \
+                    patch("jarvis.windows_worker.desktop_effect_reservation",
+                          side_effect=lambda: nullcontext(True)), \
+                    patch("jarvis.__main__.WindowsDevice") as cls:
+                device = cls.return_value
+                device.packaged_switch_token.return_value = token
+                with patch("sys.argv", ["jarvis", "--control", identify, "notepad"]):
+                    self.assertEqual(main(), 0)
+                device.packaged_switch_token.assert_called_once_with("notepad")
+
+                def native(binding, *, admit):
+                    self.assertEqual(binding, "notepad|" + token)
+                    self.assertTrue(admit("observed-window"))
+                    if not allowed:
+                        raise OSError("Windows declined")
+                    return "observed-window"
+
+                device.activate_packaged_window.side_effect = native
+                with patch("sys.argv", ["jarvis", "--control", activate, "notepad|" + token]):
+                    self.assertEqual(main(), 0 if allowed else 1)
+                device.activate_packaged_window.assert_called_once()
+
     def test_typed_window_effect_uses_one_admission_and_verified_receipt(self):
         from contextlib import nullcontext
         from jarvis.__main__ import main

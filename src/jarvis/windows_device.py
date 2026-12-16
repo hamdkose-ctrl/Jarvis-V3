@@ -310,6 +310,11 @@ def parse_window_token(token):
     return issued, handle, parts[2]
 
 
+def _activate_window_once(handle):
+    activate = _signature(ct.windll.user32, "SetForegroundWindow", wt.BOOL, wt.HWND)
+    return bool(activate(handle))
+
+
 def _show_window_state(handle, minimized):
     # SW_SHOWMINNOACTIVE / SW_SHOWNOACTIVATE: no explicit focus activation.
     show = _signature(ct.windll.user32, "ShowWindowAsync", wt.BOOL, wt.HWND, ct.c_int)
@@ -944,39 +949,40 @@ class WindowsDevice:
         """Read-only, local observation; not permission to select or act."""
         return _observe_desktop()
 
-    def _packaged_foreground(self, app, *, observe_hosted=False):
-        """Verify the foreground and, for read-only Calculator, its hosted content."""
+    @staticmethod
+    def _packaged_target(app, handle, *, observe_hosted):
         expected = PACKAGED_APPLICATIONS.get(app)
-        handle = _foreground_handle()
         if expected is None or not handle:
-            raise OSError("no supported foreground application")
+            raise OSError("no supported window")
+        frame = _inspect_window(handle, details=False, package_identity=True)
+        if frame is not None and frame.application_model_id == expected:
+            return frame, frame.identity
+        if (not observe_hosted or app != "calculator" or frame is None
+                or frame.application_model_id is not None
+                or frame.class_name != "ApplicationFrameWindow"
+                or frame.identity.path != _system_directory() / "ApplicationFrameHost.exe"):
+            raise OSError("foreground application identity did not match")
+        children = _core_window_handles(handle)
+        if len(children) != 1:
+            raise OSError("hosted application is ambiguous or absent")
+        child = _inspect_window(children[0], details=False, package_identity=True)
+        if (child is None or child.identity.handle != children[0]
+                or child.identity.pid == frame.identity.pid
+                or child.class_name != "Windows.UI.Core.CoreWindow"
+                or child.application_model_id != expected):
+            raise OSError("hosted application identity did not match")
+        return frame, child.identity
 
-        def observe():
-            frame = _inspect_window(handle, details=False, package_identity=True)
-            if frame is not None and frame.application_model_id == expected:
-                return frame, None
-            if (not observe_hosted or app != "calculator" or frame is None
-                    or frame.application_model_id is not None
-                    or frame.class_name != "ApplicationFrameWindow"
-                    or frame.identity.path != _system_directory() / "ApplicationFrameHost.exe"):
-                raise OSError("foreground application identity did not match")
-            children = _core_window_handles(handle)
-            if len(children) != 1:
-                raise OSError("hosted application is ambiguous or absent")
-            child = _inspect_window(children[0], details=False, package_identity=True)
-            if (child is None or child.identity.handle != children[0]
-                    or child.identity.pid == frame.identity.pid
-                    or child.class_name != "Windows.UI.Core.CoreWindow"
-                    or child.application_model_id != expected):
-                raise OSError("hosted application identity did not match")
-            return frame, child.identity
 
-        first, first_child = observe()
-        current, current_child = observe()
+    def _packaged_foreground(self, app, *, observe_hosted=False):
+        """Verify the foreground and its associated packaged process."""
+        handle = _foreground_handle()
+        first, first_child = self._packaged_target(app, handle, observe_hosted=observe_hosted)
+        current, current_child = self._packaged_target(app, handle, observe_hosted=observe_hosted)
         if (current.identity != first.identity or current_child != first_child
                 or _foreground_handle() != handle):
             raise OSError("foreground application changed during verification")
-        return current, current_child or current.identity
+        return current, current_child
 
     def verify_packaged_foreground(self, app):
         self._packaged_foreground(app, observe_hosted=True)
@@ -1014,6 +1020,55 @@ class WindowsDevice:
         issued = int(time())
         digest = sha256(f"{issued}:{_packaged_window_identity(selected)}".encode()).hexdigest()
         return f"{issued}.{selected.identity.handle}.{digest}"
+
+    @staticmethod
+    def _switch_window_digest(issued, frame, child):
+        identity = f"activate:{issued}:{_packaged_window_identity(frame)}:{child!r}"
+        return sha256(identity.encode()).hexdigest()
+
+    def packaged_switch_token(self, app):
+        frame, child = self._packaged_foreground(app, observe_hosted=True)
+        issued = int(time())
+        return f"{issued}.{frame.identity.handle}.{self._switch_window_digest(issued, frame, child)}"
+
+    def activate_packaged_window(self, binding, *, admit):
+        app, sep, token = binding.partition("|")
+        if not sep or app not in PACKAGED_APPLICATIONS:
+            raise ValueError("invalid switch binding")
+        issued, handle, digest = parse_window_token(token)
+        if not 0 <= int(time()) - issued <= _CONTROL_OBSERVATION_LIFETIME:
+            raise OSError("switch binding expired")
+
+        def read_target():
+            frame, child = self._packaged_target(app, handle, observe_hosted=True)
+            if self._switch_window_digest(issued, frame, child) != digest:
+                raise OSError("switch target changed")
+            return frame, child
+
+        source = _foreground_handle()
+        if not source:
+            raise OSError("foreground is unavailable")
+        original = read_target()
+        identity = json.dumps([_packaged_window_identity(original[0]), digest], separators=(",", ":"))
+        if not admit(identity):
+            raise OSError("switch was not admitted")
+        if _foreground_handle() != source or read_target() != original or _foreground_handle() != source:
+            raise OSError("foreground or switch target changed during admission")
+        if not 0 <= int(time()) - issued <= _CONTROL_OBSERVATION_LIFETIME:
+            raise OSError("switch binding expired during admission")
+        if source == handle:
+            return identity
+        if not _activate_window_once(handle):
+            raise OSError("Windows declined the foreground switch")
+        for attempt in range(12):
+            actual = _foreground_handle()
+            if actual not in (source, handle):
+                raise OSError("a different window took focus")
+            if actual == handle and read_target() == original and _foreground_handle() == handle:
+                return identity
+            if attempt < 11:
+                sleep(.05)
+        raise OSError("foreground switch was not verified")
 
     def set_packaged_window_state(self, binding, minimized, *, admit):
         app, sep, token = binding.partition("|")

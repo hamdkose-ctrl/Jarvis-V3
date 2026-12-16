@@ -222,6 +222,43 @@ class DesktopObservationTests(unittest.TestCase):
             inspect.assert_not_called()
             show.assert_not_called()
 
+    def test_activate_window_needs_stable_source_and_observed_foreground_result(self):
+        from dataclasses import replace
+        target = replace(observation(), application_model_id=desktop.PACKAGED_APPLICATIONS["notepad"])
+        device = desktop.WindowsDevice()
+        with patch.object(desktop, "_foreground_handle", return_value=101), \
+                patch.object(desktop, "_inspect_window", return_value=target), \
+                patch.object(desktop, "time", return_value=1000):
+            binding = "notepad|" + device.packaged_switch_token("notepad")
+            placement = "notepad|" + device.packaged_window_token("notepad")
+
+        for focus, switched, expected, native_calls in (
+                ((202, 202, 202, 101, 101), True, True, 1),
+                ((202, 203), True, False, 0),
+                ((202, 202, 202), False, False, 1),
+                ((202, 202, 202, 203), True, False, 1)):
+            with self.subTest(focus=focus), \
+                    patch.object(desktop, "_foreground_handle", side_effect=focus), \
+                    patch.object(desktop, "_inspect_window", return_value=target), \
+                    patch.object(desktop, "_activate_window_once", return_value=switched, create=True) as native, \
+                    patch.object(desktop, "time", return_value=1001):
+                if expected:
+                    self.assertTrue(device.activate_packaged_window(binding, admit=lambda _: True))
+                else:
+                    with self.assertRaises(OSError):
+                        device.activate_packaged_window(binding, admit=lambda _: True)
+                self.assertEqual(native.call_count, native_calls)
+
+        with patch.object(desktop, "_foreground_handle", return_value=202), \
+                patch.object(desktop, "_inspect_window", return_value=target), \
+                patch.object(desktop, "_activate_window_once", create=True) as native, \
+                patch.object(desktop, "time", return_value=1001):
+            with self.assertRaises(OSError):
+                device.activate_packaged_window(placement, admit=lambda _: True)
+            with self.assertRaises(OSError):
+                device.activate_packaged_window(binding, admit=lambda _: False)
+            native.assert_not_called()
+
     def test_failed_enumeration_is_not_empty_desktop(self):
         with patch.object(desktop, "_foreground_handle", return_value=None), \
                 patch.object(desktop, "_enumerate_handles", side_effect=OSError("failed")):

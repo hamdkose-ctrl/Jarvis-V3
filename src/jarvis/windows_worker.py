@@ -32,6 +32,8 @@ VERIFY_TEXT_FILE = "pc.verify_text_file"
 VERIFY_CALCULATOR_DISPLAY = "pc.verify_calculator_display"
 _VERIFY_PACKAGED_FOREGROUND = "pc.verify_foreground_app"
 _WINDOW_IDENTIFY = "pc.identify_foreground_window"
+_WINDOW_SWITCH_IDENTIFY = "pc.identify_switch_window"
+_WINDOW_ACTIVATE = "pc.activate_window"
 _WINDOW_MINIMIZE = "pc.minimize_window"
 _WINDOW_RESTORE = "pc.restore_window"
 _MENU_IDENTIFY = "pc.identify_foreground_menu"
@@ -39,12 +41,12 @@ _MENU_EXPAND = "pc.expand_foreground_menu"
 _BOX_IDENTIFY = "pc.identify_foreground_box"
 _BOX_CHECK = "pc.check_foreground_box"
 _TYPED_OBSERVATIONS = frozenset((_FOREGROUND_IDENTIFY, _FIELD_IDENTIFY, _MENU_IDENTIFY, _BOX_IDENTIFY, _BUTTON_IDENTIFY))
-_TYPED_EFFECTS = frozenset((_FOREGROUND_SELECT, FOREGROUND_WRITE, FOREGROUND_FORM, _FIELD_COPY, _MENU_EXPAND, _BOX_CHECK, FOREGROUND_INVOKE, SAVE_NEW_TEXT, _WINDOW_MINIMIZE, _WINDOW_RESTORE, _RENAME_TEXT_FILE))
+_TYPED_EFFECTS = frozenset((_FOREGROUND_SELECT, FOREGROUND_WRITE, FOREGROUND_FORM, _FIELD_COPY, _MENU_EXPAND, _BOX_CHECK, FOREGROUND_INVOKE, SAVE_NEW_TEXT, _WINDOW_MINIMIZE, _WINDOW_RESTORE, _WINDOW_ACTIVATE, _RENAME_TEXT_FILE))
 _TYPED_ONLY = _TYPED_OBSERVATIONS | _TYPED_EFFECTS | {VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY,
-                                                      _VERIFY_PACKAGED_FOREGROUND, _WINDOW_IDENTIFY}
+                                                      _VERIFY_PACKAGED_FOREGROUND, _WINDOW_IDENTIFY, _WINDOW_SWITCH_IDENTIFY}
 _DESKTOP_EFFECTS = _TYPED_EFFECTS | {"pc.open_app", "pc.close_app"}
 _READ_ONLY = _TYPED_OBSERVATIONS | {"clock.read", "date.read", _FOREGROUND_READ,
-                                    VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY, _VERIFY_PACKAGED_FOREGROUND, _WINDOW_IDENTIFY}
+                                    VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY, _VERIFY_PACKAGED_FOREGROUND, _WINDOW_IDENTIFY, _WINDOW_SWITCH_IDENTIFY}
 
 
 def read_instruction(request, proposal):
@@ -77,7 +79,7 @@ def _verify(authorization, result):
         return bound_effect and result.value is True
     if key in (VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY, _VERIFY_PACKAGED_FOREGROUND):
         return result.value is True
-    if key == _WINDOW_IDENTIFY:
+    if key in (_WINDOW_IDENTIFY, _WINDOW_SWITCH_IDENTIFY):
         try:
             parse_window_token(result.value)
         except ValueError:
@@ -162,6 +164,10 @@ _CAPABILITIES = (
                 _PACKAGED_APP, ValueKind.BOOLEAN, EffectKind.READ_ONLY),
     _capability(_WINDOW_IDENTIFY, "Identify a specific foreground packaged window",
                 _PACKAGED_APP, ValueKind.TEXT, EffectKind.READ_ONLY),
+    _capability(_WINDOW_SWITCH_IDENTIFY, "Identify one foreground packaged switch target",
+                _PACKAGED_APP, ValueKind.TEXT, EffectKind.READ_ONLY),
+    _capability(_WINDOW_ACTIVATE, "Activate only an explicitly bound Windows window",
+                _CONTROL_ID, ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
     _capability(_WINDOW_MINIMIZE, "Minimize an explicitly identified Windows window",
                 _CONTROL_ID, ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
     _capability(_WINDOW_RESTORE, "Restore an explicitly identified Windows window",
@@ -279,11 +285,13 @@ class WindowsWorker:
 
         attempted = False
         try:
-            if key == _WINDOW_IDENTIFY:
+            if key in (_WINDOW_IDENTIFY, _WINDOW_SWITCH_IDENTIFY):
                 ui = authorization.request.ui
                 if ui is None or ui.action_id != key or cancelled.is_set():
                     return failure("windows_typed_control_required")
-                return success(self.device.packaged_window_token(value))
+                observe = (self.device.packaged_switch_token if key == _WINDOW_SWITCH_IDENTIFY
+                           else self.device.packaged_window_token)
+                return success(observe(value))
             if key == _VERIFY_PACKAGED_FOREGROUND:
                 ui = authorization.request.ui
                 if ui is None or ui.action_id != key or cancelled.is_set():
@@ -333,7 +341,9 @@ class WindowsWorker:
                     attempted, admitted_target = True, target
                     return True
 
-                if key in (_WINDOW_MINIMIZE, _WINDOW_RESTORE):
+                if key == _WINDOW_ACTIVATE:
+                    selected = self.device.activate_packaged_window(value, admit=authorize_selection)
+                elif key in (_WINDOW_MINIMIZE, _WINDOW_RESTORE):
                     selected = self.device.set_packaged_window_state(
                         value, key == _WINDOW_MINIMIZE, admit=authorize_selection)
                 elif key == _RENAME_TEXT_FILE:
