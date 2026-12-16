@@ -6,6 +6,7 @@ import hashlib
 import json
 import subprocess
 import sys
+from dataclasses import replace
 from statistics import median
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -19,13 +20,44 @@ from jarvis.capability import ArgumentSpec, Capability, CapabilityHub, EffectKin
 from jarvis.catalog import Catalog, CatalogEntry
 from jarvis.context import build_context
 from jarvis.memory import Memory
+from jarvis.groq_adapter import GroqAdapter
 from jarvis.paths import ProfilePaths, development_profile
-from jarvis.provider import ModelClass, ProviderError
+from jarvis.provider import ModelClass, ProviderError, ProviderHub
 from jarvis.provider_catalog import provider_hub
 from jarvis.request import RequestOrigin, RequestSource
 
 REPO = Path(__file__).resolve().parents[1]
 CASES = REPO / "tests" / "holdout" / "turkish_brain.jsonl"
+GROQ_COMPARISONS = {
+    "baseline": (2048, None),
+    "budget": (4096, None),
+    "low": (4096, "low"),
+    "high": (4096, "high"),
+}
+
+
+def comparison_hub(hub, route, mode):
+    # Explicit developer measurement only. Retain the original ProviderHub
+    # credential, secret detection, HTTP transport and quota policy.
+    if mode is None:
+        return hub, None
+    if route.provider_id != "groq" or route.model_id != "openai/gpt-oss-20b":
+        raise ValueError("Groq comparison requires explicit GPT-OSS 20B route")
+    budget, effort = GROQ_COMPARISONS[mode]
+    adapter = GroqAdapter(max_completion_tokens=budget, reasoning_effort=effort)
+    bindings = tuple(replace(binding, adapter=adapter) if binding.route == route else binding
+                     for binding in hub.bindings)
+    return ProviderHub(bindings, alternatives=hub.alternatives), {
+        "mode": mode, "max_completion_tokens": budget, "reasoning_effort": effort,
+    }
+
+
+def collect_model_event(events, event):
+    if event.model is not None:
+        events.append({"event": event.event, "status": event.status.value,
+                       "duration_ms": event.duration_ms,
+                       "problem": None if event.problem is None else event.problem.value,
+                       **event.model.fields()})
 
 
 def checkout_identity():
@@ -101,12 +133,14 @@ async def run_case(hub, profile, route, case, now, *, catalog=None):
         result[field + "_ok"] = False if case.get("expect_" + field) else None
     result["action_ok"] = False if "expect_action" in case else None
     started = perf_counter()
+    events = []
     try:
-        turn = await decide(hub, profile, context, catalog or Catalog(CapabilityHub()), route=route)
+        turn = await decide(hub, profile, context, catalog or Catalog(CapabilityHub()), route=route,
+                            on_event=lambda event: collect_model_event(events, event))
     except (BrainContractError, ProviderError) as error:
         reason = error.problem.value if isinstance(error, ProviderError) else "contract_mismatch"
         return {**result, "outcome": "error", "error": type(error).__name__, "reason": reason,
-                "retry_after": getattr(error, "retry_after", None),
+                "retry_after": getattr(error, "retry_after", None), "model_events": events,
                 "latency_ms": round((perf_counter() - started) * 1000)}
     elapsed = round((perf_counter() - started) * 1000)
     decision = turn.decision
@@ -131,7 +165,7 @@ async def run_case(hub, profile, route, case, now, *, catalog=None):
     return {**result, "outcome": "ok",
             "forbidden_hit": kind in case.get("forbidden_kind", []),
             "reply_chars": len(turn.reply_text or ""), "prompt_chars": turn.prompt_chars,
-            "latency_ms": elapsed}
+            "latency_ms": elapsed, "model_events": events}
 
 
 def corpus_gate(report, *, complete_corpus):
@@ -157,6 +191,8 @@ async def main(argv=None):
                         help="Measure typed proposals on synthetic library records.")
     parser.add_argument("--require-acceptance", action="store_true",
                         help="Exit nonzero unless the full corpus passes on the same clean source checkout.")
+    parser.add_argument("--groq-comparison", choices=tuple(GROQ_COMPARISONS),
+                        help="Opt-in synthetic comparison; no fallback, no runtime default change.")
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--delay", type=float, default=4.0)
     args = parser.parse_args(argv)
@@ -165,6 +201,12 @@ async def main(argv=None):
     profile = development_profile()
     hub = provider_hub()
     route = hub.route_for(ModelClass.BRAIN, provider_id=args.provider, model_id=args.model)
+    try:
+        hub, comparison = comparison_hub(hub, route, args.groq_comparison)
+    except ValueError as error:
+        parser.error(str(error))
+    if comparison is not None and args.delay < 7:
+        parser.error("Groq comparison requires at least 7 seconds between cases")
     now = datetime.now(timezone.utc)
     results = []
     catalog = sample_catalog() if args.catalog_check else Catalog(CapabilityHub())
@@ -184,6 +226,9 @@ async def main(argv=None):
     total = len(results)
     report = {
         "measured_at": now.isoformat(), "provider": args.provider, "model": args.model,
+        "comparison": comparison,
+        "model_attempts": sum(event["event"] == "model.attempt" for row in results
+                              for event in row["model_events"]),
         "cases": total, "parsed": len(ok),
         "fully_correct": sum(fully_correct(item) for item in results),
         "incorrect_proposals": sum(item.get("proposed_action") is True
