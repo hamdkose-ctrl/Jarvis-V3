@@ -117,6 +117,39 @@ class DesktopObservationTests(unittest.TestCase):
                 self.assertEqual(proved, accepted)
         self.assertNotIn(notepad, repr(item))
 
+    def test_packaged_window_can_minimize_then_restore_only_same_observed_window(self):
+        from dataclasses import replace
+        from unittest.mock import Mock
+
+        device = desktop.WindowsDevice()
+        shown = replace(observation(), application_model_id=desktop.PACKAGED_APPLICATIONS["notepad"])
+        minimized = replace(shown, minimized=True)
+        stale = replace(shown, identity=observation(started=9999).identity)
+        admit = Mock(return_value=True)
+        with patch.object(desktop, "time", return_value=1000), \
+                patch.object(desktop, "_foreground_handle", return_value=101), \
+                patch.object(desktop, "_inspect_window", return_value=shown):
+            token = device.packaged_window_token("notepad")
+        for desired, before, after in ((True, shown, minimized), (False, minimized, shown)):
+            with self.subTest(desired=desired), patch.object(desktop, "time", return_value=1001), \
+                    patch.object(desktop, "_inspect_window", side_effect=(before, before, after)), \
+                    patch.object(desktop, "_show_window_state") as show:
+                self.assertTrue(device.set_packaged_window_state("notepad|" + token, desired, admit=admit))
+                show.assert_called_once_with(101, desired)
+        with patch.object(desktop, "time", return_value=1001), \
+                patch.object(desktop, "_inspect_window", side_effect=(shown, stale)), \
+                patch.object(desktop, "_show_window_state") as show:
+            with self.assertRaises(OSError):
+                device.set_packaged_window_state("notepad|" + token, True, admit=admit)
+            show.assert_not_called()
+        with patch.object(desktop, "time", return_value=1040), \
+                patch.object(desktop, "_inspect_window") as inspect, \
+                patch.object(desktop, "_show_window_state") as show:
+            with self.assertRaises(OSError):
+                device.set_packaged_window_state("notepad|" + token, True, admit=admit)
+            inspect.assert_not_called()
+            show.assert_not_called()
+
     def test_failed_enumeration_is_not_empty_desktop(self):
         with patch.object(desktop, "_foreground_handle", return_value=None), \
                 patch.object(desktop, "_enumerate_handles", side_effect=OSError("failed")):

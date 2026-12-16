@@ -12,7 +12,7 @@ import stat
 from queue import Empty, Queue
 import subprocess
 from threading import Thread
-from time import time
+from time import sleep, time
 
 from .windows_audio import endpoint
 
@@ -173,7 +173,8 @@ def _application_model_id(process):
     return value.value or None
 
 
-def _inspect_window(handle, *, browser_only=False, details=True, package_identity=False):
+def _inspect_window(handle, *, browser_only=False, details=True, package_identity=False,
+                    placement=False):
     """Read one live top-level window; do not infer identity from its title."""
     user = ct.windll.user32
     kernel = ct.windll.kernel32
@@ -228,9 +229,10 @@ def _inspect_window(handle, *, browser_only=False, details=True, package_identit
             title = text.value
             read_dpi = _signature(user, "GetDpiForWindow", wt.UINT, wt.HWND)
             dpi = read_dpi(hwnd) or None
+        if details or placement:
             minimized = bool(_signature(user, "IsIconic", wt.BOOL, wt.HWND)(hwnd))
             maximized = bool(_signature(user, "IsZoomed", wt.BOOL, wt.HWND)(hwnd))
-            if not minimized:
+            if details and not minimized:
                 bounds = _physical_bounds(hwnd)
         # Process and window can disappear during the native reads. Do not
         # return a partly mixed observation. Reusing a HWND in the same process
@@ -251,6 +253,31 @@ def _inspect_window(handle, *, browser_only=False, details=True, package_identit
                                  minimized, maximized, bounds, app_id)
     finally:
         close(process)
+
+
+def _packaged_window_identity(observation):
+    item = observation.identity
+    return json.dumps([observation.application_model_id, str(item.path), item.pid,
+                       item.handle, item.process_started, item.thread_id], separators=(",", ":"))
+
+
+def parse_window_token(token):
+    parts = token.split(".") if type(token) is str else ()
+    if (len(parts) != 3 or any(not x.isascii() or not x.isdecimal() or len(x) > limit
+                               for x, limit in zip(parts[:2], (12, 19), strict=True))
+            or len(parts[2]) != 64 or any(x not in "0123456789abcdef" for x in parts[2])):
+        raise ValueError("invalid window token")
+    issued, handle = map(int, parts[:2])
+    if not 0 < handle <= 0x7fffffffffffffff:
+        raise ValueError("invalid window handle")
+    return issued, handle, parts[2]
+
+
+def _show_window_state(handle, minimized):
+    # SW_SHOWMINNOACTIVE / SW_SHOWNOACTIVATE: no explicit focus activation.
+    show = _signature(ct.windll.user32, "ShowWindowAsync", wt.BOOL, wt.HWND, ct.c_int)
+    if not show(wt.HWND(handle), 7 if minimized else 4):
+        raise OSError("window placement request was not accepted")
 
 
 def _window(handle):
@@ -833,7 +860,7 @@ class WindowsDevice:
         """Read-only, local observation; not permission to select or act."""
         return _observe_desktop()
 
-    def verify_packaged_foreground(self, app):
+    def _packaged_foreground(self, app):
         """Check the foreground process's Windows identity, without reading the document."""
         expected = PACKAGED_APPLICATIONS.get(app)
         handle = _foreground_handle()
@@ -846,7 +873,52 @@ class WindowsDevice:
         if (current is None or current.identity != first.identity
                 or current.application_model_id != expected or _foreground_handle() != handle):
             raise OSError("foreground application changed during verification")
+        return current
+
+    def verify_packaged_foreground(self, app):
+        self._packaged_foreground(app)
         return True
+
+    def packaged_window_token(self, app):
+        selected = self._packaged_foreground(app)
+        issued = int(time())
+        digest = sha256(f"{issued}:{_packaged_window_identity(selected)}".encode()).hexdigest()
+        return f"{issued}.{selected.identity.handle}.{digest}"
+
+    def set_packaged_window_state(self, binding, minimized, *, admit):
+        app, sep, token = binding.partition("|")
+        expected = PACKAGED_APPLICATIONS.get(app)
+        if type(minimized) is not bool or not sep or expected is None:
+            raise ValueError("invalid window binding")
+        issued, handle, digest = parse_window_token(token)
+        if not 0 <= int(time()) - issued <= _CONTROL_OBSERVATION_LIFETIME:
+            raise OSError("window binding expired or invalid")
+
+        def observe():
+            row = _inspect_window(handle, details=False, package_identity=True, placement=True)
+            if row is None or row.application_model_id != expected or row.identity.handle != handle:
+                raise OSError("window owner changed")
+            identity = _packaged_window_identity(row)
+            if sha256(f"{issued}:{identity}".encode()).hexdigest() != digest:
+                raise OSError("observed window changed")
+            return row, identity
+
+        _, identity = observe()
+        if not admit(identity):
+            raise OSError("window placement not admitted")
+        current, _ = observe()
+        if not 0 <= int(time()) - issued <= _CONTROL_OBSERVATION_LIFETIME:
+            raise OSError("window binding expired during admission")
+        if current.minimized == minimized:
+            return identity
+        _show_window_state(handle, minimized)
+        for attempt in range(20):
+            current, _ = observe()
+            if current.minimized == minimized:
+                return identity
+            if attempt < 19:
+                sleep(.05)
+        raise OSError("window placement result unverified")
 
     def observe_controls(self, window):
         """Observe the controls of an already identified local window."""

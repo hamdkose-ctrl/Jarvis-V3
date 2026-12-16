@@ -780,6 +780,45 @@ raise SystemExit(app.main())
                 device.verify_packaged_foreground.assert_called_once_with("notepad")
                 device.launch.assert_not_called()
 
+    def test_typed_window_effect_uses_one_admission_and_verified_receipt(self):
+        from contextlib import nullcontext
+        from jarvis.__main__ import main
+        from jarvis.windows_worker import WindowsWorker
+
+        token = "1000.101." + "a" * 64
+        actions = ("pc.identify_foreground_window", "pc.minimize_window", "pc.restore_window")
+        self.assertTrue(set(actions).isdisjoint({entry.entry_id for entry in WindowsWorker.catalog.cards()}))
+        for key, value, expected_status, expected_minimized in (
+                (actions[0], "notepad", 0, None),
+                (actions[1], "notepad|" + token, 0, True),
+                (actions[2], "notepad|" + token, 1, False)):
+            with tempfile.TemporaryDirectory() as isolated, \
+                    patch.dict(os.environ, {"LOCALAPPDATA": isolated}), redirect_stdout(StringIO()) as out, \
+                    patch("sys.argv", ["jarvis", "--control", key, value]), \
+                    patch("jarvis.windows_worker.desktop_effect_reservation",
+                          side_effect=lambda: nullcontext(True)), \
+                    patch("jarvis.__main__.WindowsDevice") as cls:
+                device = cls.return_value
+                device.packaged_window_token.return_value = token
+
+                def place(binding, minimized, *, admit):
+                    self.assertEqual(binding, value)
+                    self.assertIs(minimized, expected_minimized)
+                    self.assertTrue(admit("observed-fixture"))
+                    self.assertFalse(admit("observed-fixture"))
+                    if expected_status:
+                        raise OSError("not observed")
+                    return "observed-fixture"
+
+                device.set_packaged_window_state.side_effect = place
+                self.assertEqual(main(), expected_status)
+                if key == actions[0]:
+                    self.assertIn(token, out.getvalue())
+                    device.set_packaged_window_state.assert_not_called()
+                else:
+                    device.set_packaged_window_state.assert_called_once()
+                    self.assertEqual("g\u00f6zlenen=True" in out.getvalue(), expected_status == 0)
+
     def test_foreground_control_summary_uses_local_receipt(self):
         from jarvis.decision import ActionProposal, Argument, GoalRelation, TaskShape
         from jarvis.windows_device import ControlObservation, ControlTree, Window, WindowObservation
