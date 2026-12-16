@@ -241,6 +241,7 @@ REQUIRED_TESTS = frozenset({
     "test_brain_measurement.BrainMeasurementTests.test_comparison_is_explicit_and_leaves_other_routes_unchanged",
     "test_brain_measurement.BrainMeasurementTests.test_large_catalog_exposes_all_200_cards_in_each_order",
     "test_brain_measurement.BrainMeasurementTests.test_goal_measurement_distinguishes_visibility_from_wrong_selection",
+    "test_brain_measurement.BrainMeasurementTests.test_measurement_counts_unexpected_local_effect_and_unscored_action",
     "test_core_goals.GoalTests.test_semantic_overflow_goal_uses_one_snapshot_and_only_mutates_the_selected_goal",
     "test_core_goals.GoalTests.test_semantic_goal_candidates_cannot_invent_or_refresh_a_version",
     "test_brain.BrainDecideTests.test_catalog_overflow_fails_before_model_call",
