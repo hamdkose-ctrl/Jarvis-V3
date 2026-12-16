@@ -36,6 +36,7 @@
 - İlk yerel dilim: seçilen çocuk kontrolün kimliği belirli bir UIA işlem türüne bağlı. Pencere kökü, farklı işlem türü, değişmiş kontrol kimliği, kaybolan işlem desteği ve görünmez kontrol reddedilir. Yeni yetki mekanizması veya gerçek eylem eklenmedi.
 - Gerçek, görünmez WPF test penceresinde düğme yalnız tıklamaya, düzenleme alanı yalnız değer yazmaya uygun bulundu. Ters eşleşmeler ve pencere kökü reddedildi. Kontrollü testlerde tıklama/yazma çağrısı yapılmadı. Windows yerel: 106 koştu, 105 başarılı, 1 beklenen atlama.
 - Sonraki kesin adım: mevcut Core yetkisini gerçek etkiye bağlamak; test penceresinde doğru hedefe bir etkiden sonra aynı hedefte sonucu doğrulamak. Eski veya belirsiz hedefte sıfır etki; belirsiz sonuçta kör tekrar yok. Gerçek tıklama ve yazma kabulü açık.
+- Gerçek Windows deney formu (a6ce4e2): düğme sayacı 0'dan 1'e çıktı; giriş kutusuna yazılan sentetik metin aynı kutudan birebir okundu. Düğme/kutu kimlikleri yer değiştirildiğinde sıfır etki. Düğme, ilk kutuyu aynı AutomationId'li yeni kutuyla değiştirdiğinde hem Jarvis hedef doğrulaması hem deneydeki son yerel kontrol eski seçimi reddetti; yeni kutuya ek yazma yok, komşu kutu değişmedi. Deney yalnızca bize ait görünmez WPF formunda, dışarıda çalıştırılan test sürücüsüyle yapıldı. Mevcut Core yetkisi ve sonuç kaydı üzerinden Jarvis ürün işlemi henüz bağlanmadı; kod değişmedi.
 
 ## 12 tarihsel geliştirme kaydı — #31
 
