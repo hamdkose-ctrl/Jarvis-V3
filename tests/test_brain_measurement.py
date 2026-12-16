@@ -38,6 +38,24 @@ class BrainMeasurementTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     measurement.comparison_hub(hub, other, "budget")
 
+    def test_large_catalog_exposes_all_200_cards_in_each_order(self):
+        positions = {"first": 0, "middle": 99, "last": 198}
+        self.assertEqual(len(measurement.sample_catalog().cards()), 2)
+        with TemporaryDirectory() as directory:
+            profile = measurement.ProfilePaths(Path(directory) / "default")
+            context = measurement.case_context(profile, {"text": "Bir eserin yazarını getir."},
+                                               datetime.now(timezone.utc))
+            for position, expected in positions.items():
+                with self.subTest(position=position):
+                    catalog = measurement.sample_catalog(position)
+                    ids = tuple(item.entry_id for item in catalog.cards())
+                    self.assertEqual(len(set(ids)), 200)
+                    self.assertEqual(ids[expected:expected + 2], ("book.title", "book.author"))
+                    prompt = measurement.brain_module.system_prompt(catalog, context)
+                    shown = [line.split(" | ", 1)[0][2:] for line in prompt.splitlines()
+                             if line.startswith("- ") and " | (number:integer" in line]
+                    self.assertEqual(shown, list(ids))
+
     def test_rate_limit_is_recorded_by_real_provider_event_and_measurement(self):
         hub = measurement.provider_hub()
         route = hub.route_for(measurement.ModelClass.BRAIN, provider_id="groq",
