@@ -448,6 +448,48 @@ raise SystemExit(app.main())
         self.assertIn("JARVIS ses çıkışı kullanılamıyor.", stdout.getvalue())
         self.assertIn("Anladım.", stdout.getvalue())
 
+    def test_foreground_control_summary_uses_local_receipt(self):
+        from jarvis.decision import ActionProposal, Argument, GoalRelation, TaskShape
+        from jarvis.windows_device import ControlObservation, ControlTree, Window, WindowObservation
+
+        window = Window(Path("C:/Synthetic/Fixture.exe"), 51, 100, 12345, 52)
+        observed = WindowObservation(window, "Fixture", "PRIVATE_WINDOW_TITLE")
+        root = ControlObservation((1,), "", "", "ControlType.Window", True, False, False, ())
+        button = ControlObservation((2,), "PRIVATE_ID", "PRIVATE_LABEL", "ControlType.Button",
+                                    True, False, False, ("invoke",))
+        for unchanged, complete, permitted in ((True, True, True), (False, True, True),
+                                               (True, False, True), (True, True, False)):
+            with self.subTest(unchanged=unchanged, complete=complete, permitted=permitted):
+                async def answer(hub, profile, context, catalog, *, route, **kwargs):
+                    action = ActionProposal("pc.read_foreground_controls",
+                                            (Argument("scope", "foreground" if permitted else "elsewhere"),))
+                    decision = BrainDecision(context.request, DecisionKind.TASK, "pc",
+                                             relation=GoalRelation.NEW, task_shape=TaskShape.DIRECT,
+                                             action=action, reply="PRIVATE_MODEL_ANSWER")
+                    return BrainTurn(decision, 5, route.provider_id, route.model_id)
+
+                stdout = StringIO()
+                route = SimpleNamespace(provider_id="fake", model_id="model")
+                handles = iter((100, 100, 100 if unchanged else 200))
+                with patch("sys.stdin", StringIO("On plandaki pencerenin kontrollerini say.\n")), \
+                        redirect_stdout(stdout), patch("jarvis.__main__.brain_decide", new=answer), \
+                        patch("jarvis.windows_device._foreground_handle", side_effect=lambda: next(handles)), \
+                        patch("jarvis.windows_device._inspect_window", return_value=observed) as inspect, \
+                        patch("jarvis.windows_device._observe_controls",
+                              return_value=ControlTree(window, (root, button), complete)) as read:
+                    self.assertEqual(text_session(ProfilePaths(self.root), 0, hub=None, route=route), 0)
+                out = stdout.getvalue()
+                self.assertEqual("pc.read_foreground_controls; g\u00f6zlenen=1" in out,
+                                 unchanged and complete and permitted, out)
+                self.assertNotIn("PRIVATE_", out)
+                if permitted:
+                    read.assert_called_once_with(window)
+                    self.assertTrue(all(call.kwargs == {"details": False} for call in inspect.call_args_list))
+                else:
+                    read.assert_not_called()
+                    inspect.assert_not_called()
+
+
     def test_natural_read_uses_worker_receipt_instead_of_model_claim(self):
         from jarvis.decision import ActionProposal, Argument, GoalRelation, TaskShape
 

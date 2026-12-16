@@ -15,11 +15,16 @@ from .runtime import Correlation, EffectState, ResultStatus, RuntimeProblem, Wor
 from .windows_device import APPLICATIONS, Level, Window, WindowsDevice, installation_paths
 
 WINDOW_WAIT = 5.0
-_READ_ONLY = frozenset(("clock.read", "date.read"))
+_FOREGROUND_READ = "pc.read_foreground_controls"
+_READ_ONLY = frozenset(("clock.read", "date.read", _FOREGROUND_READ))
 
 
 def read_instruction(request, proposal):
     """Bind trusted local clock/date arguments; never grants a write."""
+    if proposal is not None and proposal.capability_id == _FOREGROUND_READ:
+        if proposal.arguments == (Argument("scope", "foreground"),):
+            return Instruction(request, proposal)
+        return None
     if proposal is not None and proposal.capability_id in _READ_ONLY:
         return Instruction(request, ActionProposal(proposal.capability_id, (Argument("zone", "local"),)))
     return None
@@ -38,6 +43,8 @@ def _verify(authorization, result):
             or result.evidence[0] != _observation(result.correlation, key)
             or bound_effect and result.evidence[1].kind != "effect_target"):
         return False
+    if key == _FOREGROUND_READ:
+        return expected == "foreground" and type(result.value) is int and 0 <= result.value <= 255
     if key == "clock.read":
         try:
             return expected == "local" and datetime.strptime(result.value, "%H:%M:%S").strftime("%H:%M:%S") == result.value
@@ -53,6 +60,7 @@ def _verify(authorization, result):
     return key in ("pc.open_app", "pc.close_app") and result.value is (key == "pc.open_app")
 
 _ZONE = ArgumentSpec("zone", ValueKind.TEXT)
+_FOREGROUND = ArgumentSpec("scope", ValueKind.TEXT)
 _LEVEL = ArgumentSpec("level", ValueKind.INTEGER, requires_request_percent=True)
 _APP = ArgumentSpec("app", ValueKind.TEXT, literal_ids=tuple(APPLICATIONS))
 
@@ -66,6 +74,8 @@ def _capability(key, summary, argument, result, effect, *, level_labels=(), leve
 _CAPABILITIES = (
     _capability("clock.read", "Yerel saat (zone=local)", _ZONE, ValueKind.TEXT, EffectKind.READ_ONLY),
     _capability("date.read", "Yerel tarih (zone=local)", _ZONE, ValueKind.TEXT, EffectKind.READ_ONLY),
+    _capability(_FOREGROUND_READ, "On plandaki pencerenin gorunur kontrollerini say (scope=foreground)",
+                _FOREGROUND, ValueKind.INTEGER, EffectKind.READ_ONLY),
     _capability("pc.set_volume", "Varsayılan çıkış sesi (level 0–100)", _LEVEL,
                 ValueKind.INTEGER, EffectKind.LOCAL_CHANGE, level_subject="audio",
                 level_labels=("ses", "sesi", "sesini", "sese", "hoparlör", "hoparlörü", "hoparlöre", "hoparlörün")),
@@ -163,6 +173,18 @@ class WindowsWorker:
 
         attempted = False
         try:
+            if key == _FOREGROUND_READ:
+                if value != "foreground":
+                    return failure("windows_scope_unsupported")
+                tree = self.device.observe_foreground_controls()
+                if not tree.complete or not tree.controls:
+                    return failure("windows_controls_unverified")
+                if cancelled.is_set():
+                    return failure("windows_cancelled")
+                # Only send a count across the Worker boundary. Never publish
+                # window titles, control names, IDs, values or password fields.
+                return success(sum(not item.offscreen and not item.password
+                                   for item in tree.controls[1:]))
             if key in ("clock.read", "date.read"):
                 if value != "local":
                     return failure("windows_zone_unsupported")

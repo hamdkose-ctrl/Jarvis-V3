@@ -530,6 +530,19 @@ class WindowsDevice:
         """Observe the controls of an already identified local window."""
         return _observe_controls(window)
 
+    def observe_foreground_controls(self):
+        """Read only the verified foreground window, without reading its title."""
+        handle = _foreground_handle()
+        if not handle:
+            raise OSError("no foreground window")
+        observed = _inspect_window(handle, details=False)
+        if observed is None or _foreground_handle() != handle:
+            raise OSError("foreground changed before observation")
+        tree = self.observe_controls(observed.identity)
+        if tree.window != observed.identity or _foreground_handle() != handle:
+            raise OSError("foreground changed during observation")
+        return tree
+
     def launch(self, path):
         if path.resolve(strict=True) != path:
             raise OSError("application changed")

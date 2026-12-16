@@ -22,11 +22,11 @@
 - **13.1 ilk adım:** #32 hazırlığı `42472eabed8ce6c96845270e92aff546d12bbb95` eski tabanda; eski CI güncel ana dala taşınmaz. Önce salt okunur Win32/UIA gözlemini ayır ve güncel WindowsDevice ile karşılaştır. Gerçek Not Defteri/Hesap Makinesi veya izole eşdeğerinde doğru pencere, benzer/iki pencere, odak ve eski kimlik; hiçbir tıklama, yazma veya yetki değişimi yok. 13.2’ye geçmeden gerçek 13.1 kabulü gerekli.
 - **Açık bırakılanlar:** D05-04 Core–Scheduler bağlantıları mevcut; ayrı izin/görev otoritesi yok. Kullanıcı kararı: 13’te somut engel olmadıkça ayırma. D11-03 arka plan sonucunun sesli okunması açık; yazılı sonuç korunur. Otomatik sesle durdurma, kısa komutlar ve ilk hece kabulü 21.6’da kalır.
 
-## 13.1 — yerel entegrasyon denemesi
+## 13.1 - Windows pencere gozlemi (aktif)
 
-- Güncel ana dal 113a1d1, hazırlık #32 42472ea. Hedef: Win32 ile pencere ve süreç kimliği, odak değişiminde güvenli ret, UIA ile yalnız bağlı pencerede kontrol metaverisi. Şifre alanı ve kontrol değeri dışarı aktarılmaz; Core/Scheduler, konuşma rotası, tıklama/yazma, kontrol değeriyle işlem ispatı ve OCR/VLM kapsam dışında. #47 kapanmadan üretim PR’ı ve merge yok. İlk doğrulama: 13.1 karşıtları, mevcut tarayıcı ve cihaz regresyonları, sonra aitliği kesin yapay Windows penceresi. Kanıt: Windows'ta 104 koştu, 103 başarılı, 1 beklenen atlama. İki aynı başlıklı, bize ait yerel WinForms penceresi ayırt edildi; yanlış süreç ve kapanmış pencere reddedildi. Odak değişimi kontrollü verildi. WinForms genel UIA Pane olarak alan metnini Name üzerinde gösterebildi: RED ile doğrulandı ve belirsiz/düzenlenebilir kontrol adları maskelendi, genel kontrol hedef yapılmadı. Bağımsız, bize ait bir WPF formunda tipli Edit, kendi pencere ve AutomationId ile doğru seçildi; girdi değeri dönmedi. Sadece bu üç yapay pencerede yerel UIA okuması yaklaşık 468–482 ms; gerçek Not Defteri/Hesap Makinesi ve üretim komut zinciri kabulü değil. Sonraki kesin adım #47 kapanınca güncel tabanda 13.1 gözlemini bütünleştirip gerçek uygulama kabulünü çalıştırmak.
-
-- Baseline after #47: 28ebabd. Local integration only.
+- Taban 28ebabd, eski hazirlik #32 degistirilmedi. Yerel Win32/UIA denemesi ayni baslikli iki yapay pencereyi ayirdi, yanlis sureci ve kapanan pencereyi reddetti. WPF giris kutusunu icerigini acmadan buldu. Bu ilk gercek Windows gozlemi urun komutu kabulunden ayridir.
+- Yazili komut icin ayni Core ve WindowsWorker uzerinden dar, salt okunur kontrol sayimi eklendi. Sadece dogrulanmis on plan penceresi; baslik, pencere yolu, kontrol kimligi, isim veya deger cevapta yok. Odak kaymasi ve eksik agac basari sayilmaz. Core/Scheduler, tiklama/yazma ve OCR/VLM degismedi.
+- Komut zinciri kontrollu dogru Brain karari ve sentetik UIA verisiyle RED/GREEN: dogru pencere, odak degisimi, eksik agac ve yanlis kapsam. Canli model ve komut zincirinden bagimsiz fiziksel pencere kabulunun birlesik olcumu yapilmadi. Eski zorunlu testler korundu; 13.1 icin yedi ilgili senaryo zorunlu listede. Yerel Windows: 470 koştu, 469 başarılı, 1 beklenen atlama, 0 hata. PR ve merge yok.
 
 ## 12 tarihsel geliştirme kaydı — #31
 
