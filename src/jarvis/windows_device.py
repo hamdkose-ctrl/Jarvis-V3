@@ -100,11 +100,15 @@ if ($null -ne $request.level) {
 """
 
 
-def _system_powershell():
+def _system_directory():
     directory = ct.create_unicode_buffer(32768)
     if not 0 < ct.windll.kernel32.GetSystemDirectoryW(directory, len(directory)) < len(directory):
         raise OSError("missing system directory")
-    return Path(directory.value) / "WindowsPowerShell/v1.0/powershell.exe"
+    return Path(directory.value)
+
+
+def _system_powershell():
+    return _system_directory() / "WindowsPowerShell/v1.0/powershell.exe"
 
 
 def _panel(*, target=None, level=None):
@@ -159,6 +163,39 @@ PACKAGED_APPLICATIONS = {
     "notepad": "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App",
     "calculator": "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App",
 }
+
+
+def _core_window_handles(frame):
+    """Enumerate the bounded CoreWindow descendants of a system-owned frame."""
+    user = ct.windll.user32
+    callback = ct.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+    enumerate_children = _signature(user, "EnumChildWindows", wt.BOOL, wt.HWND,
+                                    callback, wt.LPARAM)
+    classname = _signature(user, "GetClassNameW", ct.c_int, wt.HWND, wt.LPWSTR, ct.c_int)
+    root = _signature(user, "GetAncestor", wt.HWND, wt.HWND, wt.UINT)
+    visited = 0
+    complete = True
+    handles = []
+
+    @callback
+    def visit(child, _):
+        nonlocal visited, complete
+        visited += 1
+        name = ct.create_unicode_buffer(256)
+        if visited > 256 or not classname(child, name, len(name)):
+            complete = False
+            return False
+        if name.value == "Windows.UI.Core.CoreWindow":
+            if root(child, 2) != frame:  # GA_ROOT
+                complete = False
+                return False
+            handles.append(child)
+        return True
+
+    enumerate_children(frame, visit, 0)
+    if not complete:
+        raise OSError("incomplete hosted window observation")
+    return tuple(handles)
 
 
 def _application_model_id(process):
@@ -870,23 +907,42 @@ class WindowsDevice:
         """Read-only, local observation; not permission to select or act."""
         return _observe_desktop()
 
-    def _packaged_foreground(self, app):
-        """Check the foreground process's Windows identity, without reading the document."""
+    def _packaged_foreground(self, app, *, observe_hosted=False):
+        """Verify the foreground and, for read-only Calculator, its hosted content."""
         expected = PACKAGED_APPLICATIONS.get(app)
         handle = _foreground_handle()
         if expected is None or not handle:
             raise OSError("no supported foreground application")
-        first = _inspect_window(handle, details=False, package_identity=True)
-        if first is None or first.application_model_id != expected:
-            raise OSError("foreground application identity did not match")
-        current = _inspect_window(handle, details=False, package_identity=True)
-        if (current is None or current.identity != first.identity
-                or current.application_model_id != expected or _foreground_handle() != handle):
+
+        def observe():
+            frame = _inspect_window(handle, details=False, package_identity=True)
+            if frame is not None and frame.application_model_id == expected:
+                return frame, None
+            if (not observe_hosted or app != "calculator" or frame is None
+                    or frame.application_model_id is not None
+                    or frame.class_name != "ApplicationFrameWindow"
+                    or frame.identity.path != _system_directory() / "ApplicationFrameHost.exe"):
+                raise OSError("foreground application identity did not match")
+            children = _core_window_handles(handle)
+            if len(children) != 1:
+                raise OSError("hosted application is ambiguous or absent")
+            child = _inspect_window(children[0], details=False, package_identity=True)
+            if (child is None or child.identity.handle != children[0]
+                    or child.identity.pid == frame.identity.pid
+                    or child.class_name != "Windows.UI.Core.CoreWindow"
+                    or child.application_model_id != expected):
+                raise OSError("hosted application identity did not match")
+            return frame, child.identity
+
+        first, first_child = observe()
+        current, current_child = observe()
+        if (current.identity != first.identity or current_child != first_child
+                or _foreground_handle() != handle):
             raise OSError("foreground application changed during verification")
         return current
 
     def verify_packaged_foreground(self, app):
-        self._packaged_foreground(app)
+        self._packaged_foreground(app, observe_hosted=True)
         return True
 
     def packaged_window_token(self, app):

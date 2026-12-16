@@ -117,6 +117,48 @@ class DesktopObservationTests(unittest.TestCase):
                 self.assertEqual(proved, accepted)
         self.assertNotIn(notepad, repr(item))
 
+    def test_hosted_calculator_read_requires_one_stable_packaged_child(self):
+        from dataclasses import replace
+        system = Path("C:/Windows/System32")
+        model = desktop.PACKAGED_APPLICATIONS["calculator"]
+        frame = replace(observation(), class_name="ApplicationFrameWindow",
+                        identity=replace(observation().identity, path=system / "ApplicationFrameHost.exe"))
+        child = replace(observation(handle=202, pid=84), class_name="Windows.UI.Core.CoreWindow",
+                        application_model_id=model)
+        variants = (
+            (frame, child, child, (202,), (101, 101), True),
+            (frame, child, child, (), (101, 101), False),
+            (frame, child, child, (202, 203), (101, 101), False),
+            (frame, replace(child, application_model_id=None), child, (202,), (101, 101), False),
+            (frame, child, replace(child, identity=replace(child.identity, process_started=5)),
+             (202,), (101, 101), False),
+            (frame, child, child, (202,), (101, 102), False),
+            (replace(frame, identity=replace(frame.identity, path=Path("C:/Other/ApplicationFrameHost.exe"))),
+             child, child, (202,), (101, 101), False),
+            (frame, replace(child, identity=replace(child.identity, pid=frame.identity.pid)),
+             child, (202,), (101, 101), False),
+        )
+        for i, (top, first, current, children, focus, accepted) in enumerate(variants):
+            def inspect(handle, **kwargs):
+                return top if handle == 101 else next(reads)
+
+            reads = iter((first, current))
+            with self.subTest(case=i), \
+                    patch.object(desktop, "_system_directory", return_value=system, create=True), \
+                    patch.object(desktop, "_core_window_handles", return_value=children, create=True), \
+                    patch.object(desktop, "_foreground_handle", side_effect=focus), \
+                    patch.object(desktop, "_inspect_window", side_effect=inspect):
+                if accepted:
+                    self.assertTrue(desktop.WindowsDevice().verify_packaged_foreground("calculator"))
+                else:
+                    with self.assertRaises(OSError):
+                        desktop.WindowsDevice().verify_packaged_foreground("calculator")
+
+        with patch.object(desktop, "_foreground_handle", return_value=101), \
+                patch.object(desktop, "_inspect_window", return_value=frame):
+            with self.assertRaises(OSError):
+                desktop.WindowsDevice().packaged_window_token("calculator")
+
     def test_packaged_window_can_minimize_then_restore_only_same_observed_window(self):
         from dataclasses import replace
         from unittest.mock import Mock
