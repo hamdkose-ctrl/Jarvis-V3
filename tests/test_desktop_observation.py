@@ -146,7 +146,7 @@ class ControlObservationTests(unittest.TestCase):
         tree = desktop._parse_controls(self.window, {"complete": True, "controls": [pane]})
         self.assertEqual(tree.controls[0].name, "")
         with self.assertRaises(OSError):
-            desktop.select_control(tree, (42, 101))
+            desktop.select_control(tree, (42, 101), pattern="value")
 
     def test_edit_name_is_not_a_discovered_value(self):
         tree = desktop._parse_controls(self.window, {"complete": True, "controls": [self.row]})
@@ -158,17 +158,42 @@ class ControlObservationTests(unittest.TestCase):
             "complete": False, "controls": [self.row]})
         self.assertFalse(result.complete)
 
+    def test_action_target_excludes_root_and_rejects_pattern_or_identity_changes(self):
+        root = {**self.row, "runtime_id": [42, 100], "control_type": "ControlType.Window",
+                "automation_id": "root"}
+        row = self.row
+
+        def tree(*rows):
+            return desktop._parse_controls(self.window, {"complete": True, "controls": [root, *rows]})
+
+        original = tree(row)
+        with self.assertRaises(OSError):
+            desktop.select_control(original, (42, 100), pattern="value")
+        with self.assertRaises(OSError):
+            desktop.select_control(original, (42, 101), pattern="invoke")
+        with self.assertRaises(ValueError):
+            desktop.select_control(original, (42, 101), pattern="coordinates")
+        target = desktop.select_control(original, (42, 101), pattern="value")
+        self.assertEqual(desktop._resolve_control(original, target).runtime_id, (42, 101))
+        for changed in ({**row, "patterns": ["invoke"]},
+                        {**row, "automation_id": "other-entry"},
+                        {**row, "offscreen": True}):
+            with self.subTest(changed=changed), self.assertRaises(OSError):
+                desktop._resolve_control(tree(changed), target)
+
+
     def test_only_an_explicit_available_control_in_a_complete_tree_can_be_selected(self):
         row = self.row
-        complete = desktop._parse_controls(self.window, {"complete": True, "controls": [row]})
-        target = desktop.select_control(complete, (42, 101))
+        root = {**row, "runtime_id": [42, 100], "control_type": "ControlType.Window"}
+        complete = desktop._parse_controls(self.window, {"complete": True, "controls": [root, row]})
+        target = desktop.select_control(complete, (42, 101), pattern="value")
         self.assertEqual(target.window, self.window)
         self.assertEqual(target.control.runtime_id, (42, 101))
         with self.assertRaises(OSError):
-            desktop.select_control(complete, (42, 102))
+            desktop.select_control(complete, (42, 102), pattern="value")
         for partial, candidate in ((True, row), (False, {**row, "enabled": False}),
                                    (False, {**row, "offscreen": True}),
                                    (False, {**row, "password": True, "name": "", "automation_id": ""})):
             with self.subTest(partial=partial, candidate=candidate), self.assertRaises(OSError):
-                tree = desktop._parse_controls(self.window, {"complete": not partial, "controls": [candidate]})
-                desktop.select_control(tree, (42, 101))
+                tree = desktop._parse_controls(self.window, {"complete": not partial, "controls": [root, candidate]})
+                desktop.select_control(tree, (42, 101), pattern="value")

@@ -305,12 +305,16 @@ class ControlTree:
     complete: bool
 
 
+_CONTROL_PATTERNS = frozenset(("invoke", "value", "select"))
+
+
 @dataclass(frozen=True)
 class ControlTarget:
     """Selected from a fresh, complete local observation; not authorization."""
     window: Window
     root_runtime_id: tuple[int, ...]
     control: ControlObservation
+    pattern: str
 
 
 def _control_identity(item):
@@ -322,7 +326,8 @@ def _control_identity(item):
 def _resolve_control(tree, target):
     if (not isinstance(target, ControlTarget) or not tree.complete
             or tree.window != target.window or not tree.controls
-            or tree.controls[0].runtime_id != target.root_runtime_id):
+            or tree.controls[0].runtime_id != target.root_runtime_id
+            or target.control.runtime_id == target.root_runtime_id):
         raise OSError("stale or incomplete control tree")
     candidates = [item for item in tree.controls
                   if item.runtime_id == target.control.runtime_id]
@@ -330,14 +335,17 @@ def _resolve_control(tree, target):
         raise OSError("control absent or ambiguous")
     item = candidates[0]
     if (_control_identity(item) != _control_identity(target.control)
-            or item.password or not item.enabled or item.offscreen or not item.patterns
+            or item.password or not item.enabled or item.offscreen
+            or target.pattern not in _CONTROL_PATTERNS or target.pattern not in item.patterns
             or item.control_type in ("ControlType.Pane", "ControlType.Custom")):
         raise OSError("control identity or availability changed")
     return item
 
 
-def select_control(tree, runtime_id):
-    """Typed selection from actual observations, never fuzzy target inference."""
+def select_control(tree, runtime_id, *, pattern):
+    """Bind one supported control operation to a concrete observed child."""
+    if type(pattern) is not str or pattern not in _CONTROL_PATTERNS:
+        raise ValueError("unsupported control pattern")
     if not isinstance(tree, ControlTree) or not tree.complete or not tree.controls:
         raise OSError("complete control tree required")
     if (type(runtime_id) is not tuple or not 1 <= len(runtime_id) <= 64
@@ -347,7 +355,7 @@ def select_control(tree, runtime_id):
     items = [item for item in tree.controls if item.runtime_id == runtime_id]
     if len(items) != 1:
         raise OSError("control absent or ambiguous")
-    target = ControlTarget(tree.window, tree.controls[0].runtime_id, items[0])
+    target = ControlTarget(tree.window, tree.controls[0].runtime_id, items[0], pattern)
     _resolve_control(tree, target)
     return target
 
@@ -456,8 +464,7 @@ def _parse_controls(window, payload):
                 or any(type(part) is not int or not -(2**31) <= part < 2**31
                        for part in runtime_id)
                 or type(patterns) is not list
-                or any(type(part) is not str or part not in (
-                    "invoke", "value", "select") for part in patterns)
+                or any(type(part) is not str or part not in _CONTROL_PATTERNS for part in patterns)
                 or len(set(patterns)) != len(patterns)
                 or any(type(row.get(key)) is not str for key in (
                     "automation_id", "name", "control_type"))
