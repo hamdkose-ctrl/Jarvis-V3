@@ -13,6 +13,7 @@ from enum import StrEnum
 import json
 from math import isfinite
 from time import monotonic, sleep
+from urllib.parse import urlencode, urlsplit
 
 from .request import require_text
 from .web_evidence import PageObservation, require_web_url
@@ -602,3 +603,75 @@ def fill_form_field(cdp, *, expected: DocumentState, selected: FormField, text: 
             return None
     finally:
         _release_native(cdp, object_id)
+
+
+# Only support the ordinary, single-field GET search case. Never submit the
+# page's current FormData or invoke arbitrary submit handlers.
+_SEARCH_FORM = """wanted => {
+    const result = {url:location.href, ready:document.readyState};
+    const f = document.getElementById(wanted.form_id);
+    if (!(f instanceof HTMLFormElement) || f.elements.length > 100 ||
+        f.method !== 'get' || f.enctype !== 'application/x-www-form-urlencoded' ||
+        (f.target && f.target !== '_self') || document.querySelector('base[target]')) return result;
+    const meta = """ + _FORM_META + """;
+    const fields = Array.from(f.elements);
+    const matches = fields.filter(e => {
+        const state = meta(f,e);
+        return state && Object.keys(wanted).every(k => state[k] === wanted[k]);
+    });
+    if (matches.length !== 1) return result;
+    const e = matches[0];
+    // Reject any other successful field, including hidden inputs and unnamed
+    // unsupported controls; only ordinary unnamed submit buttons are allowed.
+    if (!fields.every(x => x === e || (x instanceof HTMLButtonElement &&
+        x.type === 'submit' && !x.name && !x.hasAttribute('formaction') &&
+        !x.hasAttribute('formmethod') && !x.hasAttribute('formenctype') &&
+        !x.hasAttribute('formtarget')))) return result;
+    const action = new URL(f.action);
+    if (action.origin !== location.origin || action.search || action.hash ||
+        e.hasAttribute('dirname') || e.name === '_charset_' || e.hasAttribute('pattern') ||
+        e.required || e.minLength > 0) return result;
+    return {...result, supported:true, max_length:e.maxLength};
+}"""
+
+
+def search_form_destination(cdp, *, expected: DocumentState, selected: FormField,
+                            text: str) -> str:
+    """Propose a same-origin GET navigation for a narrow public search form.
+
+    This is explicit URL construction, NOT native form submission. No existing
+    values are read or transmitted, no submit handlers are invoked, and no
+    POST, hidden inputs, other fields, target windows or custom validation are
+    supported. The caller must authorize the exact resulting URL separately.
+    """
+    if not isinstance(expected, DocumentState) or not isinstance(selected, FormField):
+        raise ValueError("observed search field required")
+    require_web_url(expected.url)
+    if selected.method != "get" or selected.kind not in ("search", "text"):
+        raise ValueError("unsupported search form")
+    require_text(text, "search form text")
+    if len(text) > 500 or any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
+        raise ValueError("unsupported search text")
+    page, action = urlsplit(expected.url), urlsplit(selected.action)
+    if (page.scheme, page.hostname, page.port) != (action.scheme, action.hostname, action.port):
+        raise ValueError("cross-origin search form unsupported")
+    if action.query or action.fragment or selected.name == "_charset_":
+        raise ValueError("unsupported search form destination")
+    _, value = _observe(cdp, f"({_SEARCH_FORM})({json.dumps(asdict(selected))})", expected=expected)
+    length = value.get("max_length")
+    if value.get("supported") is not True or type(length) is not int or length < -1:
+        raise ValueError("unsupported search form structure")
+    if length >= 0 and len(text.encode("utf-16-le")) // 2 > length:
+        raise ValueError("search text exceeds field limit")
+    destination = selected.action + "?" + urlencode({selected.name: text})
+    require_web_url(destination)
+    return destination
+
+
+def navigate_search_form(cdp, *, expected: DocumentState, selected: FormField,
+                         text: str, admit, wait_s: float = 5.0) -> DocumentState | None:
+    """Use the existing guarded navigation path, never a second effect owner."""
+    if not callable(admit):
+        raise ValueError("navigation effect admission required")
+    destination = search_form_destination(cdp, expected=expected, selected=selected, text=text)
+    return navigate(cdp, expected=expected, destination=destination, admit=admit, wait_s=wait_s)
