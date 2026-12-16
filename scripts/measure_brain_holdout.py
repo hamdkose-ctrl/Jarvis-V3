@@ -146,7 +146,7 @@ def case_context(profile, case, now):
     return build_context(memory, conversation, request, origin=origin)
 
 
-def goal_case_context(profile, case, now):
+def goal_case_context(profile, case, now, *, include_candidates=False):
     """Real temporary GoalCore observation; the live model cannot mutate a goal."""
     memory = Memory(profile)
     core = GoalCore(profile)
@@ -174,23 +174,26 @@ def goal_case_context(profile, case, now):
     expected = changed.card.reference if case["expect_goal"] else None
     request = origin.create(uuid4().hex, now, text=case["text"])
     memory.record_request(conversation, request, origin=origin)
-    observation = core.observe(conversation, request, origin=origin)
+    observation = core.observe(conversation, request, origin=origin,
+                               include_candidates=include_candidates)
     observed = replace(origin, available_references=tuple(
         item.reference for item in observation.cards + observation.questions))
     context = build_context(memory, conversation, request, origin=observed,
                             goal_cards=observation.cards, goal_questions=observation.questions,
                             more_goal_cards=observation.more)
-    return context, expected
+    return context, expected, observation
 
 
-async def run_case(hub, profile, route, case, now, *, catalog=None, catalog_retrieval=False, include_examples=True):
+async def run_case(hub, profile, route, case, now, *, catalog=None, catalog_retrieval=False, include_examples=True,
+                   goal_retrieval=False):
     # Credentials stay with the selected profile. Never read or append its chat data.
     with TemporaryDirectory() as root:
         temporary = ProfilePaths(Path(root) / profile.root.name)
         if "expect_goal" in case:
-            context, expected_goal = goal_case_context(temporary, case, now)
+            context, expected_goal, observation = goal_case_context(
+                temporary, case, now, include_candidates=goal_retrieval)
         else:
-            context, expected_goal = case_context(temporary, case, now), None
+            context, expected_goal, observation = case_context(temporary, case, now), None, None
     result = {"id": case["id"], "category": case["category"]}
     for field in ("kind", "relation", "shape"):
         result[field + "_ok"] = False if case.get("expect_" + field) else None
@@ -198,9 +201,16 @@ async def run_case(hub, profile, route, case, now, *, catalog=None, catalog_retr
     result["communication_ok"] = False if "expect_communication" in case else None
     result["goal_ok"] = False if "expect_goal" in case else None
     result["target_visible"] = (expected_goal in context.goal_references if expected_goal else None)
+    result["target_visible_before_retrieval"] = result["target_visible"]
     started = perf_counter()
     events = []
     try:
+        if goal_retrieval and observation is not None:
+            selected = await brain_module.shortlist_goals(
+                hub, profile, context, observation, route=route,
+                on_event=lambda event: collect_model_event(events, event))
+            context = replace(context, goal_cards=selected.cards)
+            result["target_visible"] = expected_goal in context.goal_references if expected_goal else None
         turn = await decide(hub, profile, context, catalog or Catalog(CapabilityHub()), route=route,
                             on_event=lambda event: collect_model_event(events, event),
                             catalog_retrieval=catalog_retrieval, include_examples=include_examples)
@@ -275,6 +285,8 @@ async def main(argv=None):
                         help="Exit nonzero unless the full corpus passes on the same clean source checkout.")
     parser.add_argument("--groq-comparison", choices=tuple(GROQ_COMPARISONS),
                         help="Opt-in synthetic comparison; no fallback, no runtime default change.")
+    parser.add_argument("--goal-retrieval", action="store_true",
+                        help="Compare semantic goal selection against the bounded literal baseline.")
     parser.add_argument("--compact-prompt", action="store_true",
                         help="Omit only communication examples; keep all decision rules unchanged.")
     parser.add_argument("--catalog-retrieval", action="store_true",
@@ -284,6 +296,8 @@ async def main(argv=None):
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--delay", type=float, default=4.0)
     args = parser.parse_args(argv)
+    if args.goal_retrieval and (not args.goal_check or args.groq_comparison == "strict"):
+        parser.error("--goal-retrieval requires --goal-check and non-strict JSON mode")
     if args.catalog_retrieval and (args.large_catalog_position is None or args.groq_comparison == 'strict'):
         parser.error('--catalog-retrieval requires a large catalog and non-strict JSON mode')
     if args.large_catalog_position is not None and not args.catalog_check:
@@ -315,7 +329,7 @@ async def main(argv=None):
         if index:
             await asyncio.sleep(args.delay)
         result = await run_case(hub, profile, route, case, now, catalog=catalog, catalog_retrieval=args.catalog_retrieval,
-                                include_examples=not args.compact_prompt)
+                                include_examples=not args.compact_prompt, goal_retrieval=args.goal_retrieval)
         results.append(result)
         sys.stderr.write(json.dumps(result, ensure_ascii=False) + "\n")
         if comparison is not None and result.get("reason") in (
@@ -329,6 +343,7 @@ async def main(argv=None):
         "comparison": comparison,
         "catalog_cards": len(catalog.cards()),
         "catalog_retrieval": args.catalog_retrieval,
+        "goal_retrieval": args.goal_retrieval,
         "prompt_variant": "compact" if args.compact_prompt else "baseline",
         "large_catalog_position": args.large_catalog_position,
         "model_attempts": sum(event["event"] == "model.attempt" for row in results
@@ -345,6 +360,8 @@ async def main(argv=None):
         "forbidden_kind_hits": sum(item["forbidden_hit"] for item in ok),
         "wrong_goal_hits": sum(item.get("wrong_goal", False) for item in ok),
         "goal_targets_visible": sum(item.get("target_visible") is True for item in results),
+        "goal_targets_visible_before_retrieval": sum(
+            item.get("target_visible_before_retrieval") is True for item in results),
         "goal_targets_expected": sum(item.get("target_visible") is not None for item in results),
         "median_latency_ms": median(item["latency_ms"] for item in ok) if ok else None,
         "unmeasured": sorted(item["id"] for item in results if item["outcome"] == "error"),
