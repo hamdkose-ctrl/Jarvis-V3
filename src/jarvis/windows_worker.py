@@ -27,15 +27,16 @@ _FIELD_COPY = "pc.copy_foreground_field"
 _BUTTON_IDENTIFY = "pc.identify_foreground_button"
 FOREGROUND_INVOKE = "pc.invoke_foreground_button"
 SAVE_NEW_TEXT = "pc.save_new_text"
+VERIFY_TEXT_FILE = "pc.verify_text_file"
 _MENU_IDENTIFY = "pc.identify_foreground_menu"
 _MENU_EXPAND = "pc.expand_foreground_menu"
 _BOX_IDENTIFY = "pc.identify_foreground_box"
 _BOX_CHECK = "pc.check_foreground_box"
 _TYPED_OBSERVATIONS = frozenset((_FOREGROUND_IDENTIFY, _FIELD_IDENTIFY, _MENU_IDENTIFY, _BOX_IDENTIFY, _BUTTON_IDENTIFY))
 _TYPED_EFFECTS = frozenset((_FOREGROUND_SELECT, FOREGROUND_WRITE, FOREGROUND_FORM, _FIELD_COPY, _MENU_EXPAND, _BOX_CHECK, FOREGROUND_INVOKE, SAVE_NEW_TEXT))
-_TYPED_ONLY = _TYPED_OBSERVATIONS | _TYPED_EFFECTS
+_TYPED_ONLY = _TYPED_OBSERVATIONS | _TYPED_EFFECTS | {VERIFY_TEXT_FILE}
 _DESKTOP_EFFECTS = _TYPED_EFFECTS | {"pc.open_app", "pc.close_app"}
-_READ_ONLY = _TYPED_OBSERVATIONS | {"clock.read", "date.read", _FOREGROUND_READ}
+_READ_ONLY = _TYPED_OBSERVATIONS | {"clock.read", "date.read", _FOREGROUND_READ, VERIFY_TEXT_FILE}
 
 
 def read_instruction(request, proposal):
@@ -66,6 +67,8 @@ def _verify(authorization, result):
         return expected == "foreground" and type(result.value) is int and 0 <= result.value <= 255
     if key in _TYPED_EFFECTS:
         return bound_effect and result.value is True
+    if key == VERIFY_TEXT_FILE:
+        return result.value is True
     if key in _TYPED_OBSERVATIONS:
         if type(result.value) is not str:
             return False
@@ -134,6 +137,9 @@ _CAPABILITIES = (
     Capability(SAVE_NEW_TEXT, "pc", "pc", "Create a new explicit local text file without overwriting",
                Support.SUPPORTED, (_DOCUMENT_PATH, ArgumentSpec("text", ValueKind.TEXT)),
                ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
+    Capability(VERIFY_TEXT_FILE, "pc", "pc", "Verify an explicit, existing local text file",
+               Support.SUPPORTED, (_DOCUMENT_PATH, ArgumentSpec("text", ValueKind.TEXT)),
+               ValueKind.BOOLEAN, EffectKind.READ_ONLY),
     _capability("pc.set_volume", "Varsayılan çıkış sesi (level 0–100)", _LEVEL,
                 ValueKind.INTEGER, EffectKind.LOCAL_CHANGE, level_subject="audio",
                 level_labels=("ses", "sesi", "sesini", "sese", "hoparlör", "hoparlörü", "hoparlöre", "hoparlörün")),
@@ -245,6 +251,15 @@ class WindowsWorker:
 
         attempted = False
         try:
+            if key == VERIFY_TEXT_FILE:
+                ui = authorization.request.ui
+                text = action.arguments[1].value
+                if ui is None or ui.action_id != key or contains_secret(text) or cancelled.is_set():
+                    return failure("windows_typed_control_required")
+                self.device.verify_text_file(value, text)
+                if cancelled.is_set():
+                    return failure("windows_cancelled")
+                return success(True)
             if key in _TYPED_OBSERVATIONS:
                 ui = authorization.request.ui
                 if ui is None or ui.action_id != key:

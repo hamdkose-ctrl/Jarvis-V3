@@ -953,8 +953,10 @@ class WindowsDevice:
         button, observed_result, expires_at = self._bound_form_fields(bindings, first_pattern="invoke")
         return _uia_apply(button, admit, expires_at=expires_at, peer=observed_result, peer_text=expected)
 
-    def save_new_text(self, value, text, *, admit):
-        """Create only the explicit local file; never replace an existing entry."""
+    @staticmethod
+    @contextmanager
+    def _pinned_text_path(value):
+        """Validate the path and keep its local parent chain in place."""
         if type(value) is not str or not value.isprintable():
             raise ValueError("one explicit local file required")
         path = Path(value)
@@ -963,8 +965,6 @@ class WindowsDevice:
                 or path.suffix.casefold() != ".txt" or ".." in path.parts
                 or any(os.path.isreserved(part) for part in path.parts[1:])):
             raise ValueError("only an absolute local text document is supported")
-        if type(text) is not str or not 1 <= len(text) <= 512 or not text.isprintable():
-            raise ValueError("one printable document line required")
         kernel = ct.windll.kernel32
         drive_type = _signature(kernel, "GetDriveTypeW", wt.UINT, wt.LPCWSTR)
         if drive_type(path.anchor) != 3:  # DRIVE_FIXED
@@ -973,7 +973,6 @@ class WindowsDevice:
                               wt.DWORD, wt.LPVOID, wt.DWORD, wt.DWORD, wt.HANDLE)
         close = _signature(kernel, "CloseHandle", wt.BOOL, wt.HANDLE)
         pinned = []
-        data = text.encode("utf-8")
         try:
             for parent in reversed(path.parents):
                 # Hold ancestors without share-delete and never follow a reparse point.
@@ -987,6 +986,21 @@ class WindowsDevice:
                     raise OSError("document directory is redirected")
             if path.parent.resolve(strict=True) != path.parent:
                 raise OSError("document directory changed")
+            yield path
+        finally:
+            for handle in reversed(pinned):
+                close(handle)
+
+    @staticmethod
+    def _document_bytes(text):
+        if type(text) is not str or not 1 <= len(text) <= 512 or not text.isprintable():
+            raise ValueError("one printable document line required")
+        return text.encode("utf-8")
+
+    def save_new_text(self, value, text, *, admit):
+        """Create only the explicit local file; never replace an existing entry."""
+        data = self._document_bytes(text)
+        with self._pinned_text_path(value) as path:
             try:
                 path.lstat()
             except FileNotFoundError:
@@ -1007,9 +1021,40 @@ class WindowsDevice:
                             or not os.path.samestat(saved, path.lstat())):
                         raise OSError("saved document not verified")
             return identity
-        finally:
-            for handle in reversed(pinned):
+
+    def verify_text_file(self, value, expected):
+        """Read and compare an explicit existing file without exposing its data."""
+        import msvcrt
+        expected_bytes = self._document_bytes(expected)
+        with self._pinned_text_path(value) as path:
+            entry = path.lstat()
+            if (not stat.S_ISREG(entry.st_mode)
+                    or entry.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                raise OSError("not an ordinary text file")
+            kernel = ct.windll.kernel32
+            open_file = _signature(kernel, "CreateFileW", wt.HANDLE, wt.LPCWSTR, wt.DWORD,
+                                   wt.DWORD, wt.LPVOID, wt.DWORD, wt.DWORD, wt.HANDLE)
+            close = _signature(kernel, "CloseHandle", wt.BOOL, wt.HANDLE)
+            handle = open_file(str(path), 0x80000000, 1, None, 3, 0x00200000, None)
+            if not handle or handle == ct.c_void_p(-1).value:
+                raise OSError("document unavailable")
+            try:
+                fd = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+            except OSError:
                 close(handle)
+                raise
+            try:
+                opened = os.fstat(fd)
+                if not os.path.samestat(entry, opened):
+                    raise OSError("document changed before reading")
+                if opened.st_size != len(expected_bytes) or os.read(fd, len(expected_bytes) + 1) != expected_bytes:
+                    raise OSError("document content did not match")
+                current = path.lstat()
+                if (not os.path.samestat(opened, current)
+                        or current.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                    raise OSError("document changed while reading")
+            finally:
+                os.close(fd)
 
     def launch(self, path):
         if path.resolve(strict=True) != path:

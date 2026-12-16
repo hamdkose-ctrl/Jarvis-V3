@@ -728,6 +728,38 @@ raise SystemExit(app.main())
             self.assertEqual(admitted, [str(dest)])
             self.assertEqual(list(base.iterdir()), [])
 
+    @unittest.skipUnless(os.name == "nt", "Windows file API")
+    def test_typed_existing_text_checks_expected_bytes_without_disclosing_read_content(self):
+        from jarvis.__main__ import main
+        from jarvis.windows_worker import WindowsWorker
+
+        action = "pc.verify_text_file"
+        text = "Deneme \u0131\u015f\u0131k 582"
+        self.assertNotIn(action, {item.entry_id for item in WindowsWorker.catalog.cards()})
+        with tempfile.TemporaryDirectory() as isolated:
+            root = Path(isolated)
+            dest, other = root / "selected.txt", root / "other.txt"
+            dest.write_bytes(text.encode("utf-8"))
+            other.write_bytes(b"unrelated")
+            for path, expected, status in ((dest, text, 0), (dest, "incorrect", 1),
+                                           (other, text, 1), (root / "absent.txt", text, 1)):
+                out = StringIO()
+                with patch.dict(os.environ, {"LOCALAPPDATA": isolated}), redirect_stdout(out), \
+                        patch("sys.stdin", StringIO(expected + "\n")), \
+                        patch("sys.argv", ["jarvis", "--control", action, str(path)]):
+                    try:
+                        observed = main()
+                    except SystemExit as error:
+                        observed = error.code
+                    self.assertEqual(observed, status)
+                self.assertNotIn(text, out.getvalue())
+                self.assertNotIn("unrelated", out.getvalue())
+            self.assertEqual(dest.read_bytes(), text.encode("utf-8"))
+            self.assertEqual(other.read_bytes(), b"unrelated")
+            for record in root.rglob("*"):
+                if record.is_file() and record not in (dest, other):
+                    self.assertNotIn(text.encode("utf-8"), record.read_bytes())
+
     def test_foreground_control_summary_uses_local_receipt(self):
         from jarvis.decision import ActionProposal, Argument, GoalRelation, TaskShape
         from jarvis.windows_device import ControlObservation, ControlTree, Window, WindowObservation
