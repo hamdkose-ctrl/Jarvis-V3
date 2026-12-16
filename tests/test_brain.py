@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 
-from jarvis.brain import (BrainContractError, decide, system_prompt,
+from jarvis.brain import (BrainContractError, JSON_SHAPE, decide, system_prompt,
                           task_preview)
 from jarvis.candidates import Candidate, CandidateKind, CandidateSnapshot
 from jarvis.capability import (ArgumentSpec, Capability, CapabilityHub, EffectKind, Support,
@@ -22,6 +22,7 @@ from jarvis.paths import ProfilePaths
 from jarvis.provider import (ModelAccess, ModelClass, ModelReply, ModelRoute, OutputMode,
                              ProviderBinding, ProviderError, ProviderHub, ProviderProblem)
 from jarvis.request import RequestOrigin, RequestSource
+from jarvis.wire import brain_output_schema
 
 
 def capability():
@@ -101,6 +102,15 @@ class BrainPromptTests(BrainCase):
         self.assertIn("files.open | (target:text)", prompt)
         self.assertIn('"capability_id"', prompt)
         self.assertIn('"arguments"', prompt)
+        payload = json.loads(JSON_SHAPE)["payload"]
+        schema = brain_output_schema()["properties"]["payload"]
+        self.assertEqual(list(payload), list(schema["properties"]))
+        self.assertEqual(list(payload), schema["required"])
+        order = list(payload)
+        self.assertLess(order.index("intent"), order.index("kind"))
+        self.assertLess(order.index("task_shape"), order.index("local_effect"))
+        self.assertLess(order.index("local_effect"), order.index("action"))
+        self.assertLess(order.index("action"), order.index("reply"))
 
     def test_explicit_preferences_reach_the_brain_prompt(self):
         self.memory.set_preference("hitap", "bana patron diye hitap et",

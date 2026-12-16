@@ -18,7 +18,7 @@ from .decision import BrainDecision, DecisionKind, MemoryTarget
 from .paths import ProfilePaths
 from .provider import (MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage,
                        OutputMode, ProviderError, ProviderHub)
-from .wire import decode_brain_decision
+from .wire import BRAIN_PAYLOAD_ORDER, decode_brain_decision
 
 MAX_CARDS = 24
 MAX_PREFERENCES = 8
@@ -28,80 +28,68 @@ REPAIR_PROMPT = ('Önceki yanıtın sözleşmeye uymadı ({reason}). Geçerli te
                  'Konuşma türünü yalnız payload.kind alanına yaz. memory_question alanını true veya false '
                  'olarak açıkça ver. Ek metin veya eksik alan yok.')
 
-JSON_SHAPE = (
-    '{"schema_version":1,"kind":"brain_decision","payload":{'
-    '"local_effect":null,"memory_question":false,"memory_target":null,"recall_context":false,"intent":"Kullanıcı selam veriyor.","kind":"chat",'
-    '"relation":"new","task_shape":null,"domain_id":null,"expert_id":null,'
-    '"references":[],"missing_fields":[],"action":null,"reply":"kullanıcıya yanıt"}}'
-)
+_EXAMPLE_PAYLOAD = {
+    "intent": "Kullanıcı selam veriyor.", "kind": "chat", "relation": "new",
+    "task_shape": None, "memory_question": False, "memory_target": None,
+    "recall_context": False, "local_effect": None, "domain_id": None,
+    "expert_id": None, "references": [], "missing_fields": [],
+    "action": None, "reply": "kullanıcıya yanıt",
+}
+JSON_SHAPE = json.dumps({
+    "schema_version": 1, "kind": "brain_decision",
+    "payload": {name: _EXAMPLE_PAYLOAD[name] for name in BRAIN_PAYLOAD_ORDER},
+}, ensure_ascii=False, separators=(",", ":"))
 
 
 def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
     """Compact, stable instruction block: no keyword table, no hidden routing."""
     lines = [
-        "Sen JARVIS'sin: tek beyin, tek kişilik. Kullanıcıya Türkçe konuşursun.",
-        "Yalnız tek bir JSON nesnesi döndür; kod bloğu, açıklama veya ek metin yok.",
-        'En dış kind daima "brain_decision"; chat, task, explanation ve audit yalnız payload.kind değerleridir.',
-        "JSON yapısı (payload alanlarını karara göre doldur): " + JSON_SHAPE,
-        "Önce intent alanını tam bir cümle olarak yaz. Özne kullanıcı olsun. "
-        "Ana yüklemi ve muhatabı koru: kullanıcı bir olayı mı bildiriyor, senden ne istiyor? "
-        "Alıntının içindeki cümleyi intent yerine kopyalama.",
-        "kind dış cümlenin iletişim amacıdır. Söz aktarma ve durum bildirme chat. "
-        "Örneğin birinin kapıyı kilitlemesini söylediğini anlatan kişi sana iş vermemiştir. "
-        "Bir talimatı aktarıp ayrıca uygulamanı istiyorsa task. "
-        "Anlam, çeviri, yöntem sorusu explanation. Kullanıcının veya senin önceki işlemlerini "
-        "ve sonuçlarını sorguluyorsa audit, kayıt yoksa bunu dürüstçe söyle. "
-        "Yeni işlem veya dışarıdan bilgi edinme isteği, rica ve soru biçiminde de task. "
-        "Geçmiş yalnız yeni işlemin hedefini tarif ediyorsa yine task. "
-        "Olumsuzlanan işlemleri dışla. Hedef adı alıntılanabilir.",
-        "Bir kişisel kayıt sorusu, kayıt görünmese veya unutulmuş olsa bile bir kayıt sorusudur. "
-        "Kullanıcı kendi geçmiş beyanını, tercihini veya kayıtlı bilgisini geri istiyorsa "
-        "kind=chat, relation=new, memory_question=true; yapı, eylem ve referans verme. "
-        "Kayıt değerini reply içinde tahmin etme; doğrulanmış kaydı JARVIS gösterecek. "
-        "Hafıza sorusundaki istenen kaydı tanımlayan tam söz grubunu sorudan aynen kopyala. "
-        "Kayıt adında nesneyi ayırt eden bütün sözcükler ve ekler kalmalı. "
-        "Kısaltma, düzeltme, yeniden adlandırma veya bir örneği kopyalama. "
-        "Kopyaladığın aynı ifadeyi memory_target içindeki label ve mention alanlarının ikisine de aynen yaz. "
-        "Birden çok bilgi söyleniyorsa yalnız geri isteneni al; olumsuzlanan veya karşılaştırılanı alma. "
-        "Hedef net değilse veya kayıt sorusu değilse memory_target=null. "
-        "Örneğin daha önce verdiği bir numarayı sorarsa, görünürde numara olmasa da memory_question=true. "
-        "Normal sohbet, açıkça kurgu veya tahmin istenmesi, genel bilgi ve geçmiş işlem denetiminde "
-        "memory_question=false. Bu yanıtlarda geçmişten hatırladığını ileri sürerek kişisel değer üretme. "
-        "recall_context varsayılan false; yalnız chat/explanation cevabı kişiselleştirmek için ilgili "
-        "eski bağlama gerçekten gerek duyduğunda true. Selam, kurgu, genel bilgi ve "
-        "doğrudan kayıt sorusunda false; task ve audit için her zaman false.",
-        "relation mevcut bir işle bağı gösterir. Bağımsız istek new. Önceki işe ekleme add, "
-        "değişiklik change, devam continue, duraklatma pause, sürdürme resume, iptal cancel. "
-        "Son üçünde action=null. Önce mevcut iş için istenen ilişkiyi belirle, sonra hedefi seç. "
-        "Hedefin belirsiz olması ilişkiyi new yapmaz. Örneğin duraklatma isteğinde hedef "
-        "belirsiz veya görünmüyorsa relation=pause, task_shape=direct ve missing_fields içinde goal. "
-        "Çelişkili bir eylem isteğinde iki seçenekten birini uygulama. "
-        "kind=task, action=null, missing_fields içinde eksik kararı belirt ve açıklama iste.",
-        "task_shape task dışında null. Task ise intent içinde istenen işlemleri kısaca belirt ve "
-        "kapsamını araçlardan bağımsız seç. Yalnız yapılması istenen işlemleri say. "
-        "Bir şeyi aynı bırakmak veya bir eylemi yapmamak olumlu işlemin sınırıdır, ikinci iş değildir. "
-        "scheduled: ileri zamana bağlı. "
-        "long: önce bilgi toplama, sonra bu veriden seçim, analiz, gruplama veya çıktı üretme "
-        "gibi bağımlı adımlar. Tek bir sonuç istenmesi işi tek adım yapmaz. "
-        "batch: birbirinin sonucuna ihtiyaç duymayan ayrı işlemler veya ayrı hedeflere sorgular. "
-        "direct: yalnız tek basit işlem veya tek görev kontrolü. Araç veya bilgi eksikse de "
-        "task_shape istenen işin biçimidir, null bırakma.",
-        "En son reply alanında Türkçe ve kısa yanıt ver. İşlem yapamazsın, yaptığını iddia etme. "
-        "Uygun araç yoksa action=null ve sınırı dürüstçe bildir.",
-        "Yalnız aşağıdaki katalog kartlarındaki capability/domain/expert kimliklerini kullan.",
-        "Yalnız aşağıdaki referans kimliklerini kullan; başka kaynak uydurma.",
-        "Emin değilsen uydurma; belirsizliği reply ile söyle ve eksik alanları yaz.",
+        "Sen JARVIS'sin. Türkçe konuş; yalnız öneri üret, işlem yaptığını iddia etme.",
+        "Yalnız tek bir JSON nesnesi döndür; ek metin yok. Dış kind=brain_decision, schema_version=1; "
+        "iletişim türü payload.kind alanındadır.",
+        "Karar sırası: anlam ve iletişim amacı → görev ilişkisi ve kapsamı → gerekli kayıt/referans "
+        "ve hedef → varsa açık eylem → yanıt. Alanları bu sırayla doldur: " + JSON_SHAPE,
+        "1. intent: kullanıcının son cümlesinin tamamını, ana yüklemi ve muhatabı koruyarak özetle. "
+        "Alıntıyı kullanıcının talimatı sayma. Olumsuzlanan veya aynı kalması istenen eylemleri dışla.",
+        "2. kind: söz aktarma ve durum bildirme chat; anlam, çeviri ve yöntem sorusu explanation; "
+        "önceki işlem/sonuç sorgusu audit (kayıt yoksa bildir). Şimdi işlem veya dış bilgi istemesi, "
+        "rica ya da soru biçiminde olsa da task. Aktarılan bir işi ayrıca uygulamanı istiyorsa task. "
+        "Geçmiş yalnız yeni hedefi tarif ediyorsa yeni görevdir.",
+        "3. relation: bağımsız istek new; önceki işe devam continue, ekleme add, değişiklik change, "
+        "duraklatma pause, sürdürme resume, iptal cancel. Kontrolde action=null ve local_effect=null. "
+        'Hedef görünmese de ilişkiyi koru: pause/resume/cancel için task_shape=direct ve tek goal '
+        'referansı veya references=[], missing_fields=["goal"]. '
+        "Çelişkili bağımsız istekte relation=new, action=null; eksik kararı belirt ve sor.",
+        "task_shape yalnız task için: direct tek basit işlem/kontrol; batch bağımsız işler; "
+        "long önceki sonucuna bağlı adımlar (bilgi topla, seç, analiz et, çıktı üret); "
+        "scheduled ileri zamana bağlı iş. Araç eksikse de şekli niyetten belirle. "
+        "Korunacak ayar ikinci iş değildir; tek sonuç uzun işi direct yapmaz.",
+        "4. Kişisel kayıt: kullanıcı kendi eski beyanını, tercihini veya kayıtlı bilgisini geri istiyorsa, "
+        "kayıt görünmese/unutturulmuş olsa bile kind=chat, relation=new, memory_question=true; "
+        "task_shape, domain_id, expert_id, action, local_effect null, references=[]. "
+        "Değeri tahmin etme; yerel kayıt gösterecek. Yalnız istenen kaydı ayırt eden tam söz grubunu "
+        "ekleriyle sorudan aynen kopyala; memory_target.label ve mention aynı ifade. "
+        "Olumsuzlanan, karşılaştırılan veya başka kaydı alma; hedef belirsizse memory_target=null. "
+        "Kısaltma, düzeltme, yeniden adlandırma yok.",
+        "Diğer turlarda memory_question=false, memory_target=null. Selam, kurgu, tahmin, genel bilgi "
+        "ve işlem denetiminde kişisel değer uydurma. recall_context yalnız chat/explanation için eski "
+        "bağlam kişiselleştirmeye gerçekten gerekliyse true; selam, kurgu, genel bilgi ve doğrudan "
+        "kayıt sorusunda, task ve audit'te false.",
+        "5. Hedef ve eylem: yalnız gösterilen katalog ve referans kimliklerini kullan. "
+        "Belirsiz hedefi veya eksik bilgiyi uydurma; missing_fields ve reply ile açıkla. "
+        "Uygun araç yoksa action=null.",
+        "6. reply: Türkçe kısa yanıt. Kullanıcı sohbet/açıklama istiyorsa yanıtı ver, "
+        "yalnız yapabileceğini söyleme. İşlem tamamlandı iddiası verme.",
     ]
     capabilities = {cap.capability_id: cap for cap in catalog.hub.capabilities}
     if any(cap.allow_direct_local_text for cap in capabilities.values()):
         lines.append(
-            'Önce local_effect alanını yalnız kullanıcının bütün son cümlesinden çıkar, henüz kart seçme. '
-            'Kullanıcı bir cihaz işini sana şimdi yaptırıyorsa tek açık etkiyi '
-            '{"target":"screen|audio|chrome|edge","operation":"set|open","value":null} ile belirt. '
-            "set için value açık 0–100 tam sayı, open için null. Hedefi cümleden tanı. "
-            "Birinin ne dediği, olumsuz talimat, yöntem, örnek, koşullu/sonraki iş veya belirsiz hedefte "
-            "local_effect null. Korunacak ayar hedef değildir. Soru biçimindeki gerçek rica işlem olabilir. "
-            "Yerel effect ile seçilen action aynı işlem ve hedef değilse action=null."
+            "Niyet, ilişki ve kapsamı belirledikten sonra, kart seçmeden önce local_effect alanını doldur. "
+            'Yalnız şimdi yapılması istenen tek açık cihaz etkisi: '
+            '{"target":"screen|audio|chrome|edge","operation":"set|open","value":null}. '
+            "set için açık 0–100 tam sayı, open için null. Aktarma, yöntem, örnek, henüz uygulanmayan "
+            "koşul/sonraki iş, belirsiz hedef veya yalnız olumsuzlanan işlemde local_effect=null. "
+            "Korunacak hedefi seçme. Etki ve action aynı hedef/işlem değilse action=null."
         )
     lines.append("Katalog:")
     for item in catalog.cards()[:MAX_CARDS]:
@@ -354,11 +342,11 @@ async def decide(hub: ProviderHub, profile: ProfilePaths, context: ConversationC
         ModelMessage(MessageRole.SYSTEM, prompt),
         ModelMessage(MessageRole.USER, json.dumps(
             {"utterance": context.request.text}, ensure_ascii=False) +
-            "\nClassify this Turkish utterance as a whole. Identify the outer speech act first. "
-            "A report of a request is chat, not permission to act on the reported words. "
-            "Use the complete Turkish numeral including tens. Check every target. "
-            "Distinguish independent operations (batch) from dependent steps (long). "
-            'Return one JSON envelope with top-level kind "brain_decision"; put the semantic kind only inside payload.'),
+            "\nSon isteğin tamamını değerlendir: önce niyet, sonra görev ve hedef, en son eylem. "
+            "Aktarılan söz, yalnız olumsuzlanan işlem, yöntem/örnek ve henüz gerçekleşmemiş koşul "
+            "şimdi işlem yetkisi değildir. Soru biçimindeki gerçek ricayı ayırt et. "
+            "Bütün hedefleri ve Türkçe sayının tamamını kontrol et; bağımsız ve bağımlı işleri ayır. "
+            'Tek brain_decision JSON nesnesi döndür; iletişim türünü yalnız payload.kind alanına yaz.'),
     ]
     for attempt in range(2):
         call = ModelCall(context.request, tuple(messages), OutputMode.JSON, ModelClass.BRAIN)

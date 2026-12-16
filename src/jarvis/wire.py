@@ -31,6 +31,13 @@ from .runtime import (
 
 
 SCHEMA_VERSION = 1
+# Model output order is semantic: resolve meaning before proposing a tool.
+# Field membership and types still come from the canonical BrainDecision record.
+BRAIN_PAYLOAD_ORDER = (
+    "intent", "kind", "relation", "task_shape", "memory_question", "memory_target",
+    "recall_context", "local_effect", "domain_id", "expert_id", "references",
+    "missing_fields", "action", "reply",
+)
 _MESSAGE_KINDS = {
     Request: "request",
     BrainDecision: "brain_decision",
@@ -78,8 +85,13 @@ def brain_output_schema() -> dict:
             return {"type": "array", "items": project(args[0])}
         if annotation in records:
             hints = get_type_hints(annotation)
-            return closed({item.name: project(hints[item.name]) for item in fields(annotation)
-                           if not (annotation is BrainDecision and item.name == "request")})
+            names = tuple(item.name for item in fields(annotation)
+                          if not (annotation is BrainDecision and item.name == "request"))
+            if annotation is BrainDecision:
+                if len(names) != len(BRAIN_PAYLOAD_ORDER) or set(names) != set(BRAIN_PAYLOAD_ORDER):
+                    raise ValueError("Brain output order must cover the canonical fields")
+                names = BRAIN_PAYLOAD_ORDER
+            return closed({name: project(hints[name]) for name in names})
         raise ValueError("unsupported Brain schema annotation")
 
     return closed({"schema_version": {"type": "integer", "enum": [SCHEMA_VERSION]},
