@@ -143,7 +143,7 @@ def case_context(profile, case, now):
     return build_context(memory, conversation, request, origin=origin)
 
 
-async def run_case(hub, profile, route, case, now, *, catalog=None):
+async def run_case(hub, profile, route, case, now, *, catalog=None, catalog_retrieval=False):
     # Credentials stay with the selected profile. Never read or append its chat data.
     with TemporaryDirectory() as root:
         context = case_context(ProfilePaths(Path(root) / profile.root.name), case, now)
@@ -156,7 +156,8 @@ async def run_case(hub, profile, route, case, now, *, catalog=None):
     events = []
     try:
         turn = await decide(hub, profile, context, catalog or Catalog(CapabilityHub()), route=route,
-                            on_event=lambda event: collect_model_event(events, event))
+                            on_event=lambda event: collect_model_event(events, event),
+                            catalog_retrieval=catalog_retrieval)
     except (BrainContractError, ProviderError) as error:
         reason = error.problem.value if isinstance(error, ProviderError) else str(error)
         return {**result, "outcome": "error", "error": type(error).__name__, "reason": reason,
@@ -219,11 +220,15 @@ async def main(argv=None):
                         help="Exit nonzero unless the full corpus passes on the same clean source checkout.")
     parser.add_argument("--groq-comparison", choices=tuple(GROQ_COMPARISONS),
                         help="Opt-in synthetic comparison; no fallback, no runtime default change.")
+    parser.add_argument("--catalog-retrieval", action="store_true",
+                        help="Compare same-route semantic candidate selection against full catalog.")
     parser.add_argument("--large-catalog-position", choices=("first", "middle", "last"),
                         help="With --catalog-check, test 200 cards and vary target position.")
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--delay", type=float, default=4.0)
     args = parser.parse_args(argv)
+    if args.catalog_retrieval and (args.large_catalog_position is None or args.groq_comparison == 'strict'):
+        parser.error('--catalog-retrieval requires a large catalog and non-strict JSON mode')
     if args.large_catalog_position is not None and not args.catalog_check:
         parser.error("--large-catalog-position requires --catalog-check")
     if args.limit < 0 or args.delay < 0:
@@ -251,7 +256,7 @@ async def main(argv=None):
     for index, case in enumerate(cases[:args.limit or None]):
         if index:
             await asyncio.sleep(args.delay)
-        result = await run_case(hub, profile, route, case, now, catalog=catalog)
+        result = await run_case(hub, profile, route, case, now, catalog=catalog, catalog_retrieval=args.catalog_retrieval)
         results.append(result)
         sys.stderr.write(json.dumps(result, ensure_ascii=False) + "\n")
         if comparison is not None and result.get("reason") in (
@@ -264,6 +269,7 @@ async def main(argv=None):
         "measured_at": now.isoformat(), "provider": args.provider, "model": args.model,
         "comparison": comparison,
         "catalog_cards": len(catalog.cards()),
+        "catalog_retrieval": args.catalog_retrieval,
         "large_catalog_position": args.large_catalog_position,
         "model_attempts": sum(event["event"] == "model.attempt" for row in results
                               for event in row["model_events"]),
