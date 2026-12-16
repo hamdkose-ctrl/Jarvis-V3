@@ -1,0 +1,172 @@
+"""13.1 desktop identity and observation regressions (native reads simulated)."""
+
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+from jarvis import windows_device as desktop
+
+
+def observation(handle=101, pid=42, started=123456, thread=7, title="private"):
+    return desktop.WindowObservation(
+        desktop.Window(Path("C:/Apps/Test.exe"), pid, handle, started, thread),
+        "TestWindow", title, 144, False)
+
+
+class DesktopObservationTests(unittest.TestCase):
+    def observe(self, handles, reads, foreground):
+        with patch.object(desktop, "_enumerate_handles", return_value=handles), \
+                patch.object(desktop, "_inspect_window", side_effect=reads), \
+                patch.object(desktop, "_foreground_handle", side_effect=foreground):
+            return desktop.WindowsDevice().observe_desktop()
+
+    def test_stable_foreground_uses_process_identity_not_title(self):
+        first = observation()
+        changed_title = observation(title="another title")
+        result = self.observe((101,), (first, changed_title), (101, 101, 101))
+        self.assertTrue(result.complete)
+        self.assertEqual(result.foreground, first.identity)
+        self.assertEqual(result.windows, (first,))
+        self.assertNotIn("private", repr(result))
+
+    def test_reused_pid_and_handle_rejected(self):
+        first = observation()
+        reused = observation(started=123457)
+        result = self.observe((101,), (first, reused), (101, 101))
+        self.assertFalse(result.complete)
+        self.assertIsNone(result.foreground)
+
+    def test_changed_foreground_is_not_guessed(self):
+        result = self.observe((101, 102), (observation(), observation(handle=102)),
+                              (101, 102))
+        self.assertFalse(result.complete)
+        self.assertIsNone(result.foreground)
+
+    def test_inaccessible_window_is_not_silently_absent(self):
+        result = self.observe((101, 102), (OSError("denied"), observation(handle=102)),
+                              (101, 101))
+        self.assertFalse(result.complete)
+        self.assertIsNone(result.foreground)
+        self.assertEqual(len(result.windows), 1)
+
+    def test_focus_change_during_last_identity_read_is_rejected(self):
+        item = observation()
+        result = self.observe((101,), (item, item), (101, 101, 102))
+        self.assertFalse(result.complete)
+        self.assertIsNone(result.foreground)
+
+    def test_missing_foreground_recheck_cannot_succeed(self):
+        result = self.observe((101,), (observation(), None), (101, 101))
+        self.assertFalse(result.complete)
+        self.assertIsNone(result.foreground)
+
+    def test_invalid_window_identity_never_calls_native_read(self):
+        from dataclasses import replace
+        item = observation().identity
+        for invalid in (replace(item, pid=True), replace(item, handle=True),
+                        replace(item, process_started=0), replace(item, thread_id=-1),
+                        replace(item, path=Path("relative.exe"))):
+            with self.subTest(invalid=invalid), \
+                    patch.object(desktop, "_inspect_window") as inspect:
+                with self.assertRaises(OSError):
+                    desktop.WindowsDevice().observe_controls(invalid)
+                inspect.assert_not_called()
+
+    def test_existing_browser_path_uses_same_native_identity(self):
+        item = observation()
+        with patch.object(desktop, "_inspect_window", return_value=item) as inspect:
+            self.assertEqual(desktop._window(101), item.identity)
+            inspect.assert_called_once_with(101, browser_only=True, details=False)
+
+    def test_failed_enumeration_is_not_empty_desktop(self):
+        with patch.object(desktop, "_foreground_handle", return_value=None), \
+                patch.object(desktop, "_enumerate_handles", side_effect=OSError("failed")):
+            with self.assertRaises(OSError):
+                desktop.WindowsDevice().observe_desktop()
+
+
+class ControlObservationTests(unittest.TestCase):
+    def setUp(self):
+        self.item = observation()
+        self.window = self.item.identity
+        self.row = {"runtime_id": [42, 101], "automation_id": "entry",
+                    "name": "private name", "control_type": "ControlType.Edit",
+                    "enabled": True, "offscreen": False, "password": False,
+                    "patterns": ["value"]}
+
+    def test_control_read_is_bound_to_same_window_and_metadata_is_private(self):
+        payload = {"complete": True, "controls": [self.row]}
+        with patch.object(desktop, "_inspect_window", return_value=self.item), \
+                patch.object(desktop, "_uia_read", return_value=payload) as read:
+            result = desktop.WindowsDevice().observe_controls(self.window)
+        self.assertTrue(result.complete)
+        self.assertEqual(result.controls[0].runtime_id, (42, 101))
+        self.assertNotIn("private name", repr(result))
+        read.assert_called_once_with(self.window)
+
+    def test_stale_window_is_rejected_before_uia(self):
+        with patch.object(desktop, "_inspect_window", return_value=observation(started=5)), \
+                patch.object(desktop, "_uia_read") as read:
+            with self.assertRaises(OSError):
+                desktop.WindowsDevice().observe_controls(self.window)
+            read.assert_not_called()
+
+    def test_window_changed_during_read_is_rejected(self):
+        with patch.object(desktop, "_inspect_window", side_effect=(
+                self.item, observation(started=5))), \
+                patch.object(desktop, "_uia_read", return_value={
+                    "complete": True, "controls": [self.row]}):
+            with self.assertRaises(OSError):
+                desktop.WindowsDevice().observe_controls(self.window)
+
+    def test_invalid_duplicate_and_password_metadata_rejected(self):
+        for rows in ([self.row, self.row], [{**self.row, "runtime_id": [True]}],
+                     [{**self.row, "password": True}],
+                     [{**self.row, "patterns": ["unknown"]}]):
+            with self.subTest(rows=rows), self.assertRaises(OSError):
+                desktop._parse_controls(self.window, {"complete": True, "controls": rows})
+
+    def test_native_uia_request_binds_process_lifetime(self):
+        import json
+        import subprocess
+        payload = '{"complete":true,"controls":[]}'
+        with patch.object(desktop, "_system_powershell", return_value=Path("powershell.exe")), \
+                patch.object(desktop.subprocess, "run",
+                             return_value=subprocess.CompletedProcess([], 0, payload, "")) as run:
+            desktop._uia_read(self.window)
+        request = json.loads(run.call_args.kwargs["input"])
+        self.assertEqual(request, {"handle": self.window.handle, "pid": self.window.pid,
+                                  "process_started": self.window.process_started})
+
+    def test_unknown_control_name_cannot_reveal_text_or_act_as_a_target(self):
+        pane = {**self.row, "control_type": "ControlType.Pane", "name": "synthetic text",
+                "patterns": []}
+        tree = desktop._parse_controls(self.window, {"complete": True, "controls": [pane]})
+        self.assertEqual(tree.controls[0].name, "")
+        with self.assertRaises(OSError):
+            desktop.select_control(tree, (42, 101))
+
+    def test_edit_name_is_not_a_discovered_value(self):
+        tree = desktop._parse_controls(self.window, {"complete": True, "controls": [self.row]})
+        self.assertEqual(tree.controls[0].name, "")
+        self.assertEqual(tree.controls[0].automation_id, "entry")
+
+    def test_partial_control_tree_is_explicit(self):
+        result = desktop._parse_controls(self.window, {
+            "complete": False, "controls": [self.row]})
+        self.assertFalse(result.complete)
+
+    def test_only_an_explicit_available_control_in_a_complete_tree_can_be_selected(self):
+        row = self.row
+        complete = desktop._parse_controls(self.window, {"complete": True, "controls": [row]})
+        target = desktop.select_control(complete, (42, 101))
+        self.assertEqual(target.window, self.window)
+        self.assertEqual(target.control.runtime_id, (42, 101))
+        with self.assertRaises(OSError):
+            desktop.select_control(complete, (42, 102))
+        for partial, candidate in ((True, row), (False, {**row, "enabled": False}),
+                                   (False, {**row, "offscreen": True}),
+                                   (False, {**row, "password": True, "name": "", "automation_id": ""})):
+            with self.subTest(partial=partial, candidate=candidate), self.assertRaises(OSError):
+                tree = desktop._parse_controls(self.window, {"complete": not partial, "controls": [candidate]})
+                desktop.select_control(tree, (42, 101))
