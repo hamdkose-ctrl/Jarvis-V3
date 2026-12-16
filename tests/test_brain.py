@@ -103,6 +103,15 @@ class BrainPromptTests(BrainCase):
         history_lines = [line for line in prompt.splitlines() if line.startswith("- kullanıcı:")]
         self.assertLessEqual(len(history_lines), MAX_HISTORY)
 
+    def test_compact_prompt_removes_only_examples(self):
+        from jarvis.brain import COMMUNICATION_EXAMPLES
+        context = self.ask("Bir belgeyi incele.")
+        baseline = system_prompt(self.catalog, context)
+        compact = system_prompt(self.catalog, context, include_examples=False)
+        self.assertIn(COMMUNICATION_EXAMPLES, baseline)
+        self.assertEqual(compact, baseline.replace(COMMUNICATION_EXAMPLES + "\n", "", 1))
+        self.assertLess(len(compact), len(baseline))
+
     def test_prompt_exposes_typed_action_schema_to_model(self):
         prompt = system_prompt(self.catalog, self.ask("Please open a.txt"))
         self.assertIn("files.open | (target:text)", prompt)
