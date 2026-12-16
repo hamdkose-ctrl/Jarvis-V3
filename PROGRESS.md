@@ -26,6 +26,31 @@ Canlı ölçüm 49816469004 / job 153486977965, exact d95ac76955b662868fb09c819c
 
 **03.3 semantik aday deneyi:** Kullanıcı onayıyla mevcut Brain rotasında büyük katalog için isteğe bağlı `--catalog-retrieval` karşılaştırması eklendi. 24 veya daha az uygun kartta ek çağrı yok; büyük katalogda bütün kısa aday tanımları ve mevcut gizlilik filtresinden geçmiş yakın bağlam ile tek ek aday çağrısı, en fazla 24 geçerli benzersiz kimlik. Yanlış/uydurulmuş kimlik ya da kapasite aşımında eylemsiz durur. Son karar mevcut Brain/wire ve seçilen gerçek şemalarla; aday listesi izin veya karar değil. Katı JSON deneyinden ayrı. Tam katalogla aynı 14 vaka ve 200 kartın üç farklı sırası karşılaştırılacak; model çağrısı, token, süre, yanlış öneri ve doğruluk raporlanır. Komut: `python scripts/measure_brain_holdout.py --provider groq --model openai/gpt-oss-20b --groq-comparison baseline --catalog-check --large-catalog-position last --catalog-retrieval --delay 20 --require-acceptance`; tam katalog için yalnız `--catalog-retrieval` kaldırılır. Üretim varsayılanı yapılmadı; kalite, hız veya maliyet kazanımı henüz kanıtlanmadı. Mevcut 200 kart ve taşma testlerine aday sınırı, uydurma/tekrarlı/seçilmemiş kimlik ve küçük katalog tek çağrı regresyonu eklendi. Exact CI ve canlı ölçüm bekleniyor.
 
+**17 Aralık — 04.4 / 03.3 / 08 ölçüm tamamlayıcıları:** Aynı kaynak, aynı rota ve corpus üzerinde yalnız sekiz iletişim örneğini kaldıran `--compact-prompt` seçeneği eklendi; varsayılan istem ve tüm karar kuralları aynı. Eski İngilizce istem ile güncel Türkçe istem arasında başka sözleşme farkları da var; tarihsel SHA karşılaştırması dil etkisini izole etmez. Gerçek eşanlamlı İngilizce deney ve canlı token/süre/kalite kanıtı açık. `--goal-check`: sekiz sentetik Türkçe vaka, gerçek geçici GoalCore/SQLite gözlemi, küçük ve 26 kayıtlı katalog, ortak sözcüğü olmayan dolaylı hedef, açık hedef, belirsizlik, alıntı ve ilgisiz sohbet. Doğru hedefin görünürlüğü ile modelin doğru sürümlü hedef seçimini ayrı raporlar; yanlış hedef sayısı sıfır kapısı. Canlı karar Core'a uygulanmaz; testler gerçek gözlem ve ölçüm kapısını doğrular. 24 dışındaki eşanlamlı hedefin mevcut literal retrieval ile görünmediği karşıt vaka özellikle korunur; hedef retrieval iyileştirmesi ve canlı ölçüm henüz tamamlanmadı. Bu deney araç retrieval sonucuyla karıştırılmaz. Varsayılan üretim politikası değişmez.
+ 
+**Özgün araştırmaların izlenebilirlik kontrolü (17 Aralık, mevcut V3 ROADMAP aktarımı; tam özgün rapor denetimi değil):**
+
+| Araştırma | Mevcut karşılık / karar |
+|---|---|
+| 1 Yerel Brain modelleri | 02/10 yerel rota; canlı genel Türkçe kalite açık |
+| 2 Bilge 1B/9B/Embedding | 02/03/12 aday; yayın ve karşılaştırmalı kanıt açık |
+| 3 JARVIS özel eğitim | 04/29 koşullu; genelleme yetersizliği nedeniyle yeniden başlatma yok |
+| 4 Öğretmen aktarımı | 04 koşullu; lisanslı veri ve gerçek ihtiyaç olmadan alınmaz |
+| 5 Brain istem optimizasyonu | #50 04.4, örnekli/örneksiz ve dil deneyi açık |
+| 6 Dinamik araç arama | #50 03.3; 200 kart, aday kapsama ve yanlış hedef ayrı ölçüm |
+| 7 Hafıza/embedding | 12 tek Memory kabulü; semantik embedding karşılaştırması açık |
+| 8 STT | 07/26/29, gerçek Türkçe ses ve yankı kanıtı gerekir |
+| 9 TTS | 07/26/29, gerçek ses ve kesme performansı gerekir |
+| 10 Uzman model seçimi | 02 sınıf/rota sözleşmesi, 20 alan ihtiyacında ölçüm |
+| 11 Deneyimden öğrenme | 12/20/29, doğrulanmış sonuç; ikinci motor veya otomatik eğitim yok |
+| 12 Proaktif JARVIS | 17–20, mevcut Core/Scheduler; şartı anlamak ile yürütmek ayrıdır |
+| 13 RAM/CPU/gecikme | 00–29 ölçüm; sabit RAM hedefi yok |
+| 14 Görme/ekran | 13/23, hazırlık ve gerçek ürün kabulü ayrı |
+| 15 Telefon/sunucu | 23 ve 00/01 sözleşmesi; gerçek entegrasyon ileri aşama |
+| Harness² | 04/12/29, yalnız kanıtlanmış faydayla, zorunlu runtime değil |
+
+V2 sabit kaynak d66b5d95f927c4bfb6166ca8a894a9925d4bb026 Brain sözleşmesi §129,204,213–215,412–421 kontrol edildi: dolaylı Türkçe, olumsuzluk/alıntı, eşit hedefte soru, yalnız ilgili araç şeması, ≥%95 ve sıfır kritik etki. Voice Core §45,76,102: fake test gerçek ses kanıtı değil. V3 ROADMAP ile uyumlu, ancak canlı kabul ayrı. Eski üç özgün rapor ve 8 Aralık araştırma defteri geçmiş dosya/kayıt aramalarında yine bulunmadı. 288 bulgunun tek tek karşılaştırması ÖLÇÜLEMEDİ, raporlar sağlanırsa yapılabilir. Yeni eski kod taşıma yok. Önceki exact 2007da7 Windows 49842558507: 460 başarılı, 1 beklenen atlama, 0 hata. Yeni SHA CI bekleniyor; Groq erişimi doğrulanmadı, merge yok.
+
 ## Güncel kapanış ve devir
 
 - **12 kabulü:** PR #31 test edilen `20e9e7f8528150c79ee6bef946807256dd331382`, ana dal `12157190d81345172d67de053ccfa5ae8269f1d5`. Windows #49661573595: 439 başarılı, 1 beklenen atlama, 0 hata. Bağımsız SQLite senaryoları 111/111; yazılı PC akışında doğru karar kontrollü verilerek 11/11. Doğru kayıt, belirsizlikte güvenli ret, başka profil ve unutulan veri yalıtımı, önceden doğrulanan sonuçların korunması. Bu kanıt canlı modelin Türkçe anlama başarısı değildir.
