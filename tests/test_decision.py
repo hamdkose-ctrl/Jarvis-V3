@@ -109,6 +109,21 @@ class DecisionTests(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 replace(deferred, **changes)
 
+    def test_brain_nested_records_roundtrip(self):
+        from jarvis.decision import LocalEffect, MemoryTarget
+        decisions = (
+            BrainDecision(self.request, DecisionKind.TASK, "Ses ayarı",
+                          GoalRelation.NEW, task_shape=TaskShape.DIRECT,
+                          local_effect=LocalEffect("audio", "set", 30)),
+            BrainDecision(self.request, DecisionKind.CHAT, "Kayıt sorusu",
+                          GoalRelation.NEW, reply="Kayıt aranıyor.",
+                          memory_question=True, memory_target=MemoryTarget("adres", "adres")),
+        )
+        for decision in decisions:
+            with self.subTest(kind=decision.kind):
+                self.assertEqual(decode_brain_decision(encode_message(decision),
+                    request=self.request, hub=CapabilityHub()), decision)
+
     def test_argument_shape_is_shared_and_fails_closed(self):
         for value in ("text", 1, 1.5, True, None, self.ref):
             arg = Argument("value", value)
