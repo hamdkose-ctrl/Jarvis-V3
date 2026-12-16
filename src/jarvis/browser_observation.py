@@ -1,15 +1,17 @@
-"""Read-only Chromium observations in the existing browser adapter session.
+"""Native Chromium observation and navigation on one synchronous CDP session.
 
 CDP session is supplied by the caller; no tab, connection, permission, lease
 or task ownership is created here. Native state is not proof of a successful
 user action or a platform video identity. Text reads are explicitly scoped;
-form values are not read.
+form values are not read. The caller owns the session thread and resource lease.
+Navigation requires the existing Core admission and separately authorized URL/data scope.
 """
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
 from math import isfinite
+from time import monotonic, sleep
 
 from .request import require_text
 from .web_evidence import PageObservation, require_web_url
@@ -51,8 +53,8 @@ class VideoState:
             raise ValueError("invalid media ready state")
 
 
-async def _frame(cdp):
-    frame = (await cdp.send("Page.getFrameTree"))["frameTree"]["frame"]
+def _frame(cdp):
+    frame = (cdp.send("Page.getFrameTree"))["frameTree"]["frame"]
     return frame["id"], frame["loaderId"], frame["url"] + frame.get("urlFragment", "")
 
 
@@ -71,13 +73,13 @@ _VIDEO = """(() => {
 })()"""
 
 
-async def _observe(cdp, expression, *, expected=None):
-    before = await _frame(cdp)
+def _observe(cdp, expression, *, expected=None):
+    before = _frame(cdp)
     if expected is not None and before != (expected.frame_id, expected.loader_id, expected.url):
         raise ValueError("document changed before observation")
-    world = await cdp.send("Page.createIsolatedWorld", {
+    world = cdp.send("Page.createIsolatedWorld", {
         "frameId": before[0], "worldName": "jarvis-native-observation"})
-    response = await cdp.send("Runtime.evaluate", {
+    response = cdp.send("Runtime.evaluate", {
         "expression": expression, "contextId": world["executionContextId"],
         "returnByValue": True})
     if "exceptionDetails" in response:
@@ -85,25 +87,25 @@ async def _observe(cdp, expression, *, expected=None):
     value = response["result"].get("value")
     if not isinstance(value, dict):
         raise ValueError("invalid native observation")
-    if before != await _frame(cdp) or value.get("url") != before[2]:
+    if before != _frame(cdp) or value.get("url") != before[2]:
         raise ValueError("document changed during observation")
     return DocumentState(*before, value["ready"]), value
 
 
-async def observe_document(cdp) -> DocumentState:
+def observe_document(cdp) -> DocumentState:
     """Observe the current main frame. A URL alone is not a document identity."""
-    document, _ = await _observe(cdp, _DOCUMENT)
+    document, _ = _observe(cdp, _DOCUMENT)
     return document
 
 
-async def observe_video(cdp) -> VideoState:
+def observe_video(cdp) -> VideoState:
     """Sample a single main-document video; reject missing or ambiguous media.
 
     Live streams and unloaded media can have unknown duration. This function
     does not infer a YouTube ID from the tab URL or declare playback success.
     Frames and shadow-root video are not searched or selected automatically.
     """
-    document, value = await _observe(cdp, _VIDEO)
+    document, value = _observe(cdp, _VIDEO)
     if type(value.get("count")) is not int or value["count"] != 1:
         raise ValueError("single main-document video required")
     return VideoState(document, **value["media"])
@@ -137,7 +139,7 @@ _REGION = """(selector, limit) => {
 }"""
 
 
-async def observe_public_region(cdp, *, expected: DocumentState, region: str,
+def observe_public_region(cdp, *, expected: DocumentState, region: str,
                                 max_chars: int) -> PageObservation:
     """Capture one explicitly scoped main/article in an authorized public tab.
 
@@ -154,7 +156,7 @@ async def observe_public_region(cdp, *, expected: DocumentState, region: str,
     if type(max_chars) is not int or not 1 <= max_chars <= 100_000:
         raise ValueError("invalid source text limit")
     expression = f"({_REGION})({json.dumps(region)}, {max_chars})"
-    document, value = await _observe(cdp, expression, expected=expected)
+    document, value = _observe(cdp, expression, expected=expected)
     text = value.get("text")
     if value.get("readable") is not True or type(text) is not str or len(text) > max_chars:
         raise ValueError("source region unavailable")
@@ -225,7 +227,7 @@ def _link_expression(region: str, max_links: int) -> str:
     return f"({_LINKS})({json.dumps(region)}, {max_links})"
 
 
-async def observe_public_links(cdp, *, expected: DocumentState, region: str,
+def observe_public_links(cdp, *, expected: DocumentState, region: str,
                                max_links: int) -> PublicLinks:
     """Read bounded link candidates in one explicitly authorized public region.
 
@@ -240,10 +242,69 @@ async def observe_public_links(cdp, *, expected: DocumentState, region: str,
         raise ValueError("unsupported source region")
     if type(max_links) is not int or not 1 <= max_links <= 100:
         raise ValueError("invalid link candidate limit")
-    document, value = await _observe(cdp, _link_expression(region, max_links), expected=expected)
+    document, value = _observe(cdp, _link_expression(region, max_links), expected=expected)
     raw = value.get("links")
     if type(raw) is not list or len(raw) > max_links:
         raise ValueError("source link region unavailable")
     if any(type(item) is not dict or item.keys() != {"label", "url"} for item in raw):
         raise ValueError("invalid native link candidate")
     return PublicLinks(document, tuple(LinkCandidate(**item) for item in raw), value.get("omitted"))
+
+
+def navigate(cdp, *, expected: DocumentState, destination: str, admit,
+             wait_s: float = 5.0) -> DocumentState | None:
+    """Submit a single authorized navigation and observe its exact destination.
+
+    Only for a dedicated, caller-owned synchronous browser session. The caller
+    must already authorize navigation, network/data exit, redirects/subresources
+    and the tab lease through Core. URL shape is not a network access policy.
+    Refused/stale requests raise before dispatch. Once admitted, any uncertain
+    response returns None; never resend or infer success from the CDP response.
+    Core, not this adapter, owns the durable effect and completion verdict.
+    """
+    if not isinstance(expected, DocumentState) or not callable(admit):
+        raise ValueError("navigation target and effect admission required")
+    require_web_url(destination)
+    if len(destination) > 4096:
+        raise ValueError("navigation destination exceeds bounds")
+    if expected.url != "about:blank":
+        require_web_url(expected.url)
+    if type(wait_s) not in (int, float) or not 0 <= wait_s <= 30:
+        raise ValueError("invalid observation wait")
+    before = observe_document(cdp)
+    if (before.frame_id, before.loader_id, before.url) != (
+            expected.frame_id, expected.loader_id, expected.url):
+        raise ValueError("navigation document changed")
+    target = json.dumps((before.frame_id, before.loader_id, before.url, destination),
+                        separators=(",", ":"))
+    params = {"url": destination, "frameId": before.frame_id}
+    if admit(target) is not True:
+        raise ValueError("navigation not admitted")
+    try:
+        result = cdp.send("Page.navigate", params)
+        if (type(result) is not dict or result.get("frameId") != before.frame_id
+                or result.get("errorText") or result.get("isDownload")):
+            return None
+        loader = result.get("loaderId")
+        if loader is None:
+            if destination == before.url:
+                return None
+            loader = before.loader_id
+        elif type(loader) is not str or not loader or loader == before.loader_id:
+            return None
+        deadline = monotonic() + wait_s
+        while True:
+            observed = observe_document(cdp)
+            if observed.frame_id != before.frame_id:
+                return None
+            if (observed.loader_id == loader and observed.url == destination
+                    and observed.ready_state in ("interactive", "complete")):
+                return observed
+            if (observed.loader_id not in (loader, before.loader_id)
+                    or (observed.loader_id == loader and observed.url not in (before.url, destination))
+                    or monotonic() >= deadline):
+                return None
+            sleep(min(0.05, max(0, deadline - monotonic())))
+    except Exception:
+        # Transport or observation failed after admission: effect may have occurred.
+        return None
