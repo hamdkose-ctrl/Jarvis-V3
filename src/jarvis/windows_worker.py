@@ -13,7 +13,7 @@ from .decision import ActionProposal, Argument
 from .datapolicy import contains_secret
 from .request import ContextReference
 from .runtime import Correlation, EffectState, ResultStatus, RuntimeProblem, WorkerResult
-from .windows_device import (APPLICATIONS, Level, Window, WindowsDevice,
+from .windows_device import (APPLICATIONS, PACKAGED_APPLICATIONS, Level, Window, WindowsDevice,
                              desktop_effect_reservation, installation_paths)
 
 WINDOW_WAIT = 5.0
@@ -28,15 +28,17 @@ _BUTTON_IDENTIFY = "pc.identify_foreground_button"
 FOREGROUND_INVOKE = "pc.invoke_foreground_button"
 SAVE_NEW_TEXT = "pc.save_new_text"
 VERIFY_TEXT_FILE = "pc.verify_text_file"
+_VERIFY_PACKAGED_FOREGROUND = "pc.verify_foreground_app"
 _MENU_IDENTIFY = "pc.identify_foreground_menu"
 _MENU_EXPAND = "pc.expand_foreground_menu"
 _BOX_IDENTIFY = "pc.identify_foreground_box"
 _BOX_CHECK = "pc.check_foreground_box"
 _TYPED_OBSERVATIONS = frozenset((_FOREGROUND_IDENTIFY, _FIELD_IDENTIFY, _MENU_IDENTIFY, _BOX_IDENTIFY, _BUTTON_IDENTIFY))
 _TYPED_EFFECTS = frozenset((_FOREGROUND_SELECT, FOREGROUND_WRITE, FOREGROUND_FORM, _FIELD_COPY, _MENU_EXPAND, _BOX_CHECK, FOREGROUND_INVOKE, SAVE_NEW_TEXT))
-_TYPED_ONLY = _TYPED_OBSERVATIONS | _TYPED_EFFECTS | {VERIFY_TEXT_FILE}
+_TYPED_ONLY = _TYPED_OBSERVATIONS | _TYPED_EFFECTS | {VERIFY_TEXT_FILE, _VERIFY_PACKAGED_FOREGROUND}
 _DESKTOP_EFFECTS = _TYPED_EFFECTS | {"pc.open_app", "pc.close_app"}
-_READ_ONLY = _TYPED_OBSERVATIONS | {"clock.read", "date.read", _FOREGROUND_READ, VERIFY_TEXT_FILE}
+_READ_ONLY = _TYPED_OBSERVATIONS | {"clock.read", "date.read", _FOREGROUND_READ,
+                                    VERIFY_TEXT_FILE, _VERIFY_PACKAGED_FOREGROUND}
 
 
 def read_instruction(request, proposal):
@@ -67,7 +69,7 @@ def _verify(authorization, result):
         return expected == "foreground" and type(result.value) is int and 0 <= result.value <= 255
     if key in _TYPED_EFFECTS:
         return bound_effect and result.value is True
-    if key == VERIFY_TEXT_FILE:
+    if key in (VERIFY_TEXT_FILE, _VERIFY_PACKAGED_FOREGROUND):
         return result.value is True
     if key in _TYPED_OBSERVATIONS:
         if type(result.value) is not str:
@@ -95,6 +97,7 @@ _CONTROL_ID = ArgumentSpec("control_id", ValueKind.TEXT)
 _DOCUMENT_PATH = ArgumentSpec("path", ValueKind.TEXT)
 _LEVEL = ArgumentSpec("level", ValueKind.INTEGER, requires_request_percent=True)
 _APP = ArgumentSpec("app", ValueKind.TEXT, literal_ids=tuple(APPLICATIONS))
+_PACKAGED_APP = ArgumentSpec("app", ValueKind.TEXT, literal_ids=tuple(PACKAGED_APPLICATIONS))
 
 
 def _capability(key, summary, argument, result, effect, *, level_labels=(), level_subject=None):
@@ -140,6 +143,8 @@ _CAPABILITIES = (
     Capability(VERIFY_TEXT_FILE, "pc", "pc", "Verify an explicit, existing local text file",
                Support.SUPPORTED, (_DOCUMENT_PATH, ArgumentSpec("text", ValueKind.TEXT)),
                ValueKind.BOOLEAN, EffectKind.READ_ONLY),
+    _capability(_VERIFY_PACKAGED_FOREGROUND, "Verify the actual Windows foreground application",
+                _PACKAGED_APP, ValueKind.BOOLEAN, EffectKind.READ_ONLY),
     _capability("pc.set_volume", "Varsayılan çıkış sesi (level 0–100)", _LEVEL,
                 ValueKind.INTEGER, EffectKind.LOCAL_CHANGE, level_subject="audio",
                 level_labels=("ses", "sesi", "sesini", "sese", "hoparlör", "hoparlörü", "hoparlöre", "hoparlörün")),
@@ -251,6 +256,14 @@ class WindowsWorker:
 
         attempted = False
         try:
+            if key == _VERIFY_PACKAGED_FOREGROUND:
+                ui = authorization.request.ui
+                if ui is None or ui.action_id != key or cancelled.is_set():
+                    return failure("windows_typed_control_required")
+                verified = self.device.verify_packaged_foreground(value)
+                if verified is not True or cancelled.is_set():
+                    return failure("windows_foreground_app_unverified")
+                return success(True)
             if key == VERIFY_TEXT_FILE:
                 ui = authorization.request.ui
                 text = action.arguments[1].value

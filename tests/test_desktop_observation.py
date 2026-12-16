@@ -94,6 +94,29 @@ class DesktopObservationTests(unittest.TestCase):
             self.assertEqual(desktop._window(101), item.identity)
             inspect.assert_called_once_with(101, browser_only=True, details=False)
 
+    def test_packaged_foreground_checks_app_identity_twice_without_using_title(self):
+        from dataclasses import replace
+        notepad = "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"
+        first = observation(title="Not Defteri")
+        item = replace(first, application_model_id=notepad)
+        variants = (
+            (item, item, (101, 101), True),
+            (first, first, (101, 101), False),
+            (item, replace(item, application_model_id=None), (101, 101), False),
+            (item, replace(item, identity=observation(started=5).identity), (101, 101), False),
+            (item, item, (101, 102), False),
+        )
+        for initial, current, focus, accepted in variants:
+            with self.subTest(accepted=accepted, focus=focus), \
+                    patch.object(desktop, "_foreground_handle", side_effect=focus), \
+                    patch.object(desktop, "_inspect_window", side_effect=(initial, current)):
+                try:
+                    proved = desktop.WindowsDevice().verify_packaged_foreground("notepad")
+                except OSError:
+                    proved = False
+                self.assertEqual(proved, accepted)
+        self.assertNotIn(notepad, repr(item))
+
     def test_failed_enumeration_is_not_empty_desktop(self):
         with patch.object(desktop, "_foreground_handle", return_value=None), \
                 patch.object(desktop, "_enumerate_handles", side_effect=OSError("failed")):

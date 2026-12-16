@@ -52,6 +52,7 @@ class WindowObservation:
     minimized: bool = False
     maximized: bool = False
     physical_bounds: tuple[int, int, int, int] | None = None
+    application_model_id: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -154,7 +155,25 @@ def _physical_bounds(hwnd):
     return (rect.left, rect.top, rect.right, rect.bottom)
 
 
-def _inspect_window(handle, *, browser_only=False, details=True):
+PACKAGED_APPLICATIONS = {
+    "notepad": "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App",
+    "calculator": "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App",
+}
+
+
+def _application_model_id(process):
+    query = _signature(ct.windll.kernel32, "GetApplicationUserModelId", wt.LONG,
+                       wt.HANDLE, ct.POINTER(wt.UINT), wt.LPWSTR)
+    size = wt.UINT()
+    if query(process, ct.byref(size), None) != 122 or not 2 <= size.value <= 256:
+        return None
+    value = ct.create_unicode_buffer(size.value)
+    if query(process, ct.byref(size), value) != 0:
+        return None
+    return value.value or None
+
+
+def _inspect_window(handle, *, browser_only=False, details=True, package_identity=False):
     """Read one live top-level window; do not infer identity from its title."""
     user = ct.windll.user32
     kernel = ct.windll.kernel32
@@ -199,6 +218,7 @@ def _inspect_window(handle, *, browser_only=False, details=True):
         started = (created.dwHighDateTime << 32) | created.dwLowDateTime
         if not started or not image.value or wait(process, 0) != 0x102:
             raise OSError("incomplete process identity")
+        app_id = _application_model_id(process) if package_identity else None
         title, dpi, minimized, maximized, bounds = "", None, False, False, None
         if details:
             text = ct.create_unicode_buffer(1024)
@@ -228,7 +248,7 @@ def _inspect_window(handle, *, browser_only=False, details=True):
             raise OSError("window changed during observation")
         return WindowObservation(Window(Path(image.value), pid.value, handle,
                                         started, thread), name.value, title, dpi,
-                                 minimized, maximized, bounds)
+                                 minimized, maximized, bounds, app_id)
     finally:
         close(process)
 
@@ -812,6 +832,21 @@ class WindowsDevice:
     def observe_desktop(self):
         """Read-only, local observation; not permission to select or act."""
         return _observe_desktop()
+
+    def verify_packaged_foreground(self, app):
+        """Check the foreground process's Windows identity, without reading the document."""
+        expected = PACKAGED_APPLICATIONS.get(app)
+        handle = _foreground_handle()
+        if expected is None or not handle:
+            raise OSError("no supported foreground application")
+        first = _inspect_window(handle, details=False, package_identity=True)
+        if first is None or first.application_model_id != expected:
+            raise OSError("foreground application identity did not match")
+        current = _inspect_window(handle, details=False, package_identity=True)
+        if (current is None or current.identity != first.identity
+                or current.application_model_id != expected or _foreground_handle() != handle):
+            raise OSError("foreground application changed during verification")
+        return True
 
     def observe_controls(self, window):
         """Observe the controls of an already identified local window."""

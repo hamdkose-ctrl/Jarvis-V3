@@ -760,6 +760,26 @@ raise SystemExit(app.main())
                 if record.is_file() and record not in (dest, other):
                     self.assertNotIn(text.encode("utf-8"), record.read_bytes())
 
+    def test_typed_packaged_app_receipt_requires_verified_identity(self):
+        from jarvis.__main__ import main
+        from jarvis.windows_worker import WindowsWorker
+
+        capability = "pc.verify_foreground_app"
+        self.assertNotIn(capability, {entry.entry_id for entry in WindowsWorker.catalog.cards()})
+        for verified in (True, False):
+            with tempfile.TemporaryDirectory() as isolated, \
+                    patch.dict(os.environ, {"LOCALAPPDATA": isolated}), redirect_stdout(StringIO()), \
+                    patch("sys.argv", ["jarvis", "--control", capability, "notepad"]), \
+                    patch("jarvis.__main__.WindowsDevice") as cls:
+                device = cls.return_value
+                if verified:
+                    device.verify_packaged_foreground.return_value = True
+                else:
+                    device.verify_packaged_foreground.side_effect = OSError("mismatched application")
+                self.assertEqual(main(), 0 if verified else 1)
+                device.verify_packaged_foreground.assert_called_once_with("notepad")
+                device.launch.assert_not_called()
+
     def test_foreground_control_summary_uses_local_receipt(self):
         from jarvis.decision import ActionProposal, Argument, GoalRelation, TaskShape
         from jarvis.windows_device import ControlObservation, ControlTree, Window, WindowObservation
