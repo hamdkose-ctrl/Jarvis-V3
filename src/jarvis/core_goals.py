@@ -396,6 +396,7 @@ class GoalObservation:
     more: bool = False
     questions: tuple[GoalQuestion, ...] = field(default=(), repr=False)
     versions: tuple[tuple[ContextReference, GoalLifecycle], ...] = field(default=(), repr=False)
+    candidates: tuple[GoalCard, ...] = field(default=(), repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -864,19 +865,21 @@ class GoalCore:
             return (), False
         with self._transaction() as db:
             if find_related:
-                cards, more, _ = self._read_related_view(db, conversation_id, request)
+                cards, more, _, _ = self._read_related_view(db, conversation_id, request)
                 return cards, more
             return self._read_cards(db, conversation_id, request, offset=offset)
 
-    def observe(self, conversation_id, request: Request, *, origin: RequestOrigin) -> GoalObservation:
+    def observe(self, conversation_id, request: Request, *, origin: RequestOrigin,
+                include_candidates=False) -> GoalObservation:
         self._scope(request, origin)
         require_identifier(conversation_id, "conversation id")
         if not self._path.exists():
             return GoalObservation(request, conversation_id)
         with self._transaction() as db:
-            cards, more, versions = self._read_related_view(db, conversation_id, request)
+            cards, more, versions, candidates = self._read_related_view(
+                db, conversation_id, request, include_candidates=include_candidates)
             questions = self._read_questions(db, conversation_id)
-            return GoalObservation(request, conversation_id, cards, more, questions, versions)
+            return GoalObservation(request, conversation_id, cards, more, questions, versions, candidates)
 
     def _read_cards(self, db, conversation_id, request, *, offset=0):
         terminal = tuple(sorted(item.value for item in TERMINAL))
@@ -905,19 +908,20 @@ class GoalCore:
 
         return cards, more
 
-    def _read_related_view(self, db, conversation_id, request):
+    def _read_related_view(self, db, conversation_id, request, *, include_candidates=False):
         # The same metadata scan supplies ranking and the pre-Brain version fence.
         # Fetch full states only for the final, bounded set of cards.
         metadata = {
-            goal_id: (version, lifecycle, intent)
-            for goal_id, version, lifecycle, intent in db.execute(
+            goal_id: (version, lifecycle, intent, plan_version)
+            for goal_id, version, lifecycle, intent, plan_version in db.execute(
                 "SELECT id, version, json_extract(state, '$.lifecycle'), "
-                "json_extract(state, '$.intent') FROM goals WHERE request_only=0 AND conversation=? ORDER BY id",
+                "json_extract(state, '$.intent'), json_extract(state, '$.plan_version') "
+                "FROM goals WHERE request_only=0 AND conversation=? ORDER BY id",
                 (conversation_id,))
         }
         terminal = {item.value for item in TERMINAL}
         open_ids, terminal_ids = [], []
-        for goal_id, (_, lifecycle, _) in metadata.items():
+        for goal_id, (_, lifecycle, _, _) in metadata.items():
             (terminal_ids if lifecycle in terminal else open_ids).append(goal_id)
         visible = (open_ids + terminal_ids)[:MAX_CARDS]
         more = len(metadata) > MAX_CARDS
@@ -937,7 +941,7 @@ class GoalCore:
             # Literal retrieval only. Brain remains responsible for selecting a target.
             frequencies = Counter()
             matches = []
-            for goal_id, (_, lifecycle, intent) in metadata.items():
+            for goal_id, (_, lifecycle, intent, _) in metadata.items():
                 shared = terms & literal_terms(intent, minimum_length=1) if isinstance(intent, str) else frozenset()
                 exact_id = goal_id in terms
                 if exact_id or shared:
@@ -961,16 +965,19 @@ class GoalCore:
             cards = tuple(by_id[goal_id] for goal_id in visible)
 
         if not more:
-            return cards, more, tuple((card.reference, card.lifecycle) for card in cards)
-        versions = []
-        for goal_id, (version, lifecycle, _) in metadata.items():
+            return cards, more, tuple((card.reference, card.lifecycle) for card in cards), ()
+        versions, candidates = [], []
+        for goal_id, (version, lifecycle, intent, plan_version) in metadata.items():
             try:
                 lifecycle = GoalLifecycle(lifecycle)
                 require_identifier(goal_id, "candidate goal id")
+                if include_candidates:
+                    candidates.append(GoalCard(GoalIdentity(goal_id, self._owner_id, self._profile_id),
+                                               conversation_id, intent, lifecycle, version, plan_version))
             except ValueError:
                 raise GoalStorageError("invalid goal candidate") from None
             versions.append((ContextReference(GOAL_REFERENCE, f"{goal_id}:{version}"), lifecycle))
-        return cards, more, tuple(versions)
+        return cards, more, tuple(versions), tuple(candidates)
 
     def cards(self, conversation_id, request: Request, *, origin: RequestOrigin, offset=0):
         return self.card_page(conversation_id, request, origin=origin, offset=offset)[0]
