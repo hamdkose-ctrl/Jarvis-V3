@@ -744,6 +744,53 @@ class GoalTests(unittest.TestCase):
             self.assertEqual(self.core.read(other.identity.goal_id, self.conv, self.request(),
                                            origin=self.origin).card, other)
 
+    def test_semantic_overflow_goal_uses_one_snapshot_and_only_mutates_the_selected_goal(self):
+        import json
+        from jarvis.__main__ import text_session
+        from jarvis.provider import ModelReply, ModelRoute
+        self.conv = Memory(self.profile).create_conversation(datetime.now(timezone.utc))
+        for index in range(MAX_CARDS + 1):
+            self.create(f"Arşiv dosyası {index}")
+        outside, = self.core.card_page(self.conv, self.request(), origin=self.origin,
+                                       offset=MAX_CARDS)[0]
+        target = self.propose(outside, GoalRelation.CHANGE,
+                              text="Elektrik tüketimi çizelgesi").state
+        before = self.core.observe(self.conv, self.request("Enerji harcamamızı hesaplayan işi duraklat"),
+                                   origin=self.origin, include_candidates=True)
+        self.assertNotIn(target.card, before.cards)
+        self.assertIn(target.card, before.candidates)
+        calls = []
+        test = self
+
+        class CaptureHub:
+            async def generate(self, call, **kwargs):
+                calls.append(call)
+                if len(calls) == 1:
+                    data = json.loads(call.messages[1].text)
+                    test.assertEqual(len(data["candidates"]), MAX_CARDS + 1)
+                    test.assertIn(target.card.reference.reference_id,
+                                  {item["id"] for item in data["candidates"]})
+                    return ModelReply("model", json.dumps(
+                        {"ids": [target.card.reference.reference_id]}), "capture")
+                test.assertEqual(len(calls), 2)
+                test.assertIn(target.card.reference.reference_id, call.messages[0].text)
+                test.assertNotIn(before.cards[0].reference.reference_id, call.messages[0].text)
+                decision = test.decision(call.request, GoalRelation.PAUSE,
+                                         refs=(target.card.reference,), shape=TaskShape.DIRECT)
+                return ModelReply("model", encode_message(decision), "capture")
+
+        with patch("sys.stdin", io.StringIO("Enerji harcamamızı hesaplayan işi duraklat\n")), \
+                redirect_stdout(io.StringIO()):
+            self.assertEqual(text_session(self.profile, perf_counter(), hub=CaptureHub(),
+                conversation_id=self.conv, route=ModelRoute("capture", "model", ModelAccess.LOCAL),
+                catalog=Catalog(CapabilityHub()), goal_retrieval=True), 0)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(self.core.read(target.identity.goal_id, self.conv, self.request(),
+                                       origin=self.origin).lifecycle, GoalLifecycle.PAUSED)
+        for other in before.cards:
+            self.assertEqual(self.core.read(other.identity.goal_id, self.conv, self.request(),
+                                           origin=self.origin).card, other)
+
     def test_overflow_target_remains_answerable_after_clarification(self):
         from jarvis.__main__ import text_session
         memory = Memory(self.profile)
