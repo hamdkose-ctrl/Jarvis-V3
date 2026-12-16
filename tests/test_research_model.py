@@ -11,6 +11,7 @@ from jarvis.provider import (MessageRole, ModelAccess, ModelClass, ModelReply,
 from jarvis.paths import ProfilePaths
 from jarvis.request import Request, RequestSource
 from jarvis.research_model import propose_analysis, propose_research
+from jarvis.research_draft import ResearchHistory, new_search_candidates
 from jarvis.web_evidence import PageObservation
 
 
@@ -151,6 +152,26 @@ class ResearchModelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.evaluation.alternatives[0].score, Fraction(3, 10))
         self.assertEqual(len(provider.calls), 1)
         self.assertIs(provider.calls[0][0].task_class, ModelClass.RESEARCH)
+
+
+    async def test_followup_context_and_blocked_history_share_policy(self):
+        page = observation()
+        raw = response(page)
+        raw["payload"]["queries"] = ["ilk arama", "başka kaynak"]
+        provider = Provider(json.dumps(raw))
+        history = ResearchHistory(("ilk arama",), ("https://example.invalid/unread",))
+        result = await propose_research(provider, object(), request(), route=ROUTE,
+                                        goal="ölçüm", observations=(page,), history=history)
+        data = json.loads(provider.calls[0][0].messages[1].text)
+        self.assertEqual(data["attempted_queries"], ["ilk arama"])
+        self.assertEqual(data["unread_urls"], ["https://example.invalid/unread"])
+        self.assertEqual(new_search_candidates(result, history), ("başka kaynak",))
+        provider = Provider()
+        with self.assertRaises(ProviderError):
+            await propose_research(provider, object(), request(), route=ROUTE,
+                                   goal="ölçüm", observations=(),
+                                   history=ResearchHistory(("token: private-example",)))
+        self.assertEqual(provider.calls, [])
 
 
 class LocalAdapter:

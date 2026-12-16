@@ -11,6 +11,7 @@ from .datapolicy import DataSource, Payload, evaluate
 from .provider import (ModelAccess, ModelCall, ModelClass, ModelMessage, ModelRoute,
                        MessageRole, OutputMode, ProviderError, ProviderProblem)
 from .request import Request, require_text
+from .research_draft import ResearchHistory
 from .web_evidence import PageObservation
 from .wire import decode_analysis_draft, decode_research_draft
 
@@ -22,7 +23,8 @@ SYSTEM = (
     "başlangıç ve hariç bitiş karakter konumu ve tam metin içermeli. "
     "Kaynaklar çelişiyorsa ikisini ayır. Birden çok URL bağımsız doğrulama demek değildir. "
     "Yayın ve olay tarihini karıştırma, bulunmayan tarih veya yıl uydurma. "
-    "Eksikleri belirt ve gerekirse yeni arama sorguları öner. Araştırma tamamlandı deme. "
+    "Denenmiş sorguları ve okunamayan kaynakları bağlam olarak kullan; onları kanıt sayma. "
+    "Eksikleri belirt ve gerekirse farklı arama sorguları öner. Araştırma tamamlandı deme. "
     "Sadece şu JSON zarfını döndür: "
     '{"schema_version":1,"kind":"research_draft","payload":{"findings":['
     '{"statement":"bulgu önerisi","citations":[{"role":"support|contradiction|context",'
@@ -50,7 +52,7 @@ ANALYSIS_SYSTEM = (
 
 async def _propose(provider, profile, request: Request, *, route: ModelRoute,
                    goal: str, observations: tuple[PageObservation, ...], system, decode,
-                   allow_alternative=False, on_event=None):
+                   history: ResearchHistory = ResearchHistory(), allow_alternative=False, on_event=None):
     """Request one candidate draft, using the trusted caller's existing route.
 
     The input bound is per model call; it is not a research completion limit.
@@ -67,6 +69,8 @@ async def _propose(provider, profile, request: Request, *, route: ModelRoute,
         raise ValueError("invalid research observation batch")
     if len({item.fingerprint for item in observations}) != len(observations):
         raise ValueError("duplicate research observation")
+    if not isinstance(history, ResearchHistory):
+        raise ValueError("invalid research history")
     # Verify the catalog binding, not the supplied route's claimed access.
     actual = provider.route_for(ModelClass.RESEARCH, provider_id=route.provider_id,
                                 model_id=route.model_id)
@@ -80,6 +84,10 @@ async def _propose(provider, profile, request: Request, *, route: ModelRoute,
     for item in observations:
         payloads.extend((Payload(DataSource.WEB, item.url, request.profile_id),
                          Payload(DataSource.WEB, item.text, request.profile_id)))
+    payloads.extend(Payload(DataSource.MODEL, query, request.profile_id)
+                    for query in history.attempted_queries)
+    payloads.extend(Payload(DataSource.WEB, url, request.profile_id)
+                    for url in history.unread_urls)
     policy = evaluate(payloads, scope_profile=request.profile_id,
                       target_profile=request.profile_id,
                       external_recipient=actual.access is ModelAccess.FREE_REMOTE,
@@ -93,6 +101,8 @@ async def _propose(provider, profile, request: Request, *, route: ModelRoute,
     data = {
         "goal": goal,
         "user_request": request.text,
+        "attempted_queries": history.attempted_queries,
+        "unread_urls": history.unread_urls,
         "external_observations": [
             {"fingerprint": item.fingerprint, "url": item.url,
              "observed_at": item.observed_at.isoformat(), "text": item.text}
@@ -114,9 +124,10 @@ async def _propose(provider, profile, request: Request, *, route: ModelRoute,
 
 async def propose_research(provider, profile, request: Request, *, route: ModelRoute,
                            goal: str, observations: tuple[PageObservation, ...],
+                           history: ResearchHistory = ResearchHistory(),
                            allow_alternative=False, on_event=None):
     return await _propose(provider, profile, request, route=route, goal=goal,
-                          observations=observations, system=SYSTEM, decode=decode_research_draft,
+                          observations=observations, system=SYSTEM, decode=decode_research_draft, history=history,
                           allow_alternative=allow_alternative, on_event=on_event)
 
 

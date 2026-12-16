@@ -1,7 +1,8 @@
 import unittest
 from datetime import datetime, timezone
 
-from jarvis.research_draft import CitationRole, DateRole, bind_research_draft, render_research_draft
+from jarvis.research_draft import (CitationRole, DateRole, ResearchHistory, bind_research_draft,
+                                   new_search_candidates, render_research_draft)
 from jarvis.web_evidence import PageObservation
 
 
@@ -118,6 +119,30 @@ class ResearchDraftTests(unittest.TestCase):
         output = render_research_draft(result, ())
         self.assertIn("Kaynak okunamadı", output)
         self.assertNotIn("URL:", output)
+
+
+    def test_followup_preserves_new_queries_and_reports_unread_sources(self):
+        history = ResearchHistory(("ilk arama",), ("https://example.invalid/unread",))
+        result = bind_research_draft(draft(gaps=["Eksik kaynak"],
+            queries=["ilk arama", "ikinci arama", "ikinci arama", "İkinci arama"]), ())
+        self.assertEqual(new_search_candidates(result, history), ("ikinci arama", "İkinci arama"))
+        output = render_research_draft(result, (), history=history)
+        self.assertIn('Okunamayan kaynak: "https://example.invalid/unread"', output)
+        self.assertIn('Denenmiş arama: "ilk arama"', output)
+        self.assertNotIn('Yeni arama önerisi: "ilk arama"', output)
+        self.assertEqual(output.count('Yeni arama önerisi: "ikinci arama"'), 1)
+        self.assertIn("henüz doğrulanmadı", output)
+
+    def test_attempted_only_is_not_completion_or_automatic_retry(self):
+        result = bind_research_draft(draft(gaps=["Eksik"], queries=["arama"]), ())
+        self.assertEqual(new_search_candidates(result, ResearchHistory(("arama",))), ())
+        self.assertIn('Eksik bilgi: "Eksik"', render_research_draft(result, (), history=ResearchHistory(("arama",))))
+
+    def test_history_rejects_invalid_and_ambiguous_context(self):
+        for args in ((["arama"], ()), (("arama", "arama"), ()), ((" ",), ()),
+                     ((), ("file:///private",)), (tuple(str(i) for i in range(65)), ())):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                ResearchHistory(*args)
 
 
 if __name__ == "__main__":

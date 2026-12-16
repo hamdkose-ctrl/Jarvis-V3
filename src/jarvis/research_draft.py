@@ -11,7 +11,7 @@ import json
 
 from .analysis_math import Alternative, Criterion, Evaluation, evaluate_alternatives
 from .request import require_text
-from .web_evidence import PageObservation, SourceSpan, bind_excerpt
+from .web_evidence import PageObservation, SourceSpan, bind_excerpt, require_web_url
 
 
 class CitationRole(StrEnum):
@@ -135,7 +135,50 @@ def bind_research_draft(payload: dict, observations: tuple[PageObservation, ...]
     return ResearchDraft(tuple(findings), tuple(dates), gaps, queries)
 
 
-def render_research_draft(draft: ResearchDraft, observations: tuple[PageObservation, ...]) -> str:
+@dataclass(frozen=True, slots=True)
+class ResearchHistory:
+    """Caller-projected attempt context, not a queue or authoritative state.
+
+    Only actual attempts and still unread destinations from the existing Core
+    belong here. No implicit retries, persistence, or completion decisions.
+    """
+
+    attempted_queries: tuple[str, ...] = field(default=(), repr=False)
+    unread_urls: tuple[str, ...] = field(default=(), repr=False)
+
+    def __post_init__(self):
+        for values, limit in ((self.attempted_queries, 500), (self.unread_urls, 4096)):
+            if type(values) is not tuple or len(values) > 64:
+                raise ValueError("invalid research history batch")
+            for value in values:
+                _text(value, limit)
+            if len(set(values)) != len(values):
+                raise ValueError("duplicate research history")
+        for url in self.unread_urls:
+            require_web_url(url)
+
+
+def new_search_candidates(draft: ResearchDraft, history: ResearchHistory) -> tuple[str, ...]:
+    """Return only distinct, not previously attempted literal proposals.
+
+    Preserve order and meaning. This does not detect semantic duplicates or
+    approve any query for execution. Retrying an attempted search requires
+    a separate decision by the existing owner, never an implicit retry here.
+    """
+    if not isinstance(draft, ResearchDraft) or not isinstance(history, ResearchHistory):
+        raise ValueError("research draft and history required")
+    seen = set(history.attempted_queries)
+    candidates = []
+    for query in draft.queries:
+        _text(query, 500)
+        if query not in seen:
+            candidates.append(query)
+            seen.add(query)
+    return tuple(candidates)
+
+
+def render_research_draft(draft: ResearchDraft, observations: tuple[PageObservation, ...], *,
+                          history: ResearchHistory = ResearchHistory()) -> str:
     """Plain-text preview of an unaccepted draft, with exact observation citations.
 
     Not a report writer or Core receipt. Quote, date role, and model statement
@@ -172,7 +215,12 @@ def render_research_draft(draft: ResearchDraft, observations: tuple[PageObservat
         lines.append(citation_line(dates[date.role], date.span))
     for gap in draft.gaps:
         lines.append(f"Eksik bilgi: {quote(gap)}")
-    for query in draft.queries:
+    candidates = new_search_candidates(draft, history)
+    for url in history.unread_urls:
+        lines.append(f"Okunamayan kaynak: {quote(url)}")
+    for query in history.attempted_queries:
+        lines.append(f"Denenmiş arama: {quote(query)}")
+    for query in candidates:
         lines.append(f"Yeni arama önerisi: {quote(query)}")
     return "\n".join(lines)
 
