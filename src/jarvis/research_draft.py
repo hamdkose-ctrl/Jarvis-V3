@@ -80,16 +80,19 @@ def _role(value, kind):
 
 
 def _span(item, observations, windows):
-    fingerprint = item["fingerprint"]
-    if type(fingerprint) is not str or fingerprint not in observations:
-        raise ValueError("unknown research observation")
-    span = bind_excerpt(observations[fingerprint], item["start"], item["end"],
-                        _text(item["quote"], 2000))
-    if not any(window.fingerprint == span.fingerprint and
-               window.start <= span.start < span.end <= window.end for window in windows):
-        raise ValueError("citation outside model evidence window")
-    return span
-
+    """Resolve one exact, unambiguous quote within the numbered input window."""
+    number = item["source"]
+    if type(number) is not int or not 1 <= number <= len(windows):
+        raise ValueError("unknown research source number")
+    window = windows[number - 1]
+    observation = observations[window.fingerprint]
+    quote = _text(item["quote"], 2000)
+    start = observation.text.find(quote, window.start, window.end)
+    if start < 0:
+        raise ValueError("quote outside model evidence window")
+    if observation.text.find(quote, start + 1, window.end) >= 0:
+        raise ValueError("ambiguous source quote; choose a longer unique excerpt")
+    return bind_excerpt(observation, start, start + len(quote), quote)
 
 def _observation_map(observations):
     if type(observations) is not tuple or not all(isinstance(item, PageObservation)
@@ -139,7 +142,7 @@ def bind_research_draft(payload: dict, observations: tuple[PageObservation, ...]
         citations = []
         seen = set()
         for raw_citation in _items(item["citations"], 16):
-            citation = _fields(raw_citation, "role fingerprint start end quote")
+            citation = _fields(raw_citation, "role source quote")
             span = _span(citation, by_id, windows)
             if span in seen:
                 raise ValueError("duplicate finding citation")
@@ -150,7 +153,7 @@ def bind_research_draft(payload: dict, observations: tuple[PageObservation, ...]
         findings.append(ProposedFinding(_text(item["statement"], 2000), tuple(citations)))
     dates = []
     for raw in _items(data["dates"], 32):
-        item = _fields(raw, "role fingerprint start end quote")
+        item = _fields(raw, "role source quote")
         proposed = ProposedDate(_role(item["role"], DateRole), _span(item, by_id, windows))
         if proposed in dates:
             raise ValueError("duplicate proposed date")
@@ -315,7 +318,7 @@ def bind_analysis_draft(payload: dict, observations: tuple[PageObservation, ...]
         for raw_score in _items(item["scores"], 16):
             score = _fields(raw_score, "criterion value explanation sources")
             criterion = _text(score["criterion"], 200)
-            spans = tuple(_span(_fields(source, "fingerprint start end quote"), by_id, windows)
+            spans = tuple(_span(_fields(source, "source quote"), by_id, windows)
                           for source in _items(score["sources"], 8))
             if len(set(spans)) != len(spans):
                 raise ValueError("duplicate score evidence")

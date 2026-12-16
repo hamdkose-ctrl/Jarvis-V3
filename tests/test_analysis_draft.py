@@ -15,7 +15,7 @@ def payload():
                          {"name": "kalite", "basis": "varsayılan ölçek 0–1", "weight": 1}],
             "alternatives": [{"name": "A", "scores": [
                 {"criterion": "fiyat", "value": 0.1, "explanation": "Ölçülen fiyatın yorumu",
-                 "sources": [{"fingerprint": PAGE.fingerprint, "start": 6, "end": 8, "quote": "12"}]},
+                 "sources": [{"source": 1, "quote": "12"}]},
                 {"criterion": "kalite", "value": 0.7, "explanation": "Henüz ölçülmedi", "sources": []}]}],
             "gaps": ["Kalite ölçümü eksik"]}
 

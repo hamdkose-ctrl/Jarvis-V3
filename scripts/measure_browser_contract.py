@@ -293,5 +293,17 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if not args.chromium.is_file():
         parser.error("existing Chromium executable required")
-    print(json.dumps(asyncio.run(asyncio.wait_for(
-        probe(args.chromium.resolve()), timeout=60)), indent=2))
+    result = asyncio.run(asyncio.wait_for(probe(args.chromium.resolve()), timeout=60))
+    print(json.dumps(result, indent=2))
+    # These are production-expression regressions, not exploratory measurements.
+    # A false or missing result must not look like a successful regression run.
+    required = (
+        "duplicate_form_after_binding_rejected", "duplicate_form_metadata_rejected",
+        "duplicate_field_after_binding_rejected", "duplicate_field_metadata_rejected",
+        "changed_field_identity_rejected", "new_field_identity_observed",
+        "explicitly_hidden_field_rejected", "escaped_unique_form_field_supported",
+        "shared_text_guard_ordinary_text", "shared_text_guard_custom_ancestor",
+        "shared_text_guard_overridden_hidden",
+    )
+    if any(result.get(key) is not True for key in required):
+        raise SystemExit(1)

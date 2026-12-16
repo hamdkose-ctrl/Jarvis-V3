@@ -13,10 +13,8 @@ def page(text, url="https://example.invalid/news"):
     return PageObservation(url, "doc-1", NOW, text)
 
 
-def citation(observation, quote, role="support"):
-    start = observation.text.index(quote)
-    return dict(role=role, fingerprint=observation.fingerprint,
-                start=start, end=start + len(quote), quote=quote)
+def citation(source, quote, role="support"):
+    return dict(role=role, source=source, quote=quote)
 
 
 def draft(findings=(), dates=(), gaps=(), queries=()):
@@ -31,7 +29,7 @@ class ResearchDraftTests(unittest.TestCase):
     def test_support_and_conflict_remain_separate_model_proposals(self):
         a = page("İlk veri: 12.")
         b = page("İkinci veri: 15.", "https://other.invalid/news")
-        raw = draft([finding(citation(a, "12"), citation(b, "15", "contradiction"))],
+        raw = draft([finding(citation(1, "12"), citation(2, "15", "contradiction"))],
                     gaps=["Farkın nedeni bilinmiyor"], queries=["ölçüm yöntemleri"])
         result = bind_research_draft(raw, (a, b))
         first, second = result.findings[0].citations
@@ -44,8 +42,8 @@ class ResearchDraftTests(unittest.TestCase):
 
     def test_date_roles_keep_literal_mentions_without_inferred_date(self):
         a = page("Olay: 14 Aralık. Yayın: 15 Aralık.")
-        result = bind_research_draft(draft(dates=[citation(a, "14 Aralık", "event"),
-                                                 citation(a, "15 Aralık", "publication")],
+        result = bind_research_draft(draft(dates=[citation(1, "14 Aralık", "event"),
+                                                 citation(1, "15 Aralık", "publication")],
                                            gaps=["Yıl bilinmiyor"]), (a,))
         self.assertEqual(tuple(d.role for d in result.dates), (DateRole.EVENT, DateRole.PUBLICATION))
         self.assertEqual(tuple(d.span.extract(a) for d in result.dates), ("14 Aralık", "15 Aralık"))
@@ -53,17 +51,35 @@ class ResearchDraftTests(unittest.TestCase):
     def test_unknown_or_stale_observations_and_fabricated_quotes_rejected(self):
         a = page("Değer 12")
         b = page("Değer 15")
-        good = citation(a, "12")
-        for wrong in (good | {"quote": "13"}, good | {"start": 0},
-                      good | {"fingerprint": b.fingerprint}, good | {"end": True}):
+        good = citation(1, "12")
+        for wrong in (good | {"quote": "13"}, good | {"source": 0},
+                      good | {"source": 2}, good | {"source": True},
+                      good | {"fingerprint": b.fingerprint}):
             with self.subTest(wrong=wrong), self.assertRaises(ValueError):
                 bind_research_draft(draft([finding(wrong)]), (a,))
         with self.assertRaises(ValueError):
             bind_research_draft(draft([finding(good)]), (b,))
 
+    def test_exact_quote_location_rejects_repeated_and_overlapping_matches(self):
+        from jarvis.web_evidence import SourceSpan
+        a = page("İstanbul 😀 12. 12. aaa")
+        for quote in ("12", "aa"):
+            with self.subTest(quote=quote), self.assertRaisesRegex(ValueError, "ambiguous source quote"):
+                bind_research_draft(draft([finding(citation(1, quote))]), (a,))
+        start = a.text.rindex("12")
+        window = SourceSpan(a.fingerprint, start, start + 3)
+        result = bind_research_draft(draft([finding(citation(1, "12"))]), (a,), selected=(window,))
+        span = result.findings[0].citations[0].span
+        self.assertEqual((span.start, span.end, span.fingerprint), (start, start + 2, a.fingerprint))
+        self.assertEqual(span.extract(a), "12")
+        # Old offset format is not accepted in parallel.
+        with self.assertRaises(ValueError):
+            bind_research_draft(draft([finding({"role": "support", "fingerprint": a.fingerprint,
+                "start": start, "end": start + 2, "quote": "12"})]), (a,))
+
     def test_duplicate_and_uncited_findings_are_rejected(self):
         a = page("12")
-        good = citation(a, "12")
+        good = citation(1, "12")
         for raw in (draft([finding()]), draft([finding(good, good)]),
                     draft([finding(good, good | {"role": "contradiction"})]),
                     draft(dates=[good | {"role": "event"}] * 2, gaps=["eksik"])):
@@ -82,7 +98,7 @@ class ResearchDraftTests(unittest.TestCase):
 
     def test_invalid_roles_shapes_and_oversized_proposals_rejected(self):
         a = page("12")
-        good = citation(a, "12")
+        good = citation(1, "12")
         for raw in (draft([finding(good | {"role": "verified"})]),
                     draft([finding(good | {"role": True})]),
                     draft([finding(good | {"url": a.url})]),
@@ -93,7 +109,7 @@ class ResearchDraftTests(unittest.TestCase):
 
     def test_repr_hides_proposed_text_and_source_fingerprints(self):
         a = page("PRIVATE_FIXTURE")
-        result = bind_research_draft(draft([finding(citation(a, a.text))], gaps=["PRIVATE_GAP"]), (a,))
+        result = bind_research_draft(draft([finding(citation(1, a.text))], gaps=["PRIVATE_GAP"]), (a,))
         for value in (result, result.findings[0], result.findings[0].citations[0]):
             for secret in (a.text, a.fingerprint, "PRIVATE_GAP", "Önerilen bulgu"):
                 self.assertNotIn(secret, repr(value))
@@ -102,8 +118,8 @@ class ResearchDraftTests(unittest.TestCase):
     def test_render_shows_literal_urls_dates_conflict_and_gaps(self):
         a = page("Değer 12. Yayın: 15 Aralık.")
         b = page("Değer 15.", "https://other.invalid/news")
-        result = bind_research_draft(draft([finding(citation(a, "12"), citation(b, "15", "contradiction"))],
-                                           dates=[citation(a, "15 Aralık", "publication")],
+        result = bind_research_draft(draft([finding(citation(1, "12"), citation(2, "15", "contradiction"))],
+                                           dates=[citation(1, "15 Aralık", "publication")],
                                            gaps=["Eksik yöntem"], queries=["yöntem"]), (a, b))
         output = render_research_draft(result, (a, b))
         for part in ("Araştırma taslağı", "henüz doğrulanmadı", 'Destek önerisi: "12"',
@@ -148,8 +164,8 @@ class ResearchDraftTests(unittest.TestCase):
     def test_coverage_does_not_count_copied_text_as_independent(self):
         a = page("Değer 12. Yayın: 15 Aralık.")
         b = page(a.text, "https://other.invalid/news")
-        result = bind_research_draft(draft([finding(citation(a, "12"), citation(a, "15 Aralık"),
-                                                    citation(b, "12"))]), (a, b))
+        result = bind_research_draft(draft([finding(citation(1, "12"), citation(1, "15 Aralık"),
+                                                    citation(2, "12"))]), (a, b))
         output = render_research_draft(result, (a, b))
         self.assertIn("2 gözlem, 2 farklı URL, 2 farklı ana makine, 1 farklı tam metin", output)
         self.assertIn("bağımsız doğrulama sayısı değildir", output)
@@ -158,7 +174,7 @@ class ResearchDraftTests(unittest.TestCase):
         a = page("Değer 12.")
         b = page("Değer 15.")
         unrelated = page("Başka içerik", "https://third.invalid/")
-        result = bind_research_draft(draft([finding(citation(a, "12"), citation(b, "15", "contradiction"))]),
+        result = bind_research_draft(draft([finding(citation(1, "12"), citation(2, "15", "contradiction"))]),
                                      (a, b, unrelated))
         output = render_research_draft(result, (a, b, unrelated))
         self.assertIn("2 gözlem, 1 farklı URL, 1 farklı ana makine, 2 farklı tam metin", output)
