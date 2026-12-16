@@ -158,7 +158,7 @@ async def run_case(hub, profile, route, case, now, *, catalog=None):
         turn = await decide(hub, profile, context, catalog or Catalog(CapabilityHub()), route=route,
                             on_event=lambda event: collect_model_event(events, event))
     except (BrainContractError, ProviderError) as error:
-        reason = error.problem.value if isinstance(error, ProviderError) else "contract_mismatch"
+        reason = error.problem.value if isinstance(error, ProviderError) else str(error)
         return {**result, "outcome": "error", "error": type(error).__name__, "reason": reason,
                 "retry_after": getattr(error, "retry_after", None), "model_events": events,
                 "latency_ms": round((perf_counter() - started) * 1000)}
