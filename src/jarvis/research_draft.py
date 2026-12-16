@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 import json
 
+from .analysis_math import Alternative, Criterion, Evaluation, evaluate_alternatives
 from .request import require_text
 from .web_evidence import PageObservation, SourceSpan, bind_excerpt
 
@@ -174,3 +175,55 @@ def render_research_draft(draft: ResearchDraft, observations: tuple[PageObservat
     for query in draft.queries:
         lines.append(f"Yeni arama önerisi: {quote(query)}")
     return "\n".join(lines)
+
+
+@dataclass(frozen=True, slots=True)
+class ScoreBasis:
+    alternative: str = field(repr=False)
+    criterion: str = field(repr=False)
+    explanation: str = field(repr=False)
+    sources: tuple[SourceSpan, ...] = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class AnalysisDraft:
+    """Exact arithmetic over model-proposed assumptions, not accepted facts."""
+
+    evaluation: Evaluation = field(repr=False)
+    bases: tuple[ScoreBasis, ...] = field(repr=False)
+    gaps: tuple[str, ...] = field(repr=False)
+
+
+def bind_analysis_draft(payload: dict, observations: tuple[PageObservation, ...]) -> AnalysisDraft:
+    """Validate model inputs, bind optional excerpts, calculate scores in code.
+
+    Each criterion weight and normalization, and every individual score,
+    remains an explicit proposal. A score without sources is an assumption;
+    even a cited score has not had its semantic basis independently verified.
+    The model cannot supply a total, rank, winner or completion status.
+    """
+    by_id = _observation_map(observations)
+    data = _fields(payload, "criteria alternatives gaps")
+    criteria = []
+    for raw in _items(data["criteria"], 16):
+        item = _fields(raw, "name basis weight")
+        criteria.append(Criterion(_text(item["name"], 200), _text(item["basis"], 1000), item["weight"]))
+    alternatives = []
+    bases = []
+    for raw in _items(data["alternatives"], 16):
+        item = _fields(raw, "name scores")
+        name = _text(item["name"], 200)
+        scores = []
+        for raw_score in _items(item["scores"], 16):
+            score = _fields(raw_score, "criterion value explanation sources")
+            criterion = _text(score["criterion"], 200)
+            spans = tuple(_span(_fields(source, "fingerprint start end quote"), by_id)
+                          for source in _items(score["sources"], 8))
+            if len(set(spans)) != len(spans):
+                raise ValueError("duplicate score evidence")
+            scores.append((criterion, score["value"]))
+            bases.append(ScoreBasis(name, criterion, _text(score["explanation"], 1000), spans))
+        alternatives.append(Alternative(name, tuple(scores)))
+    evaluation = evaluate_alternatives(tuple(criteria), tuple(alternatives))
+    return AnalysisDraft(evaluation, tuple(bases), tuple(
+        _text(gap, 1000) for gap in _items(data["gaps"], 32)))
