@@ -589,7 +589,7 @@ class GoalTests(unittest.TestCase):
             request = context.request
             if len(calls) == 1:
                 prompt = system_prompt(_catalog, context)
-                self.assertIn("Hedefin belirsiz olması ilişkiyi new yapmaz", prompt)
+                self.assertIn("Hedef görünmese de ilişkiyi koru", prompt)
                 self.assertIn('missing_fields=["goal"]', prompt)
                 decision = self.decision(request, GoalRelation.CANCEL, missing=("goal",),
                                          shape=TaskShape.DIRECT)
