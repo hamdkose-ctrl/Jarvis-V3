@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from io import StringIO
 import os
 import queue
@@ -471,6 +471,7 @@ raise SystemExit(app.main())
                 patch("sys.stdin", StringIO(text + "\n")), \
                 patch("sys.argv", ["jarvis", "--control", "pc.write_foreground_field",
                                    "a" * 64 + ":fixture-field"]), \
+                patch("jarvis.windows_worker.desktop_effect_reservation", side_effect=lambda: nullcontext(True)), \
                 patch("jarvis.__main__.WindowsDevice") as device:
             device.return_value.write_foreground_field.side_effect = write
             self.assertEqual(main(), 0)
@@ -507,7 +508,8 @@ raise SystemExit(app.main())
 
                 with patch.dict(os.environ, {"LOCALAPPDATA": isolated}), redirect_stdout(out), \
                         patch("sys.argv", ["jarvis", "--control", "pc.select_foreground_item", "a" * 64 + ":fixture-item"]), \
-                        patch("jarvis.__main__.WindowsDevice") as device, \
+                        patch("jarvis.windows_worker.desktop_effect_reservation", side_effect=lambda: nullcontext(True)), \
+                patch("jarvis.__main__.WindowsDevice") as device, \
                         patch.object(GoalCore, "admit_direct", new=gate):
                     device.return_value.select_foreground_item.side_effect = choose
                     self.assertEqual(main(), 1 if switched else 0)

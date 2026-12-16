@@ -2,6 +2,7 @@
 
 import ctypes as ct
 from ctypes import wintypes as wt
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from hashlib import sha256
 import json
@@ -9,6 +10,7 @@ from pathlib import Path
 from queue import Empty, Queue
 import subprocess
 from threading import Thread
+from time import time
 
 from .windows_audio import endpoint
 
@@ -309,6 +311,7 @@ class ControlTree:
 
 
 _CONTROL_PATTERNS = frozenset(("invoke", "value", "select"))
+_CONTROL_OBSERVATION_LIFETIME = 30
 
 
 @dataclass(frozen=True)
@@ -384,6 +387,7 @@ try {
     $queue.Enqueue($root)
     $controls = [Collections.Generic.List[object]]::new()
     $chosen = $null
+    $matches = 0
     $complete = $true
     $visited = 0
     while ($queue.Count -gt 0) {
@@ -406,6 +410,9 @@ try {
             }
         }
         $runtimeId = @($element.GetRuntimeId())
+        if ($null -ne $request.selection -and $current.AutomationId -ceq $request.selection.automation_id) {
+            $matches++
+        }
         if ($null -ne $request.selection -and
             ($runtimeId -join ',') -ceq ($request.selection.runtime_id -join ',')) {
             if ($null -ne $chosen) { throw 'ambiguous selection' }
@@ -437,7 +444,7 @@ try {
         throw 'process changed'
     }
     if ($null -ne $request.selection) {
-        if (-not $complete -or $null -eq $chosen -or
+        if (-not $complete -or $matches -ne 1 -or $null -eq $chosen -or
             ($root.GetRuntimeId() -join ',') -cne ($request.selection.root_id -join ',')) {
             throw 'incomplete or stale selection'
         }
@@ -447,13 +454,13 @@ try {
         function SelectionIsCurrent {
             $info = $chosen.Current
             return (-not $process.HasExited -and
-                [JarvisInterop.Foreground]::GetForegroundWindow().ToInt64() -eq [long]$request.handle -and
                 $root.Current.ProcessId -eq $request.pid -and $info.ProcessId -eq $request.pid -and
                 ($chosen.GetRuntimeId() -join ',') -ceq ($request.selection.runtime_id -join ',') -and
                 $info.AutomationId -ceq $request.selection.automation_id -and
                 $info.ControlType.ProgrammaticName -ceq $request.selection.control_type -and
                 ($request.selection.pattern -ceq "value" -or $info.Name -ceq $request.selection.name) -and
-                $info.IsEnabled -and -not $info.IsOffscreen -and -not $info.IsPassword)
+                $info.IsEnabled -and -not $info.IsOffscreen -and -not $info.IsPassword -and
+                [JarvisInterop.Foreground]::GetForegroundWindow().ToInt64() -eq [long]$request.handle)
         }
         if (-not (SelectionIsCurrent)) { throw 'selection changed before admission' }
         $pattern = $null
@@ -472,12 +479,18 @@ try {
         }
         if ($request.selection.pattern -ceq 'value') {
             if ($pattern.Current.IsReadOnly) { throw 'field became read only' }
-            if ($pattern.Current.Value -cne $request.selection.text) { $pattern.SetValue([string]$request.selection.text) }
+            if ($pattern.Current.Value -cne $request.selection.text) {
+                if (-not (SelectionIsCurrent)) { throw 'focus changed before write' }
+                $pattern.SetValue([string]$request.selection.text)
+            }
             if (-not (SelectionIsCurrent) -or $pattern.Current.Value -cne $request.selection.text) {
                 throw 'write outcome unverified'
             }
         } else {
-            if (-not $pattern.Current.IsSelected) { $pattern.Select() }
+            if (-not $pattern.Current.IsSelected) {
+                if (-not (SelectionIsCurrent)) { throw 'focus changed before selection' }
+                $pattern.Select()
+            }
             if (-not (SelectionIsCurrent) -or -not $pattern.Current.IsSelected) {
                 throw 'selection outcome unverified'
             }
@@ -514,8 +527,9 @@ def _control_target_identity(target):
                       separators=(",", ":"))
 
 
-def _selection_token(target):
-    return sha256(_control_target_identity(target).encode("utf-8")).hexdigest()
+def _selection_token(target, issued):
+    identity = f"{issued}:{_control_target_identity(target)}"
+    return f"{issued}." + sha256(identity.encode("utf-8")).hexdigest()
 
 
 def _uia_apply(target, admit, *, text=None):
@@ -611,6 +625,33 @@ def _observe_controls(window):
     return result
 
 
+@contextmanager
+def desktop_effect_reservation():
+    """Serialize real Windows window/GUI effects across Jarvis processes in one desktop session."""
+    if not hasattr(ct, "windll"):
+        # The product entry rejects non-Windows; portable unit doubles have no physical desktop.
+        yield True
+        return
+    kernel = ct.windll.kernel32
+    create = _signature(kernel, "CreateMutexW", wt.HANDLE, wt.LPVOID, wt.BOOL, wt.LPCWSTR)
+    wait = _signature(kernel, "WaitForSingleObject", wt.DWORD, wt.HANDLE, wt.DWORD)
+    release = _signature(kernel, "ReleaseMutex", wt.BOOL, wt.HANDLE)
+    close = _signature(kernel, "CloseHandle", wt.BOOL, wt.HANDLE)
+    handle = create(None, False, r"LocalJarvisV3.ActiveDesktopEffect")
+    if not handle:
+        yield False
+        return
+    try:
+        status = wait(handle, 0)
+        try:
+            yield status == 0
+        finally:
+            if status in (0, 0x80):  # Abandoned also grants ownership, but is not safe to use.
+                release(handle)
+    finally:
+        close(handle)
+
+
 class WindowsDevice:
     def read_level(self, capability):
         if capability == "pc.set_volume":
@@ -684,19 +725,26 @@ class WindowsDevice:
 
     def foreground_item_token(self, control_id):
         """Identify one explicitly named item without exposing window text."""
-        return _selection_token(self._foreground_item(control_id, pattern="select"))
+        return _selection_token(self._foreground_item(control_id, pattern="select"), int(time()))
 
     def foreground_field_token(self, control_id):
-        return _selection_token(self._foreground_item(control_id, pattern="value"))
+        return _selection_token(self._foreground_item(control_id, pattern="value"), int(time()))
 
     def _bound_foreground_item(self, binding, *, pattern):
         if type(binding) is not str:
             raise ValueError("invalid selection binding")
         token, separator, control_id = binding.partition(":")
-        if not separator or len(token) != 64 or any(ch not in "0123456789abcdef" for ch in token):
+        issued, dot, digest = token.partition(".")
+        if (not separator or not dot or not 1 <= len(issued) <= 12
+                or not issued.isascii() or not issued.isdecimal()
+                or len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest)):
             raise ValueError("selection requires an observed item token")
+        timestamp = int(issued)
+        if not 0 <= int(time()) - timestamp <= _CONTROL_OBSERVATION_LIFETIME:
+            raise OSError("control observation expired")
         target = self._foreground_item(control_id, pattern=pattern)
-        if _selection_token(target) != token:
+        if (not 0 <= int(time()) - timestamp <= _CONTROL_OBSERVATION_LIFETIME
+                or _selection_token(target, timestamp) != token):
             raise OSError("observed window or control changed")
         return target
 

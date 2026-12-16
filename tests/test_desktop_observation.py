@@ -1,6 +1,7 @@
 """13.1 desktop identity and observation regressions (native reads simulated)."""
 
 from pathlib import Path
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -19,6 +20,21 @@ class DesktopObservationTests(unittest.TestCase):
                 patch.object(desktop, "_inspect_window", side_effect=reads), \
                 patch.object(desktop, "_foreground_handle", side_effect=foreground):
             return desktop.WindowsDevice().observe_desktop()
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows named desktop reservation")
+    def test_desktop_effect_reservation_covers_threads_until_exit(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        def try_effect():
+            with desktop.desktop_effect_reservation() as acquired:
+                return acquired
+
+        with ThreadPoolExecutor(max_workers=1) as other:
+            with desktop.desktop_effect_reservation() as acquired:
+                self.assertTrue(acquired)
+                self.assertFalse(other.submit(try_effect).result(timeout=3))
+            self.assertTrue(other.submit(try_effect).result(timeout=3))
+
 
     def test_stable_foreground_uses_process_identity_not_title(self):
         first = observation()
@@ -157,6 +173,24 @@ class ControlObservationTests(unittest.TestCase):
         result = desktop._parse_controls(self.window, {
             "complete": False, "controls": [self.row]})
         self.assertFalse(result.complete)
+
+    def test_selection_binding_expires_before_native_dispatch(self):
+        device = desktop.WindowsDevice()
+        row = {**self.row, "control_type": "ControlType.ListItem", "patterns": ["select"]}
+        root = {**row, "runtime_id": [42, 100], "control_type": "ControlType.Window"}
+        observed = desktop._parse_controls(self.window, {"complete": True, "controls": [root, row]})
+        target = desktop.select_control(observed, (42, 101), pattern="select")
+        with patch.object(device, "_foreground_item", return_value=target) as observe, \
+                patch.object(desktop, "time", return_value=1000):
+            token = device.foreground_item_token("entry")
+        with patch.object(device, "_foreground_item", return_value=target) as observe, \
+                patch.object(desktop, "time", return_value=1031), \
+                patch.object(desktop, "_uia_apply") as native:
+            with self.assertRaises(OSError):
+                device.select_foreground_item(token + ":entry", admit=lambda _: True)
+            observe.assert_not_called()
+            native.assert_not_called()
+
 
     def test_selection_binding_rejects_same_control_id_in_a_different_window(self):
         source = self.window

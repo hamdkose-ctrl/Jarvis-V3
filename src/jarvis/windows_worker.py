@@ -13,7 +13,8 @@ from .decision import ActionProposal, Argument
 from .datapolicy import contains_secret
 from .request import ContextReference
 from .runtime import Correlation, EffectState, ResultStatus, RuntimeProblem, WorkerResult
-from .windows_device import APPLICATIONS, Level, Window, WindowsDevice, installation_paths
+from .windows_device import (APPLICATIONS, Level, Window, WindowsDevice,
+                             desktop_effect_reservation, installation_paths)
 
 WINDOW_WAIT = 5.0
 _FOREGROUND_READ = "pc.read_foreground_controls"
@@ -22,6 +23,7 @@ _FOREGROUND_IDENTIFY = "pc.identify_foreground_item"
 _FIELD_IDENTIFY = "pc.identify_foreground_field"
 FOREGROUND_WRITE = "pc.write_foreground_field"
 _TYPED_ONLY = frozenset((_FOREGROUND_IDENTIFY, _FOREGROUND_SELECT, _FIELD_IDENTIFY, FOREGROUND_WRITE))
+_DESKTOP_EFFECTS = frozenset((_FOREGROUND_SELECT, FOREGROUND_WRITE, "pc.open_app", "pc.close_app"))
 _READ_ONLY = frozenset(("clock.read", "date.read", _FOREGROUND_READ, _FOREGROUND_IDENTIFY, _FIELD_IDENTIFY))
 
 
@@ -54,8 +56,11 @@ def _verify(authorization, result):
     if key in (_FOREGROUND_SELECT, FOREGROUND_WRITE):
         return bound_effect and result.value is True
     if key in (_FOREGROUND_IDENTIFY, _FIELD_IDENTIFY):
-        return (type(result.value) is str and len(result.value) == 64
-                and all(ch in "0123456789abcdef" for ch in result.value))
+        if type(result.value) is not str:
+            return False
+        issued, dot, digest = result.value.partition(".")
+        return (bool(dot) and 1 <= len(issued) <= 12 and issued.isascii() and issued.isdecimal()
+                and len(digest) == 64 and all(ch in "0123456789abcdef" for ch in digest))
     if key == "clock.read":
         try:
             return expected == "local" and datetime.strptime(result.value, "%H:%M:%S").strftime("%H:%M:%S") == result.value
@@ -160,7 +165,15 @@ class WindowsWorker:
         cancelled = Event()
 
         def perform():
-            if authorization.proposal.capability_id == "pc.set_volume":
+            key = authorization.proposal.capability_id
+            if key in _DESKTOP_EFFECTS:
+                with desktop_effect_reservation() as acquired:
+                    if not acquired or cancelled.is_set():
+                        return WorkerResult(correlation, key, ResultStatus.FAILED, EffectState.NONE,
+                                            problem=RuntimeProblem("windows_desktop_unavailable"),
+                                            arguments=authorization.proposal.arguments)
+                    return self._perform(authorization, cancelled, correlation, admit)
+            if key == "pc.set_volume":
                 # Share physical access with direct volume controls. The live
                 # Core check then occurs after acquiring this lock and target.
                 with self._volume_lock:
