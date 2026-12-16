@@ -317,6 +317,7 @@ REQUIRED_TESTS = frozenset({
     "test_memory.MemoryTests.test_foreign_database_and_unknown_schema_fail_without_overwrite",
     "test_groq_adapter.GroqAdapterTests.test_groq_free_route_works_without_local_engine_and_uses_profile_secret",
     "test_groq_adapter.GroqAdapterTests.test_explicit_comparison_settings_preserve_default_and_wire_contract",
+    "test_groq_adapter.GroqAdapterTests.test_strict_brain_schema_is_opt_in_and_uses_canonical_fields",
     "test_groq_adapter.GroqAdapterTests.test_groq_json_and_invalid_response",
     "test_gemini_adapter.GeminiAdapterTests.test_gemini_free_route_uses_own_profile_key",
     "test_gemini_adapter.GeminiAdapterTests.test_gemini_json_and_invalid_response",
