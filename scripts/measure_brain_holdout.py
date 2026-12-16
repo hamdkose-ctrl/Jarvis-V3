@@ -56,7 +56,7 @@ def collect_model_event(events, event):
     if event.model is not None:
         events.append({"event": event.event, "status": event.status.value,
                        "duration_ms": event.duration_ms,
-                       "problem": None if event.problem is None else event.problem.value,
+                       "problem": None if event.problem is None else event.problem.code,
                        **event.model.fields()})
 
 
