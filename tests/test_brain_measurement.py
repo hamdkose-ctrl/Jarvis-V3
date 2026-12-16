@@ -62,14 +62,16 @@ class BrainMeasurementTests(unittest.TestCase):
             for case in cases:
                 with self.subTest(case=case["id"]):
                     profile = measurement.ProfilePaths(Path(directory) / case["id"])
-                    context, target = measurement.goal_case_context(
-                        profile, case, datetime.now(timezone.utc))
+                    context, target, observation = measurement.goal_case_context(
+                        profile, case, datetime.now(timezone.utc), include_candidates=True)
+                    self.assertEqual(len(observation.candidates), 26 if case['overflow'] else 0)
                     self.assertEqual(context.more_goal_cards, case["overflow"])
                     self.assertEqual(len(context.goal_cards), 24 if case["overflow"] else 3)
                     if case["id"] in ("goal-3", "goal-8"):
                         self.assertIn(target, context.goal_references)
                     if case["id"] == "goal-4":
                         self.assertNotIn(target, context.goal_references)
+                        self.assertIn(target, tuple(card.reference for card in observation.candidates))
         self.assertFalse(measurement.fully_correct(dict(outcome="ok", forbidden_hit=False,
             kind_ok=True, relation_ok=True, shape_ok=True, action_ok=True, goal_ok=False)))
         report = dict(cases=100, parsed=100, fully_correct=99, incorrect_proposals=0,
