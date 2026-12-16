@@ -56,6 +56,71 @@ async def probe(executable):
                     "aria_snapshot_contains_password_value": "PASSWORD_FIXTURE" in snapshot,
                     "aria_snapshot_contains_opacity_zero": "OPACITY_FIXTURE" in snapshot,
                 }
+                # Browser-native snapshot is a comparison candidate, not a
+                # replacement reader. Never forward the raw string table.
+                cdp = await context.new_cdp_session(page)
+                try:
+                    raw = await cdp.send("DOMSnapshot.captureSnapshot", {
+                        "computedStyles": ["visibility", "opacity"],
+                    })
+                    strings = raw["strings"]
+                    layout = raw["documents"][0]["layout"]
+                    layout_text = {strings[index] for index in layout["text"] if index >= 0}
+                    result.update({
+                        "cdp_raw_contains_private": "PRIVATE_FIXTURE" in strings,
+                        "cdp_raw_contains_password": "PASSWORD_FIXTURE" in strings,
+                        "cdp_layout_contains_opacity_zero": "OPACITY_FIXTURE" in layout_text,
+                        "cdp_layout_contains_aria_hidden": "ARIA_FIXTURE" in layout_text,
+                        "cdp_layout_contains_display_none": "HIDDEN_FIXTURE" in layout_text,
+                    })
+                    del raw, strings, layout, layout_text
+                    # A page can replace its own DOM accessor. Compare with
+                    # the browser's separate JS world, not a second parser.
+                    await page.evaluate("""() => Object.defineProperty(
+                        HTMLElement.prototype, 'innerText', {
+                            configurable: true, get: () => 'SPOOF_FIXTURE'
+                        })""")
+                    result["main_world_spoofed"] = await page.evaluate(
+                        "document.querySelector('main').innerText") == "SPOOF_FIXTURE"
+                    frame = (await cdp.send("Page.getFrameTree"))["frameTree"]["frame"]
+                    world = await cdp.send("Page.createIsolatedWorld", {
+                        "frameId": frame["id"], "worldName": "jarvis-probe"})
+                    native = await cdp.send("Runtime.evaluate", {
+                        "expression": "document.querySelector('main').innerText",
+                        "contextId": world["executionContextId"], "returnByValue": True})
+                    result["isolated_world_preserves_native_date"] = (
+                        "2026-12-15" in native["result"].get("value", ""))
+                    result["isolated_world_rejects_accessor_spoof"] = (
+                        "SPOOF_FIXTURE" not in native["result"].get("value", ""))
+                    del native
+                finally:
+                    await cdp.detach()
+
+                # A locator can resolve a different physical node after a
+                # rerender. Keep the experiment in the synthetic page.
+                await page.set_content('<button>Onayla</button>')
+                locator = page.get_by_role("button", name="Onayla", exact=True)
+                old = await locator.element_handle()
+                try:
+                    await page.evaluate("""() => {
+                        const next = document.createElement('button');
+                        next.textContent = 'Onayla';
+                        next.onclick = () => { document.body.dataset.clicked = 'new'; };
+                        document.querySelector('button').replaceWith(next);
+                    }""")
+                    result["old_node_connected"] = await old.evaluate("el => el.isConnected")
+                    try:
+                        await old.click(timeout=500)
+                        result["old_node_click_rejected"] = False
+                    except Error:
+                        result["old_node_click_rejected"] = True
+                    result["no_replacement_click_from_old_handle"] = await page.evaluate(
+                        "!document.body.dataset.clicked")
+                    await locator.click(timeout=1000)
+                    result["locator_retargeted_replacement"] = await page.evaluate(
+                        "document.body.dataset.clicked === 'new'")
+                finally:
+                    await old.dispose()
                 handle = await page.evaluate_handle("document")
                 try:
                     before = page.url
