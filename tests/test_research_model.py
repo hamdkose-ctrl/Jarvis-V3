@@ -1,10 +1,14 @@
 import json
 import unittest
 from datetime import datetime, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from jarvis.provider import (MessageRole, ModelAccess, ModelClass, ModelReply,
-                             ModelRoute, OutputMode, ProviderError, ProviderProblem)
+                             ModelRoute, OutputMode, ProviderBinding, ProviderError,
+                             ProviderHub, ProviderProblem)
+from jarvis.paths import ProfilePaths
 from jarvis.request import Request, RequestSource
 from jarvis.research_model import propose_analysis, propose_research
 from jarvis.web_evidence import PageObservation
@@ -147,6 +151,58 @@ class ResearchModelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.evaluation.alternatives[0].score, Fraction(3, 10))
         self.assertEqual(len(provider.calls), 1)
         self.assertIs(provider.calls[0][0].task_class, ModelClass.RESEARCH)
+
+
+class LocalAdapter:
+    """Controlled transport; exercise the actual ProviderHub, not a mock hub."""
+
+    def __init__(self, raw):
+        self.raw = raw
+        self.calls = []
+
+    async def generate(self, route, call, *, credential):
+        self.calls.append((route, call, credential))
+        return ModelReply(route.model_id, self.raw, route.provider_id)
+
+
+class ResearchProviderIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    def test_catalog_reuses_explicit_local_route_without_new_default(self):
+        from jarvis.provider_catalog import provider_hub
+        hub = provider_hub()
+        local = hub.route_for(ModelClass.BRAIN, provider_id="llama.cpp",
+                              model_id="qwen2.5-coder:7b")
+        self.assertEqual(hub.route_for(ModelClass.RESEARCH, provider_id=local.provider_id,
+                                       model_id=local.model_id), local)
+        self.assertEqual([r for r in hub.routes() if r.access is ModelAccess.LOCAL], [local])
+        self.assertEqual(hub.alternatives_for(local, ModelClass.RESEARCH), ())
+        self.assertIs(hub.route_for(ModelClass.BRAIN).access, ModelAccess.FREE_REMOTE)
+
+    async def test_real_provider_hub_and_wire_bind_source(self):
+        page = observation()
+        adapter = LocalAdapter(json.dumps(response(page)))
+        hub = ProviderHub((ProviderBinding(ROUTE, adapter, (ModelClass.RESEARCH,)),))
+        with TemporaryDirectory() as root:
+            profile = ProfilePaths(Path(root).resolve() / "test")
+            result = await propose_research(hub, profile, request(), route=ROUTE,
+                                            goal="ölçümler", observations=(page,))
+        self.assertEqual(result.findings[0].citations[0].span.extract(page), "12")
+        self.assertEqual(len(adapter.calls), 1)
+        self.assertEqual(adapter.calls[0][0], ROUTE)
+        self.assertIsNone(adapter.calls[0][2])
+
+    async def test_real_provider_hub_rejects_remote_even_when_route_claims_local(self):
+        remote = ModelRoute(ROUTE.provider_id, ROUTE.model_id, ModelAccess.FREE_REMOTE)
+        adapter = LocalAdapter("{}")
+        hub = ProviderHub((ProviderBinding(remote, adapter, (ModelClass.RESEARCH,)),))
+        with TemporaryDirectory() as root:
+            profile = ProfilePaths(Path(root).resolve() / "test")
+            for route, problem in ((remote, ProviderProblem.SENSITIVE_INPUT),
+                                   (ROUTE, ProviderProblem.UNAVAILABLE)):
+                with self.subTest(route=route), self.assertRaises(ProviderError) as raised:
+                    await propose_research(hub, profile, request(), route=route,
+                                           goal="ölçümler", observations=(observation(),))
+                self.assertIs(raised.exception.problem, problem)
+        self.assertEqual(adapter.calls, [])
 
 
 if __name__ == "__main__":

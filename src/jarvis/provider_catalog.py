@@ -18,9 +18,9 @@ def provider_hub() -> ProviderHub:
     technical = (ModelClass.MATH, ModelClass.CODE)
     text_classes = (*general, *technical)
     return ProviderHub((
-        # Explicit local Brain candidate only; no default, remote fallback or quality claim.
+        # Explicit local Brain/research candidate; no default, fallback or quality claim.
         ProviderBinding(ModelRoute("llama.cpp", MODEL, ModelAccess.LOCAL),
-                        LlamaCppAdapter(), (ModelClass.BRAIN,)),
+                        LlamaCppAdapter(), (ModelClass.BRAIN, ModelClass.RESEARCH)),
         # Explicit developer diagnostics only; neither default nor fallback.
         ProviderBinding(gemini, GeminiAdapter(), text_classes),
         ProviderBinding(cloudflare, CloudflareAdapter(), text_classes),
