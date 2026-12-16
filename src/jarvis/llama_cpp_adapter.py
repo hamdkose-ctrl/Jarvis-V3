@@ -172,7 +172,7 @@ async def _research_output_budget(process, port, payload, key):
     remaining = _CONTEXT_TOKENS - tokens - 1
     if remaining < _RESEARCH_MIN_OUTPUT:
         raise ProviderError(ProviderProblem.CONTEXT_LIMIT)
-    return remaining
+    return tokens, remaining
 
 
 def _stop(process):
@@ -222,11 +222,12 @@ class LlamaCppAdapter:
                            for m in call.messages], "stream": False}
                 if call.output is OutputMode.JSON:
                     payload["response_format"] = {"type": "json_object"}
+                budget = None
                 if call.task_class is ModelClass.RESEARCH:
-                    payload = dict(payload, max_tokens=await _research_output_budget(
-                        process, port, payload, key))
+                    budget = await _research_output_budget(process, port, payload, key)
+                    payload = dict(payload, max_tokens=budget[1])
                 result = await _request_owned(process, port, payload, key)
-                return self._result(route, call, result)
+                return self._result(route, call, result, research_budget=budget)
         except TimeoutError:
             raise ProviderError(ProviderProblem.TIMEOUT) from None
         except (OSError, subprocess.SubprocessError, KeyError):
@@ -262,11 +263,25 @@ class LlamaCppAdapter:
         raise ProviderError(ProviderProblem.UNAVAILABLE)
 
     @staticmethod
-    def _result(route, call, result):
+    def _result(route, call, result, *, research_budget=None):
         choices, usage = result.get("choices"), result.get("usage")
         if (type(choices) is not list or len(choices) != 1 or type(choices[0]) is not dict
                 or choices[0].get("finish_reason") != "stop" or type(usage) is not dict):
             raise ProviderError(ProviderProblem.INVALID_RESPONSE)
+        if call.task_class is ModelClass.RESEARCH:
+            # This pinned engine reports the actual task input and decoded token
+            # counts. Never accept a draft whose generation disagrees with the
+            # same-process preflight, or exceeded its admitted output budget.
+            if research_budget is None:
+                raise ProviderError(ProviderProblem.INVALID_RESPONSE)
+            expected_input, max_output = research_budget
+            actual_input = usage.get("prompt_tokens")
+            actual_output = usage.get("completion_tokens")
+            if (type(actual_input) is not int or actual_input != expected_input
+                    or type(actual_output) is not int or not 0 < actual_output <= max_output
+                    or type(usage.get("total_tokens")) is not int
+                    or usage["total_tokens"] != actual_input + actual_output):
+                raise ProviderError(ProviderProblem.INVALID_RESPONSE)
         message = choices[0].get("message")
         if type(message) is not dict or message.get("role") != "assistant" or message.get("tool_calls"):
             raise ProviderError(ProviderProblem.INVALID_RESPONSE)

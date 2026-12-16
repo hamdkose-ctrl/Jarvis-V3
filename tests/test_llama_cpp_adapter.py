@@ -199,7 +199,8 @@ class LocalEngineTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_research_counts_template_once_and_caps_generation_on_same_engine(self):
         self.call = replace(self.call, task_class=ModelClass.RESEARCH)
-        good = self.http.return_value
+        good = dict(self.http.return_value,
+                    usage={"prompt_tokens": 2048, "completion_tokens": 2, "total_tokens": 2050})
         self.http.side_effect = [{"object": "response.input_tokens", "input_tokens": 2048}, good]
         result = await self.invoke()
         self.assertEqual(result.text, "{}")
@@ -236,9 +237,30 @@ class LocalEngineTests(unittest.IsolatedAsyncioTestCase):
                                  {"model": self.route.model_id,
                                   "choices": [{"finish_reason": "stop", "message": {
                                       "role": "assistant", "content": "{}"}}],
-                                  "usage": {"prompt_tokens": 3071, "completion_tokens": 2}}]
+                                  "usage": {"prompt_tokens": 3071, "completion_tokens": 2,
+                                            "total_tokens": 3073}}]
         self.assertEqual((await self.invoke()).text, "{}")
         self.assertEqual(self.http.await_args.args[2]["max_tokens"], 1024)
+
+    async def test_research_generation_usage_must_match_actual_preflight_and_budget(self):
+        self.call = replace(self.call, task_class=ModelClass.RESEARCH)
+        valid = {"prompt_tokens": 2048, "completion_tokens": 2, "total_tokens": 2050}
+        for usage in (valid | {"prompt_tokens": 2047},
+                      valid | {"completion_tokens": 2048, "total_tokens": 4096},
+                      valid | {"completion_tokens": True},
+                      valid | {"prompt_tokens": None},
+                      valid | {"completion_tokens": 0, "total_tokens": 2048},
+                      valid | {"total_tokens": 2051},
+                      {key: value for key, value in valid.items() if key != "total_tokens"}):
+            self.http.reset_mock()
+            self.http.side_effect = [{"object": "response.input_tokens", "input_tokens": 2048},
+                                     dict(self.http.return_value, usage=usage)]
+            with self.subTest(usage=usage), self.assertRaises(ProviderError) as err:
+                await self.invoke()
+            self.assertIs(err.exception.problem, ProviderProblem.INVALID_RESPONSE)
+            self.assertEqual(self.http.await_count, 2)
+        self.assertEqual(self.spawn.call_count, 7)
+        self.assertEqual(self.stop.call_count, 7)
 
     def test_token_count_endpoint_uses_same_peer_fence(self):
         from jarvis.llama_cpp_adapter import _post_owned
