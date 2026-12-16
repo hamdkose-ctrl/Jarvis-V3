@@ -154,6 +154,34 @@ class BrainDecideTests(BrainCase):
                             lookup_record=lambda target: self.memory.match_record(
                                 self.conversation, context.request, label=target.label, mention=target.mention))
 
+    async def test_catalog_overflow_fails_before_model_call(self):
+        from jarvis.brain import MAX_CATALOG_BYTES
+        huge = replace(capability(), capability_id="x" * (MAX_CATALOG_BYTES + 1))
+        catalog = Catalog(CapabilityHub((huge,)),
+                          (CatalogEntry(huge.capability_id, "Dosya", "Dosya aç"),))
+        context = self.ask("Dosyayı aç")
+        with self.assertRaisesRegex(BrainContractError, "catalog_context_limit"):
+            await decide(self.providers, self.profile, context, catalog, route=self.route)
+        self.assertEqual(self.adapter.calls, [])
+
+    async def test_last_catalog_capability_uses_normal_decision_contract(self):
+        distractors = tuple(replace(capability(), capability_id=f"other.read{index}")
+                            for index in range(198))
+        target = capability()
+        capabilities = distractors + (replace(target, capability_id="other.read198"), target)
+        catalog = Catalog(CapabilityHub(capabilities), tuple(
+            CatalogEntry(cap.capability_id, cap.summary, "Dosya işlemi") for cap in capabilities))
+        context = self.ask("a.txt dosyasını aç")
+        self.adapter.answer = self.decision(
+            context.request, kind="task", relation="new", task_shape="direct",
+            domain_id="files", expert_id="files", intent="Dosya aç",
+            action={"capability_id": target.capability_id,
+                    "arguments": [{"name": "target", "value": "a.txt"}]})
+        turn = await decide(self.providers, self.profile, context, catalog, route=self.route)
+        self.assertEqual(turn.decision.action.capability_id, target.capability_id)
+        self.assertEqual(len(self.adapter.calls), 1)
+        self.assertIn("files.open | (target:text)", self.adapter.calls[0][1].messages[0].text)
+
     async def test_remote_reply_does_not_send_saved_preference_without_memory_consent(self):
         self.memory.set_preference("fixture-style", "STYLE_MARKER_725",
                                    updated_at=datetime.now(timezone.utc))
