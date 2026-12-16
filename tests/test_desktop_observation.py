@@ -259,6 +259,69 @@ class DesktopObservationTests(unittest.TestCase):
                 device.activate_packaged_window(binding, admit=lambda _: False)
             native.assert_not_called()
 
+    def test_activate_hosted_calculator_never_accepts_a_replaced_or_ambiguous_child(self):
+        from dataclasses import replace
+        from unittest.mock import Mock
+
+        system = Path("C:/Windows/System32")
+        original = observation()
+        frame = replace(original, class_name="ApplicationFrameWindow", identity=replace(
+            original.identity, path=system / "ApplicationFrameHost.exe"))
+        child = replace(observation(handle=202, pid=84), class_name="Windows.UI.Core.CoreWindow",
+                        application_model_id=desktop.PACKAGED_APPLICATIONS["calculator"])
+        reused = replace(child, identity=replace(child.identity, process_started=555))
+        device = desktop.WindowsDevice()
+
+        for phase, fault, calls in (
+                ("before admission", "reused", 0),
+                ("during admission", "ambiguous", 0),
+                ("during admission", "reused", 0),
+                ("after activation", "reused", 1),
+                ("after activation", "ambiguous", 1),
+                (None, None, 1)):
+            with self.subTest(phase=phase, fault=fault):
+                state = {"foreground": 101, "child": child, "handles": (202,)}
+
+                def inspect(handle, **kwargs):
+                    return frame if handle == 101 else state["child"]
+
+                def alter():
+                    if fault == "reused":
+                        state["child"] = reused
+                    else:
+                        state["handles"] = (202, 204)
+
+                def authorize(_):
+                    if phase == "during admission":
+                        alter()
+                    return True
+
+                def activate(handle):
+                    state["foreground"] = handle
+                    if phase == "after activation":
+                        alter()
+                    return True
+
+                admit = Mock(side_effect=authorize)
+                with patch.object(desktop, "_system_directory", return_value=system, create=True), \
+                        patch.object(desktop, "_core_window_handles", side_effect=lambda _: state["handles"],
+                                     create=True), \
+                        patch.object(desktop, "_foreground_handle", side_effect=lambda: state["foreground"]), \
+                        patch.object(desktop, "_inspect_window", side_effect=inspect), \
+                        patch.object(desktop, "_activate_window_once", side_effect=activate, create=True) as native, \
+                        patch.object(desktop, "time", return_value=1000):
+                    binding = "calculator|" + device.packaged_switch_token("calculator")
+                    state["foreground"] = 303
+                    if phase == "before admission":
+                        alter()
+                    if phase is None:
+                        self.assertTrue(device.activate_packaged_window(binding, admit=admit))
+                    else:
+                        with self.assertRaises(OSError):
+                            device.activate_packaged_window(binding, admit=admit)
+                    self.assertEqual(native.call_count, calls)
+                    self.assertEqual(admit.call_count, int(phase != "before admission"))
+
     def test_failed_enumeration_is_not_empty_desktop(self):
         with patch.object(desktop, "_foreground_handle", return_value=None), \
                 patch.object(desktop, "_enumerate_handles", side_effect=OSError("failed")):
