@@ -369,6 +369,83 @@ class ControlObservationTests(unittest.TestCase):
         self.assertEqual(child.returncode, 0, child.stderr)
         self.assertEqual(json.loads(child.stdout), [True, False, False, False])
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows PowerShell UI Automation write guard")
+    def test_native_write_guard_rejects_late_focus_root_and_expiry(self):
+        import json
+        import subprocess
+        from textwrap import dedent
+
+        source = desktop._UIA_READ
+        guard = "function SelectionIsCurrent {" + source.split("function SelectionIsCurrent {", 1)[1].split(
+            "        if (-not (SelectionCanApply))", 1)[0]
+        write = source.split("        [Console]::Out.Flush()\n", 1)[1].split(
+            "            if ($null -ne $peerPattern -and $peerPattern.Current.IsReadOnly)", 1)[0]
+        self.assertIn("$fieldPattern.SetValue", write)
+        prefix = dedent("""
+            $ErrorActionPreference='Stop'
+            Add-Type -Name Foreground -Namespace JarvisInterop -MemberDefinition @"
+            public static long Active = 101;
+            public static System.IntPtr GetForegroundWindow() { return new System.IntPtr(Active); }
+            "@
+            function FakeRoot($runtime) {
+                $o=[pscustomobject]@{Current=[pscustomobject]@{ProcessId=42}; Runtime=$runtime}
+                $o|Add-Member ScriptMethod GetRuntimeId { $this.Runtime }
+                return $o
+            }
+            function ReadWindowRoot { return $script:fakeRoot }
+            function ControlIsCurrent($control,$binding) { return $true }
+        """)
+        body = dedent("""
+            $records=@()
+            foreach($scenario in @('positive','after_ready','during_value','root_during_value','expiry_during_value','wrong_reply')) {
+                $script:fakeRoot=FakeRoot @(42,1)
+                [JarvisInterop.Foreground]::Active=101
+                $process=[pscustomobject]@{HasExited=$false}
+                $request=[pscustomobject]@{handle=101;pid=42;peer=$null;
+                    selection=[pscustomobject]@{root_id=@(42,1); expires_at=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()+60;pattern='value';text='synthetic new'}}
+                $chosen=[pscustomobject]@{}
+                $script:writes=0
+                $script:stored='synthetic original'
+                $script:scenario=$scenario
+                $peerPattern=$null
+                $pattern=[pscustomobject]@{}
+                $pattern|Add-Member ScriptProperty Current {
+                    if($script:scenario -ceq 'during_value'){[JarvisInterop.Foreground]::Active=102}
+                    if($script:scenario -ceq 'root_during_value'){$script:fakeRoot=FakeRoot @(42,9)}
+                    if($script:scenario -ceq 'expiry_during_value'){$request.selection.expires_at=0}
+                    [pscustomobject]@{Value=$script:stored;IsReadOnly=$false}
+                }
+                $pattern|Add-Member ScriptMethod SetValue {
+                    param($value); $script:writes++; $script:stored=$value
+                }
+                if(-not (SelectionCanApply)){throw 'fixture not ready'}
+                if($scenario -ceq 'after_ready'){[JarvisInterop.Foreground]::Active=102}
+                $reply=if($scenario -ceq 'wrong_reply'){'DENY'}else{'APPLY'}
+                [Console]::SetIn([IO.StringReader]::new($reply))
+                $failure=''
+                try {
+        """)
+        suffix = dedent("""
+                        WriteField $pattern $request.selection.text
+                    }
+                } catch { $failure=$_.Exception.Message }
+                $records += [pscustomobject]@{scenario=$scenario;writes=$script:writes;unchanged=$script:stored -ceq 'synthetic original';why=$failure}
+            }
+            $records | ConvertTo-Json -Compress
+        """)
+        child = subprocess.run([str(desktop._system_powershell()), "-NonInteractive", "-NoProfile",
+                                "-Command", prefix + guard + body + write + suffix],
+                               capture_output=True, text=True, timeout=15,
+                               creationflags=subprocess.CREATE_NO_WINDOW)
+        self.assertEqual(child.returncode, 0, child.stderr)
+        cases = json.loads(child.stdout)
+        self.assertEqual([case["writes"] for case in cases], [1, 0, 0, 0, 0, 0])
+        self.assertEqual([case["unchanged"] for case in cases], [False, True, True, True, True, True])
+        not_admitted = "selection not admitted or target changed"
+        changed = "target changed or expired before write"
+        self.assertEqual([case["why"] for case in cases],
+                         ["", not_admitted, changed, changed, changed, not_admitted])
+
     def test_expired_observation_cannot_reach_apply(self):
         import io
         import json

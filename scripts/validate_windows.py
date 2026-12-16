@@ -24,6 +24,7 @@ REQUIRED_TESTS = frozenset({
     "test_application.ApplicationTests.test_text_rename_denies_late_destination_and_cannot_rename_unadmitted_source",
     "test_application.ApplicationTests.test_typed_text_rename_round_trips_same_file_without_overwrite",
     "test_desktop_observation.ControlObservationTests.test_native_last_guard_rechecks_root_and_focus_before_effect",
+    "test_desktop_observation.ControlObservationTests.test_native_write_guard_rejects_late_focus_root_and_expiry",
     "test_application.ApplicationTests.test_typed_window_effect_uses_one_admission_and_verified_receipt",
     "test_desktop_observation.DesktopObservationTests.test_packaged_window_can_minimize_then_restore_only_same_observed_window",
     "test_application.ApplicationTests.test_typed_packaged_app_receipt_requires_verified_identity",
