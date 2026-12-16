@@ -1,8 +1,9 @@
 import unittest
+from dataclasses import replace
 from datetime import datetime, timezone
 from fractions import Fraction
 
-from jarvis.research_draft import bind_analysis_draft
+from jarvis.research_draft import bind_analysis_draft, render_analysis_draft
 from jarvis.web_evidence import PageObservation
 
 
@@ -55,3 +56,31 @@ class AnalysisDraftTests(unittest.TestCase):
         raw["alternatives"][0]["scores"][0]["value"] = True
         with self.assertRaises(ValueError):
             bind_analysis_draft(raw, (PAGE,))
+
+    def test_render_exposes_exact_calculation_assumptions_and_sources(self):
+        draft = bind_analysis_draft(payload(), (PAGE,))
+        output = render_analysis_draft(draft, (PAGE,))
+        for part in ('Kesin hesaplanan puan: 3/10', 'Ağırlık: 2', 'Ölçek varsayımı:',
+                     'Kaynaklı model yorumu: "Ölçülen fiyatın yorumu"',
+                     'Kaynaksız varsayım: "Henüz ölçülmedi"', 'Kaynak alıntısı: "12"',
+                     PAGE.url, 'Eksik bilgi: "Kalite ölçümü eksik"', 'henüz doğrulanmadı'):
+            self.assertIn(part, output)
+
+    def test_render_rejects_tampered_score_or_missing_basis(self):
+        draft = bind_analysis_draft(payload(), (PAGE,))
+        row = draft.evaluation.alternatives[0]
+        altered = replace(draft.evaluation, alternatives=(replace(row, score=Fraction(9, 10)),))
+        for candidate in (replace(draft, evaluation=altered), replace(draft, bases=draft.bases[:1]),
+                          replace(draft, bases=draft.bases + draft.bases[:1])):
+            with self.assertRaises(ValueError):
+                render_analysis_draft(candidate, (PAGE,))
+
+    def test_render_rejects_missing_source_and_preserves_ties(self):
+        raw = payload()
+        raw["alternatives"].append(raw["alternatives"][0] | {"name": "B"})
+        draft = bind_analysis_draft(raw, (PAGE,))
+        with self.assertRaises(ValueError):
+            render_analysis_draft(draft, ())
+        output = render_analysis_draft(draft, (PAGE,))
+        self.assertEqual(output.count("Kesin hesaplanan puan: 3/10"), 2)
+        self.assertLess(output.index('Alternatif: "A"'), output.index('Alternatif: "B"'))

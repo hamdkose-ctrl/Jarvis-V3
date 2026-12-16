@@ -177,6 +177,19 @@ def new_search_candidates(draft: ResearchDraft, history: ResearchHistory) -> tup
     return tuple(candidates)
 
 
+def _quote(value):
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _citation_line(role, span, by_id):
+    if not isinstance(span, SourceSpan) or span.fingerprint not in by_id:
+        raise ValueError("missing source observation")
+    observation = by_id[span.fingerprint]
+    excerpt = span.extract(observation)
+    return (f"  {role}: {_quote(excerpt)} | URL: {_quote(observation.url)} | "
+            f"Gözlem: {observation.observed_at.isoformat()} | Aralık: {span.start}:{span.end}")
+
+
 def render_research_draft(draft: ResearchDraft, observations: tuple[PageObservation, ...], *,
                           history: ResearchHistory = ResearchHistory()) -> str:
     """Plain-text preview of an unaccepted draft, with exact observation citations.
@@ -190,17 +203,6 @@ def render_research_draft(draft: ResearchDraft, observations: tuple[PageObservat
     if not draft.findings and not draft.gaps:
         raise ValueError("empty research draft")
 
-    def quote(value):
-        return json.dumps(value, ensure_ascii=False)
-
-    def citation_line(role, span):
-        if not isinstance(span, SourceSpan) or span.fingerprint not in by_id:
-            raise ValueError("missing source observation")
-        observation = by_id[span.fingerprint]
-        excerpt = span.extract(observation)
-        return (f"  {role}: {quote(excerpt)} | URL: {quote(observation.url)} | "
-                f"Gözlem: {observation.observed_at.isoformat()} | Aralık: {span.start}:{span.end}")
-
     roles = {CitationRole.SUPPORT: "Destek önerisi", CitationRole.CONTRADICTION: "Çelişki önerisi",
              CitationRole.CONTEXT: "Bağlam önerisi"}
     dates = {DateRole.PUBLICATION: "Yayın tarihi alıntısı", DateRole.EVENT: "Olay tarihi alıntısı"}
@@ -208,20 +210,20 @@ def render_research_draft(draft: ResearchDraft, observations: tuple[PageObservat
     for finding in draft.findings:
         if not finding.citations:
             raise ValueError("finding has no observed citation")
-        lines.append(f"Bulgu önerisi: {quote(finding.statement)}")
+        lines.append(f"Bulgu önerisi: {_quote(finding.statement)}")
         for citation in finding.citations:
-            lines.append(citation_line(roles[citation.role], citation.span))
+            lines.append(_citation_line(roles[citation.role], citation.span, by_id))
     for date in draft.dates:
-        lines.append(citation_line(dates[date.role], date.span))
+        lines.append(_citation_line(dates[date.role], date.span, by_id))
     for gap in draft.gaps:
-        lines.append(f"Eksik bilgi: {quote(gap)}")
+        lines.append(f"Eksik bilgi: {_quote(gap)}")
     candidates = new_search_candidates(draft, history)
     for url in history.unread_urls:
-        lines.append(f"Okunamayan kaynak: {quote(url)}")
+        lines.append(f"Okunamayan kaynak: {_quote(url)}")
     for query in history.attempted_queries:
-        lines.append(f"Denenmiş arama: {quote(query)}")
+        lines.append(f"Denenmiş arama: {_quote(query)}")
     for query in candidates:
-        lines.append(f"Yeni arama önerisi: {quote(query)}")
+        lines.append(f"Yeni arama önerisi: {_quote(query)}")
     return "\n".join(lines)
 
 
@@ -275,3 +277,43 @@ def bind_analysis_draft(payload: dict, observations: tuple[PageObservation, ...]
     evaluation = evaluate_alternatives(tuple(criteria), tuple(alternatives))
     return AnalysisDraft(evaluation, tuple(bases), tuple(
         _text(gap, 1000) for gap in _items(data["gaps"], 32)))
+
+
+def render_analysis_draft(draft: AnalysisDraft, observations: tuple[PageObservation, ...]) -> str:
+    """Present model rationale separately from exact, reproducible arithmetic.
+
+    All input scores, weights and normalizations remain proposed assumptions.
+    Recheck the evaluation and source bindings, never promote a draft to a
+    completed result. No second model call or independent source claim.
+    """
+    if not isinstance(draft, AnalysisDraft) or not isinstance(draft.evaluation, Evaluation):
+        raise ValueError("analysis draft required")
+    by_id = _observation_map(observations)
+    evaluation = draft.evaluation
+    verified = evaluate_alternatives(evaluation.criteria, tuple(row.alternative for row in evaluation.alternatives))
+    if verified != evaluation:
+        raise ValueError("analysis arithmetic mismatch")
+    if type(draft.bases) is not tuple or not all(isinstance(b, ScoreBasis) for b in draft.bases):
+        raise ValueError("invalid analysis bases")
+    bases = {(b.alternative, b.criterion): b for b in draft.bases}
+    expected = {(row.alternative.name, criterion.name) for row in evaluation.alternatives
+                for criterion in evaluation.criteria}
+    if len(bases) != len(draft.bases) or bases.keys() != expected:
+        raise ValueError("incomplete or duplicate analysis basis")
+    lines = ["Analiz taslağı — model varsayımları; kaynak anlamı ve bağımsızlığı henüz doğrulanmadı.",
+             "Hesap: ağırlıklı puan toplamı / ağırlık toplamı (0–1 ölçeği)."]
+    for criterion in evaluation.criteria:
+        lines.append(f"Ölçüt: {_quote(criterion.name)} | Ağırlık: {criterion.weight} | Ölçek varsayımı: {_quote(criterion.basis)}")
+    for row in evaluation.alternatives:
+        lines.append(f"Alternatif: {_quote(row.alternative.name)} | Kesin hesaplanan puan: {row.score}")
+        scores = dict(row.alternative.scores)
+        for criterion in evaluation.criteria:
+            basis = bases[row.alternative.name, criterion.name]
+            _text(basis.explanation, 1000)
+            label = "Kaynaklı model yorumu" if basis.sources else "Kaynaksız varsayım"
+            lines.append(f"  {_quote(criterion.name)}: {scores[criterion.name]} | {label}: {_quote(basis.explanation)}")
+            for span in basis.sources:
+                lines.append(_citation_line("Kaynak alıntısı", span, by_id))
+    for gap in draft.gaps:
+        lines.append(f"Eksik bilgi: {_quote(_text(gap, 1000))}")
+    return "\n".join(lines)
