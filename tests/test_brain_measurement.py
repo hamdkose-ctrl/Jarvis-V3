@@ -12,6 +12,27 @@ spec.loader.exec_module(measurement)
 
 
 class BrainMeasurementTests(unittest.TestCase):
+    def test_comparison_is_explicit_and_leaves_other_routes_unchanged(self):
+        hub = measurement.provider_hub()
+        route = hub.route_for(measurement.ModelClass.BRAIN, provider_id="groq",
+                              model_id="openai/gpt-oss-20b")
+        self.assertEqual(measurement.comparison_hub(hub, route, None), (hub, None))
+        for mode, (budget, effort) in measurement.GROQ_COMPARISONS.items():
+            candidate, report = measurement.comparison_hub(hub, route, mode)
+            self.assertEqual(report, {"mode": mode, "max_completion_tokens": budget,
+                                      "reasoning_effort": effort})
+            self.assertEqual(candidate.routes(), hub.routes())
+            self.assertEqual(candidate.alternatives, hub.alternatives)
+            for old, new in zip(hub.bindings, candidate.bindings):
+                if old.route == route:
+                    self.assertIsNot(old.adapter, new.adapter)
+                else:
+                    self.assertIs(old.adapter, new.adapter)
+        for other in hub.routes():
+            if other != route:
+                with self.assertRaises(ValueError):
+                    measurement.comparison_hub(hub, other, "budget")
+
     def test_corpus_gate_distinguishes_complete_failed_and_unmeasured(self):
         report = {"cases": 100, "parsed": 100, "fully_correct": 95,
                   "incorrect_proposals": 0, "forbidden_kind_hits": 0}
