@@ -255,6 +255,16 @@ async def probe(executable):
                     }""")
                     _, fields = await form_fields("f")
                     result["explicitly_hidden_field_rejected"] = not fields
+                    for key, markup in (
+                        ("clipped_field", '<input id="q" name="q" style="clip-path:inset(100%)">'),
+                        ("clipped_wrapper", '<div style="clip-path:inset(100%)"><input id="q" name="q"></div>'),
+                        ("custom_wrapper", '<x-private><input id="q" name="q"></x-private>'),
+                        ("transparent_field", '<input id="q" name="q" style="color:transparent">'),
+                        ("normal_wrapper", '<div><input id="q" name="q"></div>'),
+                    ):
+                        await page.set_content(form.replace('<input id="q" name="q" type="search">', markup))
+                        _, fields = await form_fields("f")
+                        result[f"field_render_{key}"] = bool(fields) == (key == "normal_wrapper")
                     await page.set_content(form.replace('id="f"', 'id="f:1"').replace('for="q"', 'for="q.1"').replace('id="q"', 'id="q.1"'))
                     _, fields = await form_fields("f:1")
                     result["escaped_unique_form_field_supported"] = len(fields) == 1
@@ -268,6 +278,14 @@ async def probe(executable):
                         ("ordinary_text", "<main>Rapor <b>12</b></main>"),
                         ("custom_ancestor", "<x-private><main>private</main></x-private>"),
                         ("overridden_hidden", '<main>public <span hidden style="display:inline">private</span></main>'),
+                        ("clipped", '<main>public <span style="clip-path:inset(100%)">private</span></main>'),
+                        ("clipped_ancestor", '<div style="clip-path:inset(100%)"><main>private</main></div>'),
+                        ("transparent", '<main>public <span style="color:transparent">private</span></main>'),
+                        ("transparent_modern", '<main>public <span style="color:color(display-p3 0 0 0 / 0)">private</span></main>'),
+                        ("transparent_fill", '<main>public <span style="-webkit-text-fill-color:transparent">private</span></main>'),
+                        ("masked", '<main>public <span style="mask-image:linear-gradient(transparent,transparent)">private</span></main>'),
+                        ("filter_opacity", '<main>public <span style="filter:opacity(0)">private</span></main>'),
+                        ("legacy_clip", '<main>public <span style="position:absolute;clip:rect(0px,0px,0px,0px)">private</span></main>'),
                     ):
                         await page.set_content(html)
                         frame = (await cdp.send("Page.getFrameTree"))["frameTree"]["frame"]
@@ -304,6 +322,13 @@ if __name__ == "__main__":
         "explicitly_hidden_field_rejected", "escaped_unique_form_field_supported",
         "shared_text_guard_ordinary_text", "shared_text_guard_custom_ancestor",
         "shared_text_guard_overridden_hidden",
+        "shared_text_guard_clipped", "shared_text_guard_clipped_ancestor",
+        "shared_text_guard_transparent", "shared_text_guard_transparent_modern",
+        "shared_text_guard_transparent_fill", "shared_text_guard_masked",
+        "shared_text_guard_filter_opacity", "shared_text_guard_legacy_clip",
+        "field_render_clipped_field", "field_render_clipped_wrapper",
+        "field_render_custom_wrapper", "field_render_transparent_field",
+        "field_render_normal_wrapper",
     )
     if any(result.get(key) is not True for key in required):
         raise SystemExit(1)
