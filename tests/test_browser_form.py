@@ -1,11 +1,13 @@
 import unittest
+import json
+from hashlib import sha256
 from dataclasses import asdict, replace
 
 from jarvis.browser_observation import DocumentState, FormField, fill_form_field, observe_form_fields
 from test_browser_media import MediaSession, DOCUMENT
 
 
-FIELD = FormField("search", "q", "Ara", "text", "https://example.invalid/search", "get")
+FIELD = FormField("search", "q-id", "q", "Ara", "text", "https://example.invalid/search", "get")
 
 
 class FormSession(MediaSession):
@@ -21,7 +23,9 @@ class FormTests(unittest.TestCase):
         raw = {"url": DOCUMENT.url, "ready": "complete", "fields": [asdict(FIELD)]}
         self.assertEqual(observe_form_fields(FormSession((raw,)), expected=DOCUMENT, form_id="search"), (FIELD,))
         for fields in ([asdict(FIELD) | {"value": "private"}], [asdict(FIELD)] * 2,
-                       [asdict(FIELD) | {"form_id": "other"}], None):
+                       [asdict(FIELD) | {"form_id": "other"}],
+                       [asdict(FIELD), asdict(FIELD) | {"name": "other"}],
+                       [asdict(FIELD) | {"field_id": ""}], None):
             with self.subTest(fields=fields), self.assertRaises(ValueError):
                 observe_form_fields(FormSession((raw | {"fields": fields},)), expected=DOCUMENT, form_id="search")
 
@@ -36,6 +40,26 @@ class FormTests(unittest.TestCase):
                                       text="özel metin", admit=admit), True)
         self.assertEqual(session.operations(), ["inspect", "fill", "verify"])
         self.assertEqual(session.calls[-1][0], "Runtime.releaseObject")
+
+    def test_effect_identity_binds_field_and_exact_input_without_plaintext(self):
+        targets = []
+        for selected, text in ((FIELD, "özel metin"), (FIELD, "özel metin!"),
+                               (replace(FIELD, field_id="replacement"), "özel metin")):
+            session = FormSession((True, True, True))
+
+            def admit(target):
+                values = json.loads(target)
+                self.assertEqual(values[-2], asdict(selected))
+                self.assertEqual(values[-1], sha256(text.encode("utf-8")).hexdigest())
+                self.assertNotIn(text, target)
+                self.assertEqual(session.operations(), ["inspect"])
+                self.assertNotIn(text, repr(session.calls))
+                targets.append(target)
+                return True
+
+            self.assertIs(fill_form_field(session, expected=DOCUMENT, selected=selected,
+                                          text=text, admit=admit), True)
+        self.assertEqual(len(set(targets)), 3)
 
     def test_stale_denied_and_unmatched_field_never_fill(self):
         for expected, allowed, bound, responses in ((replace(DOCUMENT, loader_id="old"), True, True, (True,)),

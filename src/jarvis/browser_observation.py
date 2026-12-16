@@ -10,6 +10,7 @@ Navigation requires the existing Core admission and separately authorized URL/da
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from enum import StrEnum
+from hashlib import sha256
 import json
 from math import isfinite
 from time import monotonic, sleep
@@ -470,6 +471,7 @@ class FormField:
     """Public metadata for one explicitly labelled text field, never its value."""
 
     form_id: str = field(repr=False)
+    field_id: str = field(repr=False)
     name: str = field(repr=False)
     label: str = field(repr=False)
     kind: str
@@ -477,7 +479,7 @@ class FormField:
     method: str
 
     def __post_init__(self):
-        for name in ("form_id", "name", "label"):
+        for name in ("form_id", "field_id", "name", "label"):
             value = getattr(self, name)
             require_text(value, name)
             if len(value) > 500:
@@ -492,7 +494,7 @@ _FORM_META = """(f, e) => {
         document.querySelectorAll('#' + CSS.escape(f.id)).length !== 1 ||
         document.getElementById(f.id) !== f || !f.isConnected || !e.isConnected || e.form !== f || !e.name ||
         document.designMode === 'on' || e.matches(':disabled') || e.readOnly ||
-        e.closest('[inert],[aria-hidden="true" i],[contenteditable]') ||
+        e.closest('[hidden],[inert],[aria-hidden="true" i],[contenteditable]') ||
         !e.checkVisibility({opacityProperty:true, visibilityProperty:true,
                            contentVisibilityAuto:true})) return null;
     const kind = e instanceof HTMLTextAreaElement ? 'textarea' :
@@ -500,7 +502,7 @@ _FORM_META = """(f, e) => {
     if (!['text','search','textarea'].includes(kind)) return null;
     if (e.hasAttribute('autocomplete') && !['off','on'].includes(e.autocomplete)) return null;
     if (Array.from(f.elements).filter(x => x.name === e.name).length !== 1) return null;
-    if (!e.labels || e.labels.length !== 1 || !e.id ||
+    if (!e.labels || e.labels.length !== 1 || !e.id || e.id.length > 500 ||
         document.querySelectorAll('#' + CSS.escape(e.id)).length !== 1 ||
         e.labels[0].htmlFor !== e.id || e.labels[0].control !== e) return null;
     const safeText = """ + _PUBLIC_TEXT + """;
@@ -510,7 +512,7 @@ _FORM_META = """(f, e) => {
     const action = new URL(f.action);
     if (!['http:', 'https:'].includes(action.protocol) || action.username || action.password ||
         !['get','post'].includes(f.method) || f.action.length > 4096 || e.name.length > 500) return null;
-    return {form_id:f.id, name:e.name, label:label.trim(), kind, action:f.action, method:f.method};
+    return {form_id:f.id, field_id:e.id, name:e.name, label:label.trim(), kind, action:f.action, method:f.method};
 }"""
 
 _FORM_FIELDS = """id => {
@@ -535,11 +537,12 @@ def observe_form_fields(cdp, *, expected: DocumentState, form_id: str) -> tuple[
     raw = value.get("fields")
     if type(raw) is not list or len(raw) > 100:
         raise ValueError("form unavailable")
-    keys = {"form_id", "name", "label", "kind", "action", "method"}
+    keys = {"form_id", "field_id", "name", "label", "kind", "action", "method"}
     if any(type(item) is not dict or item.keys() != keys or item["form_id"] != form_id for item in raw):
         raise ValueError("invalid native form metadata")
     fields = tuple(FormField(**item) for item in raw)
-    if len({item.name for item in fields}) != len(fields):
+    if (len({item.name for item in fields}) != len(fields)
+            or len({item.field_id for item in fields}) != len(fields)):
         raise ValueError("ambiguous native form metadata")
     return fields
 
@@ -580,6 +583,8 @@ def fill_form_field(cdp, *, expected: DocumentState, selected: FormField, text: 
     event handlers and exclusive browser lease. Text is never returned or
     logged here. Unsupported fields fail closed; native input events may
     trigger page handlers, so this is not a guarantee against data exit.
+    The effect target binds the exact field ID and a digest of the input;
+    the caller must still authorize the actual payload and its provenance.
     None after admission means unconfirmed; never retry or retarget a node.
     """
     if not isinstance(expected, DocumentState) or not isinstance(selected, FormField) or not callable(admit):
@@ -590,6 +595,9 @@ def fill_form_field(cdp, *, expected: DocumentState, selected: FormField, text: 
     if selected.kind != "textarea" and '\n' in text:
         raise ValueError("multiline input requires textarea")
     length = len(text.encode("utf-16-le")) // 2
+    # Bind the exact input to the effect identity without including raw input.
+    # This is not a substitute for Core validating its provenance/data exit.
+    input_digest = sha256(text.encode("utf-8")).hexdigest()
     wanted = asdict(selected)
     identity, object_id = _bind_native(cdp, expected, f"({_FORM_BIND})({json.dumps(wanted)})")
 
@@ -606,7 +614,8 @@ def fill_form_field(cdp, *, expected: DocumentState, selected: FormField, text: 
         if not valid(cdp.send("Runtime.callFunctionOn", params("inspect"))):
             raise ValueError("form field no longer valid")
         command = params("fill")
-        target = json.dumps((*identity, object_id, wanted), sort_keys=True, separators=(",", ":"))
+        target = json.dumps((*identity, object_id, wanted, input_digest),
+                            sort_keys=True, separators=(",", ":"))
         if admit(target) is not True:
             raise ValueError("form effect not admitted")
         try:

@@ -233,6 +233,28 @@ async def probe(executable):
                             result[f"duplicate_{key}_metadata_rejected"] = not fields
                         finally:
                             await cdp.send("Runtime.releaseObject", {"objectId": object_id})
+                    # Same label/name but a different field identity cannot inherit
+                    # the previously observed metadata.
+                    await page.set_content(form)
+                    ctx, fields = await form_fields("f")
+                    old_field = fields[0]
+                    await page.evaluate("""() => {
+                        document.querySelector('input').id = 'replacement';
+                        document.querySelector('label').htmlFor = 'replacement';
+                    }""")
+                    raw = await cdp.send("Runtime.evaluate", {
+                        "expression": f"({_FORM_BIND})({json.dumps(old_field)})",
+                        "contextId": ctx, "returnByValue": True})
+                    result["changed_field_identity_rejected"] = raw["result"].get("value") is None
+                    _, fields = await form_fields("f")
+                    result["new_field_identity_observed"] = len(fields) == 1 and fields[0]["field_id"] == "replacement"
+                    await page.evaluate("""() => {
+                        const field = document.querySelector('input');
+                        field.hidden = true;
+                        field.style.display = 'inline';
+                    }""")
+                    _, fields = await form_fields("f")
+                    result["explicitly_hidden_field_rejected"] = not fields
                     await page.set_content(form.replace('id="f"', 'id="f:1"').replace('for="q"', 'for="q.1"').replace('id="q"', 'id="q.1"'))
                     _, fields = await form_fields("f:1")
                     result["escaped_unique_form_field_supported"] = len(fields) == 1
