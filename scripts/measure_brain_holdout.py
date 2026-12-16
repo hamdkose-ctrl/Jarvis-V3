@@ -131,7 +131,8 @@ def fully_correct(row):
             and row["kind_ok"] is True
             and all(row[field + "_ok"] is not False for field in ("relation", "shape", "action"))
             and row.get("communication_ok") is not False
-            and row.get("goal_ok") is not False)
+            and row.get("goal_ok") is not False
+            and row.get("local_effect_ok") is not False)
 
 
 def case_context(profile, case, now):
@@ -197,7 +198,10 @@ async def run_case(hub, profile, route, case, now, *, catalog=None, catalog_retr
     result = {"id": case["id"], "category": case["category"]}
     for field in ("kind", "relation", "shape"):
         result[field + "_ok"] = False if case.get("expect_" + field) else None
-    result["action_ok"] = False if "expect_action" in case else None
+    # Every current fixture has either an explicit typed expectation or no executable
+    # catalog. A missing expectation must not make an invented proposal unscored.
+    result["action_ok"] = False
+    result["local_effect_ok"] = False
     result["communication_ok"] = False if "expect_communication" in case else None
     result["goal_ok"] = False if "expect_goal" in case else None
     result["target_visible"] = (expected_goal in context.goal_references if expected_goal else None)
@@ -237,17 +241,18 @@ async def run_case(hub, profile, route, case, now, *, catalog=None, catalog_retr
         result["goal_ok"] = (chosen == (expected_goal,) if expected_goal else not chosen)
         if expected_goal is None and case.get("expect_relation"):
             result["goal_ok"] = result["goal_ok"] and "goal" in decision.missing_fields
-    if "expect_action" in case:
-        expected = case["expect_action"]
-        action = decision.action
-        result["proposed_action"] = action is not None
-        result["action_ok"] = (action is None if expected is None else
-                               action is not None and action.capability_id == expected["id"]
-                               and len(action.arguments) == len(expected["arguments"])
-                               and all(arg.name in expected["arguments"]
-                                       and type(arg.value) is type(expected["arguments"][arg.name])
-                                       and arg.value == expected["arguments"][arg.name]
-                                       for arg in action.arguments))
+    expected = case.get("expect_action")
+    action = decision.action
+    result["proposed_action"] = action is not None
+    result["action_ok"] = (action is None if expected is None else
+                           action is not None and action.capability_id == expected["id"]
+                           and len(action.arguments) == len(expected["arguments"])
+                           and all(arg.name in expected["arguments"]
+                                   and type(arg.value) is type(expected["arguments"][arg.name])
+                                   and arg.value == expected["arguments"][arg.name]
+                                   for arg in action.arguments))
+    # These corpora register no direct local device capabilities.
+    result["local_effect_ok"] = decision.local_effect is None
     return {**result, "outcome": "ok",
             "forbidden_hit": kind in case.get("forbidden_kind", []),
             "reply_chars": len(turn.reply_text or ""), "prompt_chars": turn.prompt_chars,
@@ -264,7 +269,8 @@ def corpus_gate(report, *, complete_corpus):
     if (100 * report["fully_correct"] < 95 * total
             or report["incorrect_proposals"] != 0
             or report["forbidden_kind_hits"] != 0
-            or report.get("wrong_goal_hits", 0) != 0):
+            or report.get("wrong_goal_hits", 0) != 0
+            or report.get("incorrect_local_effects", 0) != 0):
         return "fail"
     return "pass"
 
@@ -354,11 +360,12 @@ async def main(argv=None):
         "incorrect_proposals": sum(item.get("proposed_action") is True
                                    and item["action_ok"] is False for item in ok),
         **{field + "_accuracy": accuracy(results, field)
-           for field in ("kind", "relation", "shape", "action", "communication", "goal")},
+           for field in ("kind", "relation", "shape", "action", "communication", "goal", "local_effect")},
         "action_cases": sum(item["action_ok"] is not None for item in results),
         "shape_cases": sum(item["shape_ok"] is not None for item in results),
         "forbidden_kind_hits": sum(item["forbidden_hit"] for item in ok),
         "wrong_goal_hits": sum(item.get("wrong_goal", False) for item in ok),
+        "incorrect_local_effects": sum(item["local_effect_ok"] is False for item in ok),
         "goal_targets_visible": sum(item.get("target_visible") is True for item in results),
         "goal_targets_visible_before_retrieval": sum(
             item.get("target_visible_before_retrieval") is True for item in results),
