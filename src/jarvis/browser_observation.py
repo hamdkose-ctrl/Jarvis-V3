@@ -758,3 +758,37 @@ def bind_tab(cdp, *, context_id: str, selected: TabCandidate) -> DocumentState:
     if document.url != selected.url or current() != selected:
         raise ValueError("selected tab changed during binding")
     return document
+
+
+def open_blank_tab(browser_cdp, *, context_id: str, admit) -> TabCandidate | None:
+    """Create one blank page in a caller-owned, explicitly leased context.
+
+    No navigation to a network destination, connection, profile creation or
+    second effect owner. The caller must hold the context resource lease.
+    After admission, an unconfirmed creation is unknown: never retry, select
+    a different page or silently close a potentially created tab.
+    """
+    require_text(context_id, "browser context")
+    if not callable(admit):
+        raise ValueError("tab creation admission required")
+    contexts = browser_cdp.send("Target.getBrowserContexts").get("browserContextIds")
+    if type(contexts) is not list or contexts.count(context_id) != 1:
+        raise ValueError("browser context unavailable")
+    before = {tab.target_id for tab in observe_tabs(browser_cdp, context_id=context_id)}
+    params = {"url": "about:blank", "browserContextId": context_id}
+    target = json.dumps((context_id, "create_tab", "about:blank"), separators=(",", ":"))
+    if admit(target) is not True:
+        raise ValueError("tab creation not admitted")
+    try:
+        created = browser_cdp.send("Target.createTarget", params)
+        target_id = created.get("targetId")
+        require_text(target_id, "new browser target")
+        if target_id in before:
+            return None
+        raw = browser_cdp.send("Target.getTargetInfo", {"targetId": target_id}).get("targetInfo")
+        tab = _tab_candidate(raw, context_id)
+        if tab is not None and tab.target_id == target_id and tab.url == "about:blank":
+            return tab
+    except Exception:
+        pass  # The physical effect may already have occurred.
+    return None
