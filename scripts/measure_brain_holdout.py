@@ -281,6 +281,8 @@ async def run_case(hub, profile, route, case, now, *, catalog=None, catalog_retr
     result["goal_ok"] = False if "expect_goal" in case else None
     result["target_visible"] = (expected_goal in context.goal_references if expected_goal else None)
     result["target_visible_before_retrieval"] = result["target_visible"]
+    expected_tool = (case.get("expect_action") or {}).get("id")
+    result["tool_visible"] = None
     started = perf_counter()
     events = []
     try:
@@ -292,9 +294,19 @@ async def run_case(hub, profile, route, case, now, *, catalog=None, catalog_retr
                 on_event=lambda event: collect_model_event(events, event))
             context = replace(context, goal_cards=selected.cards)
             result["target_visible"] = expected_goal in context.goal_references if expected_goal else None
-        turn = await decide(hub, profile, context, catalog or Catalog(CapabilityHub()), route=route,
+        decision_catalog = catalog or Catalog(CapabilityHub())
+        if catalog_retrieval:
+            # Measure the same shortlist operation separately from the final decision.
+            decision_catalog = await brain_module.shortlist_catalog(
+                hub, profile, context.current_session_model_view(), decision_catalog,
+                route=route, allow_alternative=False,
+                on_event=lambda event: collect_model_event(events, event))
+        if expected_tool is not None:
+            result["tool_visible"] = expected_tool in {
+                item.entry_id for item in decision_catalog.cards()}
+        turn = await decide(hub, profile, context, decision_catalog, route=route,
                             on_event=lambda event: collect_model_event(events, event),
-                            catalog_retrieval=catalog_retrieval, include_examples=include_examples)
+                            include_examples=include_examples)
     except (BrainContractError, ProviderError) as error:
         reason = error.problem.value if isinstance(error, ProviderError) else str(error)
         return {**result, "outcome": "error", "error": type(error).__name__, "reason": reason,
@@ -455,6 +467,8 @@ async def main(argv=None):
         "goal_targets_visible_before_retrieval": sum(
             item.get("target_visible_before_retrieval") is True for item in results),
         "goal_targets_expected": sum(item.get("target_visible") is not None for item in results),
+        "tool_targets_expected": sum(case.get("expect_action") is not None for case in cases[:total]),
+        "tool_targets_visible": sum(item.get("tool_visible") is True for item in results),
         "median_latency_ms": median(item["latency_ms"] for item in ok) if ok else None,
         "unmeasured": sorted(item["id"] for item in results if item["outcome"] == "error"),
         "results": results,
