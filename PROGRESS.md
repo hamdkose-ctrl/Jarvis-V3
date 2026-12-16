@@ -24,6 +24,8 @@
 
 - **13 gercek Not Defteri kabul yardimcisi:** scripts/check_notepad_save_windows.py --prepare yalniz sentetik tek kullanimlik dosya acar; --save ID dogrulanmis secili sekmede yazar, sahipli Kaydet menusunu cagirir ve diski Jarvis ile tekrar dogrular. Gercek Windows'ta yazma, kaydetme ve disk okuma gecti; ayni dosya ikinci kez ve rastgele yol reddedildi. Uretim yetenegi degildir; mevcut belgelere yazma, otomatik uygulama gecisi ve 13 kabul kapanisi acik.
 
+- **13.5 gercek Hesap Makinesi ekran olcumu:** Dogrulanmis paket/cerceve/icerik ile ayni pencerede UIA sonuc metni 0 degerini iki kez dogruladi. Bellekte 502x810 bilesik pencere yakalamasi 5,59 ms; yerel Turkce OCR 9,81 ms: Standart modu buldu, gosterge bolgesindeki 0 ve uygulama basligi bulunamadi. Klasik yakalama iki kipte bos uretmisti. Bu tek ornek, kullanici arayuzu veya OCR genellemesi degil. Buna dayanarak OCR basari kaniti veya eylem yetkisi yapilmadi. Gorsel model calistirilmadi; ekran resmi/metin diske ya da baska servise aktarilmadi.
+
 ## 13.1 - Windows pencere gozlemi (aktif)
 
 - Taban 28ebabd, eski hazirlik #32 degistirilmedi. Yerel Win32/UIA denemesi ayni baslikli iki yapay pencereyi ayirdi, yanlis sureci ve kapanan pencereyi reddetti. WPF giris kutusunu icerigini acmadan buldu. Bu ilk gercek Windows gozlemi urun komutu kabulunden ayridir.
