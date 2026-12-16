@@ -21,6 +21,9 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_application.ApplicationTests.test_typed_foreground_write_reads_text_from_stdin_without_storing_it",
+    "test_application.ApplicationTests.test_typed_foreground_selection_requires_live_admission_and_verified_result",
+    "test_desktop_observation.ControlObservationTests.test_selection_binding_rejects_same_control_id_in_a_different_window",
     "test_desktop_observation.ControlObservationTests.test_action_target_excludes_root_and_rejects_pattern_or_identity_changes",
     "test_application.ApplicationTests.test_foreground_control_summary_uses_local_receipt",
     "test_desktop_observation.DesktopObservationTests.test_reused_pid_and_handle_rejected",

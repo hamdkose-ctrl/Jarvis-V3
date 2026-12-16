@@ -10,13 +10,19 @@ from .capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Sup
 from .catalog import Catalog, CatalogEntry
 from .core import Authorization, Instruction, effect_target
 from .decision import ActionProposal, Argument
+from .datapolicy import contains_secret
 from .request import ContextReference
 from .runtime import Correlation, EffectState, ResultStatus, RuntimeProblem, WorkerResult
 from .windows_device import APPLICATIONS, Level, Window, WindowsDevice, installation_paths
 
 WINDOW_WAIT = 5.0
 _FOREGROUND_READ = "pc.read_foreground_controls"
-_READ_ONLY = frozenset(("clock.read", "date.read", _FOREGROUND_READ))
+_FOREGROUND_SELECT = "pc.select_foreground_item"
+_FOREGROUND_IDENTIFY = "pc.identify_foreground_item"
+_FIELD_IDENTIFY = "pc.identify_foreground_field"
+FOREGROUND_WRITE = "pc.write_foreground_field"
+_TYPED_ONLY = frozenset((_FOREGROUND_IDENTIFY, _FOREGROUND_SELECT, _FIELD_IDENTIFY, FOREGROUND_WRITE))
+_READ_ONLY = frozenset(("clock.read", "date.read", _FOREGROUND_READ, _FOREGROUND_IDENTIFY, _FIELD_IDENTIFY))
 
 
 def read_instruction(request, proposal):
@@ -25,7 +31,7 @@ def read_instruction(request, proposal):
         if proposal.arguments == (Argument("scope", "foreground"),):
             return Instruction(request, proposal)
         return None
-    if proposal is not None and proposal.capability_id in _READ_ONLY:
+    if proposal is not None and proposal.capability_id in ("clock.read", "date.read"):
         return Instruction(request, ActionProposal(proposal.capability_id, (Argument("zone", "local"),)))
     return None
 
@@ -45,6 +51,11 @@ def _verify(authorization, result):
         return False
     if key == _FOREGROUND_READ:
         return expected == "foreground" and type(result.value) is int and 0 <= result.value <= 255
+    if key in (_FOREGROUND_SELECT, FOREGROUND_WRITE):
+        return bound_effect and result.value is True
+    if key in (_FOREGROUND_IDENTIFY, _FIELD_IDENTIFY):
+        return (type(result.value) is str and len(result.value) == 64
+                and all(ch in "0123456789abcdef" for ch in result.value))
     if key == "clock.read":
         try:
             return expected == "local" and datetime.strptime(result.value, "%H:%M:%S").strftime("%H:%M:%S") == result.value
@@ -61,6 +72,7 @@ def _verify(authorization, result):
 
 _ZONE = ArgumentSpec("zone", ValueKind.TEXT)
 _FOREGROUND = ArgumentSpec("scope", ValueKind.TEXT)
+_CONTROL_ID = ArgumentSpec("control_id", ValueKind.TEXT)
 _LEVEL = ArgumentSpec("level", ValueKind.INTEGER, requires_request_percent=True)
 _APP = ArgumentSpec("app", ValueKind.TEXT, literal_ids=tuple(APPLICATIONS))
 
@@ -76,6 +88,14 @@ _CAPABILITIES = (
     _capability("date.read", "Yerel tarih (zone=local)", _ZONE, ValueKind.TEXT, EffectKind.READ_ONLY),
     _capability(_FOREGROUND_READ, "On plandaki pencerenin gorunur kontrollerini say (scope=foreground)",
                 _FOREGROUND, ValueKind.INTEGER, EffectKind.READ_ONLY),
+    _capability(_FOREGROUND_IDENTIFY, "Typed local identification of one foreground control",
+                _CONTROL_ID, ValueKind.TEXT, EffectKind.READ_ONLY),
+    _capability(_FOREGROUND_SELECT, "Explicit local control selection",
+                _CONTROL_ID, ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
+    _capability(_FIELD_IDENTIFY, "Typed local identification of one editable foreground field",
+                _CONTROL_ID, ValueKind.TEXT, EffectKind.READ_ONLY),
+    Capability(FOREGROUND_WRITE, "pc", "pc", "Explicit local text replacement", Support.SUPPORTED,
+               (_CONTROL_ID, ArgumentSpec("text", ValueKind.TEXT)), ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
     _capability("pc.set_volume", "Varsayılan çıkış sesi (level 0–100)", _LEVEL,
                 ValueKind.INTEGER, EffectKind.LOCAL_CHANGE, level_subject="audio",
                 level_labels=("ses", "sesi", "sesini", "sese", "hoparlör", "hoparlörü", "hoparlöre", "hoparlörün")),
@@ -101,14 +121,20 @@ def _valid_windows(windows, path):
         and type(w.handle) is int and w.handle > 0 for w in windows)
 
 
+def _catalog(capabilities):
+    return Catalog(CapabilityHub(capabilities), tuple(
+        CatalogEntry(c.capability_id, c.capability_id, c.summary) for c in capabilities),
+        bind_input=read_instruction)
+
+
 class WindowsWorker:
-    catalog = Catalog(CapabilityHub(_CAPABILITIES), tuple(
-        CatalogEntry(c.capability_id, c.capability_id, c.summary) for c in _CAPABILITIES), bind_input=read_instruction)
+    catalog = _catalog(tuple(c for c in _CAPABILITIES if c.capability_id not in _TYPED_ONLY))
+    typed_catalog = _catalog(_CAPABILITIES)
 
     def __init__(self, device: WindowsDevice):
         self.device = device
         self._volume_lock = Lock()
-        self.registry = {c.capability_id: self for c in self.catalog.hub.capabilities}
+        self.registry = {c.capability_id: self for c in self.typed_catalog.hub.capabilities}
         self.verifiers = dict.fromkeys(self.registry, _verify)
 
     def observe_effect(self, operation, capability):
@@ -173,6 +199,36 @@ class WindowsWorker:
 
         attempted = False
         try:
+            if key in (_FOREGROUND_IDENTIFY, _FIELD_IDENTIFY):
+                ui = authorization.request.ui
+                if ui is None or ui.action_id != key:
+                    return failure("windows_typed_control_required")
+                observe = (self.device.foreground_item_token if key == _FOREGROUND_IDENTIFY
+                           else self.device.foreground_field_token)
+                return success(observe(value))
+            if key in (_FOREGROUND_SELECT, FOREGROUND_WRITE):
+                ui = authorization.request.ui
+                if admit is None or ui is None or ui.action_id != key:
+                    return failure("windows_effect_not_admitted")
+                admitted_target = None
+
+                def authorize_selection(target):
+                    nonlocal attempted, admitted_target
+                    if cancelled.is_set() or attempted or admit(target) is not True:
+                        return False
+                    attempted, admitted_target = True, target
+                    return True
+
+                if key == FOREGROUND_WRITE:
+                    text = action.arguments[1].value
+                    if contains_secret(text):
+                        return failure("windows_private_field_input")
+                    selected = self.device.write_foreground_field(value, text, admit=authorize_selection)
+                else:
+                    selected = self.device.select_foreground_item(value, admit=authorize_selection)
+                if not attempted or not selected or selected != admitted_target:
+                    return failure("windows_selection_unverified", uncertain=attempted)
+                return success(True, selected)
             if key == _FOREGROUND_READ:
                 if value != "foreground":
                     return failure("windows_scope_unsupported")

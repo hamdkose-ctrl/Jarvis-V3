@@ -158,6 +158,27 @@ class ControlObservationTests(unittest.TestCase):
             "complete": False, "controls": [self.row]})
         self.assertFalse(result.complete)
 
+    def test_selection_binding_rejects_same_control_id_in_a_different_window(self):
+        source = self.window
+        other = observation(handle=source.handle + 1).identity
+        row = {**self.row, "control_type": "ControlType.ListItem", "patterns": ["select"]}
+        root = {**row, "runtime_id": [42, 100], "control_type": "ControlType.Window"}
+
+        def target(window):
+            tree = desktop._parse_controls(window, {"complete": True, "controls": [root, row]})
+            return desktop.select_control(tree, (42, 101), pattern="select")
+
+        device = desktop.WindowsDevice()
+        old = target(source)
+        with patch.object(device, "_foreground_item", return_value=old):
+            token = device.foreground_item_token("entry")
+        with patch.object(device, "_foreground_item", return_value=target(other)), \
+                patch.object(desktop, "_uia_apply") as native:
+            with self.assertRaises(OSError):
+                device.select_foreground_item(token + ":entry", admit=lambda _: True)
+            native.assert_not_called()
+
+
     def test_action_target_excludes_root_and_rejects_pattern_or_identity_changes(self):
         root = {**self.row, "runtime_id": [42, 100], "control_type": "ControlType.Window",
                 "automation_id": "root"}

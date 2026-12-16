@@ -448,6 +448,74 @@ raise SystemExit(app.main())
         self.assertIn("JARVIS ses çıkışı kullanılamıyor.", stdout.getvalue())
         self.assertIn("Anladım.", stdout.getvalue())
 
+    def test_typed_foreground_write_reads_text_from_stdin_without_storing_it(self):
+        from jarvis.__main__ import main
+        from jarvis.windows_worker import WindowsWorker
+
+        visible = {entry.entry_id for entry in WindowsWorker.catalog.cards()}
+        self.assertTrue(visible.isdisjoint({
+            "pc.identify_foreground_field", "pc.write_foreground_field",
+            "pc.identify_foreground_item", "pc.select_foreground_item",
+        }))
+        written = []
+        text = "Sentetik \u0130stanbul 731"
+
+        def write(binding, value, *, admit):
+            self.assertEqual(binding, "a" * 64 + ":fixture-field")
+            self.assertTrue(admit("fixture:bound-window-field"))
+            written.append(value)
+            return "fixture:bound-window-field"
+
+        out = StringIO()
+        with patch.dict(os.environ, {"LOCALAPPDATA": self.temp.name}), redirect_stdout(out), \
+                patch("sys.stdin", StringIO(text + "\n")), \
+                patch("sys.argv", ["jarvis", "--control", "pc.write_foreground_field",
+                                   "a" * 64 + ":fixture-field"]), \
+                patch("jarvis.__main__.WindowsDevice") as device:
+            device.return_value.write_foreground_field.side_effect = write
+            self.assertEqual(main(), 0)
+        self.assertEqual(written, [text])
+        self.assertNotIn(text, out.getvalue())
+        for file in self.root.rglob("*"):
+            if file.is_file():
+                raw = file.read_bytes()
+                self.assertNotIn(text.encode("utf-8"), raw)
+                self.assertNotIn(text.encode("utf-16-le"), raw)
+
+
+    def test_typed_foreground_selection_requires_live_admission_and_verified_result(self):
+        from jarvis.__main__ import main
+        from jarvis.core_goals import GoalCore
+
+        for switched in (False, True):
+            with self.subTest(switched=switched), tempfile.TemporaryDirectory() as isolated:
+                out = StringIO()
+                target = "fixture:bound-window-item"
+                admitted = []
+                originals = GoalCore.admit_direct
+
+                def gate(core, auth, conversation, endpoint):
+                    admitted.append(endpoint)
+                    return originals(core, auth, conversation, endpoint)
+
+                def choose(item, *, admit):
+                    self.assertEqual(item, "a" * 64 + ":fixture-item")
+                    self.assertTrue(admit(target))
+                    if switched:
+                        raise OSError("focus changed after admission")
+                    return target
+
+                with patch.dict(os.environ, {"LOCALAPPDATA": isolated}), redirect_stdout(out), \
+                        patch("sys.argv", ["jarvis", "--control", "pc.select_foreground_item", "a" * 64 + ":fixture-item"]), \
+                        patch("jarvis.__main__.WindowsDevice") as device, \
+                        patch.object(GoalCore, "admit_direct", new=gate):
+                    device.return_value.select_foreground_item.side_effect = choose
+                    self.assertEqual(main(), 1 if switched else 0)
+                    device.return_value.select_foreground_item.assert_called_once()
+                self.assertEqual(admitted, [target])
+                self.assertEqual("pc.select_foreground_item; g\u00f6zlenen=True" in out.getvalue(), not switched)
+
+
     def test_foreground_control_summary_uses_local_receipt(self):
         from jarvis.decision import ActionProposal, Argument, GoalRelation, TaskShape
         from jarvis.windows_device import ControlObservation, ControlTree, Window, WindowObservation

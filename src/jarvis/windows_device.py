@@ -3,9 +3,12 @@
 import ctypes as ct
 from ctypes import wintypes as wt
 from dataclasses import dataclass, field
+from hashlib import sha256
 import json
 from pathlib import Path
+from queue import Empty, Queue
 import subprocess
+from threading import Thread
 
 from .windows_audio import endpoint
 
@@ -360,8 +363,8 @@ def select_control(tree, runtime_id, *, pattern):
     return target
 
 
-# UIA is local and read-only here. The native root is selected from a previously
-# observed Window, not an HWND or script supplied by the model. Discovery
+# UIA starts read-only. An explicit typed selection uses the same observed root
+# and awaits the existing Core effect gate. The model never supplies an HWND. Discovery
 # never reads control values. Traversal and subprocess duration are bounded.
 _UIA_READ = r"""
 $ErrorActionPreference = 'Stop'
@@ -380,6 +383,7 @@ try {
     $queue = [Collections.Generic.Queue[Windows.Automation.AutomationElement]]::new()
     $queue.Enqueue($root)
     $controls = [Collections.Generic.List[object]]::new()
+    $chosen = $null
     $complete = $true
     $visited = 0
     while ($queue.Count -gt 0) {
@@ -402,6 +406,11 @@ try {
             }
         }
         $runtimeId = @($element.GetRuntimeId())
+        if ($null -ne $request.selection -and
+            ($runtimeId -join ',') -ceq ($request.selection.runtime_id -join ',')) {
+            if ($null -ne $chosen) { throw 'ambiguous selection' }
+            $chosen = $element
+        }
         $controlType = [string]$current.ControlType.ProgrammaticName
         # UIA proxies can expose editable text as the Name of a generic pane.
         $nameAllowed = -not $password -and $patterns.Count -gt 0 -and
@@ -427,7 +436,56 @@ try {
     if ($process.HasExited -or $root.Current.ProcessId -ne $request.pid) {
         throw 'process changed'
     }
-    @{controls=@($controls.ToArray()); complete=$complete} | ConvertTo-Json -Depth 5 -Compress
+    if ($null -ne $request.selection) {
+        if (-not $complete -or $null -eq $chosen -or
+            ($root.GetRuntimeId() -join ',') -cne ($request.selection.root_id -join ',')) {
+            throw 'incomplete or stale selection'
+        }
+        Add-Type -Name Foreground -Namespace JarvisInterop -MemberDefinition '
+            [System.Runtime.InteropServices.DllImport("user32.dll")]
+            public static extern System.IntPtr GetForegroundWindow();'
+        function SelectionIsCurrent {
+            $info = $chosen.Current
+            return (-not $process.HasExited -and
+                [JarvisInterop.Foreground]::GetForegroundWindow().ToInt64() -eq [long]$request.handle -and
+                $root.Current.ProcessId -eq $request.pid -and $info.ProcessId -eq $request.pid -and
+                ($chosen.GetRuntimeId() -join ',') -ceq ($request.selection.runtime_id -join ',') -and
+                $info.AutomationId -ceq $request.selection.automation_id -and
+                $info.ControlType.ProgrammaticName -ceq $request.selection.control_type -and
+                ($request.selection.pattern -ceq "value" -or $info.Name -ceq $request.selection.name) -and
+                $info.IsEnabled -and -not $info.IsOffscreen -and -not $info.IsPassword)
+        }
+        if (-not (SelectionIsCurrent)) { throw 'selection changed before admission' }
+        $pattern = $null
+        if ($request.selection.pattern -ceq 'value') {
+            if (-not $chosen.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$pattern) -or
+                $pattern.Current.IsReadOnly) { throw 'editable field unavailable' }
+        } elseif ($request.selection.pattern -ceq 'select') {
+            if (-not $chosen.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) {
+                throw 'selection pattern unavailable'
+            }
+        } else { throw 'unsupported typed action' }
+        [Console]::WriteLine('READY')
+        [Console]::Out.Flush()
+        if ([Console]::ReadLine() -cne 'APPLY' -or -not (SelectionIsCurrent)) {
+            throw 'selection not admitted or target changed'
+        }
+        if ($request.selection.pattern -ceq 'value') {
+            if ($pattern.Current.IsReadOnly) { throw 'field became read only' }
+            if ($pattern.Current.Value -cne $request.selection.text) { $pattern.SetValue([string]$request.selection.text) }
+            if (-not (SelectionIsCurrent) -or $pattern.Current.Value -cne $request.selection.text) {
+                throw 'write outcome unverified'
+            }
+        } else {
+            if (-not $pattern.Current.IsSelected) { $pattern.Select() }
+            if (-not (SelectionIsCurrent) -or -not $pattern.Current.IsSelected) {
+                throw 'selection outcome unverified'
+            }
+        }
+        [Console]::WriteLine('VERIFIED')
+    } else {
+        @{controls=@($controls.ToArray()); complete=$complete} | ConvertTo-Json -Depth 5 -Compress
+    }
 } finally { $process.Dispose() }
 """
 
@@ -446,6 +504,59 @@ def _uia_read(window):
         return json.loads(result.stdout.lstrip("\ufeff"))
     except (subprocess.SubprocessError, UnicodeError, ValueError):
         raise OSError("UI Automation observation unavailable") from None
+
+
+def _control_target_identity(target):
+    window, item = target.window, target.control
+    return json.dumps([str(window.path), window.pid, window.handle, window.process_started,
+                       window.thread_id, target.root_runtime_id, item.runtime_id,
+                       item.automation_id, item.control_type, item.name, target.pattern],
+                      separators=(",", ":"))
+
+
+def _selection_token(target):
+    return sha256(_control_target_identity(target).encode("utf-8")).hexdigest()
+
+
+def _uia_apply(target, admit, *, text=None):
+    """Prepare one element, then authorize and verify that same local effect."""
+    window = target.window
+    _require_window_identity(window)
+    item = target.control
+    request = {"handle": window.handle, "pid": window.pid, "process_started": window.process_started,
+               "selection": {"root_id": target.root_runtime_id, "runtime_id": item.runtime_id,
+                             "automation_id": item.automation_id, "control_type": item.control_type,
+                             "name": item.name, "pattern": target.pattern, "text": text}}
+    # This string is only used as input to the existing Core target digest.
+    identity = _control_target_identity(target)
+    child = subprocess.Popen(
+        [str(_system_powershell()), "-NoProfile", "-NonInteractive", "-Command", _UIA_READ],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        encoding="utf-8", errors="replace", creationflags=subprocess.CREATE_NO_WINDOW)
+
+    def reply():
+        line = Queue(maxsize=1)
+        Thread(target=lambda: line.put(child.stdout.readline()), daemon=True).start()
+        return line.get(timeout=12).strip().lstrip("\ufeff")
+
+    try:
+        child.stdin.write(json.dumps(request) + "\n")
+        child.stdin.flush()
+        if reply() != "READY" or not admit(identity):
+            raise OSError("selection not ready or admitted")
+        child.stdin.write("APPLY\n")
+        child.stdin.flush()
+        if reply() != "VERIFIED" or child.wait(timeout=3) != 0:
+            raise OSError("selection not verified")
+        return identity
+    except (Empty, subprocess.SubprocessError) as error:
+        raise OSError("selection observation unavailable") from error
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait(timeout=3)
+        child.stdin.close()
+        child.stdout.close()
 
 
 def _parse_controls(window, payload):
@@ -549,6 +660,53 @@ class WindowsDevice:
         if tree.window != observed.identity or _foreground_handle() != handle:
             raise OSError("foreground changed during observation")
         return tree
+
+    def _foreground_item(self, control_id, *, pattern):
+        if (type(control_id) is not str or not 1 <= len(control_id) <= 128
+                or not control_id.isascii()
+                or any(not ch.isalnum() and ch not in "-_.:" for ch in control_id)):
+            raise ValueError("invalid selection control id")
+        handle = _foreground_handle()
+        if not handle:
+            raise OSError("no foreground window")
+        observed = _inspect_window(handle, details=False)
+        if observed is None or _foreground_handle() != handle:
+            raise OSError("foreground changed")
+        tree = self.observe_controls(observed.identity)
+        candidates = [item for item in tree.controls[1:] if item.automation_id == control_id]
+        kinds = (("ControlType.Edit",) if pattern == "value"
+                 else ("ControlType.ListItem", "ControlType.TabItem"))
+        if (not tree.complete or tree.window != observed.identity or len(candidates) != 1
+                or candidates[0].control_type not in kinds
+                or _foreground_handle() != handle):
+            raise OSError("selection target ambiguous or changed")
+        return select_control(tree, candidates[0].runtime_id, pattern=pattern)
+
+    def foreground_item_token(self, control_id):
+        """Identify one explicitly named item without exposing window text."""
+        return _selection_token(self._foreground_item(control_id, pattern="select"))
+
+    def foreground_field_token(self, control_id):
+        return _selection_token(self._foreground_item(control_id, pattern="value"))
+
+    def _bound_foreground_item(self, binding, *, pattern):
+        if type(binding) is not str:
+            raise ValueError("invalid selection binding")
+        token, separator, control_id = binding.partition(":")
+        if not separator or len(token) != 64 or any(ch not in "0123456789abcdef" for ch in token):
+            raise ValueError("selection requires an observed item token")
+        target = self._foreground_item(control_id, pattern=pattern)
+        if _selection_token(target) != token:
+            raise OSError("observed window or control changed")
+        return target
+
+    def select_foreground_item(self, binding, *, admit):
+        return _uia_apply(self._bound_foreground_item(binding, pattern="select"), admit)
+
+    def write_foreground_field(self, binding, text, *, admit):
+        if type(text) is not str or not 1 <= len(text) <= 512 or not text.isprintable():
+            raise ValueError("one printable line required")
+        return _uia_apply(self._bound_foreground_item(binding, pattern="value"), admit, text=text)
 
     def launch(self, path):
         if path.resolve(strict=True) != path:
