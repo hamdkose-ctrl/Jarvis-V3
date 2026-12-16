@@ -115,14 +115,18 @@ def observe_video(cdp) -> VideoState:
 # Use the same native text guard for source regions and link labels.
 # This is a conservative slice, not a general pixel-visibility or privacy check.
 _PUBLIC_TEXT = """(root, limit, nodeLimit, allowFormAncestor = false) => {
-    const unsafe = 'input,textarea,select,option,button,[contenteditable],iframe,object,embed,[aria-hidden="true" i],[inert]';
+    const unsafe = 'input,textarea,select,option,button,[contenteditable],iframe,object,embed,[hidden],[aria-hidden="true" i],[inert]';
     if (!(root instanceof HTMLElement) || root.closest(unsafe) ||
         (!allowFormAncestor && root.closest('form'))) return null;
+    const unsupported = node => node.shadowRoot || node.localName.includes('-') || node.hasAttribute('is');
+    for (let node = root.parentElement; node; node = node.parentElement) {
+        if (unsupported(node)) return null;
+    }
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
     let count = 0;
     for (let node = root; node; node = walker.nextNode()) {
         if (++count > nodeLimit || node.matches('form,' + unsafe) || node.isContentEditable ||
-            node.shadowRoot || node.localName.includes('-') || node.hasAttribute('is') ||
+            unsupported(node) ||
             !node.checkVisibility({opacityProperty: true, visibilityProperty: true,
                                    contentVisibilityAuto: true})) return null;
     }

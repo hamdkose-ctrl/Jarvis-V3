@@ -238,6 +238,26 @@ async def probe(executable):
                     result["escaped_unique_form_field_supported"] = len(fields) == 1
                 finally:
                     await cdp.detach()
+                # Use the shared production text guard, not a second reader.
+                from jarvis.browser_observation import _PUBLIC_TEXT
+                cdp = await context.new_cdp_session(page)
+                try:
+                    for key, html in (
+                        ("ordinary_text", "<main>Rapor <b>12</b></main>"),
+                        ("custom_ancestor", "<x-private><main>private</main></x-private>"),
+                        ("overridden_hidden", '<main>public <span hidden style="display:inline">private</span></main>'),
+                    ):
+                        await page.set_content(html)
+                        frame = (await cdp.send("Page.getFrameTree"))["frameTree"]["frame"]
+                        world = await cdp.send("Page.createIsolatedWorld", {
+                            "frameId": frame["id"], "worldName": "jarvis-native-observation"})
+                        raw = await cdp.send("Runtime.evaluate", {
+                            "expression": f'({_PUBLIC_TEXT})(document.querySelector("main"),500,2000)',
+                            "contextId": world["executionContextId"], "returnByValue": True})
+                        result[f"shared_text_guard_{key}"] = raw["result"].get("value") == (
+                            "Rapor 12" if key == "ordinary_text" else None)
+                finally:
+                    await cdp.detach()
                 return result
             finally:
                 await context.close()
