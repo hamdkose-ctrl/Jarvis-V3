@@ -819,6 +819,64 @@ raise SystemExit(app.main())
                     device.set_packaged_window_state.assert_called_once()
                     self.assertEqual("g\u00f6zlenen=True" in out.getvalue(), expected_status == 0)
 
+    @unittest.skipUnless(os.name == "nt", "Windows handle rename")
+    def test_typed_text_rename_round_trips_same_file_without_overwrite(self):
+        from jarvis.__main__ import main
+        from jarvis.windows_worker import WindowsWorker
+
+        action = "pc.rename_text_file"
+        self.assertNotIn(action, {e.entry_id for e in WindowsWorker.catalog.cards()})
+        with tempfile.TemporaryDirectory() as isolated:
+            root = Path(isolated)
+            old, new, taken = (root / name for name in ("before.txt", "after.txt", "taken.txt"))
+            old.write_bytes(b"rename fixture")
+            taken.write_bytes(b"untouched")
+            original = old.stat()
+            for source, destination, want_exit in ((old, taken, 1), (old, new, 0),
+                                                    (new, old, 0), (old, root / "sub" / new.name, 1)):
+                out = StringIO()
+                with patch.dict(os.environ, {"LOCALAPPDATA": isolated}), redirect_stdout(out), \
+                        patch("sys.argv", ["jarvis", "--control", action,
+                                           str(source) + "|" + str(destination)]):
+                    try:
+                        code = main()
+                    except SystemExit as error:
+                        code = error.code
+                self.assertEqual(code, want_exit)
+                expected = destination if want_exit == 0 else source
+                self.assertTrue(os.path.samestat(original, expected.stat()))
+                self.assertEqual(expected.read_bytes(), b"rename fixture")
+                self.assertEqual(taken.read_bytes(), b"untouched")
+                if want_exit == 0:
+                    self.assertFalse(source.exists())
+                self.assertNotIn("rename fixture", out.getvalue())
+
+    @unittest.skipUnless(os.name == "nt", "Windows handle rename")
+    def test_text_rename_denies_late_destination_and_cannot_rename_unadmitted_source(self):
+        from jarvis.windows_device import WindowsDevice
+
+        with tempfile.TemporaryDirectory() as isolated:
+            root = Path(isolated)
+            source, destination = root / "original.txt", root / "target.txt"
+            source.write_bytes(b"original fixture")
+            original = source.stat()
+            binding = str(source) + "|" + str(destination)
+            worker = WindowsDevice()
+            with self.assertRaises(OSError):
+                worker.rename_text_file(binding, admit=lambda _: False)
+            self.assertFalse(destination.exists())
+            self.assertTrue(os.path.samestat(source.stat(), original))
+
+            def admit(_):
+                destination.write_bytes(b"created during admission")
+                return True
+
+            with self.assertRaises(OSError):
+                worker.rename_text_file(binding, admit=admit)
+            self.assertEqual(destination.read_bytes(), b"created during admission")
+            self.assertEqual(source.read_bytes(), b"original fixture")
+            self.assertTrue(os.path.samestat(source.stat(), original))
+
     def test_foreground_control_summary_uses_local_receipt(self):
         from jarvis.decision import ActionProposal, Argument, GoalRelation, TaskShape
         from jarvis.windows_device import ControlObservation, ControlTree, Window, WindowObservation

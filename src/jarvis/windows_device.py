@@ -1071,9 +1071,8 @@ class WindowsDevice:
         return _uia_apply(button, admit, expires_at=expires_at, peer=observed_result, peer_text=expected)
 
     @staticmethod
-    @contextmanager
-    def _pinned_text_path(value):
-        """Validate the path and keep its local parent chain in place."""
+    def _local_text_path(value):
+        """Accept only a literal, absolute Windows text-file path."""
         if type(value) is not str or not value.isprintable():
             raise ValueError("one explicit local file required")
         path = Path(value)
@@ -1082,6 +1081,13 @@ class WindowsDevice:
                 or path.suffix.casefold() != ".txt" or ".." in path.parts
                 or any(os.path.isreserved(part) for part in path.parts[1:])):
             raise ValueError("only an absolute local text document is supported")
+        return path
+
+    @classmethod
+    @contextmanager
+    def _pinned_text_path(cls, value):
+        """Validate the path and keep its local parent chain in place."""
+        path = cls._local_text_path(value)
         kernel = ct.windll.kernel32
         drive_type = _signature(kernel, "GetDriveTypeW", wt.UINT, wt.LPCWSTR)
         if drive_type(path.anchor) != 3:  # DRIVE_FIXED
@@ -1170,6 +1176,78 @@ class WindowsDevice:
                 if (not os.path.samestat(opened, current)
                         or current.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
                     raise OSError("document changed while reading")
+            finally:
+                os.close(fd)
+
+    def rename_text_file(self, binding, *, admit):
+        """Rename the exact open file without replacement, within its pinned folder."""
+        import msvcrt
+        source, sep, destination = binding.partition("|")
+        if not sep:
+            raise ValueError("both file paths are required")
+        target = self._local_text_path(destination)
+        with self._pinned_text_path(source) as path:
+            if target.parent != path.parent or target == path:
+                raise ValueError("choose two names in the same directory")
+            entry = path.lstat()
+            if (not stat.S_ISREG(entry.st_mode) or entry.st_nlink != 1
+                    or entry.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                raise OSError("not a single ordinary text file")
+            try:
+                target.lstat()
+            except FileNotFoundError:
+                pass
+            else:
+                raise OSError("destination already exists")
+            kernel = ct.windll.kernel32
+            open_file = _signature(kernel, "CreateFileW", wt.HANDLE, wt.LPCWSTR, wt.DWORD,
+                                   wt.DWORD, wt.LPVOID, wt.DWORD, wt.DWORD, wt.HANDLE)
+            close = _signature(kernel, "CloseHandle", wt.BOOL, wt.HANDLE)
+            # DELETE | FILE_READ_ATTRIBUTES, no share-write or share-delete,
+            # OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT.
+            h = open_file(str(path), 0x10080, 1, None, 3, 0x00200000, None)
+            if not h or h == ct.c_void_p(-1).value:
+                raise OSError("source unavailable for rename")
+            try:
+                fd = msvcrt.open_osfhandle(h, os.O_RDONLY | os.O_BINARY)
+            except OSError:
+                close(h)
+                raise
+            try:
+                opened = os.fstat(fd)
+                current = path.lstat()
+                if (not os.path.samestat(entry, opened) or not os.path.samestat(opened, current)
+                        or current.st_nlink != 1
+                        or current.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                    raise OSError("source changed before admission")
+                identity = json.dumps([str(path), str(target), opened.st_dev, opened.st_ino],
+                                      separators=(",", ":"))
+                if not admit(identity):
+                    raise OSError("rename not admitted")
+                name = str(target).encode("utf-16-le")
+
+                class RenameInfo(ct.Structure):
+                    _fields_ = [("flags", wt.DWORD), ("root", wt.HANDLE), ("name_bytes", wt.DWORD),
+                                ("name", ct.c_ubyte * (len(name) + 2))]
+
+                info = RenameInfo()
+                # Zero-initialized FileRenameInfo: ReplaceIfExists = FALSE.
+                info.name_bytes = len(name)
+                ct.memmove(ct.addressof(info) + RenameInfo.name.offset, name, len(name))
+                rename = _signature(kernel, "SetFileInformationByHandle", wt.BOOL,
+                                    wt.HANDLE, ct.c_int, ct.c_void_p, wt.DWORD)
+                if not rename(h, 3, ct.byref(info), ct.sizeof(info)):  # FileRenameInfo
+                    raise OSError("file rename did not complete")
+                observed = target.lstat()
+                if (not os.path.samestat(opened, observed)
+                        or observed.st_size != opened.st_size
+                        or observed.st_mtime_ns != opened.st_mtime_ns):
+                    raise OSError("destination did not match the source file")
+                try:
+                    path.lstat()
+                except FileNotFoundError:
+                    return identity
+                raise OSError("source name remains occupied")
             finally:
                 os.close(fd)
 

@@ -27,6 +27,7 @@ _FIELD_COPY = "pc.copy_foreground_field"
 _BUTTON_IDENTIFY = "pc.identify_foreground_button"
 FOREGROUND_INVOKE = "pc.invoke_foreground_button"
 SAVE_NEW_TEXT = "pc.save_new_text"
+_RENAME_TEXT_FILE = "pc.rename_text_file"
 VERIFY_TEXT_FILE = "pc.verify_text_file"
 _VERIFY_PACKAGED_FOREGROUND = "pc.verify_foreground_app"
 _WINDOW_IDENTIFY = "pc.identify_foreground_window"
@@ -37,7 +38,7 @@ _MENU_EXPAND = "pc.expand_foreground_menu"
 _BOX_IDENTIFY = "pc.identify_foreground_box"
 _BOX_CHECK = "pc.check_foreground_box"
 _TYPED_OBSERVATIONS = frozenset((_FOREGROUND_IDENTIFY, _FIELD_IDENTIFY, _MENU_IDENTIFY, _BOX_IDENTIFY, _BUTTON_IDENTIFY))
-_TYPED_EFFECTS = frozenset((_FOREGROUND_SELECT, FOREGROUND_WRITE, FOREGROUND_FORM, _FIELD_COPY, _MENU_EXPAND, _BOX_CHECK, FOREGROUND_INVOKE, SAVE_NEW_TEXT, _WINDOW_MINIMIZE, _WINDOW_RESTORE))
+_TYPED_EFFECTS = frozenset((_FOREGROUND_SELECT, FOREGROUND_WRITE, FOREGROUND_FORM, _FIELD_COPY, _MENU_EXPAND, _BOX_CHECK, FOREGROUND_INVOKE, SAVE_NEW_TEXT, _WINDOW_MINIMIZE, _WINDOW_RESTORE, _RENAME_TEXT_FILE))
 _TYPED_ONLY = _TYPED_OBSERVATIONS | _TYPED_EFFECTS | {VERIFY_TEXT_FILE, _VERIFY_PACKAGED_FOREGROUND, _WINDOW_IDENTIFY}
 _DESKTOP_EFFECTS = _TYPED_EFFECTS | {"pc.open_app", "pc.close_app"}
 _READ_ONLY = _TYPED_OBSERVATIONS | {"clock.read", "date.read", _FOREGROUND_READ,
@@ -160,6 +161,8 @@ _CAPABILITIES = (
                 _CONTROL_ID, ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
     _capability(_WINDOW_RESTORE, "Restore an explicitly identified Windows window",
                 _CONTROL_ID, ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
+    _capability(_RENAME_TEXT_FILE, "Rename one explicit local text file without replacing any other file",
+                _DOCUMENT_PATH, ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
     _capability("pc.set_volume", "Varsayılan çıkış sesi (level 0–100)", _LEVEL,
                 ValueKind.INTEGER, EffectKind.LOCAL_CHANGE, level_subject="audio",
                 level_labels=("ses", "sesi", "sesini", "sese", "hoparlör", "hoparlörü", "hoparlöre", "hoparlörün")),
@@ -324,6 +327,8 @@ class WindowsWorker:
                 if key in (_WINDOW_MINIMIZE, _WINDOW_RESTORE):
                     selected = self.device.set_packaged_window_state(
                         value, key == _WINDOW_MINIMIZE, admit=authorize_selection)
+                elif key == _RENAME_TEXT_FILE:
+                    selected = self.device.rename_text_file(value, admit=authorize_selection)
                 elif key == SAVE_NEW_TEXT:
                     text = action.arguments[1].value
                     if contains_secret(text):
