@@ -25,6 +25,7 @@ REQUIRED_TESTS = frozenset({
     "test_desktop_observation.ControlObservationTests.test_expired_observation_cannot_reach_apply",
     "test_desktop_observation.ControlObservationTests.test_menu_binding_is_limited_to_menu_item_and_expand_operation",
     "test_application.ApplicationTests.test_typed_foreground_expand_requires_verified_menu_state",
+    "test_application.ApplicationTests.test_typed_checkbox_requires_live_admission_and_observed_state",
     "test_desktop_observation.DesktopObservationTests.test_desktop_effect_reservation_covers_threads_until_exit",
     "test_application.ApplicationTests.test_typed_foreground_write_reads_text_from_stdin_without_storing_it",
     "test_application.ApplicationTests.test_typed_foreground_selection_requires_live_admission_and_verified_result",

@@ -310,7 +310,7 @@ class ControlTree:
     complete: bool
 
 
-_CONTROL_PATTERNS = frozenset(("invoke", "value", "select", "expand"))
+_CONTROL_PATTERNS = frozenset(("invoke", "value", "select", "expand", "toggle"))
 _CONTROL_OBSERVATION_LIFETIME = 30
 
 
@@ -403,6 +403,7 @@ try {
             value = [Windows.Automation.ValuePattern]::Pattern
             select = [Windows.Automation.SelectionItemPattern]::Pattern
             expand = [Windows.Automation.ExpandCollapsePattern]::Pattern
+            toggle = [Windows.Automation.TogglePattern]::Pattern
         }
         foreach ($kind in $knownPatterns.Keys) {
             $supported = $null
@@ -482,6 +483,12 @@ try {
                 $pattern.Current.ExpandCollapseState -eq [Windows.Automation.ExpandCollapseState]::LeafNode) {
                 throw 'expandable menu unavailable'
             }
+        } elseif ($request.selection.pattern -ceq 'toggle') {
+            if ($chosen.Current.ControlType -ne [Windows.Automation.ControlType]::CheckBox -or
+                -not $chosen.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$pattern) -or
+                $pattern.Current.ToggleState -eq [Windows.Automation.ToggleState]::Indeterminate) {
+                throw 'checkbox toggle unavailable'
+            }
         } else { throw 'unsupported typed action' }
         [Console]::WriteLine('READY')
         [Console]::Out.Flush()
@@ -505,6 +512,21 @@ try {
             if (-not (SelectionIsCurrent) -or
                 $pattern.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Expanded) {
                 throw 'menu outcome unverified'
+            }
+        } elseif ($request.selection.pattern -ceq 'toggle') {
+            $expected = [Windows.Automation.ToggleState]::On
+            $before = $pattern.Current.ToggleState
+            if ($before -eq [Windows.Automation.ToggleState]::Indeterminate) {
+                throw 'checkbox state ambiguous'
+            }
+            if ($before -ne $expected) {
+                if (-not (SelectionCanApply) -or $pattern.Current.ToggleState -ne $before) {
+                    throw 'checkbox changed or expired before click'
+                }
+                $pattern.Toggle()
+            }
+            if (-not (SelectionIsCurrent) -or $pattern.Current.ToggleState -ne $expected) {
+                throw 'checkbox outcome unverified'
             }
         } else {
             if (-not $pattern.Current.IsSelected) {
@@ -741,6 +763,7 @@ class WindowsDevice:
             "value": ("ControlType.Edit",),
             "select": ("ControlType.ListItem", "ControlType.TabItem"),
             "expand": ("ControlType.MenuItem",),
+            "toggle": ("ControlType.CheckBox",),
         }[pattern]
         if (not tree.complete or tree.window != observed.identity or len(candidates) != 1
                 or candidates[0].control_type not in kinds
@@ -757,6 +780,9 @@ class WindowsDevice:
 
     def foreground_menu_token(self, control_id):
         return _selection_token(self._foreground_item(control_id, pattern="expand"), int(time()))
+
+    def foreground_box_token(self, control_id):
+        return _selection_token(self._foreground_item(control_id, pattern="toggle"), int(time()))
 
     def _bound_foreground_item(self, binding, *, pattern):
         if type(binding) is not str:
@@ -782,6 +808,10 @@ class WindowsDevice:
 
     def expand_foreground_menu(self, binding, *, admit):
         target, expires_at = self._bound_foreground_item(binding, pattern="expand")
+        return _uia_apply(target, admit, expires_at=expires_at)
+
+    def check_foreground_box(self, binding, *, admit):
+        target, expires_at = self._bound_foreground_item(binding, pattern="toggle")
         return _uia_apply(target, admit, expires_at=expires_at)
 
     def write_foreground_field(self, binding, text, *, admit):

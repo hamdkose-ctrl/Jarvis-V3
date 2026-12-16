@@ -24,8 +24,10 @@ _FIELD_IDENTIFY = "pc.identify_foreground_field"
 FOREGROUND_WRITE = "pc.write_foreground_field"
 _MENU_IDENTIFY = "pc.identify_foreground_menu"
 _MENU_EXPAND = "pc.expand_foreground_menu"
-_TYPED_OBSERVATIONS = frozenset((_FOREGROUND_IDENTIFY, _FIELD_IDENTIFY, _MENU_IDENTIFY))
-_TYPED_EFFECTS = frozenset((_FOREGROUND_SELECT, FOREGROUND_WRITE, _MENU_EXPAND))
+_BOX_IDENTIFY = "pc.identify_foreground_box"
+_BOX_CHECK = "pc.check_foreground_box"
+_TYPED_OBSERVATIONS = frozenset((_FOREGROUND_IDENTIFY, _FIELD_IDENTIFY, _MENU_IDENTIFY, _BOX_IDENTIFY))
+_TYPED_EFFECTS = frozenset((_FOREGROUND_SELECT, FOREGROUND_WRITE, _MENU_EXPAND, _BOX_CHECK))
 _TYPED_ONLY = _TYPED_OBSERVATIONS | _TYPED_EFFECTS
 _DESKTOP_EFFECTS = _TYPED_EFFECTS | {"pc.open_app", "pc.close_app"}
 _READ_ONLY = _TYPED_OBSERVATIONS | {"clock.read", "date.read", _FOREGROUND_READ}
@@ -100,6 +102,10 @@ _CAPABILITIES = (
     _capability(_FOREGROUND_IDENTIFY, "Typed local identification of one foreground control",
                 _CONTROL_ID, ValueKind.TEXT, EffectKind.READ_ONLY),
     _capability(_FOREGROUND_SELECT, "Explicit local control selection",
+                _CONTROL_ID, ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
+    _capability(_BOX_IDENTIFY, "Identify one foreground checkbox",
+                _CONTROL_ID, ValueKind.TEXT, EffectKind.READ_ONLY),
+    _capability(_BOX_CHECK, "Set one foreground checkbox on and verify",
                 _CONTROL_ID, ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
     _capability(_MENU_IDENTIFY, "Typed local identification of an expandable foreground menu",
                 _CONTROL_ID, ValueKind.TEXT, EffectKind.READ_ONLY),
@@ -224,7 +230,9 @@ class WindowsWorker:
                 ui = authorization.request.ui
                 if ui is None or ui.action_id != key:
                     return failure("windows_typed_control_required")
-                if key == _MENU_IDENTIFY:
+                if key == _BOX_IDENTIFY:
+                    observe = self.device.foreground_box_token
+                elif key == _MENU_IDENTIFY:
                     observe = self.device.foreground_menu_token
                 elif key == _FIELD_IDENTIFY:
                     observe = self.device.foreground_field_token
@@ -249,6 +257,8 @@ class WindowsWorker:
                     if contains_secret(text):
                         return failure("windows_private_field_input")
                     selected = self.device.write_foreground_field(value, text, admit=authorize_selection)
+                elif key == _BOX_CHECK:
+                    selected = self.device.check_foreground_box(value, admit=authorize_selection)
                 elif key == _MENU_EXPAND:
                     selected = self.device.expand_foreground_menu(value, admit=authorize_selection)
                 else:

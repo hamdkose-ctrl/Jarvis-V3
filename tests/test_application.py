@@ -551,6 +551,37 @@ raise SystemExit(app.main())
                     device.return_value.expand_foreground_menu.assert_called_once()
                 self.assertEqual(key + "; g\u00f6zlenen=True" in out.getvalue(), outcome == "verified")
 
+    def test_typed_checkbox_requires_live_admission_and_observed_state(self):
+        from jarvis.__main__ import main
+        from jarvis.windows_worker import WindowsWorker
+
+        key = "pc.check_foreground_box"
+        self.assertTrue({e.entry_id for e in WindowsWorker.catalog.cards()}.isdisjoint(
+            {key, "pc.identify_foreground_box"}))
+        binding = "1000." + "a" * 64 + ":fixture-box"
+        for verified in (True, False):
+            with self.subTest(key=key, verified=verified), tempfile.TemporaryDirectory() as isolated:
+                out = StringIO()
+
+                def check(value, *, admit):
+                    self.assertEqual(value, binding)
+                    target = "fixture:bound-checkbox"
+                    self.assertTrue(admit(target))
+                    self.assertFalse(admit(target))
+                    if not verified:
+                        raise OSError("checkbox state not observed")
+                    return target
+
+                with patch.dict(os.environ, {"LOCALAPPDATA": isolated}), redirect_stdout(out), \
+                        patch("sys.argv", ["jarvis", "--control", key, binding]), \
+                        patch("jarvis.windows_worker.desktop_effect_reservation",
+                              side_effect=lambda: nullcontext(True)), \
+                        patch("jarvis.__main__.WindowsDevice") as device:
+                    device.return_value.check_foreground_box.side_effect = check
+                    self.assertEqual(main(), 0 if verified else 1)
+                    device.return_value.check_foreground_box.assert_called_once()
+                self.assertEqual(key + "; g\u00f6zlenen=True" in out.getvalue(), verified)
+
     def test_foreground_control_summary_uses_local_receipt(self):
         from jarvis.decision import ActionProposal, Argument, GoalRelation, TaskShape
         from jarvis.windows_device import ControlObservation, ControlTree, Window, WindowObservation
