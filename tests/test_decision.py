@@ -48,7 +48,9 @@ class DecisionTests(unittest.TestCase):
             brain.action = None
 
     def test_conversation_clarification_and_direct_task_boundaries(self):
-        for kind in (DecisionKind.CHAT, DecisionKind.EXPLANATION, DecisionKind.AUDIT):
+        for kind in DecisionKind:
+            if kind.is_task:
+                continue
             decision = BrainDecision(self.request, kind, "describe", reply="Anladım.")
             self.assertIsNone(decision.action)
             self.assertEqual(decision.reply, "Anladım.")
@@ -79,6 +81,24 @@ class DecisionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.direct(request=typed)
         self.assertIs(ExpertProposal(typed, "files", self.action).request, typed)
+
+    def test_communication_kind_cannot_become_immediate_effect_or_goal_control(self):
+        for kind in (DecisionKind.REPORT, DecisionKind.PROHIBITION, DecisionKind.METHOD, DecisionKind.EXAMPLE):
+            for changes in ({"task_shape": TaskShape.DIRECT},
+                            {"relation": GoalRelation.CANCEL},
+                            {"references": (ContextReference("goal", "observed"),)}):
+                with self.subTest(kind=kind, changes=changes), self.assertRaises(ValueError):
+                    BrainDecision(self.request, kind, "describe", reply="Anladım.", **changes)
+        deferred = BrainDecision(self.request, DecisionKind.CONDITIONAL_TASK, "later",
+                                 GoalRelation.NEW, task_shape=TaskShape.SCHEDULED)
+        self.assertIs(deferred.kind.family, DecisionKind.TASK)
+        self.assertIsNone(deferred.action)
+        for changes in ({"task_shape": TaskShape.DIRECT},
+                        {"action": self.action},
+                        {"relation": GoalRelation.RESUME},
+                        {"references": (ContextReference("goal", "observed"),)}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                replace(deferred, **changes)
 
     def test_argument_shape_is_shared_and_fails_closed(self):
         for value in ("text", 1, 1.5, True, None, self.ref):

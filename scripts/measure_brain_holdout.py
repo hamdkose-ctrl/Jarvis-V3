@@ -148,7 +148,8 @@ async def run_case(hub, profile, route, case, now, *, catalog=None):
                 "latency_ms": round((perf_counter() - started) * 1000)}
     elapsed = round((perf_counter() - started) * 1000)
     decision = turn.decision
-    kind = str(decision.kind)
+    kind = str(decision.kind.family)
+    result["communication_kind"] = decision.kind.value
     relation = None if decision.relation is None else str(decision.relation)
     shape = None if decision.task_shape is None else str(decision.task_shape)
     for field, value in (("kind", kind), ("relation", relation), ("shape", shape)):

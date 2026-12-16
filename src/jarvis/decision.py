@@ -12,6 +12,26 @@ class DecisionKind(StrEnum):
     TASK = "task"
     EXPLANATION = "explanation"
     AUDIT = "audit"
+    REPORT = "report"
+    PROHIBITION = "prohibition"
+    METHOD = "method"
+    EXAMPLE = "example"
+    CONDITIONAL_TASK = "conditional_task"
+
+    @property
+    def family(self):
+        """Compatibility of behavior, not a second model decision."""
+        if self in (DecisionKind.REPORT, DecisionKind.PROHIBITION):
+            return DecisionKind.CHAT
+        if self in (DecisionKind.METHOD, DecisionKind.EXAMPLE):
+            return DecisionKind.EXPLANATION
+        if self is DecisionKind.CONDITIONAL_TASK:
+            return DecisionKind.TASK
+        return self
+
+    @property
+    def is_task(self) -> bool:
+        return self.family is DecisionKind.TASK
 
 
 class GoalRelation(StrEnum):
@@ -158,7 +178,7 @@ class BrainDecision:
         for name, value in (("domain", self.domain_id), ("expert", self.expert_id)):
             if value is not None:
                 require_text(value, name)
-        if self.kind is DecisionKind.TASK and not self.missing_fields and (
+        if self.kind.is_task and not self.missing_fields and (
                 self.relation is None or self.task_shape is None):
             raise ValueError("resolved task requires relation and shape")
         require_references(self.references)
@@ -172,9 +192,22 @@ class BrainDecision:
             require_text(self.reply, "reply")
             if len(self.reply) > REPLY_LIMIT:
                 raise ValueError("reply too long")
-        if self.kind is not DecisionKind.TASK and (
+        if not self.kind.is_task and (
                 self.reply is None or not self.reply.strip()):
             raise ValueError("non-task decision requires a reply")
+        if self.kind in (DecisionKind.REPORT, DecisionKind.PROHIBITION, DecisionKind.METHOD,
+                         DecisionKind.EXAMPLE, DecisionKind.CONDITIONAL_TASK):
+            # A reported, hypothetical, prohibited or deferred effect is not a
+            # current effect. Never let it change an observed existing goal.
+            if (self.relation not in (None, GoalRelation.NEW)
+                    or any(ref.kind in ("goal", "goal_question") for ref in self.references)
+                    or self.action is not None or self.local_effect is not None):
+                raise ValueError("communication kind cannot authorize an immediate effect or goal control")
+            if self.kind is DecisionKind.CONDITIONAL_TASK:
+                if self.relation is not GoalRelation.NEW or self.task_shape is not TaskShape.SCHEDULED:
+                    raise ValueError("conditional task requires a new deferred goal")
+            elif self.task_shape is not None:
+                raise ValueError("non-task communication cannot carry a task shape")
         if self.action is not None and (
                 not isinstance(self.action, ActionProposal)
                 or self.kind is not DecisionKind.TASK

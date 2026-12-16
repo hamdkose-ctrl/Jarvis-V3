@@ -89,6 +89,24 @@ class GoalTests(unittest.TestCase):
         self.assertEqual(self.propose(cancelled.card, GoalRelation.RESUME).feedback.reason,
                          "terminal_goal")
 
+    def test_communication_kind_never_retargets_live_goal_and_conditional_has_no_plan(self):
+        existing = self.create("Mevcut araştırma")
+        origin = replace(self.origin, available_references=(existing.card.reference,))
+        for kind in (DecisionKind.REPORT, DecisionKind.PROHIBITION, DecisionKind.METHOD, DecisionKind.EXAMPLE):
+            request = self.request("Sentetik iletişim", origin=origin)
+            decision = BrainDecision(request, kind, "İşlem talebi değil", reply="Anladım.")
+            self.assertFalse(self.core.resolve(decision, self.conv, origin=origin,
+                                               cards=(existing.card,)).handled)
+        request = self.request("Koşul gerçekleşince yeni işi yap", origin=origin)
+        decision = BrainDecision(request, DecisionKind.CONDITIONAL_TASK, request.text,
+                                 GoalRelation.NEW, task_shape=TaskShape.SCHEDULED)
+        deferred = self.core.resolve(decision, self.conv, origin=origin, cards=(existing.card,)).state
+        self.assertIsNotNone(deferred)
+        self.assertIs(deferred.task_shape, TaskShape.SCHEDULED)
+        self.assertIsNone(deferred.current_plan)
+        self.assertNotEqual(deferred.identity, existing.identity)
+        self.assertEqual(self.core.read(existing.identity.goal_id, self.conv, request, origin=origin), existing)
+
     def test_no_last_goal_guess_and_feedback_bound_to_request(self):
         first, second = self.create("A"), self.create("B")
         cards = (first.card, second.card)

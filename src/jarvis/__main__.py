@@ -525,7 +525,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     source_valid = (not source_answer or
                                     (len(sources) == 1 and sources[0] in context.question_outputs))
                     try:
-                        if goal_store_failed and decision.kind is DecisionKind.TASK:
+                        if goal_store_failed and decision.kind.is_task:
                             raise GoalStorageError("goal store unavailable")
                         goal_resolution = goal_core.resolve(
                             decision, conversation_id, origin=goal_origin, cards=context.goal_cards,
@@ -611,7 +611,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             record(log, session_id, "reference.question", "waiting", received,
                                    request=request)
                         response = "Hangi önceki yanıtı kastediyorsun?"
-                    elif decision.kind is DecisionKind.TASK:
+                    elif decision.kind.is_task:
                         scoped = TrustedScope(
                             profile.root.name, session_id, request_id=request.request_id,
                             available_references=tuple(dict.fromkeys(

@@ -51,16 +51,25 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
         "ve hedef → varsa açık eylem → yanıt. Alanları bu sırayla doldur: " + JSON_SHAPE,
         "1. intent: kullanıcının son cümlesinin tamamını, ana yüklemi ve muhatabı koruyarak özetle. "
         "Alıntıyı kullanıcının talimatı sayma. Olumsuzlanan veya aynı kalması istenen eylemleri dışla.",
-        "2. kind: söz aktarma ve durum bildirme chat; anlam, çeviri ve yöntem sorusu explanation; "
-        "önceki işlem/sonuç sorgusu audit (kayıt yoksa bildir). Şimdi işlem veya dış bilgi istemesi, "
-        "rica ya da soru biçiminde olsa da task. Aktarılan bir işi ayrıca uygulamanı istiyorsa task. "
-        "Geçmiş yalnız yeni hedefi tarif ediyorsa yeni görevdir.",
+        "2. kind: amaç tek etikette. chat sohbet/yaratıcı yanıt; report yalnız aktarma veya durum bildirimi; "
+        "prohibition yalnız bir işlemi yapmama isteği (mevcut görevi açıkça durdurma/iptal etme task); "
+        "method nasıl yapılacağını öğrenme; example varsayımsal gösterim; explanation diğer açıklamalar; "
+        "audit geçmiş işlem/sonuç denetimi. task şimdi işlem/dış bilgi isteği veya mevcut görev kontrolü; "
+        "rica/soru da task olabilir. Aktarma yanında uygulama isteniyorsa, olumsuz sınırla birlikte "
+        "olumlu iş isteniyorsa olumlu hedef task. conditional_task yalnız gerçekleşmemiş koşula bağlı "
+        "gerçek gelecek işi; relation=new, task_shape=scheduled, action/local_effect=null, mevcut goal kontrolü yok. "
+        "Varsayımsal koşul sorusu görev değildir. Geçmiş yalnız yeni hedefi tarif ediyorsa task.",
+        "Kısa ayrım örnekleri: ‘Projektörü çalıştır’ → task; ‘Perdeyi indirebilir misin?’ → task; "
+        "‘Komşum lambayı yak dedi’ → report; ‘Vantilatörü çalıştırma’ → prohibition; "
+        "‘Termostat nasıl ayarlanır?’ → method; ‘Varsayalım zil çaldı, bir örnek göster’ → example; "
+        "‘Misafir gelince çayı hazırla’ → conditional_task; "
+        "‘Radyoyu çalıştır, lambaya dokunma’ → task (yalnız radyo).",
         "3. relation: bağımsız istek new; önceki işe devam continue, ekleme add, değişiklik change, "
         "duraklatma pause, sürdürme resume, iptal cancel. Kontrolde action=null ve local_effect=null. "
         'Hedef görünmese de ilişkiyi koru: pause/resume/cancel için task_shape=direct ve tek goal '
         'referansı veya references=[], missing_fields=["goal"]. '
         "Çelişkili bağımsız istekte relation=new, action=null; eksik kararı belirt ve sor.",
-        "task_shape yalnız task için: direct tek basit işlem/kontrol; batch bağımsız işler; "
+        "task_shape yalnız task/conditional_task için: direct tek basit işlem/kontrol; batch bağımsız işler; "
         "long önceki sonucuna bağlı adımlar (bilgi topla, seç, analiz et, çıktı üret); "
         "scheduled ileri zamana bağlı iş. Araç eksikse de şekli niyetten belirle. "
         "Korunacak ayar ikinci iş değildir; tek sonuç uzun işi direct yapmaz.",
@@ -343,8 +352,8 @@ async def decide(hub: ProviderHub, profile: ProfilePaths, context: ConversationC
         ModelMessage(MessageRole.USER, json.dumps(
             {"utterance": context.request.text}, ensure_ascii=False) +
             "\nSon isteğin tamamını değerlendir: önce niyet, sonra görev ve hedef, en son eylem. "
-            "Aktarılan söz, yalnız olumsuzlanan işlem, yöntem/örnek ve henüz gerçekleşmemiş koşul "
-            "şimdi işlem yetkisi değildir. Soru biçimindeki gerçek ricayı ayırt et. "
+            "Gerçek ricayı soru biçiminde de task say. Aktarma, yasak, yöntem ve örnek işlem değildir; "
+            "gerçek koşullu gelecek işi conditional_task, şu an eylem yok. "
             "Bütün hedefleri ve Türkçe sayının tamamını kontrol et; bağımsız ve bağımlı işleri ayır. "
             'Tek brain_decision JSON nesnesi döndür; iletişim türünü yalnız payload.kind alanına yaz.'),
     ]
@@ -420,7 +429,7 @@ async def decide(hub: ProviderHub, profile: ProfilePaths, context: ConversationC
 
 def task_preview(decision: BrainDecision) -> str:
     """Short, honest description of a proposal that was not executed."""
-    if decision.kind is not DecisionKind.TASK:
+    if not decision.kind.is_task:
         return ""
     parts = [f"tür={decision.kind.value}"]
     if decision.relation is not None:

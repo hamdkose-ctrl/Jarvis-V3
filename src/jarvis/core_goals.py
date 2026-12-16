@@ -1095,7 +1095,7 @@ class GoalCore:
             require_identifier(source_question_id, "source question id")
             if source_question_id == request.request_id:
                 raise ValueError("question cannot answer itself")
-        if decision.kind is not DecisionKind.TASK:
+        if not decision.kind.is_task:
             return GoalResolution()
         relation = decision.relation
         refs = tuple(ref for ref in decision.references if ref.kind == GOAL_REFERENCE)
