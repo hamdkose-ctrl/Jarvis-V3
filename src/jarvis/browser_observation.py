@@ -9,6 +9,7 @@ Navigation requires the existing Core admission and separately authorized URL/da
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from enum import StrEnum
 import json
 from math import isfinite
 from time import monotonic, sleep
@@ -59,16 +60,15 @@ def _frame(cdp):
 
 
 _DOCUMENT = """({url: location.href, ready: document.readyState})"""
+_MEDIA_SAMPLE = """v => ({position: v.currentTime,
+    duration: Number.isFinite(v.duration) ? v.duration : null,
+    paused: v.paused, ended: v.ended, ready_state: v.readyState,
+    has_source: Boolean(v.currentSrc || v.srcObject)})"""
+
 _VIDEO = """(() => {
     const videos = document.querySelectorAll('video');
     const result = {url: location.href, ready: document.readyState, count: videos.length};
-    if (videos.length === 1) {
-        const v = videos[0];
-        result.media = {position: v.currentTime,
-            duration: Number.isFinite(v.duration) ? v.duration : null,
-            paused: v.paused, ended: v.ended, ready_state: v.readyState,
-            has_source: Boolean(v.currentSrc || v.srcObject)};
-    }
+    if (videos.length === 1) result.media = (""" + _MEDIA_SAMPLE + """)(videos[0]);
     return result;
 })()"""
 
@@ -308,3 +308,135 @@ def navigate(cdp, *, expected: DocumentState, destination: str, admit,
     except Exception:
         # Transport or observation failed after admission: effect may have occurred.
         return None
+
+
+class MediaAction(StrEnum):
+    PLAY = "play"
+    PAUSE = "pause"
+    FORWARD = "forward"
+
+
+# Keep the exact native node and media source inside the isolated world. The
+# remote object is temporary and never returned as a platform video identity.
+_MEDIA_BIND = """(() => {
+    const videos = document.querySelectorAll('video');
+    if (videos.length !== 1) return null;
+    const v = videos[0];
+    if (!v.isConnected || !(v.currentSrc || v.srcObject)) return null;
+    return {v, src: v.currentSrc, stream: v.srcObject, url: location.href};
+})()"""
+
+_MEDIA_CALL = """async function(action, seconds) {
+    const v = this.v;
+    const sample = """ + _MEDIA_SAMPLE + """;
+    const valid = () => {
+        const videos = document.querySelectorAll('video');
+        return location.href === this.url && v.isConnected &&
+            videos.length === 1 && videos[0] === v &&
+            v.currentSrc === this.src && v.srcObject === this.stream && !v.error;
+    };
+    if (!valid()) return null;
+    let target = null;
+    if (action === 'play') await v.play();
+    else if (action === 'pause') v.pause();
+    else if (action === 'forward') {
+        target = v.currentTime + seconds;
+        if (!Number.isFinite(v.duration) || target > v.duration || v.seeking) return null;
+        let seekable = false;
+        for (let i = 0; i < v.seekable.length; i++) {
+            if (target >= v.seekable.start(i) && target <= v.seekable.end(i)) seekable = true;
+        }
+        if (!seekable) return null;
+        v.currentTime = target;
+    } else if (action !== 'inspect') return null;
+    if (!valid()) return null;
+    return {media: sample(v), seeking: v.seeking, target, ready: document.readyState};
+}"""
+
+
+def control_video(cdp, *, expected: DocumentState, action: MediaAction, admit,
+                  seconds: float | None = None, wait_s: float = 5.0) -> VideoState | None:
+    """Control one native video in a caller-authorized, exclusively owned tab.
+
+    The caller must establish the requested platform/content identity and hold
+    the actual lease. This is not a YouTube adapter or proof of that identity.
+    The remote node and source are checked again inside the command. Native
+    play obeys browser policy, and forward requires a finite seekable target.
+    No retry or alternate player. None means an unconfirmed effect after
+    admission; transport deadlines and Core result acceptance are external.
+    """
+    if not isinstance(expected, DocumentState) or not isinstance(action, MediaAction) or not callable(admit):
+        raise ValueError("media target and effect admission required")
+    if action is MediaAction.FORWARD:
+        if type(seconds) not in (int, float) or not 0 < seconds <= 3600:
+            raise ValueError("invalid forward interval")
+    elif seconds is not None:
+        raise ValueError("unexpected media interval")
+    if type(wait_s) not in (int, float) or not 0 <= wait_s <= 30:
+        raise ValueError("invalid observation wait")
+    identity = expected.frame_id, expected.loader_id, expected.url
+    if _frame(cdp) != identity:
+        raise ValueError("media document changed")
+    world = cdp.send("Page.createIsolatedWorld", {
+        "frameId": expected.frame_id, "worldName": "jarvis-native-observation"})
+    bound = cdp.send("Runtime.evaluate", {
+        "expression": _MEDIA_BIND, "contextId": world["executionContextId"],
+        "returnByValue": False})
+    if "exceptionDetails" in bound:
+        raise ValueError("native media binding failed")
+    object_id = bound["result"].get("objectId")
+    require_text(object_id, "native media binding")
+
+    def params(operation, interval=None):
+        return {"objectId": object_id, "functionDeclaration": _MEDIA_CALL,
+                "arguments": [{"value": operation}, {"value": interval}],
+                "awaitPromise": True, "returnByValue": True}
+
+    def decode(response):
+        if "exceptionDetails" in response or _frame(cdp) != identity:
+            raise ValueError("media observation unavailable")
+        value = response["result"].get("value")
+        if not isinstance(value, dict) or type(value.get("seeking")) is not bool:
+            raise ValueError("media binding changed")
+        state = VideoState(DocumentState(*identity, value["ready"]), **value["media"])
+        if not state.has_source:
+            raise ValueError("media source unavailable")
+        return state, value
+
+    try:
+        before, _ = decode(cdp.send("Runtime.callFunctionOn", params("inspect")))
+        if action is MediaAction.FORWARD and (before.duration is None or before.position + seconds > before.duration):
+            raise ValueError("forward target outside known duration")
+        command = params(action.value, seconds)
+        target = json.dumps((*identity, object_id, action.value, seconds), separators=(",", ":"))
+        if admit(target) is not True:
+            raise ValueError("media effect not admitted")
+        try:
+            after, result = decode(cdp.send("Runtime.callFunctionOn", command))
+            seek_target = result.get("target")
+            if action is MediaAction.FORWARD and (type(seek_target) not in (int, float)
+                    or not isfinite(seek_target) or seek_target < 0):
+                return None
+            deadline = monotonic() + wait_s
+            while True:
+                state, value = decode(cdp.send("Runtime.callFunctionOn", params("inspect")))
+                if action is MediaAction.PAUSE and state.paused:
+                    return state
+                if (action is MediaAction.PLAY and not state.paused and not state.ended
+                        and state.ready_state >= 2 and state.position > after.position):
+                    return state
+                if (action is MediaAction.FORWARD and not value["seeking"]
+                        and state.position > seek_target - seconds
+                        and abs(state.position - seek_target) <= min(0.5, seconds / 2)):
+                    return state
+                if monotonic() >= deadline:
+                    return None
+                sleep(min(0.05, max(0, deadline - monotonic())))
+        except Exception:
+            return None
+    finally:
+        try:
+            cdp.send("Runtime.releaseObject", {"objectId": object_id})
+        except Exception:
+            # A destroyed context or disconnected session may already own cleanup.
+            pass
