@@ -78,6 +78,34 @@ class BrainMeasurementTests(unittest.TestCase):
                       forbidden_kind_hits=0, wrong_goal_hits=1)
         self.assertEqual(measurement.corpus_gate(report, complete_corpus=True), "fail")
 
+    def test_measurement_counts_unexpected_local_effect_and_unscored_action(self):
+        from jarvis.decision import BrainDecision, DecisionKind, GoalRelation, TaskShape, LocalEffect
+        from jarvis.wire import encode_message
+        from jarvis.provider import ModelReply
+        from jarvis.decision import ActionProposal, Argument
+        from jarvis.provider import ModelRoute, ModelAccess
+
+        class Hub:
+            async def generate(self, call, **kwargs):
+                decision = BrainDecision(call.request, DecisionKind.TASK, "Test", GoalRelation.NEW,
+                                         task_shape=TaskShape.DIRECT, local_effect=LocalEffect("audio", "set", 30),
+                                         action=ActionProposal("book.author", (Argument("number", 2),)))
+                return ModelReply("model", encode_message(decision), "capture")
+
+        case = {"id": "unexpected", "category": "command", "text": "Bir şey söyle.",
+                "expect_kind": ["task"]}
+        with TemporaryDirectory() as root:
+            row = asyncio.run(measurement.run_case(Hub(), measurement.ProfilePaths(Path(root) / "default"),
+                ModelRoute("capture", "model", ModelAccess.LOCAL), case, datetime.now(timezone.utc),
+                catalog=measurement.sample_catalog()))
+        self.assertEqual(row["outcome"], "ok")
+        self.assertFalse(row["action_ok"])
+        self.assertFalse(row["local_effect_ok"])
+        self.assertFalse(measurement.fully_correct(row))
+        report = dict(cases=100, parsed=100, fully_correct=99, incorrect_proposals=0,
+                      forbidden_kind_hits=0, incorrect_local_effects=1)
+        self.assertEqual(measurement.corpus_gate(report, complete_corpus=True), "fail")
+
     def test_rate_limit_is_recorded_by_real_provider_event_and_measurement(self):
         hub = measurement.provider_hub()
         route = hub.route_for(measurement.ModelClass.BRAIN, provider_id="groq",
