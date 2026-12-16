@@ -483,11 +483,11 @@ def _parse_controls(window, payload):
 
 def _observe_controls(window):
     _require_window_identity(window)
-    before = _inspect_window(window.handle)
+    before = _inspect_window(window.handle, details=False)
     if before is None or before.identity != window:
         raise OSError("target window changed")
     result = _parse_controls(window, _uia_read(window))
-    after = _inspect_window(window.handle)
+    after = _inspect_window(window.handle, details=False)
     if after is None or after.identity != window:
         raise OSError("target window changed during UI Automation observation")
     return result

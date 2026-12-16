@@ -26,7 +26,8 @@
 
 - Taban 28ebabd, eski hazirlik #32 degistirilmedi. Yerel Win32/UIA denemesi ayni baslikli iki yapay pencereyi ayirdi, yanlis sureci ve kapanan pencereyi reddetti. WPF giris kutusunu icerigini acmadan buldu. Bu ilk gercek Windows gozlemi urun komutu kabulunden ayridir.
 - Yazili komut icin ayni Core ve WindowsWorker uzerinden dar, salt okunur kontrol sayimi eklendi. Sadece dogrulanmis on plan penceresi; baslik, pencere yolu, kontrol kimligi, isim veya deger cevapta yok. Odak kaymasi ve eksik agac basari sayilmaz. Core/Scheduler, tiklama/yazma ve OCR/VLM degismedi.
-- Komut zinciri kontrollu dogru Brain karari ve sentetik UIA verisiyle RED/GREEN: dogru pencere, odak degisimi, eksik agac ve yanlis kapsam. Canli model ve komut zincirinden bagimsiz fiziksel pencere kabulunun birlesik olcumu yapilmadi. Eski zorunlu testler korundu; 13.1 icin yedi ilgili senaryo zorunlu listede. Yerel Windows: 470 koştu, 469 başarılı, 1 beklenen atlama, 0 hata. PR ve merge yok.
+- Komut zinciri kontrollu dogru Brain karari ve sentetik UIA verisiyle RED/GREEN: dogru pencere, odak degisimi, eksik agac ve yanlis kapsam. Eski zorunlu testler korundu; 13.1 icin yedi ilgili senaryo zorunlu listede. Yerel Windows: 470 koştu, 469 başarılı, 1 beklenen atlama, 0 hata. PR ve merge yok.
+- Fiziksel Windows ve canlı model kanıtı: Jarvis'in komut girişi, gerçek UI Automation ve mevcut Gemini geliştirici rotasıyla iki ayrı yapay Türkçe ifadede doğru sayıyı (3) verdi. Opaklığı sıfır olan test penceresi seçildi; gerçek UIA ve Worker kullanıldı, odak kaynağı kişisel pencerelere dokunmamak için test penceresine sabitlendi. Kontrollü odak değişimi reddedildi. Gerçek kullanıcı uygulaması, doğal odak ve canlı ses testi değildir. Kimlik kontrolü de artık pencere başlığını okumuyor; bu davranış karşıt testte doğrulandı. Üretim rotası değişmedi.
 
 ## 12 tarihsel geliştirme kaydı — #31
 

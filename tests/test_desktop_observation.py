@@ -96,13 +96,15 @@ class ControlObservationTests(unittest.TestCase):
 
     def test_control_read_is_bound_to_same_window_and_metadata_is_private(self):
         payload = {"complete": True, "controls": [self.row]}
-        with patch.object(desktop, "_inspect_window", return_value=self.item), \
+        with patch.object(desktop, "_inspect_window", return_value=self.item) as inspect, \
                 patch.object(desktop, "_uia_read", return_value=payload) as read:
             result = desktop.WindowsDevice().observe_controls(self.window)
         self.assertTrue(result.complete)
         self.assertEqual(result.controls[0].runtime_id, (42, 101))
         self.assertNotIn("private name", repr(result))
         read.assert_called_once_with(self.window)
+        self.assertEqual([call.kwargs for call in inspect.call_args_list],
+                         [{"details": False}, {"details": False}])
 
     def test_stale_window_is_rejected_before_uia(self):
         with patch.object(desktop, "_inspect_window", return_value=observation(started=5)), \
