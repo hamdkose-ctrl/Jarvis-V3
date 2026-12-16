@@ -12,7 +12,7 @@ from jarvis.paths import ProfilePaths
 from jarvis.request import Request, RequestSource
 from jarvis.research_model import propose_analysis, propose_research
 from jarvis.research_draft import ResearchHistory, new_search_candidates
-from jarvis.web_evidence import PageObservation
+from jarvis.web_evidence import PageObservation, SourceSpan
 
 
 NOW = datetime(2026, 12, 16, tzinfo=timezone.utc)
@@ -172,6 +172,63 @@ class ResearchModelTests(unittest.IsolatedAsyncioTestCase):
                                    goal="ölçüm", observations=(),
                                    history=ResearchHistory(("token: private-example",)))
         self.assertEqual(provider.calls, [])
+
+
+    async def test_explicit_window_sends_only_selected_text_and_absolute_offsets(self):
+        page = observation("Gizli olmayan ama ilgisiz kısım. Değer 12. Son bölüm.")
+        start = page.text.index("Değer")
+        end = page.text.index(" Son")
+        window = SourceSpan(page.fingerprint, start, end)
+        provider = Provider(json.dumps(response(page)))
+        result = await propose_research(provider, object(), request(), route=ROUTE,
+                                        goal="ölçüm", observations=(page,), selected=(window,))
+        data = json.loads(provider.calls[0][0].messages[1].text)["external_observations"]
+        self.assertEqual(len(data), 1)
+        self.assertEqual((data[0]["start"], data[0]["end"], data[0]["text"]),
+                         (start, end, page.text[start:end]))
+        self.assertEqual(data[0]["fingerprint"], page.fingerprint)
+        self.assertEqual(result.findings[0].citations[0].span.extract(page), "12")
+
+    async def test_citation_or_date_outside_window_refused_even_if_literal_exists(self):
+        page = observation("12 önce. 12 sonra.")
+        start = page.text.rindex("12")
+        selected = (SourceSpan(page.fingerprint, start, len(page.text)),)
+        outside = response(page)
+        inside = response(page)
+        cite = inside["payload"]["findings"][0]["citations"][0]
+        cite.update(start=start, end=start + 2)
+        date_outside = response(page)["payload"]["findings"][0]["citations"][0]
+        date_outside["role"] = "publication"
+        inside["payload"]["dates"] = [date_outside]
+        for raw in (outside, inside):
+            provider = Provider(json.dumps(raw))
+            with self.assertRaisesRegex(ValueError, "outside model evidence window"):
+                await propose_research(provider, object(), request(), route=ROUTE,
+                                       goal="ölçüm", observations=(page,), selected=selected)
+            self.assertEqual(len(provider.calls), 1)
+
+    async def test_analysis_uses_same_window_and_rejects_invalid_selection(self):
+        page = observation("Değer 12. İkinci bölüm.")
+        raw = {"schema_version": 1, "kind": "analysis_draft", "payload": {
+            "criteria": [{"name": "ölçüt", "basis": "varsayım", "weight": 1}],
+            "alternatives": [{"name": "A", "scores": [{"criterion": "ölçüt", "value": 0.5,
+                "explanation": "model yorumu", "sources": [{"fingerprint": page.fingerprint,
+                    "start": 6, "end": 8, "quote": "12"}]}]}], "gaps": []}}
+        window = SourceSpan(page.fingerprint, 6, 8)
+        result = await propose_analysis(Provider(json.dumps(raw)), object(), request(), route=ROUTE,
+                                        goal="analiz", observations=(page,), selected=(window,))
+        self.assertEqual(result.bases[0].sources[0].extract(page), "12")
+        with self.assertRaisesRegex(ValueError, "outside model evidence window"):
+            await propose_analysis(Provider(json.dumps(raw)), object(), request(), route=ROUTE,
+                                   goal="analiz", observations=(page,),
+                                   selected=(SourceSpan(page.fingerprint, 10, len(page.text)),))
+        for selected in ((), (window, window), (SourceSpan(page.fingerprint, 0, len(page.text) + 1),),
+                         (SourceSpan(observation("başka kaynak").fingerprint, 0, 1),)):
+            provider = Provider()
+            with self.assertRaises(ValueError):
+                await propose_analysis(provider, object(), request(), route=ROUTE,
+                                       goal="analiz", observations=(page,), selected=selected)
+            self.assertEqual(provider.calls, [])
 
 
 class LocalAdapter:

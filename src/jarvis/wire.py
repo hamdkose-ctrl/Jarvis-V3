@@ -112,16 +112,16 @@ def _payload(raw: str, kind: str) -> dict:
     return payload
 
 
-def decode_analysis_draft(raw: str, *, observations):
+def decode_analysis_draft(raw: str, *, observations, selected=None):
     """Strict shared JSON envelope; calculate only through the domain binder."""
     from .research_draft import bind_analysis_draft
-    return bind_analysis_draft(_payload(raw, "analysis_draft"), observations)
+    return bind_analysis_draft(_payload(raw, "analysis_draft"), observations, selected=selected)
 
 
-def decode_research_draft(raw: str, *, observations):
+def decode_research_draft(raw: str, *, observations, selected=None):
     """Strict shared JSON envelope; domain validation binds observed excerpts."""
     from .research_draft import bind_research_draft
-    return bind_research_draft(_payload(raw, "research_draft"), observations)
+    return bind_research_draft(_payload(raw, "research_draft"), observations, selected=selected)
 
 
 def _record(cls, raw_record, **converters):

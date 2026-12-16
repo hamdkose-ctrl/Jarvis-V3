@@ -79,12 +79,16 @@ def _role(value, kind):
     return kind(value)
 
 
-def _span(item, observations):
+def _span(item, observations, windows):
     fingerprint = item["fingerprint"]
     if type(fingerprint) is not str or fingerprint not in observations:
         raise ValueError("unknown research observation")
-    return bind_excerpt(observations[fingerprint], item["start"], item["end"],
+    span = bind_excerpt(observations[fingerprint], item["start"], item["end"],
                         _text(item["quote"], 2000))
+    if not any(window.fingerprint == span.fingerprint and
+               window.start <= span.start < span.end <= window.end for window in windows):
+        raise ValueError("citation outside model evidence window")
+    return span
 
 
 def _observation_map(observations):
@@ -97,7 +101,28 @@ def _observation_map(observations):
     return by_id
 
 
-def bind_research_draft(payload: dict, observations: tuple[PageObservation, ...]) -> ResearchDraft:
+def evidence_windows(observations: tuple[PageObservation, ...],
+                     selected: tuple[SourceSpan, ...] | None = None) -> tuple[SourceSpan, ...]:
+    """Retain absolute source offsets when a caller chooses excerpts.
+
+    No automatic selection, truncation, token estimate or new source identity.
+    Every supplied observation must be represented; unused documents should
+    be omitted by the caller. A citation must fit inside one supplied window.
+    """
+    by_id = _observation_map(observations)
+    if selected is None:
+        return tuple(SourceSpan(item.fingerprint, 0, len(item.text)) for item in observations)
+    if type(selected) is not tuple or not all(isinstance(span, SourceSpan) for span in selected):
+        raise ValueError("invalid evidence window selection")
+    if len(set(selected)) != len(selected) or {span.fingerprint for span in selected} != by_id.keys():
+        raise ValueError("duplicate, missing or unrelated evidence window")
+    for span in selected:
+        span.extract(by_id[span.fingerprint])
+    return selected
+
+
+def bind_research_draft(payload: dict, observations: tuple[PageObservation, ...], *,
+                        selected: tuple[SourceSpan, ...] | None = None) -> ResearchDraft:
     """Validate an already decoded domain payload against the exact input set.
 
     Bounds are per proposal, not limits on the total research task. The result
@@ -106,6 +131,7 @@ def bind_research_draft(payload: dict, observations: tuple[PageObservation, ...]
     The existing model/wire boundary must check the envelope before calling.
     """
     by_id = _observation_map(observations)
+    windows = evidence_windows(observations, selected)
     data = _fields(payload, "findings dates gaps queries")
     findings = []
     for raw in _items(data["findings"], 32):
@@ -114,7 +140,7 @@ def bind_research_draft(payload: dict, observations: tuple[PageObservation, ...]
         seen = set()
         for raw_citation in _items(item["citations"], 16):
             citation = _fields(raw_citation, "role fingerprint start end quote")
-            span = _span(citation, by_id)
+            span = _span(citation, by_id, windows)
             if span in seen:
                 raise ValueError("duplicate finding citation")
             seen.add(span)
@@ -125,7 +151,7 @@ def bind_research_draft(payload: dict, observations: tuple[PageObservation, ...]
     dates = []
     for raw in _items(data["dates"], 32):
         item = _fields(raw, "role fingerprint start end quote")
-        proposed = ProposedDate(_role(item["role"], DateRole), _span(item, by_id))
+        proposed = ProposedDate(_role(item["role"], DateRole), _span(item, by_id, windows))
         if proposed in dates:
             raise ValueError("duplicate proposed date")
         dates.append(proposed)
@@ -264,7 +290,8 @@ class AnalysisDraft:
     gaps: tuple[str, ...] = field(repr=False)
 
 
-def bind_analysis_draft(payload: dict, observations: tuple[PageObservation, ...]) -> AnalysisDraft:
+def bind_analysis_draft(payload: dict, observations: tuple[PageObservation, ...], *,
+                        selected: tuple[SourceSpan, ...] | None = None) -> AnalysisDraft:
     """Validate model inputs, bind optional excerpts, calculate scores in code.
 
     Each criterion weight and normalization, and every individual score,
@@ -273,6 +300,7 @@ def bind_analysis_draft(payload: dict, observations: tuple[PageObservation, ...]
     The model cannot supply a total, rank, winner or completion status.
     """
     by_id = _observation_map(observations)
+    windows = evidence_windows(observations, selected)
     data = _fields(payload, "criteria alternatives gaps")
     criteria = []
     for raw in _items(data["criteria"], 16):
@@ -287,7 +315,7 @@ def bind_analysis_draft(payload: dict, observations: tuple[PageObservation, ...]
         for raw_score in _items(item["scores"], 16):
             score = _fields(raw_score, "criterion value explanation sources")
             criterion = _text(score["criterion"], 200)
-            spans = tuple(_span(_fields(source, "fingerprint start end quote"), by_id)
+            spans = tuple(_span(_fields(source, "fingerprint start end quote"), by_id, windows)
                           for source in _items(score["sources"], 8))
             if len(set(spans)) != len(spans):
                 raise ValueError("duplicate score evidence")
