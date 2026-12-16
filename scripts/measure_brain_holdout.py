@@ -66,6 +66,66 @@ def collect_model_event(events, event):
                        **event.model.fields()})
 
 
+
+# Developer-only translation of the canonical decision rules. Turkish user
+# utterances, example utterances, JSON schema and all observed data stay intact.
+_ENGLISH_RULES = (
+    "You are JARVIS. Speak Turkish; produce proposals only, never claim execution.",
+    "Return exactly one JSON object, no extra text. Outer kind=brain_decision, schema_version=1; the communication type is payload.kind.",
+    "Decision order: meaning and communicative purpose → task relation and scope → required record/reference and target → explicit action if any → reply. Fill fields in this order: " + brain_module.JSON_SHAPE,
+    "1. intent: summarize the entire final user sentence, preserving the main predicate and addressee. Do not treat a quotation as the user's instruction. Exclude actions that are negated or requested to remain unchanged.",
+    "2. kind: one label for the purpose. chat conversation/creative reply; report mere relay or status report; prohibition a request not to perform an operation (explicitly stopping/cancelling an existing task is task); method learning how to do something; example hypothetical demonstration; explanation other explanations; audit review of past operation/results. task request for an operation/external information or existing task control; requests/questions may also be task. When execution is requested alongside a report, or positive work alongside a negative constraint, the positive goal is task. conditional_task only genuine future work dependent on an unmet condition; relation=new, task_shape=scheduled, action/local_effect=null, no existing goal control. A hypothetical conditional question is not a task. If the past only describes a new goal, classify as task.",
+    '3. relation: independent request new; continuation continue, addition add, modification change, pause pause, resumption resume, cancellation cancel. For control, action=null and local_effect=null. Preserve relation even if the target is not visible: pause/resume/cancel require task_shape=direct and exactly one goal reference or references=[], missing_fields=["goal"]. For a contradictory independent request, relation=new, action=null; identify the missing decision and ask.',
+    "task_shape only for task/conditional_task: direct one simple operation/control; batch independent jobs; long steps dependent on previous results (collect, select, analyze, produce); scheduled future work. Determine shape from intent even when a tool is missing. A setting to preserve is not a second job; one result does not make a long job direct.",
+    "4. Personal record: if the user asks for their own prior statement, preference or stored information, even if the record is invisible/forgotten, kind=chat, relation=new, memory_question=true; task_shape, domain_id, expert_id, action, local_effect null, references=[]. Do not guess the value; the local record will provide it. Copy exactly the complete distinguishing phrase including suffixes from the question; memory_target.label and mention are identical. Do not retrieve a negated, compared or different record; if unclear, memory_target=null. No shortening, correction or renaming.",
+    "Otherwise memory_question=false, memory_target=null. Do not invent personal values in greetings, fiction, predictions, general knowledge or operation audits. recall_context is true only for chat/explanation when older context is genuinely needed for personalization; false for greetings, fiction, general knowledge, direct record questions and other communication types.",
+    "5. Target and action: use only displayed catalog and reference identifiers. Do not invent ambiguous targets or missing information; explain with missing_fields and reply. If no suitable tool exists, action=null.",
+    "6. reply: a short Turkish reply. If the user wants conversation/explanation, provide the answer, not merely say you could. Do not claim completion.",
+)
+
+
+def english_instructions(call):
+    """Translate only the fixed primary instructions; fail on structural drift."""
+    from jarvis.provider import MessageRole
+    messages = list(call.messages)
+    if len(messages) < 2 or messages[0].role is not MessageRole.SYSTEM:
+        raise ValueError("English comparison requires the canonical Brain prompt")
+    head, separator, tail = messages[0].text.partition("\nKatalog:")
+    if not separator:
+        raise ValueError("canonical prompt boundary missing")
+    rules = head.splitlines()
+    examples = brain_module.COMMUNICATION_EXAMPLES
+    has_examples = examples in rules
+    if has_examples:
+        rules.remove(examples)
+    if (len(rules) != len(_ENGLISH_RULES) or not rules[2].endswith(brain_module.JSON_SHAPE)
+            or not rules[0].startswith("Sen JARVIS'sin.")):
+        raise ValueError("canonical prompt changed; review translation")
+    translated = list(_ENGLISH_RULES)
+    if has_examples:
+        translated.insert(5, examples.replace("Kısa ayrım örnekleri:", "Short contrast examples:", 1))
+    # The comparison is deliberately limited to the empty-catalog intent corpus.
+    tail = tail.replace("\nSon konuşma:", "\nRecent conversation:").replace(
+        "\n- kullanıcı:", "\n- user:").replace(
+        'Hedef görünmese de iptal isteği relation=cancel; duraklatma pause, sürdürme resume. Bunlar yeni iş değildir. Hedef görünmediğinde action=null, references=[] ve missing_fields=["goal"] ver. Yalnız bağımsız yeni isteğin kendi içindeki çelişki için relation=new.',
+        'Even if the target is not visible, cancellation is relation=cancel, pausing pause, resuming resume. These are not new tasks. When no target is visible, return action=null, references=[] and missing_fields=["goal"]. Use relation=new only for a contradiction within an independent new request.')
+    messages[0] = replace(messages[0], text="\n".join(translated) + "\nCatalog:" + tail)
+    utterance, separator, _ = messages[1].text.partition("\nSon isteğin tamamını değerlendir:")
+    if not separator:
+        raise ValueError("canonical user reminder changed; review translation")
+    messages[1] = replace(messages[1], text=utterance + "\nEvaluate the complete final request: intent first, then task and target, action last. Treat genuine requests phrased as questions as task. Reports, prohibitions, methods and examples are not operations; genuine conditional future work is conditional_task, no current action. Check every target and the whole Turkish number; distinguish independent and dependent jobs. Return one brain_decision JSON object; place communication type only in payload.kind.")
+    return replace(call, messages=tuple(messages))
+
+
+class EnglishInstructionHub:
+    """Measurement-only wrapper; all transport, events and credentials stay with ProviderHub."""
+    def __init__(self, hub):
+        self.hub = hub
+
+    async def generate(self, call, **kwargs):
+        return await self.hub.generate(english_instructions(call), **kwargs)
+
+
 def checkout_identity():
     """Development evidence only; no git dependency in the production path."""
     try:
@@ -293,6 +353,8 @@ async def main(argv=None):
                         help="Opt-in synthetic comparison; no fallback, no runtime default change.")
     parser.add_argument("--goal-retrieval", action="store_true",
                         help="Compare semantic goal selection against the bounded literal baseline.")
+    parser.add_argument("--english-instructions", action="store_true",
+                        help="Translate primary rules/reminder in the empty-catalog intent corpus.")
     parser.add_argument("--compact-prompt", action="store_true",
                         help="Omit only communication examples; keep all decision rules unchanged.")
     parser.add_argument("--catalog-retrieval", action="store_true",
@@ -302,6 +364,8 @@ async def main(argv=None):
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--delay", type=float, default=4.0)
     args = parser.parse_args(argv)
+    if args.english_instructions and (args.catalog_check or args.communication_check or args.goal_check):
+        parser.error("--english-instructions requires the general intent corpus")
     if args.goal_retrieval and (not args.goal_check or args.groq_comparison == "strict"):
         parser.error("--goal-retrieval requires --goal-check and non-strict JSON mode")
     if args.catalog_retrieval and (args.large_catalog_position is None or args.groq_comparison == 'strict'):
@@ -319,6 +383,8 @@ async def main(argv=None):
         parser.error(str(error))
     if comparison is not None and args.delay < 20:
         parser.error("Groq comparison requires at least 20 seconds between cases")
+    if args.english_instructions:
+        hub = EnglishInstructionHub(hub)
     now = datetime.now(timezone.utc)
     results = []
     catalog = (sample_catalog(args.large_catalog_position) if args.catalog_check or args.communication_check
@@ -351,6 +417,7 @@ async def main(argv=None):
         "catalog_retrieval": args.catalog_retrieval,
         "goal_retrieval": args.goal_retrieval,
         "prompt_variant": "compact" if args.compact_prompt else "baseline",
+        "instruction_language": "en" if args.english_instructions else "tr",
         "large_catalog_position": args.large_catalog_position,
         "model_attempts": sum(event["event"] == "model.attempt" for row in results
                               for event in row["model_events"]),
