@@ -33,6 +33,7 @@ GROQ_COMPARISONS = {
     "budget": (4096, None),
     "low": (4096, "low"),
     "high": (4096, "high"),
+    "strict": (2048, None),
 }
 
 
@@ -44,11 +45,14 @@ def comparison_hub(hub, route, mode):
     if route.provider_id != "groq" or route.model_id != "openai/gpt-oss-20b":
         raise ValueError("Groq comparison requires explicit GPT-OSS 20B route")
     budget, effort = GROQ_COMPARISONS[mode]
-    adapter = GroqAdapter(max_completion_tokens=budget, reasoning_effort=effort)
+    strict = mode == "strict"
+    adapter = GroqAdapter(max_completion_tokens=budget, reasoning_effort=effort,
+                          strict_brain_schema=strict)
     bindings = tuple(replace(binding, adapter=adapter) if binding.route == route else binding
                      for binding in hub.bindings)
     return ProviderHub(bindings, alternatives=hub.alternatives), {
         "mode": mode, "max_completion_tokens": budget, "reasoning_effort": effort,
+        "response_format": "json_schema" if strict else "json_object",
     }
 
 
