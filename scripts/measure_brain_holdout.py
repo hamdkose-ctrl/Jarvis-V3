@@ -114,6 +114,18 @@ def english_instructions(call):
     if not separator:
         raise ValueError("canonical user reminder changed; review translation")
     messages[1] = replace(messages[1], text=utterance + "\nEvaluate the complete final request: intent first, then task and target, action last. Treat genuine requests phrased as questions as task. Reports, prohibitions, methods and examples are not operations; genuine conditional future work is conditional_task, no current action. Check every target and the whole Turkish number; distinguish independent and dependent jobs. Return one brain_decision JSON object; place communication type only in payload.kind.")
+    if len(messages) > 2:
+        # The same bounded repair, with the original error reason unchanged.
+        repair = messages[-1].text
+        prefix = "Önceki yanıtın sözleşmeye uymadı ("
+        suffix = "). Geçerli tek JSON nesnesi döndür. "
+        if not repair.startswith(prefix) or suffix not in repair:
+            raise ValueError("canonical repair changed; review translation")
+        reason = repair[len(prefix):].split(suffix, 1)[0]
+        messages[-1] = replace(messages[-1], text=(
+            f"Your previous reply did not satisfy the contract ({reason}). Return one valid JSON object. "
+            'Outer schema_version=1 and kind="brain_decision" are fixed. Put the communication type only in payload.kind. '
+            "Explicitly return memory_question as true or false. No extra text or missing fields."))
     return replace(call, messages=tuple(messages))
 
 
@@ -121,9 +133,12 @@ class EnglishInstructionHub:
     """Measurement-only wrapper; all transport, events and credentials stay with ProviderHub."""
     def __init__(self, hub):
         self.hub = hub
+        self.prompt_chars = None
 
     async def generate(self, call, **kwargs):
-        return await self.hub.generate(english_instructions(call), **kwargs)
+        translated = english_instructions(call)
+        self.prompt_chars = len(translated.messages[0].text)
+        return await self.hub.generate(translated, **kwargs)
 
 
 def checkout_identity():
@@ -315,7 +330,8 @@ async def run_case(hub, profile, route, case, now, *, catalog=None, catalog_retr
     result["local_effect_ok"] = decision.local_effect is None
     return {**result, "outcome": "ok",
             "forbidden_hit": kind in case.get("forbidden_kind", []),
-            "reply_chars": len(turn.reply_text or ""), "prompt_chars": turn.prompt_chars,
+            "reply_chars": len(turn.reply_text or ""),
+            "prompt_chars": hub.prompt_chars if isinstance(hub, EnglishInstructionHub) else turn.prompt_chars,
             "latency_ms": elapsed, "model_events": events}
 
 
