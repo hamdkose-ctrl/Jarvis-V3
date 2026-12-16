@@ -33,6 +33,12 @@ def capability():
     )
 
 
+def model_user_data(call):
+    """Read the leading JSON payload, independent of the instruction language."""
+    data, _ = json.JSONDecoder().raw_decode(call.messages[1].text)
+    return data
+
+
 class FakeAdapter:
     """Test-only model double; returns whatever answer the case pins."""
 
@@ -204,7 +210,7 @@ class BrainDecideTests(BrainCase):
         class CaptureHub:
             async def generate(self, call, **kwargs):
                 calls.append(call)
-                data = json.loads(call.messages[1].text.split("\nClassify", 1)[0])
+                data = model_user_data(call)
                 if "candidates" in data:
                     return ModelReply("model", '{"ids":["knowledge:0"]}', "capture")
                 if "original_reply" in data:
@@ -246,7 +252,7 @@ class BrainDecideTests(BrainCase):
                 self.selection = selection
             async def generate(self, call, **kwargs):
                 calls.append(call)
-                data = json.loads(call.messages[1].text.split("\nClassify", 1)[0])
+                data = model_user_data(call)
                 if "candidates" in data:
                     return ModelReply("model", self.selection, "capture")
                 if "original_reply" in data:
