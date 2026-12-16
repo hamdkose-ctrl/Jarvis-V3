@@ -19,7 +19,7 @@ from uuid import uuid4
 
 from .paths import ProfilePaths, development_profile
 from .memory import HistoryTurn, Memory
-from .brain import BrainContractError, decide as brain_decide, recall_allowed, task_preview
+from .brain import BrainContractError, decide as brain_decide, recall_allowed, shortlist_goals, task_preview
 from .datapolicy import contains_secret
 from .context import MAX_HISTORY, build_context, with_recall
 from .capability import EffectKind, ValueKind
@@ -276,7 +276,8 @@ def desktop_history(history, pending_results, delivered=None):
 def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                  allow_alternative=False, task_class=None, conversation_id=None,
                  voice_model_dir=None, microphone=None, speech_model_dir=None, speaker=None,
-                 allow_remote_recall=False, desktop=None, catalog=None, workers=None, verifiers=None) -> int:
+                 allow_remote_recall=False, desktop=None, catalog=None, workers=None, verifiers=None,
+                 goal_retrieval=False) -> int:
     memory = Memory(profile)
     goal_core = GoalCore(profile)
     if conversation_id is not None:
@@ -454,7 +455,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             memory.answer_question(conversation_id, pending.request_id,
                                                    answered_by=committed.source_answered_by)
                             pending = memory.open_question(conversation_id)
-                        goal_observation = goal_core.observe(conversation_id, request, origin=request_origin)
+                        goal_observation = goal_core.observe(conversation_id, request, origin=request_origin,
+                                                             include_candidates=goal_retrieval)
                         cards, more, questions = (goal_observation.cards, goal_observation.more,
                                                   goal_observation.questions)
                     except GoalStorageError:
@@ -488,6 +490,15 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     request_status(f"İstek alındı ({request.request_id}); henüz işlenemiyor.")
                     continue
                 try:
+                    if goal_retrieval and goal_observation is not None:
+                        goal_observation = asyncio.run(shortlist_goals(
+                            hub, profile, context, goal_observation, route=route,
+                            allow_alternative=allow_alternative, allow_remote_recall=allow_remote_recall,
+                            on_event=lambda event: write_event(log, event)))
+                        context = replace(context, goal_cards=goal_observation.cards)
+                        goal_origin = replace(request_origin, available_references=tuple(dict.fromkeys(
+                            request_origin.available_references + context.goal_references
+                            + context.available_references)))
                     turn = asyncio.run(brain_decide(
                         hub, profile, context, catalog, route=route,
                         allow_alternative=allow_alternative, allow_remote_recall=allow_remote_recall,
@@ -511,8 +522,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     code = str(error)
                     record(log, session_id, "brain.invalid", "not_processed", received,
                            request=request, error_code=code)
-                    if code == "catalog_context_limit":
-                        request_status("Araç kataloğu model bağlamı sınırını aşıyor. Hiçbir eylem yapılmadı.")
+                    if code in ("catalog_context_limit", "goal_context_limit"):
+                        request_status("Adaylar model bağlamı sınırını aşıyor. Hiçbir eylem yapılmadı.")
                     else:
                         request_status("Kararı sözleşmeye uymadı. Hiçbir eylem yapılmadı. "
                                        "Soruyu daha açık yazar mısınız?")
