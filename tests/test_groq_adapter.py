@@ -62,6 +62,29 @@ class GroqAdapterTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIs(payload["stream"], False)
                 self.assertEqual(transport.await_args.kwargs["credential"], self.secret)
 
+    async def test_explicit_comparison_settings_preserve_default_and_wire_contract(self):
+        call = replace(self.call, output=OutputMode.JSON)
+        transport = AsyncMock(return_value=self.response(content='{"yanit":"merhaba"}'))
+        with patch("jarvis.groq_adapter.post_json", transport):
+            for budget, effort in ((2048, None), (4096, None), (4096, "low"), (4096, "high")):
+                with self.subTest(budget=budget, effort=effort):
+                    adapter = GroqAdapter(max_completion_tokens=budget, reasoning_effort=effort)
+                    await adapter.generate(self.route, call, credential=self.secret)
+                    payload = transport.await_args.args[1]
+                    self.assertEqual(payload["max_completion_tokens"], budget)
+                    self.assertEqual(payload.get("reasoning_effort"), effort)
+                    self.assertEqual("reasoning_effort" in payload, effort is not None)
+                    self.assertEqual(payload["response_format"], {"type": "json_object"})
+                    self.assertNotIn("service_tier", payload)
+                    self.assertEqual(payload["messages"][-1]["content"], call.request.text)
+            await GroqAdapter().generate(self.route, call, credential=self.secret)
+            self.assertEqual(transport.await_args.args[1]["max_completion_tokens"], 2048)
+            self.assertNotIn("reasoning_effort", transport.await_args.args[1])
+        for kwargs in ({"max_completion_tokens": True}, {"max_completion_tokens": 65536},
+                       {"reasoning_effort": "xhigh"}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                GroqAdapter(**kwargs)
+
     async def test_groq_json_and_invalid_response(self):
         adapter = GroqAdapter()
         call = replace(self.call, output=OutputMode.JSON)
