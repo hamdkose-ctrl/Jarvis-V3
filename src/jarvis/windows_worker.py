@@ -13,7 +13,8 @@ from .decision import ActionProposal, Argument
 from .datapolicy import contains_secret
 from .request import ContextReference
 from .runtime import Correlation, EffectState, ResultStatus, RuntimeProblem, WorkerResult
-from .windows_device import (APPLICATIONS, PACKAGED_APPLICATIONS, Level, Window, WindowsDevice,
+from .windows_device import (APPLICATIONS, PACKAGED_APPLICATIONS, ForegroundSwitchDeclined,
+                             Level, Window, WindowsDevice,
                              desktop_effect_reservation, installation_paths, parse_window_token)
 
 WINDOW_WAIT = 5.0
@@ -30,10 +31,12 @@ SAVE_NEW_TEXT = "pc.save_new_text"
 _RENAME_TEXT_FILE = "pc.rename_text_file"
 VERIFY_TEXT_FILE = "pc.verify_text_file"
 VERIFY_CALCULATOR_DISPLAY = "pc.verify_calculator_display"
+INVOKE_CALCULATOR_DIGIT = "pc.invoke_calculator_digit"
 _VERIFY_PACKAGED_FOREGROUND = "pc.verify_foreground_app"
 _WINDOW_IDENTIFY = "pc.identify_foreground_window"
 _WINDOW_SWITCH_IDENTIFY = "pc.identify_switch_window"
 _WINDOW_ACTIVATE = "pc.activate_window"
+SWITCH_FOCUS_REQUIRED = "windows_switch_focus_required"
 _WINDOW_MINIMIZE = "pc.minimize_window"
 _WINDOW_RESTORE = "pc.restore_window"
 _MENU_IDENTIFY = "pc.identify_foreground_menu"
@@ -41,7 +44,7 @@ _MENU_EXPAND = "pc.expand_foreground_menu"
 _BOX_IDENTIFY = "pc.identify_foreground_box"
 _BOX_CHECK = "pc.check_foreground_box"
 _TYPED_OBSERVATIONS = frozenset((_FOREGROUND_IDENTIFY, _FIELD_IDENTIFY, _MENU_IDENTIFY, _BOX_IDENTIFY, _BUTTON_IDENTIFY))
-_TYPED_EFFECTS = frozenset((_FOREGROUND_SELECT, FOREGROUND_WRITE, FOREGROUND_FORM, _FIELD_COPY, _MENU_EXPAND, _BOX_CHECK, FOREGROUND_INVOKE, SAVE_NEW_TEXT, _WINDOW_MINIMIZE, _WINDOW_RESTORE, _WINDOW_ACTIVATE, _RENAME_TEXT_FILE))
+_TYPED_EFFECTS = frozenset((_FOREGROUND_SELECT, FOREGROUND_WRITE, FOREGROUND_FORM, _FIELD_COPY, _MENU_EXPAND, _BOX_CHECK, FOREGROUND_INVOKE, INVOKE_CALCULATOR_DIGIT, SAVE_NEW_TEXT, _WINDOW_MINIMIZE, _WINDOW_RESTORE, _WINDOW_ACTIVATE, _RENAME_TEXT_FILE))
 _TYPED_ONLY = _TYPED_OBSERVATIONS | _TYPED_EFFECTS | {VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY,
                                                       _VERIFY_PACKAGED_FOREGROUND, _WINDOW_IDENTIFY, _WINDOW_SWITCH_IDENTIFY}
 _DESKTOP_EFFECTS = _TYPED_EFFECTS | {"pc.open_app", "pc.close_app"}
@@ -157,6 +160,9 @@ _CAPABILITIES = (
     Capability(VERIFY_TEXT_FILE, "pc", "pc", "Verify an explicit, existing local text file",
                Support.SUPPORTED, (_DOCUMENT_PATH, ArgumentSpec("text", ValueKind.TEXT)),
                ValueKind.BOOLEAN, EffectKind.READ_ONLY),
+    Capability(INVOKE_CALCULATOR_DIGIT, "pc", "pc", "Invoke one bound Calculator digit and verify its display",
+               Support.SUPPORTED, (_CONTROL_ID, ArgumentSpec("text", ValueKind.TEXT)),
+               ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
     Capability(VERIFY_CALCULATOR_DISPLAY, "pc", "pc", "Verify only the exact local Calculator display",
                Support.SUPPORTED, (ArgumentSpec("scope", ValueKind.TEXT, literal_ids=("foreground",)),
                                    ArgumentSpec("text", ValueKind.TEXT)), ValueKind.BOOLEAN, EffectKind.READ_ONLY),
@@ -358,6 +364,11 @@ class WindowsWorker:
                     if contains_secret(text):
                         return failure("windows_private_field_input")
                     selected = self.device.write_foreground_field(value, text, admit=authorize_selection)
+                elif key == INVOKE_CALCULATOR_DIGIT:
+                    text = action.arguments[1].value
+                    if contains_secret(text):
+                        return failure("windows_private_field_input")
+                    selected = self.device.invoke_calculator_digit(value, text, admit=authorize_selection)
                 elif key in (FOREGROUND_FORM, _FIELD_COPY, FOREGROUND_INVOKE):
                     bindings = tuple(value.split("|"))
                     texts = tuple(argument.value for argument in action.arguments[1:])
@@ -445,6 +456,10 @@ class WindowsWorker:
                 if monotonic() >= deadline or cancelled.wait(0.1):
                     break
             return failure("windows_window_state_unknown", uncertain=attempted)
+        except ForegroundSwitchDeclined:
+            if key == _WINDOW_ACTIVATE and attempted:
+                return failure(SWITCH_FOCUS_REQUIRED)
+            return failure("windows_effect_unknown", uncertain=attempted)
         except (OSError, ValueError):
             if not attempted:
                 return failure("windows_read_failed")

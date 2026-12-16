@@ -310,6 +310,10 @@ def parse_window_token(token):
     return issued, handle, parts[2]
 
 
+class ForegroundSwitchDeclined(OSError):
+    """Windows declined activation and the original foreground was retained."""
+
+
 def _activate_window_once(handle):
     activate = _signature(ct.windll.user32, "SetForegroundWindow", wt.BOOL, wt.HWND)
     return bool(activate(handle))
@@ -476,7 +480,10 @@ try {
     $calculator = $null -ne $request.calculator_label
     $calculatorMatches = 0
     $calculatorResult = $null
-    $walker = if ($calculator) { [Windows.Automation.TreeWalker]::RawViewWalker }
+    $buttonMatches = 0
+    $calculatorButton = $null
+    $calculatorApply = $null -ne $request.foreground
+    $walker = if ($calculator -or $calculatorApply) { [Windows.Automation.TreeWalker]::RawViewWalker }
               else { [Windows.Automation.TreeWalker]::ControlViewWalker }
     $queue = [Collections.Generic.Queue[Windows.Automation.AutomationElement]]::new()
     $queue.Enqueue($root)
@@ -494,6 +501,16 @@ try {
         $current = $element.Current
         if ($current.ProcessId -ne $request.pid) { $complete = $false; continue }
         if ($calculator) {
+            if ($null -ne $request.calculator_digit -and
+                $current.AutomationId -ceq ('num' + $request.calculator_digit + 'Button')) {
+                $buttonMatches++
+                $invoke = $null
+                if ($current.ControlType.ProgrammaticName -ceq 'ControlType.Button' -and
+                    $current.IsEnabled -and -not $current.IsOffscreen -and -not $current.IsPassword -and
+                    $element.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) {
+                    $calculatorButton = $element
+                }
+            }
             if ($current.AutomationId -ceq 'CalculatorResults') {
                 $calculatorMatches++
                 if (-not $current.IsPassword -and -not $current.IsOffscreen -and
@@ -538,7 +555,7 @@ try {
             $nameAllowed = -not $password -and $patterns.Count -gt 0 -and
                 $patterns -cnotcontains 'value' -and
                 @('ControlType.Pane', 'ControlType.Custom', 'ControlType.Edit', 'ControlType.Document') -cnotcontains $controlType
-            $controls.Add(@{
+            if (-not $calculatorApply) { $controls.Add(@{
                 runtime_id = $runtimeId
                 automation_id = $(if ($password) { '' } else { [string]$current.AutomationId })
                 name = $(if ($nameAllowed) { [string]$current.Name } else { '' })
@@ -547,7 +564,7 @@ try {
                 offscreen = [bool]$current.IsOffscreen
                 password = $password
                 patterns = @($patterns)
-            })
+            }) }
         }
         $child = $walker.GetFirstChild($element)
         while ($null -ne $child) {
@@ -576,7 +593,12 @@ try {
         $currentRoot = [Windows.Automation.AutomationElement]::FromHandle([IntPtr][long]$request.handle)
         if ($process.HasExited -or $null -eq $currentRoot -or $currentRoot.Current.ProcessId -ne $request.pid -or
             ($currentRoot.GetRuntimeId() -join ',') -cne ($rootId -join ',')) { throw 'calculator root changed' }
-        @{complete=$complete; matches=$calculatorMatches; matched=$verified; root_id=$rootId; runtime_id=$resultId} |
+        $buttonId = @()
+        if ($complete -and $buttonMatches -eq 1 -and $null -ne $calculatorButton) {
+            $buttonId = @($calculatorButton.GetRuntimeId())
+        }
+        @{complete=$complete; matches=$calculatorMatches; matched=$verified; root_id=$rootId; runtime_id=$resultId;
+          button_matches=$buttonMatches; button_id=$buttonId} |
             ConvertTo-Json -Depth 4 -Compress
         return
     }
@@ -587,30 +609,57 @@ try {
         }
         Add-Type -Name Foreground -Namespace JarvisInterop -MemberDefinition '
             [System.Runtime.InteropServices.DllImport("user32.dll")]
-            public static extern System.IntPtr GetForegroundWindow();'
+            public static extern System.IntPtr GetForegroundWindow();
+            [System.Runtime.InteropServices.DllImport("user32.dll")]
+            public static extern System.IntPtr GetAncestor(System.IntPtr hwnd, uint flags);
+            [System.Runtime.InteropServices.DllImport("user32.dll")]
+            public static extern uint GetWindowThreadProcessId(System.IntPtr hwnd, out uint pid);'
+        function ForegroundIsCurrent {
+            $actual = [JarvisInterop.Foreground]::GetForegroundWindow()
+            if (-not $calculatorApply) { return ($actual.ToInt64() -eq [long]$request.handle) }
+            if ($actual.ToInt64() -ne [long]$request.foreground.handle) { return $false }
+            [uint32]$owner = 0
+            $thread = [JarvisInterop.Foreground]::GetWindowThreadProcessId($actual, [ref]$owner)
+            if ($owner -ne $request.foreground.pid -or $thread -ne $request.foreground.thread_id -or
+                [JarvisInterop.Foreground]::GetAncestor([IntPtr][long]$request.handle, 2) -ne $actual) {
+                return $false
+            }
+            $foregroundProcess = [Diagnostics.Process]::GetProcessById([int]$owner)
+            try {
+                return (-not $foregroundProcess.HasExited -and
+                    $foregroundProcess.StartTime.ToFileTimeUtc() -eq [long]$request.foreground.process_started)
+            } finally { $foregroundProcess.Dispose() }
+        }
         function ControlIsCurrent($control, $binding) {
             $info = $control.Current
             return ($info.ProcessId -eq $request.pid -and
                 ($control.GetRuntimeId() -join ',') -ceq ($binding.runtime_id -join ',') -and
                 $info.AutomationId -ceq $binding.automation_id -and
                 $info.ControlType.ProgrammaticName -ceq $binding.control_type -and
-                ($binding.pattern -ceq "value" -or $info.Name -ceq $binding.name) -and
-                $info.IsEnabled -and -not $info.IsOffscreen -and -not $info.IsPassword)
+                ($calculatorApply -or $binding.pattern -ceq "value" -or $info.Name -ceq $binding.name) -and
+                ($binding.pattern -ceq 'read_calculator' -or $info.IsEnabled) -and -not $info.IsOffscreen -and -not $info.IsPassword)
         }
         if ($null -ne $request.peer -and
             ($null -eq $peer -or $peerMatches -ne 1 -or
              ($request.peer.runtime_id -join ',') -ceq ($request.selection.runtime_id -join ',') -or
              ($request.peer.root_id -join ',') -cne ($request.selection.root_id -join ',') -or
-             $request.peer.pattern -cne 'value' -or
+             ($request.peer.pattern -cne 'value' -and -not $calculatorApply) -or
              @('value', 'invoke') -cnotcontains $request.selection.pattern)) {
             throw 'incomplete or mismatched form'
         }
+        if ($calculatorApply -and
+            ($null -eq $peer -or $request.selection.pattern -cne 'invoke' -or
+             $request.selection.automation_id -cnotmatch '^num[0-9]Button$' -or
+             $request.selection.control_type -cne 'ControlType.Button' -or
+             $request.peer.pattern -cne 'read_calculator' -or
+             $request.peer.automation_id -cne 'CalculatorResults' -or
+             $request.peer.control_type -cne 'ControlType.Text')) { throw 'invalid Calculator scope' }
         function ReadWindowRoot {
             return [Windows.Automation.AutomationElement]::FromHandle([IntPtr][long]$request.handle)
         }
         function SelectionIsCurrent {
             if ($process.HasExited -or
-                [JarvisInterop.Foreground]::GetForegroundWindow().ToInt64() -ne [long]$request.handle -or
+                -not (ForegroundIsCurrent) -or
                 -not (ControlIsCurrent $chosen $request.selection) -or
                 ($null -ne $request.peer -and -not (ControlIsCurrent $peer $request.peer))) {
                 return $false
@@ -619,7 +668,7 @@ try {
             return ($null -ne $currentRoot -and $currentRoot.Current.ProcessId -eq $request.pid -and
                 ($currentRoot.GetRuntimeId() -join ',') -ceq ($request.selection.root_id -join ',') -and
                 -not $process.HasExited -and
-                [JarvisInterop.Foreground]::GetForegroundWindow().ToInt64() -eq [long]$request.handle)
+                (ForegroundIsCurrent))
         }
         function SelectionCanApply {
             return ((SelectionIsCurrent) -and
@@ -628,6 +677,10 @@ try {
         if (-not (SelectionCanApply)) { throw 'selection changed or expired before admission' }
         $pattern = $null
         $resultPattern = $null
+        function ReadResult {
+            if ($calculatorApply) { return [string]$peer.Current.Name }
+            return [string]$resultPattern.Current.Value
+        }
         if ($request.selection.pattern -ceq 'value') {
             if (-not $chosen.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$pattern) -or
                 ($pattern.Current.IsReadOnly -and -not $request.copy_field)) {
@@ -639,11 +692,13 @@ try {
                  $peerPattern.Current.IsReadOnly)) { throw 'second editable field unavailable' }
         } elseif ($request.selection.pattern -ceq 'invoke') {
             if ($null -eq $peer -or
-                -not $peer.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$resultPattern) -or
+                (-not $calculatorApply -and
+                 -not $peer.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$resultPattern)) -or
                 -not $chosen.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
                 throw 'button or observable result unavailable'
             }
-            if ($resultPattern.Current.Value -ceq $request.peer.text) { throw 'result already present' }
+            $beforeResult = ReadResult
+            if ($beforeResult -ceq $request.peer.text) { throw 'result already present' }
         } elseif ($request.selection.pattern -ceq 'select') {
             if (-not $chosen.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) {
                 throw 'selection pattern unavailable'
@@ -700,14 +755,16 @@ try {
                 }
             }
         } elseif ($request.selection.pattern -ceq 'invoke') {
-            if ($resultPattern.Current.Value -ceq $request.peer.text -or -not (SelectionCanApply)) {
+            $currentResult = ReadResult
+            if ($currentResult -ceq $request.peer.text -or
+                ($calculatorApply -and $currentResult -cne $beforeResult) -or -not (SelectionCanApply)) {
                 throw 'button target or result changed before invoke'
             }
             $pattern.Invoke()
             $elapsed = [Diagnostics.Stopwatch]::StartNew()
             while ($true) {
                 if (-not (SelectionIsCurrent)) { throw 'button outcome unverified' }
-                if ($resultPattern.Current.Value -ceq $request.peer.text -and (SelectionIsCurrent)) { break }
+                if ((ReadResult) -ceq $request.peer.text -and (SelectionIsCurrent)) { break }
                 if ($elapsed.ElapsedMilliseconds -ge 800) { throw 'button outcome unverified' }
                 Start-Sleep -Milliseconds 25
             }
@@ -752,12 +809,14 @@ try {
 """
 
 
-def _uia_read(window, *, calculator_label=None):
+def _uia_read(window, *, calculator_label=None, calculator_digit=None):
     _require_window_identity(window)
     request = {"handle": window.handle, "pid": window.pid,
                "process_started": window.process_started}
     if calculator_label is not None:
         request["calculator_label"] = calculator_label
+    if calculator_digit is not None:
+        request["calculator_digit"] = calculator_digit
     try:
         result = subprocess.run(
             [str(_system_powershell()), "-NoProfile", "-NonInteractive",
@@ -790,22 +849,32 @@ def _field_payload(target, text):
             "name": item.name, "pattern": target.pattern, "text": text}
 
 
-def _uia_apply(target, admit, *, expires_at, text=None, peer=None, peer_text=None, copy_field=False):
+def _uia_apply(target, admit, *, expires_at, text=None, peer=None, peer_text=None,
+               copy_field=False, foreground=None):
     """Prepare scoped controls, then authorize and verify the local effect."""
     window = target.window
     _require_window_identity(window)
     request = {"handle": window.handle, "pid": window.pid, "process_started": window.process_started,
                "selection": {**_field_payload(target, text), "expires_at": expires_at}}
+    if foreground is not None:
+        _require_window_identity(foreground)
+        if (copy_field or target.pattern != "invoke" or peer is None or peer.pattern != "read_calculator"):
+            raise OSError("invalid Calculator control scope")
+        request["foreground"] = {key: getattr(foreground, key)
+                                 for key in ("handle", "pid", "thread_id", "process_started")}
     # These identities are only used as input to the existing Core target digest.
     identity = _control_target_identity(target)
     if peer is not None:
         if (peer.window != window or peer.root_runtime_id != target.root_runtime_id
                 or peer.control.runtime_id == target.control.runtime_id
-                or target.pattern not in ("value", "invoke") or peer.pattern != "value"):
+                or target.pattern not in ("value", "invoke")
+                or peer.pattern != ("read_calculator" if foreground is not None else "value")):
             raise OSError("form requires distinct fields in one observed window")
         request["peer"] = _field_payload(peer, peer_text)
         request["copy_field"] = copy_field
         identity = json.dumps([identity, _control_target_identity(peer)], separators=(",", ":"))
+    if foreground is not None:
+        identity = json.dumps([request["foreground"], identity], separators=(",", ":"))
     child = subprocess.Popen(
         [str(_system_powershell()), "-NoProfile", "-NonInteractive", "-Command", _UIA_READ],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -1015,6 +1084,48 @@ class WindowsDevice:
             raise OSError("Calculator window or result control changed during observation")
         return True
 
+    def invoke_calculator_digit(self, binding, expected, *, admit):
+        digit, sep, token = binding.partition("|")
+        if (not sep or len(digit) != 1 or digit not in "0123456789"
+                or type(expected) is not str or not expected.strip()
+                or len(expected) > 128 or not expected.isprintable()):
+            raise ValueError("a bound Calculator digit and expected display are required")
+        issued, handle, digest = parse_window_token(token)
+        expires_at = issued + _CONTROL_OBSERVATION_LIFETIME + 1
+        if not issued <= int(time()) < expires_at:
+            raise OSError("Calculator binding expired")
+        frame, child = self._packaged_foreground("calculator", observe_hosted=True)
+        if frame.identity.handle != handle or self._switch_window_digest(issued, frame, child) != digest:
+            raise OSError("Calculator binding changed")
+        proof = _uia_read(child, calculator_label=expected, calculator_digit=digit)
+        if (not isinstance(proof, dict) or proof.get("complete") is not True
+                or proof.get("matched") is not False
+                or any(type(proof.get(key)) is not int or proof[key] != 1
+                       for key in ("matches", "button_matches"))):
+            raise OSError("Calculator button or result not observable")
+        ids = tuple(proof.get(key) for key in ("root_id", "runtime_id", "button_id"))
+        if any(not isinstance(parts, list) or not 1 <= len(parts) <= 32
+               or any(type(part) is not int for part in parts) for parts in ids):
+            raise OSError("Calculator control identity unavailable")
+        root, result_id, button_id = map(tuple, ids)
+        if len({root, result_id, button_id}) != 3:
+            raise OSError("Calculator controls are not distinct")
+        button = ControlObservation(button_id, f"num{digit}Button", "", "ControlType.Button",
+                                    True, False, False, ("invoke",))
+        result = ControlObservation(result_id, "CalculatorResults", "", "ControlType.Text",
+                                    True, False, False, ())
+
+        def authorize(identity):
+            try:
+                return (self._packaged_foreground("calculator", observe_hosted=True) == (frame, child)
+                        and time() < expires_at and admit(identity))
+            except OSError:
+                return False
+
+        return _uia_apply(ControlTarget(child, root, button, "invoke"), authorize, expires_at=expires_at,
+                          peer=ControlTarget(child, root, result, "read_calculator"),
+                          peer_text=expected, foreground=frame.identity)
+
     def packaged_window_token(self, app):
         selected, _ = self._packaged_foreground(app)
         issued = int(time())
@@ -1059,10 +1170,13 @@ class WindowsDevice:
         if source == handle:
             return identity
         if not _activate_window_once(handle):
-            raise OSError("Windows declined the foreground switch")
+            if _foreground_handle() == source and read_target() == original and _foreground_handle() == source:
+                raise ForegroundSwitchDeclined("Windows declined the foreground switch")
+            raise OSError("foreground became uncertain after Windows declined the switch")
         for attempt in range(12):
             actual = _foreground_handle()
-            if actual not in (source, handle):
+            # Windows may report no foreground window during activation.
+            if actual and actual not in (source, handle):
                 raise OSError("a different window took focus")
             if actual == handle and read_target() == original and _foreground_handle() == handle:
                 return identity

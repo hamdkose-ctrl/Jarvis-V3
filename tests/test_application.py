@@ -805,6 +805,40 @@ raise SystemExit(app.main())
                     if path.is_file():
                         self.assertNotIn(label.encode(), path.read_bytes())
 
+    def test_typed_calculator_digit_uses_one_guarded_effect_without_model_or_result_text(self):
+        from contextlib import nullcontext
+        from jarvis.__main__ import main
+        from jarvis.windows_worker import WindowsWorker
+
+        key = "pc.invoke_calculator_digit"
+        binding = "1|1000.101." + "a" * 64
+        label = "Synthetic result 1"
+        self.assertNotIn(key, {card.entry_id for card in WindowsWorker.catalog.cards()})
+        for verified in (True, False):
+            with self.subTest(verified=verified), tempfile.TemporaryDirectory() as isolated:
+                def native(value, expected, *, admit):
+                    self.assertEqual((value, expected), (binding, label))
+                    self.assertTrue(admit("calculator fixture"))
+                    self.assertFalse(admit("calculator fixture"))
+                    if not verified:
+                        raise OSError("wrong observed display")
+                    return "calculator fixture"
+
+                out = StringIO()
+                with patch.dict(os.environ, {"LOCALAPPDATA": isolated}), redirect_stdout(out), \
+                        patch("sys.stdin", StringIO(label + "\n")), \
+                        patch("sys.argv", ["jarvis", "--control", key, binding]), \
+                        patch("jarvis.windows_worker.desktop_effect_reservation",
+                              side_effect=lambda: nullcontext(True)), \
+                        patch("jarvis.__main__.WindowsDevice") as device:
+                    device.return_value.invoke_calculator_digit.side_effect = native
+                    self.assertEqual(main(), 0 if verified else 1)
+                    device.return_value.invoke_calculator_digit.assert_called_once()
+                self.assertNotIn(label, out.getvalue())
+                self.assertFalse(any(label.encode() in f.read_bytes() for f in Path(isolated).rglob("*")
+                                     if f.is_file()))
+
+
     def test_typed_window_switch_obeys_verification_and_stays_out_of_brain(self):
         from contextlib import nullcontext
         from jarvis.__main__ import main
@@ -837,6 +871,39 @@ raise SystemExit(app.main())
                 with patch("sys.argv", ["jarvis", "--control", activate, "notepad|" + token]):
                     self.assertEqual(main(), 0 if allowed else 1)
                 device.activate_packaged_window.assert_called_once()
+
+    def test_typed_switch_distinguishes_windows_denial_from_uncertain_effect(self):
+        from contextlib import nullcontext
+        from jarvis import windows_device as desktop
+        from jarvis.__main__ import main
+
+        key = "pc.activate_window"
+        token = "1000.101." + "a" * 64
+        device = desktop.WindowsDevice()
+        for stable, expected in ((True, "Windows pencereyi öne almadı"), (False, "etki belirsiz")):
+            with self.subTest(stable=stable), tempfile.TemporaryDirectory() as isolated:
+                # Only Windows' explicit False with unchanged source is known not to have switched.
+                from test_desktop_observation import observation
+                from dataclasses import replace
+                frame = replace(observation(), application_model_id=desktop.PACKAGED_APPLICATIONS["notepad"])
+                digest = device._switch_window_digest(1000, frame, frame.identity)
+                token = "1000.101." + digest
+                with patch.dict(os.environ, {"LOCALAPPDATA": isolated}), redirect_stdout(StringIO()) as out, \
+                        patch("sys.argv", ["jarvis", "--control", key, "notepad|" + token]), \
+                        patch("jarvis.windows_worker.desktop_effect_reservation",
+                              side_effect=lambda: nullcontext(True)), \
+                        patch("jarvis.__main__.WindowsDevice", return_value=device), \
+                        patch.object(device, "_packaged_target", return_value=(frame, frame.identity)), \
+                        patch.object(desktop, "time", return_value=1001), \
+                        patch.object(desktop, "_foreground_handle", return_value=202,
+                                     side_effect=([202] * 3 + ([202] * 4 if stable else [303]))), \
+                        patch.object(desktop, "_activate_window_once", return_value=False) as native:
+                    self.assertEqual(main(), 1)
+                native.assert_called_once_with(101)
+                self.assertIn(expected, out.getvalue())
+                if stable:
+                    self.assertNotIn("etki belirsiz", out.getvalue())
+
 
     def test_typed_window_effect_uses_one_admission_and_verified_receipt(self):
         from contextlib import nullcontext

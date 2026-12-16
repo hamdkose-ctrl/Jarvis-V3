@@ -14,6 +14,11 @@ def observation(handle=101, pid=42, started=123456, thread=7, title="private"):
         "TestWindow", title, 144, False)
 
 
+def _native_foreground_guard():
+    return "$calculatorApply=$false\nfunction ForegroundIsCurrent {" + desktop._UIA_READ.split(
+        "function ForegroundIsCurrent {", 1)[1].split("function ControlIsCurrent", 1)[0]
+
+
 class DesktopObservationTests(unittest.TestCase):
     def observe(self, handles, reads, foreground):
         with patch.object(desktop, "_enumerate_handles", return_value=handles), \
@@ -222,6 +227,41 @@ class DesktopObservationTests(unittest.TestCase):
             inspect.assert_not_called()
             show.assert_not_called()
 
+    def test_calculator_digit_binds_host_button_and_read_only_result_before_admission(self):
+        from dataclasses import replace
+
+        device = desktop.WindowsDevice()
+        frame = observation()
+        child = observation(handle=202, pid=84).identity
+        proof = {"complete": True, "matches": 1, "matched": False, "root_id": [1],
+                 "runtime_id": [2], "button_matches": 1, "button_id": [3]}
+        with patch.object(device, "_packaged_foreground", return_value=(frame, child)), \
+                patch.object(desktop, "time", return_value=1000):
+            token = device.packaged_switch_token("calculator")
+            for invalid in ({"matched": True}, {"button_matches": 2}, {"runtime_id": [3]},
+                            {"complete": False}):
+                with self.subTest(invalid=invalid), \
+                        patch.object(desktop, "_uia_read", return_value=proof | invalid), \
+                        patch.object(desktop, "_uia_apply") as native:
+                    with self.assertRaises(OSError):
+                        device.invoke_calculator_digit("1|" + token, "Result 1", admit=lambda _: True)
+                    native.assert_not_called()
+            with patch.object(desktop, "_uia_read", return_value=proof) as observe, \
+                    patch.object(desktop, "_uia_apply", return_value="proof") as native:
+                self.assertEqual(device.invoke_calculator_digit("1|" + token, "Result 1",
+                                                                 admit=lambda _: True), "proof")
+                observe.assert_called_once_with(child, calculator_label="Result 1", calculator_digit="1")
+                button, = native.call_args.args[:1]
+                self.assertEqual((button.window, button.control.automation_id), (child, "num1Button"))
+                self.assertEqual(native.call_args.kwargs["foreground"], frame.identity)
+                self.assertEqual(native.call_args.kwargs["peer"].control.automation_id, "CalculatorResults")
+                guard = native.call_args.args[1]
+                self.assertTrue(guard("proof"))
+                changed = replace(child, process_started=9999)
+                with patch.object(device, "_packaged_foreground", return_value=(frame, changed)):
+                    self.assertFalse(guard("proof"))
+
+
     def test_activate_window_needs_stable_source_and_observed_foreground_result(self):
         from dataclasses import replace
         target = replace(observation(), application_model_id=desktop.PACKAGED_APPLICATIONS["notepad"])
@@ -234,8 +274,11 @@ class DesktopObservationTests(unittest.TestCase):
 
         for focus, switched, expected, native_calls in (
                 ((202, 202, 202, 101, 101), True, True, 1),
+                ((202, 202, 202, None, 101, 101), True, True, 1),
+                ((202, 202, 202, None, 203), True, False, 1),
+                ((202, 202, 202) + (None,) * 12, True, False, 1),
                 ((202, 203), True, False, 0),
-                ((202, 202, 202), False, False, 1),
+                ((202, 202, 202, 202, 202), False, False, 1),
                 ((202, 202, 202, 203), True, False, 1)):
             with self.subTest(focus=focus), \
                     patch.object(desktop, "_foreground_handle", side_effect=focus), \
@@ -434,8 +477,7 @@ class ControlObservationTests(unittest.TestCase):
             public static long Active = 101;
             public static System.IntPtr GetForegroundWindow() { return new System.IntPtr(Active); }
             "@
-            function SelectionIsCurrent {
-        """) + guard + dedent("""
+        """) + _native_foreground_guard() + "function SelectionIsCurrent {" + guard + dedent("""
             function TestRoot($id) {
                 $candidate=[pscustomobject]@{ Current=[pscustomobject]@{ ProcessId=42 }; Runtime=$id }
                 $candidate | Add-Member -MemberType ScriptMethod -Name GetRuntimeId -Value { return $this.Runtime }
@@ -534,7 +576,7 @@ class ControlObservationTests(unittest.TestCase):
             $records | ConvertTo-Json -Compress
         """)
         child = subprocess.run([str(desktop._system_powershell()), "-NonInteractive", "-NoProfile",
-                                "-Command", prefix + guard + body + write + suffix],
+                                "-Command", prefix + _native_foreground_guard() + guard + body + write + suffix],
                                capture_output=True, text=True, timeout=15,
                                creationflags=subprocess.CREATE_NO_WINDOW)
         self.assertEqual(child.returncode, 0, child.stderr)

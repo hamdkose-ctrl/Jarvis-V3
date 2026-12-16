@@ -23,7 +23,7 @@ from .brain import BrainContractError, decide as brain_decide, recall_allowed, t
 from .datapolicy import contains_secret
 from .context import MAX_HISTORY, build_context, with_recall
 from .capability import EffectKind, ValueKind
-from .core import Authorization, Instruction, Receipt, Refusal, Refused, TrustedScope, describe as core_describe
+from .core import Authorization, Instruction, Mismatch, Receipt, Refusal, Refused, TrustedScope, describe as core_describe
 from .core_goals import (
     CONTROL_REFERENCES, TERMINAL, BrainFeedback, GoalConflict, GoalCore, GoalResolution, GoalState, GoalStorageError,
     describe_resolution,
@@ -34,7 +34,8 @@ from .resource_probe import WindowsResourceProbe
 from .scheduler import SchedulerSession
 from .windows_device import WindowsDevice
 from .windows_worker import (FOREGROUND_FORM, FOREGROUND_INVOKE, FOREGROUND_WRITE,
-                             SAVE_NEW_TEXT, VERIFY_CALCULATOR_DISPLAY, VERIFY_TEXT_FILE, WindowsWorker)
+                             INVOKE_CALCULATOR_DIGIT, SAVE_NEW_TEXT, SWITCH_FOCUS_REQUIRED,
+                             VERIFY_CALCULATOR_DISPLAY, VERIFY_TEXT_FILE, WindowsWorker)
 from .worker import describe as step_describe, execute
 from .permission import apply as permission_apply
 from .credentials import CredentialError, ProfileSecrets
@@ -158,7 +159,10 @@ def report_core_verdict(log, decision, catalog, scope, received, *, workers, ver
         record(log, decision.request.session_id, "worker.result", "ok" if receipt else "error",
                started, finished=finished, request=decision.request,
                error_code=None if receipt else "worker.unverified")
-        if state is not None and state.lifecycle is GoalLifecycle.UNKNOWN:
+        if (isinstance(step, Mismatch) and step.result is not None and step.result.problem is not None
+              and step.result.problem.code == SWITCH_FOCUS_REQUIRED):
+            response = "Windows pencereyi öne almadı. Jarvis'i öne getirip geçişi oradan başlat."
+        elif state is not None and state.lifecycle is GoalLifecycle.UNKNOWN:
             response = "Sonuç kabul edilmedi: etki belirsiz. İşlem tekrarlanmadı."
         elif state is not None and isinstance(state.result_value, ContextReference):
             response = direct[0].delivery(state, workers=workers)
@@ -201,7 +205,7 @@ def control_proposal(capability_id, value):
     """Translate explicit CLI fields using the registered Windows schema, never stdin text."""
     capability = WindowsWorker.typed_catalog.hub.get(capability_id)
     if capability_id in (FOREGROUND_WRITE, FOREGROUND_FORM, FOREGROUND_INVOKE,
-                         SAVE_NEW_TEXT, VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY):
+                         SAVE_NEW_TEXT, VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY, INVOKE_CALCULATOR_DIGIT):
         # Input text stays out of the process command line and the model path.
         fields = [Argument(capability.arguments[0].name, value)]
         for spec in capability.arguments[1:]:
