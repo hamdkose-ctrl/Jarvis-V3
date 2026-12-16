@@ -362,6 +362,11 @@ def corpus_gate(report, *, complete_corpus):
             or report.get("wrong_goal_hits", 0) != 0
             or report.get("incorrect_local_effects", 0) != 0):
         return "fail"
+    # Candidate coverage is a separate 03.3 requirement, not implied by final accuracy.
+    for prefix in ("tool", "goal"):
+        expected = report.get(prefix + "_targets_expected", 0)
+        if expected and 100 * report.get(prefix + "_targets_visible", 0) < 99 * expected:
+            return "fail"
     return "pass"
 
 
