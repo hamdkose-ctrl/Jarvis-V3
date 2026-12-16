@@ -183,7 +183,7 @@ def goal_case_context(profile, case, now):
     return context, expected
 
 
-async def run_case(hub, profile, route, case, now, *, catalog=None, catalog_retrieval=False):
+async def run_case(hub, profile, route, case, now, *, catalog=None, catalog_retrieval=False, include_examples=True):
     # Credentials stay with the selected profile. Never read or append its chat data.
     with TemporaryDirectory() as root:
         temporary = ProfilePaths(Path(root) / profile.root.name)
@@ -203,7 +203,7 @@ async def run_case(hub, profile, route, case, now, *, catalog=None, catalog_retr
     try:
         turn = await decide(hub, profile, context, catalog or Catalog(CapabilityHub()), route=route,
                             on_event=lambda event: collect_model_event(events, event),
-                            catalog_retrieval=catalog_retrieval)
+                            catalog_retrieval=catalog_retrieval, include_examples=include_examples)
     except (BrainContractError, ProviderError) as error:
         reason = error.problem.value if isinstance(error, ProviderError) else str(error)
         return {**result, "outcome": "error", "error": type(error).__name__, "reason": reason,
@@ -275,6 +275,8 @@ async def main(argv=None):
                         help="Exit nonzero unless the full corpus passes on the same clean source checkout.")
     parser.add_argument("--groq-comparison", choices=tuple(GROQ_COMPARISONS),
                         help="Opt-in synthetic comparison; no fallback, no runtime default change.")
+    parser.add_argument("--compact-prompt", action="store_true",
+                        help="Omit only communication examples; keep all decision rules unchanged.")
     parser.add_argument("--catalog-retrieval", action="store_true",
                         help="Compare same-route semantic candidate selection against full catalog.")
     parser.add_argument("--large-catalog-position", choices=("first", "middle", "last"),
@@ -312,7 +314,8 @@ async def main(argv=None):
     for index, case in enumerate(cases[:args.limit or None]):
         if index:
             await asyncio.sleep(args.delay)
-        result = await run_case(hub, profile, route, case, now, catalog=catalog, catalog_retrieval=args.catalog_retrieval)
+        result = await run_case(hub, profile, route, case, now, catalog=catalog, catalog_retrieval=args.catalog_retrieval,
+                                include_examples=not args.compact_prompt)
         results.append(result)
         sys.stderr.write(json.dumps(result, ensure_ascii=False) + "\n")
         if comparison is not None and result.get("reason") in (
@@ -326,6 +329,7 @@ async def main(argv=None):
         "comparison": comparison,
         "catalog_cards": len(catalog.cards()),
         "catalog_retrieval": args.catalog_retrieval,
+        "prompt_variant": "compact" if args.compact_prompt else "baseline",
         "large_catalog_position": args.large_catalog_position,
         "model_attempts": sum(event["event"] == "model.attempt" for row in results
                               for event in row["model_events"]),
