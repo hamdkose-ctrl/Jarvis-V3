@@ -1,13 +1,13 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 16 Aralık 2026 · 12 tamamlandı. Sıradaki entegrasyon 13.1; #32 hazırlık dalı, üretim kabulü yok.
+**Güncelleme:** 16 Aralık 2026 · 13 yerel dalda sürüyor. #32 önceki hazırlık; gerçek uygulama ve Windows Actions kabulü açık.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
 | Alan | Değer |
 |---|---|
 | Son tamamlanan aşama | 12 — Hafıza ve kişisel uyum |
-| Sıradaki entegrasyon | 13.1 — Windows pencere ve kontrol gözlemi |
+| Sıradaki entegrasyon | 13 — gerçek Hesap Makinesi, Not Defteri ve iki uygulamalı akış |
 
 - **00–11 doğrulanmış geriye dönük düzeltme (16 Aralık):** 05b3861’de üç kök sorun geçici SQLite/Windows ile yeniden üretildi. D03-01/D11-01: Core’daki teslim edilmiş sonuç geçmişte görünmüyor; Core’dan salt okunur görünüm, silinen sohbete ve başka konuşmaya taşınma yok. D08-01: yeni oturumda açık sürdürme talimatıyla yalnız okunabilir planı güncel istek ve sürüme bağla, eski yazma iznini geri getirme. D10-01: yürütücü/izin yoksa gerçeğe uygun açıklama, sahte başarı veya kör tekrar yok. Core/Scheduler/Memory sahipleri, makbuz ve tek etki korunur. Geçici SQLite/Windows karşıtları ve tam yerel paket doğrulandı: 447 koştu, 446 başarılı, 1 beklenen atlama, 0 hata. Okuma yeni sürüm ve istekle devam etti; yazma yeni onay olmadan başlamadı; geçmiş Core makbuzunun görünümü ve kaynağı olarak kaldı; doğrudan işlem kesinti regresyonu korundu. Canlı model veya kişisel veri kullanılmadı. Bu dal için güncel GitHub Windows CI ve inceleme bekleniyor; ana dala doğrudan yazma yok.
 
@@ -72,6 +72,8 @@
 ## 13.5 — ekran okuma karşılaştırması (hazırlık)
 
 - 16 Aralık: yalnız bellekte çizilen aynı sahipli WPF panelinde dört Türkçe etiket × dört koşul × dört tekrar. Yerel WPF erişilebilirlik etiketi 64/64. Windows Türkçe OCR 56/64: normal 16/16, 12 pt 12/16, düşük kontrast 12/16, 1,5× ölçek 16/16. Sıcak ortancalar: yerel panel etiketi 0,07–0,11 ms (süreçler arası UIA değildir), çizim+PNG/WinRT çözme 2,26–3,85 ms, OCR 2,37–3,22 ms. Gerçek pencere yakalama/başlangıç maliyeti dahil değil. Kişisel ekran alınmadı ve uzak model/kütüphane kullanılmadı. Yapısal okuma öncelikli; görsel okuma tek başına işlem hedefi ispatı değil. Gerçek Hesap Makinesi/Not Defteri penceresinde ve ek cihazda ölçüm ile VLM gereksinimi açık.
+
+- 16 Aralık yerel son kontrol: Windows doğrulayıcısı 9f5f44d için çevrimdışı, yeni geçici ortamda sekiz aşamayı tamamladı. 493 başarılı, 1 beklenen atlama, hata/başarısızlık yok; iki çıkış kodu 0. Windows Actions veya gerçek uygulama kabulü sayılmaz. Yol haritasında kalan eski 12 işaretçisi ve 13 durum başlığı bu yerel dalda uyumlandı.
 
 ## 12 tarihsel geliştirme kaydı — #31
 
