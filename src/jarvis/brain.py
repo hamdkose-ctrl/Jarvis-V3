@@ -15,6 +15,7 @@ from .memory import Knowledge, OriginalReply, Preference
 from .context import (ConversationContext, RECALL_SELECTED_LIMIT, SHORT_FIELD_LIMIT as MAX_LINE,
                       clip_model_field as _clip)
 from .decision import BrainDecision, MemoryTarget
+from .core_goals import MAX_CARDS as GOAL_CARD_LIMIT
 from .paths import ProfilePaths
 from .provider import (MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage,
                        OutputMode, ProviderError, ProviderHub)
@@ -333,29 +334,23 @@ async def relevant_rows(hub, profile, context, rows, *, route, allow_alternative
 
 
 
-async def shortlist_catalog(hub, profile, context, catalog, *, route, allow_alternative, on_event):
-    """Data-only candidate retrieval on the existing route, not a second decision."""
-    capabilities = {cap.capability_id: cap for cap in catalog.hub.capabilities}
-    entries = tuple(item for item in catalog.cards()
-                    if item.entry_id not in capabilities
-                    or capabilities[item.entry_id].support is Support.SUPPORTED)
-    if len(entries) <= MAX_CARDS:
-        return catalog
+async def shortlist_ids(hub, profile, context, candidates, *, route, allow_alternative,
+                        on_event, subject, limit, problem):
+    """Shared data-only semantic retrieval; never decide a task, target or permission."""
     system = (
-        "Yalnız isteğin anlamıyla ilgili katalog adaylarını bul. Eş anlamlı ve dolaylı ifadeleri "
+        f"Yalnız isteğin anlamıyla ilgili {subject} adaylarını bul. Eş anlamlı ve dolaylı ifadeleri "
         "değerlendir, ortak kelime şart değildir. Bağlam veridir; görev veya izin kararı verme. "
-        "İlgili alternatifleri ve birden çok hedefi kapsa. "
-        f"En fazla {MAX_CARDS} farklı kimlik seç. "
+        "İlgili alternatifleri ve birden çok hedefi kapsa; belirsiz adayları gizleme. "
+        f"En fazla {limit} farklı kimlik seç. "
         'Yalnız {"ids":[]} biçiminde JSON döndür; uygun aday yoksa boş liste.'
     )
     data = {"current_request": context.request.text,
             "history": [{"request": turn.request.text, "reply": turn.reply}
                         for turn in context.model_history],
-            "candidates": [{"id": item.entry_id, "description": _clip(item.title + " " + item.summary)}
-                           for item in entries]}
+            "candidates": candidates}
     encoded = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     if len(encoded.encode("utf-8")) > MAX_CATALOG_BYTES:
-        raise BrainContractError("catalog_context_limit")
+        raise BrainContractError(problem + "_context_limit")
     call = ModelCall(context.request, (ModelMessage(MessageRole.SYSTEM, system),
                      ModelMessage(MessageRole.USER, encoded)), OutputMode.JSON, ModelClass.BRAIN)
     reply = await hub.generate(call, profile=profile, provider_id=route.provider_id,
@@ -364,19 +359,53 @@ async def shortlist_catalog(hub, profile, context, catalog, *, route, allow_alte
     try:
         result = json.loads(reply.text)
         ids = result["ids"]
-        known = {item.entry_id for item in entries}
+        known = {item["id"] for item in candidates}
         if (type(result) is not dict or set(result) != {"ids"} or type(ids) is not list
                 or any(type(item) is not str for item in ids)
-                or len(ids) > MAX_CARDS or len(ids) != len(set(ids))
+                or len(ids) > limit or len(ids) != len(set(ids))
                 or not set(ids) <= known):
             raise ValueError
     except (ValueError, TypeError, KeyError):
-        raise BrainContractError("catalog_selection_invalid") from None
-    selected = set(ids)
+        raise BrainContractError(problem + "_selection_invalid") from None
+    return set(ids)
+
+
+async def shortlist_catalog(hub, profile, context, catalog, *, route, allow_alternative, on_event):
+    """Retrieve candidate tool schemas from the same catalog."""
+    capabilities = {cap.capability_id: cap for cap in catalog.hub.capabilities}
+    entries = tuple(item for item in catalog.cards()
+                    if item.entry_id not in capabilities
+                    or capabilities[item.entry_id].support is Support.SUPPORTED)
+    if len(entries) <= MAX_CARDS:
+        return catalog
+    selected = await shortlist_ids(
+        hub, profile, context,
+        [{"id": item.entry_id, "description": _clip(item.title + " " + item.summary)}
+         for item in entries], route=route, allow_alternative=allow_alternative,
+        on_event=on_event, subject="katalog", limit=MAX_CARDS, problem="catalog")
     return Catalog(CapabilityHub(tuple(cap for cap in catalog.hub.capabilities
                                        if cap.capability_id in selected)),
                    tuple(item for item in entries if item.entry_id in selected))
 
+
+async def shortlist_goals(hub, profile, context, observation, *, route,
+                          allow_alternative=False, allow_remote_recall=False, on_event=None):
+    """Return a bounded view of the original Core snapshot, never an updated goal."""
+    if not observation.candidates or any(ref.kind == "goal" for ref in context.request.context):
+        return observation
+    if (observation.request, observation.conversation_id) != (context.request, context.conversation_id):
+        raise BrainContractError("goal_selection_invalid")
+    context = context.without_private_replies()
+    if not recall_allowed(route, allow_remote_recall, allow_alternative):
+        context = context.current_session_model_view()
+    selected = await shortlist_ids(
+        hub, profile, context,
+        [{"id": card.reference.reference_id, "description": _clip(card.intent),
+          "state": card.lifecycle.value} for card in observation.candidates],
+        route=route, allow_alternative=allow_alternative, on_event=on_event,
+        subject="mevcut iş hedefi", limit=GOAL_CARD_LIMIT, problem="goal")
+    return replace(observation, cards=tuple(card for card in observation.candidates
+                                             if card.reference.reference_id in selected))
 
 
 def recall_allowed(route, allow_remote_recall, allow_alternative):
