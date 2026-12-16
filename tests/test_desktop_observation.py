@@ -248,6 +248,55 @@ class ControlObservationTests(unittest.TestCase):
             native.assert_not_called()
 
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows PowerShell UI Automation guard")
+    def test_native_last_guard_rechecks_root_and_focus_before_effect(self):
+        import json
+        import subprocess
+        from textwrap import dedent
+
+        guard = desktop._UIA_READ.split("function SelectionIsCurrent {", 1)[1].split(
+            "function SelectionCanApply {", 1)[0]
+        harness = dedent("""
+            $ErrorActionPreference='Stop'
+            Add-Type -Name Foreground -Namespace JarvisInterop -MemberDefinition @"
+            public static long Active = 101;
+            public static System.IntPtr GetForegroundWindow() { return new System.IntPtr(Active); }
+            "@
+            function SelectionIsCurrent {
+        """) + guard + dedent("""
+            function TestRoot($id) {
+                $candidate=[pscustomobject]@{ Current=[pscustomobject]@{ ProcessId=42 }; Runtime=$id }
+                $candidate | Add-Member -MemberType ScriptMethod -Name GetRuntimeId -Value { return $this.Runtime }
+                return $candidate
+            }
+            function ReadWindowRoot { return $script:freshRoot }
+            function ControlIsCurrent($control,$binding) {
+                if($script:shiftDuringLeafCheck){[JarvisInterop.Foreground]::Active=102}
+                return $true
+            }
+            $request=[pscustomobject]@{handle=101;pid=42;selection=[pscustomobject]@{root_id=@(42,1)};peer=$null}
+            $root=TestRoot @(42,1)
+            $process=[pscustomobject]@{HasExited=$false}
+            $chosen=[pscustomobject]@{}
+            $script:shiftDuringLeafCheck=$false
+            $script:freshRoot=$root
+            $ok=SelectionIsCurrent
+            [JarvisInterop.Foreground]::Active=102
+            $wrongFocus=SelectionIsCurrent
+            [JarvisInterop.Foreground]::Active=101
+            $script:freshRoot=TestRoot @(42,3)
+            $differentRoot=SelectionIsCurrent
+            $script:freshRoot=$root
+            $script:shiftDuringLeafCheck=$true
+            $movedFocus=SelectionIsCurrent
+            [Console]::WriteLine((@($ok,$wrongFocus,$differentRoot,$movedFocus)|ConvertTo-Json -Compress))
+        """)
+        child = subprocess.run([str(desktop._system_powershell()), "-NonInteractive", "-NoProfile",
+                                "-Command", harness], capture_output=True, text=True, timeout=12,
+                               creationflags=subprocess.CREATE_NO_WINDOW)
+        self.assertEqual(child.returncode, 0, child.stderr)
+        self.assertEqual(json.loads(child.stdout), [True, False, False, False])
+
     def test_expired_observation_cannot_reach_apply(self):
         import io
         import json

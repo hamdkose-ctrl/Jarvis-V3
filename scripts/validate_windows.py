@@ -21,6 +21,7 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_desktop_observation.ControlObservationTests.test_native_last_guard_rechecks_root_and_focus_before_effect",
     "test_application.ApplicationTests.test_typed_window_effect_uses_one_admission_and_verified_receipt",
     "test_desktop_observation.DesktopObservationTests.test_packaged_window_can_minimize_then_restore_only_same_observed_window",
     "test_application.ApplicationTests.test_typed_packaged_app_receipt_requires_verified_identity",

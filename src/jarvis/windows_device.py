@@ -528,10 +528,20 @@ try {
              @('value', 'invoke') -cnotcontains $request.selection.pattern)) {
             throw 'incomplete or mismatched form'
         }
+        function ReadWindowRoot {
+            return [Windows.Automation.AutomationElement]::FromHandle([IntPtr][long]$request.handle)
+        }
         function SelectionIsCurrent {
-            return (-not $process.HasExited -and $root.Current.ProcessId -eq $request.pid -and
-                (ControlIsCurrent $chosen $request.selection) -and
-                ($null -eq $request.peer -or (ControlIsCurrent $peer $request.peer)) -and
+            if ($process.HasExited -or
+                [JarvisInterop.Foreground]::GetForegroundWindow().ToInt64() -ne [long]$request.handle -or
+                -not (ControlIsCurrent $chosen $request.selection) -or
+                ($null -ne $request.peer -and -not (ControlIsCurrent $peer $request.peer))) {
+                return $false
+            }
+            $currentRoot = ReadWindowRoot
+            return ($null -ne $currentRoot -and $currentRoot.Current.ProcessId -eq $request.pid -and
+                ($currentRoot.GetRuntimeId() -join ',') -ceq ($request.selection.root_id -join ',') -and
+                -not $process.HasExited -and
                 [JarvisInterop.Foreground]::GetForegroundWindow().ToInt64() -eq [long]$request.handle)
         }
         function SelectionCanApply {
