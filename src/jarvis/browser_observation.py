@@ -109,27 +109,31 @@ async def observe_video(cdp) -> VideoState:
     return VideoState(document, **value["media"])
 
 
-# Conservative first public-source slice. The browser computes rendering;
-# unsupported regions fail as a whole rather than reconstructing DOM text.
+# Use the same native text guard for source regions and link labels.
+# This is a conservative slice, not a general pixel-visibility or privacy check.
+_PUBLIC_TEXT = """(root, limit, nodeLimit) => {
+    const unsafe = 'form,input,textarea,select,option,button,[contenteditable],iframe,object,embed,[aria-hidden="true" i],[inert]';
+    if (!(root instanceof HTMLElement) || root.closest(unsafe)) return null;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+    let count = 0;
+    for (let node = root; node; node = walker.nextNode()) {
+        if (++count > nodeLimit || node.matches(unsafe) || node.isContentEditable ||
+            node.shadowRoot || node.localName.includes('-') || node.hasAttribute('is') ||
+            !node.checkVisibility({opacityProperty: true, visibilityProperty: true,
+                                   contentVisibilityAuto: true})) return null;
+    }
+    const text = root.innerText;
+    return text.trim() && text.length <= limit ? text : null;
+}"""
+
 _REGION = """(selector, limit) => {
     const result = {url: location.href, ready: document.readyState};
     const reject = () => ({...result, readable: false});
     const roots = document.querySelectorAll(selector);
     if (roots.length !== 1 || document.designMode === 'on') return reject();
-    const root = roots[0];
-    const unsafe = 'form,input,textarea,select,option,button,[contenteditable],iframe,object,embed,[aria-hidden="true" i]';
-    if (!(root instanceof HTMLElement) || root.closest(unsafe)) return reject();
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
-    let count = 0;
-    for (let node = root; node; node = walker.nextNode()) {
-        if (++count > 2000 || node.matches(unsafe) || node.isContentEditable ||
-            node.shadowRoot || node.localName.includes('-') || node.hasAttribute('is') ||
-            !node.checkVisibility({opacityProperty: true, visibilityProperty: true,
-                                   contentVisibilityAuto: true})) return reject();
-    }
-    const text = root.innerText;
-    if (!text.trim() || text.length > limit) return reject();
-    return {...result, readable: true, text};
+    const safeText = """ + _PUBLIC_TEXT + """;
+    const text = safeText(roots[0], limit, 2000);
+    return text === null ? reject() : {...result, readable: true, text};
 }"""
 
 
@@ -156,3 +160,90 @@ async def observe_public_region(cdp, *, expected: DocumentState, region: str,
         raise ValueError("source region unavailable")
     identity = json.dumps((document.frame_id, document.loader_id), separators=(",", ":"))
     return PageObservation(document.url, identity, datetime.now(timezone.utc), text)
+
+
+@dataclass(frozen=True, slots=True)
+class LinkCandidate:
+    """A native resolved link address and visible-text candidate, not a click target."""
+
+    label: str = field(repr=False)
+    url: str = field(repr=False)
+
+    def __post_init__(self):
+        require_text(self.label, "link label")
+        require_web_url(self.url)
+        if len(self.label) > 500 or len(self.url) > 4096:
+            raise ValueError("link candidate exceeds bounds")
+
+
+@dataclass(frozen=True, slots=True)
+class PublicLinks:
+    document: DocumentState = field(repr=False)
+    links: tuple[LinkCandidate, ...] = field(repr=False)
+    omitted: int
+
+    def __post_init__(self):
+        if not isinstance(self.document, DocumentState):
+            raise ValueError("document observation required")
+        if type(self.links) is not tuple or len(self.links) > 100 or not all(
+                isinstance(link, LinkCandidate) for link in self.links):
+            raise ValueError("invalid link candidates")
+        if type(self.omitted) is not int or self.omitted < 0:
+            raise ValueError("invalid omitted link count")
+
+
+_LINKS = """(selector, limit) => {
+    const result = {url: location.href, ready: document.readyState};
+    const roots = document.querySelectorAll(selector);
+    if (roots.length !== 1 || document.designMode === 'on') return result;
+    const root = roots[0];
+    if (!(root instanceof HTMLElement)) return result;
+    const safeText = """ + _PUBLIC_TEXT + """;
+    const anchors = root.querySelectorAll('a[href]');
+    if (anchors.length > 2000) return result;
+    const links = [];
+    for (const a of anchors) {
+        if (links.length === limit) break;
+        if (!(a instanceof HTMLAnchorElement) || a.hasAttribute('download')) continue;
+        const url = a.href;
+        if (!['http:', 'https:'].includes(a.protocol) || a.username || a.password ||
+            url.length > 4096) continue;
+        const text = safeText(a, 500, 100);
+        if (text === null) continue;
+        const label = text.trim();
+        // The label is visible-text data, not the computed accessible name.
+        // Do not choose from a conflicting explicit accessible label.
+        if (a.hasAttribute('aria-labelledby') ||
+            (a.hasAttribute('aria-label') && a.getAttribute('aria-label') !== label)) continue;
+        links.push({label, url});
+    }
+    return {...result, links, omitted: anchors.length - links.length};
+}"""
+
+
+def _link_expression(region: str, max_links: int) -> str:
+    return f"({_LINKS})({json.dumps(region)}, {max_links})"
+
+
+async def observe_public_links(cdp, *, expected: DocumentState, region: str,
+                               max_links: int) -> PublicLinks:
+    """Read bounded link candidates in one explicitly authorized public region.
+
+    Caller owns scope/lease; links remain untrusted data. Omitted includes
+    unsupported, hidden, and limit-exceeding candidates. No click, URL access
+    permission, pixel visibility guarantee, or automatic result selection.
+    """
+    if not isinstance(expected, DocumentState):
+        raise ValueError("expected document observation required")
+    require_web_url(expected.url)
+    if type(region) is not str or region not in ("main", "article"):
+        raise ValueError("unsupported source region")
+    if type(max_links) is not int or not 1 <= max_links <= 100:
+        raise ValueError("invalid link candidate limit")
+    document, value = await _observe(cdp, _link_expression(region, max_links), expected=expected)
+    raw = value.get("links")
+    if type(raw) is not list or len(raw) > max_links:
+        raise ValueError("source link region unavailable")
+    if any(type(item) is not dict or item.keys() != {"label", "url"} for item in raw):
+        raise ValueError("invalid native link candidate")
+    return PublicLinks(document, tuple(LinkCandidate(**item) for item in raw), value.get("omitted"))

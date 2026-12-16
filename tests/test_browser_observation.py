@@ -2,7 +2,7 @@ import unittest
 from dataclasses import replace
 
 from jarvis.browser_observation import (DocumentState, VideoState, observe_document,
-                                        observe_public_region, observe_video)
+                                        observe_public_region, observe_public_links, observe_video)
 from jarvis.web_evidence import bind_excerpt
 
 
@@ -102,6 +102,56 @@ class BrowserObservationTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(region=region, limit=limit), self.assertRaises(ValueError):
                 await observe_public_region(session, expected=document, region=region, max_chars=limit)
         self.assertEqual(session.calls, [])
+
+
+    async def test_public_links_return_candidates_and_explicit_omissions(self):
+        session = Session()
+        session.value.update(links=[{"label": "Haberler", "url": "https://example.invalid/news"}], omitted=2)
+        expected = DocumentState("frame", "loader", session.value["url"], "complete")
+        result = await observe_public_links(session, expected=expected, region="main", max_links=1)
+        self.assertEqual(result.document, expected)
+        self.assertEqual([(link.label, link.url) for link in result.links],
+                         [("Haberler", "https://example.invalid/news")])
+        self.assertEqual(result.omitted, 2)
+        self.assertNotIn("Haberler", repr(result))
+        self.assertNotIn("https://example.invalid/news", repr(result.links[0]))
+
+    async def test_public_links_distinguish_empty_and_unavailable(self):
+        session = Session()
+        expected = DocumentState("frame", "loader", session.value["url"], "complete")
+        with self.assertRaises(ValueError):
+            await observe_public_links(session, expected=expected, region="main", max_links=10)
+        session = Session()
+        session.value.update(links=[], omitted=0)
+        result = await observe_public_links(session, expected=expected, region="main", max_links=10)
+        self.assertEqual(result.links, ())
+        self.assertEqual(result.omitted, 0)
+
+    async def test_public_links_reject_malformed_native_results(self):
+        link = {"label": "Read", "url": "https://example.invalid/article"}
+        for links, omitted in (([link, link], 0), ([link], True), ([link], -1),
+                               ([link | {"extra": 1}], 0), ([link | {"label": " "}], 0),
+                               ([link | {"url": "javascript:alert(1)"}], 0),
+                               ([link | {"url": "https://user:pass@example.invalid/"}], 0)):
+            session = Session()
+            session.value.update(links=links, omitted=omitted)
+            expected = DocumentState("frame", "loader", session.value["url"], "complete")
+            with self.subTest(links=links, omitted=omitted), self.assertRaises(ValueError):
+                await observe_public_links(session, expected=expected, region="article", max_links=1)
+
+    async def test_public_links_never_reads_stale_or_unsupported_scope(self):
+        session = Session()
+        expected = DocumentState("frame", "loader", session.value["url"], "complete")
+        for document, region, limit in ((expected, "body", 10), (expected, "main", True),
+                                        (expected, "main", 101),
+                                        (replace(expected, url="file:///private"), "main", 10)):
+            with self.subTest(region=region, limit=limit), self.assertRaises(ValueError):
+                await observe_public_links(session, expected=document, region=region, max_links=limit)
+        self.assertEqual(session.calls, [])
+        with self.assertRaises(ValueError):
+            await observe_public_links(session, expected=replace(expected, loader_id="old"),
+                                       region="main", max_links=10)
+        self.assertEqual([method for method, _ in session.calls], ["Page.getFrameTree"])
 
 
 if __name__ == "__main__":
