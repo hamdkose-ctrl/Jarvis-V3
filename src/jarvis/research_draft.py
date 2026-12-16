@@ -8,6 +8,7 @@ The caller supplies only observations already admitted by the existing Core.
 from dataclasses import dataclass, field
 from enum import StrEnum
 import json
+from urllib.parse import urlsplit
 
 from .analysis_math import Alternative, Criterion, Evaluation, evaluate_alternatives
 from .request import require_text
@@ -190,6 +191,24 @@ def _citation_line(role, span, by_id):
             f"Gözlem: {observation.observed_at.isoformat()} | Aralık: {span.start}:{span.end}")
 
 
+def _source_coverage(spans, by_id):
+    """Literal coverage, never a measure of source independence or credibility."""
+    observed = {}
+    for span in spans:
+        if not isinstance(span, SourceSpan) or span.fingerprint not in by_id:
+            raise ValueError("missing source observation")
+        observation = by_id[span.fingerprint]
+        span.extract(observation)
+        observed[span.fingerprint] = observation
+    values = tuple(observed.values())
+    urls = {item.url for item in values}
+    hosts = {urlsplit(item.url).hostname for item in values}
+    texts = {item.text for item in values}
+    return (f"  Atıf kapsamı: {len(values)} gözlem, {len(urls)} farklı URL, "
+            f"{len(hosts)} farklı ana makine, {len(texts)} farklı tam metin; "
+            "bağımsız doğrulama sayısı değildir.")
+
+
 def render_research_draft(draft: ResearchDraft, observations: tuple[PageObservation, ...], *,
                           history: ResearchHistory = ResearchHistory()) -> str:
     """Plain-text preview of an unaccepted draft, with exact observation citations.
@@ -211,6 +230,7 @@ def render_research_draft(draft: ResearchDraft, observations: tuple[PageObservat
         if not finding.citations:
             raise ValueError("finding has no observed citation")
         lines.append(f"Bulgu önerisi: {_quote(finding.statement)}")
+        lines.append(_source_coverage((citation.span for citation in finding.citations), by_id))
         for citation in finding.citations:
             lines.append(_citation_line(roles[citation.role], citation.span, by_id))
     for date in draft.dates:

@@ -145,5 +145,26 @@ class ResearchDraftTests(unittest.TestCase):
                 ResearchHistory(*args)
 
 
+    def test_coverage_does_not_count_copied_text_as_independent(self):
+        a = page("Değer 12. Yayın: 15 Aralık.")
+        b = page(a.text, "https://other.invalid/news")
+        result = bind_research_draft(draft([finding(citation(a, "12"), citation(a, "15 Aralık"),
+                                                    citation(b, "12"))]), (a, b))
+        output = render_research_draft(result, (a, b))
+        self.assertIn("2 gözlem, 2 farklı URL, 2 farklı ana makine, 1 farklı tam metin", output)
+        self.assertIn("bağımsız doğrulama sayısı değildir", output)
+
+    def test_coverage_counts_revisions_and_conflict_without_certifying(self):
+        a = page("Değer 12.")
+        b = page("Değer 15.")
+        unrelated = page("Başka içerik", "https://third.invalid/")
+        result = bind_research_draft(draft([finding(citation(a, "12"), citation(b, "15", "contradiction"))]),
+                                     (a, b, unrelated))
+        output = render_research_draft(result, (a, b, unrelated))
+        self.assertIn("2 gözlem, 1 farklı URL, 1 farklı ana makine, 2 farklı tam metin", output)
+        self.assertIn('Çelişki önerisi: "15"', output)
+        self.assertNotIn(unrelated.url, output)
+
+
 if __name__ == "__main__":
     unittest.main()
