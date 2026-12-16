@@ -106,6 +106,36 @@ class BrainMeasurementTests(unittest.TestCase):
                       forbidden_kind_hits=0, incorrect_local_effects=1)
         self.assertEqual(measurement.corpus_gate(report, complete_corpus=True), "fail")
 
+    def test_english_experiment_preserves_turkish_data_and_canonical_schema(self):
+        from jarvis.provider import ModelReply, ModelRoute, ModelAccess
+        from jarvis.wire import encode_message
+        from jarvis.decision import BrainDecision, DecisionKind
+        calls = []
+
+        class Hub:
+            async def generate(self, call, **kwargs):
+                calls.append(call)
+                return ModelReply("model", encode_message(BrainDecision(
+                    call.request, DecisionKind.CHAT, "Sohbet", reply="Merhaba")), "capture")
+
+        case = {"id": "lang", "category": "question", "text": "Türkçe soru",
+                "history": ["Önceki Türkçe veri"], "expect_kind": ["chat"]}
+        with TemporaryDirectory() as root:
+            profile = measurement.ProfilePaths(Path(root) / "default")
+            route = ModelRoute("capture", "model", ModelAccess.LOCAL)
+            for examples in (True, False):
+                for hub in (Hub(), measurement.EnglishInstructionHub(Hub())):
+                    row = asyncio.run(measurement.run_case(hub, profile, route, case,
+                        datetime.now(timezone.utc), include_examples=examples))
+                    self.assertEqual(row["outcome"], "ok")
+                turkish, english = calls[-2:]
+                self.assertEqual(turkish.messages[1].text.split("\n", 1)[0],
+                                 english.messages[1].text.split("\n", 1)[0])
+                self.assertIn("Önceki Türkçe veri", english.messages[0].text)
+                self.assertIn(measurement.brain_module.JSON_SHAPE, english.messages[0].text)
+                self.assertIn("You are JARVIS", english.messages[0].text)
+                self.assertEqual("Projektörü çalıştır" in english.messages[0].text, examples)
+
     def test_rate_limit_is_recorded_by_real_provider_event_and_measurement(self):
         hub = measurement.provider_hub()
         route = hub.route_for(measurement.ModelClass.BRAIN, provider_id="groq",
