@@ -813,6 +813,13 @@ class GoalTests(unittest.TestCase):
                 return ModelReply("model", json.dumps({"ids": self.ids}), "capture")
 
         hub = CaptureHub()
+        remote = ModelRoute("remote", "model", ModelAccess.FREE_REMOTE)
+        # The expanded candidate pool is not sent to a remote model without
+        # the existing explicit permission, including local-with-remote-fallback.
+        self.assertIs(asyncio.run(shortlist_goals(hub, self.profile, context, observation,
+                                                  route=remote)), observation)
+        self.assertIs(asyncio.run(shortlist_goals(hub, self.profile, context, observation,
+                                                  route=route, allow_alternative=True)), observation)
         for ids in (["not-observed"], [target.card.reference.reference_id] * 2,
                     [card.reference.reference_id for card in observation.candidates]):
             hub.ids = ids
