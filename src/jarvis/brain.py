@@ -395,9 +395,11 @@ async def shortlist_goals(hub, profile, context, observation, *, route,
         return observation
     if (observation.request, observation.conversation_id) != (context.request, context.conversation_id):
         raise BrainContractError("goal_selection_invalid")
-    context = context.without_private_replies()
+    # The extended persisted goal pool is broader than the ordinary visible cards.
+    # Do not export it without the existing explicit remote-memory permission.
     if not recall_allowed(route, allow_remote_recall, allow_alternative):
-        context = context.current_session_model_view()
+        return observation
+    context = context.without_private_replies()
     selected = await shortlist_ids(
         hub, profile, context,
         [{"id": card.reference.reference_id, "description": _clip(card.intent),
