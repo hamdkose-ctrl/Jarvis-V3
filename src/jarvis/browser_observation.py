@@ -2,13 +2,17 @@
 
 CDP session is supplied by the caller; no tab, connection, permission, lease
 or task ownership is created here. Native state is not proof of a successful
-user action or a platform video identity. No page content or form values read.
+user action or a platform video identity. Text reads are explicitly scoped;
+form values are not read.
 """
 
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
+import json
 from math import isfinite
 
 from .request import require_text
+from .web_evidence import PageObservation, require_web_url
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,8 +71,10 @@ _VIDEO = """(() => {
 })()"""
 
 
-async def _observe(cdp, expression):
+async def _observe(cdp, expression, *, expected=None):
     before = await _frame(cdp)
+    if expected is not None and before != (expected.frame_id, expected.loader_id, expected.url):
+        raise ValueError("document changed before observation")
     world = await cdp.send("Page.createIsolatedWorld", {
         "frameId": before[0], "worldName": "jarvis-native-observation"})
     response = await cdp.send("Runtime.evaluate", {
@@ -101,3 +107,52 @@ async def observe_video(cdp) -> VideoState:
     if type(value.get("count")) is not int or value["count"] != 1:
         raise ValueError("single main-document video required")
     return VideoState(document, **value["media"])
+
+
+# Conservative first public-source slice. The browser computes rendering;
+# unsupported regions fail as a whole rather than reconstructing DOM text.
+_REGION = """(selector, limit) => {
+    const result = {url: location.href, ready: document.readyState};
+    const reject = () => ({...result, readable: false});
+    const roots = document.querySelectorAll(selector);
+    if (roots.length !== 1 || document.designMode === 'on') return reject();
+    const root = roots[0];
+    const unsafe = 'form,input,textarea,select,option,button,[contenteditable],iframe,object,embed,[aria-hidden="true" i]';
+    if (!(root instanceof HTMLElement) || root.closest(unsafe)) return reject();
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+    let count = 0;
+    for (let node = root; node; node = walker.nextNode()) {
+        if (++count > 2000 || node.matches(unsafe) || node.isContentEditable ||
+            node.shadowRoot || node.localName.includes('-') || node.hasAttribute('is') ||
+            !node.checkVisibility({opacityProperty: true, visibilityProperty: true,
+                                   contentVisibilityAuto: true})) return reject();
+    }
+    const text = root.innerText;
+    if (!text.trim() || text.length > limit) return reject();
+    return {...result, readable: true, text};
+}"""
+
+
+async def observe_public_region(cdp, *, expected: DocumentState, region: str,
+                                max_chars: int) -> PageObservation:
+    """Capture one explicitly scoped main/article in an authorized public tab.
+
+    Caller owns public scope and the lease. These narrow structural checks
+    do not establish privacy, page truth or pixel visibility. No partial text,
+    ambiguous regions, hidden descendants, or editable controls are returned.
+    Unsupported content must be reported as unreadable, not silently omitted.
+    """
+    if not isinstance(expected, DocumentState):
+        raise ValueError("expected document observation required")
+    require_web_url(expected.url)
+    if type(region) is not str or region not in ("main", "article"):
+        raise ValueError("unsupported source region")
+    if type(max_chars) is not int or not 1 <= max_chars <= 100_000:
+        raise ValueError("invalid source text limit")
+    expression = f"({_REGION})({json.dumps(region)}, {max_chars})"
+    document, value = await _observe(cdp, expression, expected=expected)
+    text = value.get("text")
+    if value.get("readable") is not True or type(text) is not str or len(text) > max_chars:
+        raise ValueError("source region unavailable")
+    identity = json.dumps((document.frame_id, document.loader_id), separators=(",", ":"))
+    return PageObservation(document.url, identity, datetime.now(timezone.utc), text)

@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 from .request import require_text, require_utc
 
 
-def _web_url(value: str) -> None:
+def require_web_url(value: str) -> None:
     require_text(value, "source URL")
     if any(char.isspace() or ord(char) < 32 or ord(char) == 127 or char == "\\"
            for char in value):
@@ -43,7 +43,7 @@ class PageObservation:
     fingerprint: str = field(init=False, repr=False)
 
     def __post_init__(self):
-        _web_url(self.url)
+        require_web_url(self.url)
         require_text(self.document_id, "document identity")
         require_utc(self.observed_at)
         require_text(self.text, "observed text")

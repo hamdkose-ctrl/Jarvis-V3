@@ -1,7 +1,9 @@
 import unittest
 from dataclasses import replace
 
-from jarvis.browser_observation import DocumentState, VideoState, observe_document, observe_video
+from jarvis.browser_observation import (DocumentState, VideoState, observe_document,
+                                        observe_public_region, observe_video)
+from jarvis.web_evidence import bind_excerpt
 
 
 class Session:
@@ -64,6 +66,42 @@ class BrowserObservationTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(state.document.url, repr(state.document))
         self.assertNotIn(state.document.url, repr(state))
         self.assertNotIn("loader", repr(state.document))
+
+
+    async def test_public_region_binds_actual_text_to_document(self):
+        session = Session()
+        session.value.update(readable=True, text="Yayın: 2026-12-15")
+        expected = DocumentState("frame", "loader", session.value["url"], "complete")
+        observation = await observe_public_region(session, expected=expected, region="article", max_chars=100)
+        self.assertEqual(observation.url, expected.url)
+        self.assertEqual(observation.document_id, '["frame","loader"]')
+        self.assertEqual(bind_excerpt(observation, 7, 17, "2026-12-15").extract(observation), "2026-12-15")
+
+    async def test_public_region_stale_document_rejected_before_native_read(self):
+        session = Session()
+        expected = DocumentState("frame", "old", session.value["url"], "complete")
+        with self.assertRaises(ValueError):
+            await observe_public_region(session, expected=expected, region="main", max_chars=100)
+        self.assertEqual([method for method, _ in session.calls], ["Page.getFrameTree"])
+
+    async def test_public_region_unavailable_or_oversized_never_returns_partial(self):
+        for value in ({"readable": False}, {"readable": True, "text": "12345"},
+                      {"readable": True, "text": " "}, {"readable": True, "text": 1}):
+            session = Session()
+            session.value.update(value)
+            expected = DocumentState("frame", "loader", session.value["url"], "complete")
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                await observe_public_region(session, expected=expected, region="main", max_chars=4)
+
+    async def test_public_region_rejects_unsupported_scope_and_nonweb_before_read(self):
+        session = Session()
+        expected = DocumentState("frame", "loader", session.value["url"], "complete")
+        for document, region, limit in ((expected, "body", 100), (expected, "main", True),
+                                        (expected, "main", 100_001),
+                                        (replace(expected, url="file:///private"), "main", 100)):
+            with self.subTest(region=region, limit=limit), self.assertRaises(ValueError):
+                await observe_public_region(session, expected=document, region=region, max_chars=limit)
+        self.assertEqual(session.calls, [])
 
 
 if __name__ == "__main__":
