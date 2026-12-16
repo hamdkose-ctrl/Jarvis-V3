@@ -1,7 +1,7 @@
 import unittest
 from datetime import datetime, timezone
 
-from jarvis.research_draft import CitationRole, DateRole, bind_research_draft
+from jarvis.research_draft import CitationRole, DateRole, bind_research_draft, render_research_draft
 from jarvis.web_evidence import PageObservation
 
 
@@ -96,6 +96,28 @@ class ResearchDraftTests(unittest.TestCase):
         for value in (result, result.findings[0], result.findings[0].citations[0]):
             for secret in (a.text, a.fingerprint, "PRIVATE_GAP", "Önerilen bulgu"):
                 self.assertNotIn(secret, repr(value))
+
+
+    def test_render_shows_literal_urls_dates_conflict_and_gaps(self):
+        a = page("Değer 12. Yayın: 15 Aralık.")
+        b = page("Değer 15.", "https://other.invalid/news")
+        result = bind_research_draft(draft([finding(citation(a, "12"), citation(b, "15", "contradiction"))],
+                                           dates=[citation(a, "15 Aralık", "publication")],
+                                           gaps=["Eksik yöntem"], queries=["yöntem"]), (a, b))
+        output = render_research_draft(result, (a, b))
+        for part in ("Araştırma taslağı", "henüz doğrulanmadı", 'Destek önerisi: "12"',
+                     'Çelişki önerisi: "15"', 'Yayın tarihi alıntısı: "15 Aralık"',
+                     a.url, b.url, NOW.isoformat(), 'Eksik bilgi: "Eksik yöntem"',
+                     'Yeni arama önerisi: "yöntem"'):
+            self.assertIn(part, output)
+        with self.assertRaises(ValueError):
+            render_research_draft(result, (a,))
+
+    def test_render_gap_only_and_no_invented_source(self):
+        result = bind_research_draft(draft(gaps=["Kaynak okunamadı"]), ())
+        output = render_research_draft(result, ())
+        self.assertIn("Kaynak okunamadı", output)
+        self.assertNotIn("URL:", output)
 
 
 if __name__ == "__main__":

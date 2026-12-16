@@ -7,6 +7,7 @@ The caller supplies only observations already admitted by the existing Core.
 
 from dataclasses import dataclass, field
 from enum import StrEnum
+import json
 
 from .request import require_text
 from .web_evidence import PageObservation, SourceSpan, bind_excerpt
@@ -84,6 +85,16 @@ def _span(item, observations):
                         _text(item["quote"], 2000))
 
 
+def _observation_map(observations):
+    if type(observations) is not tuple or not all(isinstance(item, PageObservation)
+                                                 for item in observations):
+        raise ValueError("invalid research observations")
+    by_id = {item.fingerprint: item for item in observations}
+    if len(by_id) != len(observations):
+        raise ValueError("duplicate research observation")
+    return by_id
+
+
 def bind_research_draft(payload: dict, observations: tuple[PageObservation, ...]) -> ResearchDraft:
     """Validate an already decoded domain payload against the exact input set.
 
@@ -92,12 +103,7 @@ def bind_research_draft(payload: dict, observations: tuple[PageObservation, ...]
     exact quote nor multiple distinct URLs establish relevance or independence.
     The existing model/wire boundary must check the envelope before calling.
     """
-    if type(observations) is not tuple or not all(isinstance(item, PageObservation)
-                                                 for item in observations):
-        raise ValueError("invalid research observations")
-    by_id = {item.fingerprint: item for item in observations}
-    if len(by_id) != len(observations):
-        raise ValueError("duplicate research observation")
+    by_id = _observation_map(observations)
     data = _fields(payload, "findings dates gaps queries")
     findings = []
     for raw in _items(data["findings"], 32):
@@ -126,3 +132,45 @@ def bind_research_draft(payload: dict, observations: tuple[PageObservation, ...]
     if not findings and not gaps:
         raise ValueError("empty research draft without stated gaps")
     return ResearchDraft(tuple(findings), tuple(dates), gaps, queries)
+
+
+def render_research_draft(draft: ResearchDraft, observations: tuple[PageObservation, ...]) -> str:
+    """Plain-text preview of an unaccepted draft, with exact observation citations.
+
+    Not a report writer or Core receipt. Quote, date role, and model statement
+    remain distinct. No interpretation or completion verdict is introduced.
+    """
+    if not isinstance(draft, ResearchDraft):
+        raise ValueError("research draft required")
+    by_id = _observation_map(observations)
+    if not draft.findings and not draft.gaps:
+        raise ValueError("empty research draft")
+
+    def quote(value):
+        return json.dumps(value, ensure_ascii=False)
+
+    def citation_line(role, span):
+        if not isinstance(span, SourceSpan) or span.fingerprint not in by_id:
+            raise ValueError("missing source observation")
+        observation = by_id[span.fingerprint]
+        excerpt = span.extract(observation)
+        return (f"  {role}: {quote(excerpt)} | URL: {quote(observation.url)} | "
+                f"Gözlem: {observation.observed_at.isoformat()} | Aralık: {span.start}:{span.end}")
+
+    roles = {CitationRole.SUPPORT: "Destek önerisi", CitationRole.CONTRADICTION: "Çelişki önerisi",
+             CitationRole.CONTEXT: "Bağlam önerisi"}
+    dates = {DateRole.PUBLICATION: "Yayın tarihi alıntısı", DateRole.EVENT: "Olay tarihi alıntısı"}
+    lines = ["Araştırma taslağı — model yorumu; kaynak bağımsızlığı ve tamamlanma henüz doğrulanmadı."]
+    for finding in draft.findings:
+        if not finding.citations:
+            raise ValueError("finding has no observed citation")
+        lines.append(f"Bulgu önerisi: {quote(finding.statement)}")
+        for citation in finding.citations:
+            lines.append(citation_line(roles[citation.role], citation.span))
+    for date in draft.dates:
+        lines.append(citation_line(dates[date.role], date.span))
+    for gap in draft.gaps:
+        lines.append(f"Eksik bilgi: {quote(gap)}")
+    for query in draft.queries:
+        lines.append(f"Yeni arama önerisi: {quote(query)}")
+    return "\n".join(lines)

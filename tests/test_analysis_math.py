@@ -1,7 +1,8 @@
 import unittest
 from fractions import Fraction
 
-from jarvis.analysis_math import Measurement, compare, share_percent, weighted_score
+from jarvis.analysis_math import (Alternative, Criterion, Measurement, compare,
+                                  evaluate_alternatives, share_percent, weighted_score)
 
 
 def measurement(value, unit="TRY", basis="same basket", period="2026-12"):
@@ -79,6 +80,41 @@ class AnalysisMathTests(unittest.TestCase):
         result = compare(measurement(reference), measurement(reference + 1))
         self.assertEqual(result.difference, 1)
         self.assertEqual(result.percent_change, Fraction(100, reference))
+
+
+class AlternativeTests(unittest.TestCase):
+    def test_exact_common_criteria_scores_preserve_order_and_ties(self):
+        criteria = (Criterion("fiyat", "0 pahalı, 1 ucuz", 2), Criterion("kalite", "0 düşük, 1 yüksek", 1))
+        a = Alternative("A", (("kalite", 0.7), ("fiyat", 0.1)))
+        b = Alternative("B", (("fiyat", 0.3), ("kalite", 0.3)))
+        c = Alternative("C", (("fiyat", 0.9), ("kalite", 0.9)))
+        result = evaluate_alternatives(criteria, (a, c, b))
+        self.assertEqual(result.criteria, criteria)
+        self.assertEqual(tuple(r.alternative for r in result.alternatives), (a, c, b))
+        self.assertEqual(tuple(r.score for r in result.alternatives),
+                         (Fraction(3, 10), Fraction(9, 10), Fraction(3, 10)))
+
+    def test_missing_extra_duplicate_criteria_and_zero_weights(self):
+        c = Criterion("fiyat", "0 pahalı, 1 ucuz", 1)
+        a = Alternative("A", (("fiyat", 0.2),))
+        for criteria, alternatives in (((c, c), (a,)), ((c,), (a, a)),
+                                       ((c,), (Alternative("B", ()),)),
+                                       ((c,), (Alternative("B", (("fiyat", 1), ("kalite", 1))),)),
+                                       ((Criterion("fiyat", "varsayım", 0),), (a,))):
+            with self.subTest(criteria=criteria), self.assertRaises(ValueError):
+                evaluate_alternatives(criteria, alternatives)
+        with self.assertRaises(ValueError):
+            Alternative("A", (("fiyat", 0.1), ("fiyat", 0.2)))
+
+    def test_invalid_weight_and_score_rejected(self):
+        for weight in (-1, True, float("inf")):
+            with self.subTest(weight=weight), self.assertRaises(ValueError):
+                Criterion("fiyat", "varsayım", weight)
+        for score in (-0.1, 1.1, True, float("nan")):
+            with self.subTest(score=score), self.assertRaises(ValueError):
+                Alternative("A", (("fiyat", score),))
+        with self.assertRaises(ValueError):
+            Criterion("fiyat", " ", 1)
 
 
 if __name__ == "__main__":

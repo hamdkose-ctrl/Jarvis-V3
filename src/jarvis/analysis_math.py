@@ -100,3 +100,77 @@ def weighted_score(criteria: tuple[tuple[int | float, int | float], ...]) -> Fra
     if denominator == 0:
         raise ValueError("positive total weight required")
     return numerator / denominator
+
+
+@dataclass(frozen=True, slots=True)
+class Criterion:
+    name: str
+    basis: str
+    weight: int | float
+
+    def __post_init__(self):
+        require_text(self.name, "criterion name")
+        require_text(self.basis, "normalization basis")
+        if _number(self.weight) < 0:
+            raise ValueError("negative criterion weight")
+
+
+@dataclass(frozen=True, slots=True)
+class Alternative:
+    name: str
+    scores: tuple[tuple[str, int | float], ...] = field(repr=False)
+
+    def __post_init__(self):
+        require_text(self.name, "alternative name")
+        if type(self.scores) is not tuple:
+            raise ValueError("expected named scores")
+        names = set()
+        for pair in self.scores:
+            if type(pair) is not tuple or len(pair) != 2:
+                raise ValueError("expected criterion name and score")
+            name, score = pair
+            require_text(name, "criterion name")
+            if name in names or not 0 <= _number(score) <= 1:
+                raise ValueError("duplicate or invalid score")
+            names.add(name)
+
+
+@dataclass(frozen=True, slots=True)
+class AlternativeScore:
+    alternative: Alternative = field(repr=False)
+    score: Fraction
+
+
+@dataclass(frozen=True, slots=True)
+class Evaluation:
+    criteria: tuple[Criterion, ...]
+    alternatives: tuple[AlternativeScore, ...] = field(repr=False)
+
+
+def evaluate_alternatives(criteria: tuple[Criterion, ...],
+                          alternatives: tuple[Alternative, ...]) -> Evaluation:
+    """Use identical named criteria for each alternative, retaining all inputs.
+
+    Scores and normalization bases are explicitly supplied assumptions, not
+    inferred from labels or certified by arithmetic. No automatic winner;
+    equal scores remain equal and alternatives stay in input order.
+    """
+    if type(criteria) is not tuple or not criteria or not all(
+            isinstance(item, Criterion) for item in criteria):
+        raise ValueError("expected nonempty criteria")
+    names = {item.name for item in criteria}
+    if len(names) != len(criteria):
+        raise ValueError("duplicate criteria")
+    if type(alternatives) is not tuple or not alternatives or not all(
+            isinstance(item, Alternative) for item in alternatives):
+        raise ValueError("expected nonempty alternatives")
+    if len({item.name for item in alternatives}) != len(alternatives):
+        raise ValueError("duplicate alternatives")
+    results = []
+    for alternative in alternatives:
+        scores = dict(alternative.scores)
+        if scores.keys() != names:
+            raise ValueError("alternatives must have the same criteria")
+        score = weighted_score(tuple((scores[item.name], item.weight) for item in criteria))
+        results.append(AlternativeScore(alternative, score))
+    return Evaluation(criteria, tuple(results))
