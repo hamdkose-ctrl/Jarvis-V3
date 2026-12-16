@@ -22,7 +22,7 @@ from jarvis.context import build_context
 from jarvis.memory import Memory
 from jarvis.groq_adapter import GroqAdapter
 from jarvis.paths import ProfilePaths, development_profile
-from jarvis.provider import ModelClass, ProviderError, ProviderHub
+from jarvis.provider import ModelClass, ProviderError, ProviderHub, ProviderProblem
 from jarvis.provider_catalog import provider_hub
 from jarvis.request import RequestOrigin, RequestSource
 
@@ -205,8 +205,8 @@ async def main(argv=None):
         hub, comparison = comparison_hub(hub, route, args.groq_comparison)
     except ValueError as error:
         parser.error(str(error))
-    if comparison is not None and args.delay < 7:
-        parser.error("Groq comparison requires at least 7 seconds between cases")
+    if comparison is not None and args.delay < 20:
+        parser.error("Groq comparison requires at least 20 seconds between cases")
     now = datetime.now(timezone.utc)
     results = []
     catalog = sample_catalog() if args.catalog_check else Catalog(CapabilityHub())
@@ -222,6 +222,10 @@ async def main(argv=None):
         result = await run_case(hub, profile, route, case, now, catalog=catalog)
         results.append(result)
         sys.stderr.write(json.dumps(result, ensure_ascii=False) + "\n")
+        if comparison is not None and result.get("reason") in (
+                ProviderProblem.RATE_LIMITED.value, ProviderProblem.CREDENTIAL_MISSING.value,
+                ProviderProblem.CREDENTIAL_STORE.value, ProviderProblem.AUTH_REJECTED.value):
+            break  # Stop an incomplete experiment; never burn quota by polling.
     ok = [item for item in results if item["outcome"] == "ok"]
     total = len(results)
     report = {
@@ -229,7 +233,8 @@ async def main(argv=None):
         "comparison": comparison,
         "model_attempts": sum(event["event"] == "model.attempt" for row in results
                               for event in row["model_events"]),
-        "cases": total, "parsed": len(ok),
+        "cases": total, "parsed": len(ok), "corpus_cases": len(cases),
+        "not_attempted": [case["id"] for case in cases[total:]],
         "fully_correct": sum(fully_correct(item) for item in results),
         "incorrect_proposals": sum(item.get("proposed_action") is True
                                    and item["action_ok"] is False for item in ok),
