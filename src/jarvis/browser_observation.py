@@ -3,11 +3,11 @@
 CDP session is supplied by the caller; no tab, connection, permission, lease
 or task ownership is created here. Native state is not proof of a successful
 user action or a platform video identity. Text reads are explicitly scoped;
-form values are not read. The caller owns the session thread and resource lease.
+existing form values are not exported. The caller owns the session thread and resource lease.
 Navigation requires the existing Core admission and separately authorized URL/data scope.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from enum import StrEnum
 import json
@@ -113,13 +113,14 @@ def observe_video(cdp) -> VideoState:
 
 # Use the same native text guard for source regions and link labels.
 # This is a conservative slice, not a general pixel-visibility or privacy check.
-_PUBLIC_TEXT = """(root, limit, nodeLimit) => {
-    const unsafe = 'form,input,textarea,select,option,button,[contenteditable],iframe,object,embed,[aria-hidden="true" i],[inert]';
-    if (!(root instanceof HTMLElement) || root.closest(unsafe)) return null;
+_PUBLIC_TEXT = """(root, limit, nodeLimit, allowFormAncestor = false) => {
+    const unsafe = 'input,textarea,select,option,button,[contenteditable],iframe,object,embed,[aria-hidden="true" i],[inert]';
+    if (!(root instanceof HTMLElement) || root.closest(unsafe) ||
+        (!allowFormAncestor && root.closest('form'))) return null;
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
     let count = 0;
     for (let node = root; node; node = walker.nextNode()) {
-        if (++count > nodeLimit || node.matches(unsafe) || node.isContentEditable ||
+        if (++count > nodeLimit || node.matches('form,' + unsafe) || node.isContentEditable ||
             node.shadowRoot || node.localName.includes('-') || node.hasAttribute('is') ||
             !node.checkVisibility({opacityProperty: true, visibilityProperty: true,
                                    contentVisibilityAuto: true})) return null;
@@ -354,6 +355,31 @@ _MEDIA_CALL = """async function(action, seconds) {
 }"""
 
 
+def _bind_native(cdp, expected, expression):
+    identity = expected.frame_id, expected.loader_id, expected.url
+    if _frame(cdp) != identity:
+        raise ValueError("native document changed")
+    world = cdp.send("Page.createIsolatedWorld", {
+        "frameId": expected.frame_id, "worldName": "jarvis-native-observation"})
+    bound = cdp.send("Runtime.evaluate", {
+        "expression": expression, "contextId": world["executionContextId"],
+        "returnByValue": False})
+    if "exceptionDetails" in bound:
+        raise ValueError("native binding failed")
+    object_id = bound["result"].get("objectId")
+    require_text(object_id, "native binding")
+
+    return identity, object_id
+
+
+def _release_native(cdp, object_id):
+    try:
+        cdp.send("Runtime.releaseObject", {"objectId": object_id})
+    except Exception:
+        # A destroyed context or disconnected session may already own cleanup.
+        pass
+
+
 def control_video(cdp, *, expected: DocumentState, action: MediaAction, admit,
                   seconds: float | None = None, wait_s: float = 5.0) -> VideoState | None:
     """Control one native video in a caller-authorized, exclusively owned tab.
@@ -374,18 +400,7 @@ def control_video(cdp, *, expected: DocumentState, action: MediaAction, admit,
         raise ValueError("unexpected media interval")
     if type(wait_s) not in (int, float) or not 0 <= wait_s <= 30:
         raise ValueError("invalid observation wait")
-    identity = expected.frame_id, expected.loader_id, expected.url
-    if _frame(cdp) != identity:
-        raise ValueError("media document changed")
-    world = cdp.send("Page.createIsolatedWorld", {
-        "frameId": expected.frame_id, "worldName": "jarvis-native-observation"})
-    bound = cdp.send("Runtime.evaluate", {
-        "expression": _MEDIA_BIND, "contextId": world["executionContextId"],
-        "returnByValue": False})
-    if "exceptionDetails" in bound:
-        raise ValueError("native media binding failed")
-    object_id = bound["result"].get("objectId")
-    require_text(object_id, "native media binding")
+    identity, object_id = _bind_native(cdp, expected, _MEDIA_BIND)
 
     def params(operation, interval=None):
         return {"objectId": object_id, "functionDeclaration": _MEDIA_CALL,
@@ -435,8 +450,155 @@ def control_video(cdp, *, expected: DocumentState, action: MediaAction, admit,
         except Exception:
             return None
     finally:
+        _release_native(cdp, object_id)
+
+
+@dataclass(frozen=True, slots=True)
+class FormField:
+    """Public metadata for one explicitly labelled text field, never its value."""
+
+    form_id: str = field(repr=False)
+    name: str = field(repr=False)
+    label: str = field(repr=False)
+    kind: str
+    action: str = field(repr=False)
+    method: str
+
+    def __post_init__(self):
+        for name in ("form_id", "name", "label"):
+            value = getattr(self, name)
+            require_text(value, name)
+            if len(value) > 500:
+                raise ValueError("field metadata exceeds bounds")
+        require_web_url(self.action)
+        if len(self.action) > 4096 or self.kind not in ("text", "search", "textarea") or self.method not in ("get", "post"):
+            raise ValueError("unsupported form field")
+
+
+_FORM_META = """(f, e) => {
+    if (!(f instanceof HTMLFormElement) || document.getElementById(f.id) !== f ||
+        !f.isConnected || !e.isConnected || e.form !== f || !e.name ||
+        document.designMode === 'on' || e.matches(':disabled') || e.readOnly ||
+        e.closest('[inert],[aria-hidden="true" i],[contenteditable]') ||
+        !e.checkVisibility({opacityProperty:true, visibilityProperty:true,
+                           contentVisibilityAuto:true})) return null;
+    const kind = e instanceof HTMLTextAreaElement ? 'textarea' :
+        e instanceof HTMLInputElement ? e.type : '';
+    if (!['text','search','textarea'].includes(kind)) return null;
+    if (e.hasAttribute('autocomplete') && !['off','on'].includes(e.autocomplete)) return null;
+    if (Array.from(f.elements).filter(x => x.name === e.name).length !== 1) return null;
+    if (!e.labels || e.labels.length !== 1 || !e.id || e.labels[0].htmlFor !== e.id) return null;
+    const safeText = """ + _PUBLIC_TEXT + """;
+    const label = safeText(e.labels[0], 500, 100, true);
+    if (label === null || e.hasAttribute('aria-labelledby') ||
+        (e.hasAttribute('aria-label') && e.getAttribute('aria-label') !== label.trim())) return null;
+    const action = new URL(f.action);
+    if (!['http:', 'https:'].includes(action.protocol) || action.username || action.password ||
+        !['get','post'].includes(f.method) || f.action.length > 4096 || e.name.length > 500) return null;
+    return {form_id:f.id, name:e.name, label:label.trim(), kind, action:f.action, method:f.method};
+}"""
+
+_FORM_FIELDS = """id => {
+    const result = {url:location.href, ready:document.readyState};
+    const f = document.getElementById(id);
+    if (!(f instanceof HTMLFormElement) || f.elements.length > 100) return result;
+    const meta = """ + _FORM_META + """;
+    const fields = Array.from(f.elements).map(e => meta(f,e)).filter(x => x !== null);
+    return {...result, fields};
+}"""
+
+
+def observe_form_fields(cdp, *, expected: DocumentState, form_id: str) -> tuple[FormField, ...]:
+    """Inspect a caller-authorized form; no input values or submission."""
+    if not isinstance(expected, DocumentState):
+        raise ValueError("expected document required")
+    require_web_url(expected.url)
+    require_text(form_id, "form id")
+    if len(form_id) > 500:
+        raise ValueError("form id exceeds bounds")
+    _, value = _observe(cdp, f"({_FORM_FIELDS})({json.dumps(form_id)})", expected=expected)
+    raw = value.get("fields")
+    if type(raw) is not list or len(raw) > 100:
+        raise ValueError("form unavailable")
+    keys = {"form_id", "name", "label", "kind", "action", "method"}
+    if any(type(item) is not dict or item.keys() != keys or item["form_id"] != form_id for item in raw):
+        raise ValueError("invalid native form metadata")
+    fields = tuple(FormField(**item) for item in raw)
+    if len({item.name for item in fields}) != len(fields):
+        raise ValueError("ambiguous native form metadata")
+    return fields
+
+
+_FORM_BIND = """wanted => {
+    const f = document.getElementById(wanted.form_id);
+    if (!(f instanceof HTMLFormElement) || f.elements.length > 100) return null;
+    const meta = """ + _FORM_META + """;
+    const matches = Array.from(f.elements).filter(e => {
+        const state = meta(f,e);
+        return state && Object.keys(wanted).every(k => state[k] === wanted[k]);
+    });
+    return matches.length === 1 ? {f, e:matches[0], wanted, url:location.href} : null;
+}"""
+
+_FORM_CALL = """function(operation, text) {
+    const {f, e, wanted, url} = this;
+    const meta = """ + _FORM_META + """;
+    const valid = () => {
+        const state = meta(f,e);
+        return location.href === url && state && Object.keys(wanted).every(k => state[k] === wanted[k]);
+    };
+    if (!valid()) return false;
+    if (operation === 'inspect') return e.maxLength < 0 || text <= e.maxLength;
+    if (e.maxLength >= 0 && text.length > e.maxLength) return false;
+    if (operation === 'fill') {
+        e.value = text;
+        e.dispatchEvent(new Event('input', {bubbles:true}));
+    } else if (operation !== 'verify') return false;
+    return Boolean(valid() && e.value === text);
+}"""
+
+
+def fill_form_field(cdp, *, expected: DocumentState, selected: FormField, text: str, admit) -> bool | None:
+    """Fill one observed text field, not submit a form.
+
+    Caller must authorize the actual form/field, text, network effects of page
+    event handlers and exclusive browser lease. Text is never returned or
+    logged here. Unsupported fields fail closed; native input events may
+    trigger page handlers, so this is not a guarantee against data exit.
+    None after admission means unconfirmed; never retry or retarget a node.
+    """
+    if not isinstance(expected, DocumentState) or not isinstance(selected, FormField) or not callable(admit):
+        raise ValueError("form target and effect admission required")
+    require_web_url(expected.url)
+    if type(text) is not str or len(text) > 4000 or any((ord(ch) < 32 and ch != '\n') or ord(ch) == 127 for ch in text):
+        raise ValueError("unsupported form input")
+    if selected.kind != "textarea" and '\n' in text:
+        raise ValueError("multiline input requires textarea")
+    length = len(text.encode("utf-16-le")) // 2
+    wanted = asdict(selected)
+    identity, object_id = _bind_native(cdp, expected, f"({_FORM_BIND})({json.dumps(wanted)})")
+
+    def params(operation):
+        return {"objectId": object_id, "functionDeclaration": _FORM_CALL,
+                "arguments": [{"value": operation}, {"value": length if operation == "inspect" else text}],
+                "returnByValue": True}
+
+    def valid(response):
+        return ("exceptionDetails" not in response and _frame(cdp) == identity
+                and response["result"].get("value") is True)
+
+    try:
+        if not valid(cdp.send("Runtime.callFunctionOn", params("inspect"))):
+            raise ValueError("form field no longer valid")
+        command = params("fill")
+        target = json.dumps((*identity, object_id, wanted), sort_keys=True, separators=(",", ":"))
+        if admit(target) is not True:
+            raise ValueError("form effect not admitted")
         try:
-            cdp.send("Runtime.releaseObject", {"objectId": object_id})
+            if not valid(cdp.send("Runtime.callFunctionOn", command)):
+                return None
+            return True if valid(cdp.send("Runtime.callFunctionOn", params("verify"))) else None
         except Exception:
-            # A destroyed context or disconnected session may already own cleanup.
-            pass
+            return None
+    finally:
+        _release_native(cdp, object_id)
