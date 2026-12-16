@@ -33,6 +33,8 @@
 
 ## 13.2 — işleme bağlı hedef doğrulama (aktif)
 
+- 16 Aralik: hedef suresi artik Windows yardimcisinin hazirlanmasi ve Core onayi sirasinda da korunuyor. Hazirlikta veya onay sirasinda sure dolarsa APPLY gonderilmiyor; Windows etki oncesi de son siniri denetliyor. Kontrollu RED iki sorunu yeniden uretti; ilgili 53 yerel test GREEN. Bu degisiklik icin gercek pencere etkisi yeniden calistirilmadi; 13.2 dugme/menude gozlemlenebilir sonuc, kopyala/yapistir ve cok alan acik kalir. PR veya merge yok.
+
 - İlk yerel dilim: seçilen çocuk kontrolün kimliği belirli bir UIA işlem türüne bağlı. Pencere kökü, farklı işlem türü, değişmiş kontrol kimliği, kaybolan işlem desteği ve görünmez kontrol reddedilir. Yeni yetki mekanizması veya gerçek eylem eklenmedi.
 - Gerçek, görünmez WPF test penceresinde düğme yalnız tıklamaya, düzenleme alanı yalnız değer yazmaya uygun bulundu. Ters eşleşmeler ve pencere kökü reddedildi. Kontrollü testlerde tıklama/yazma çağrısı yapılmadı. Windows yerel: 106 koştu, 105 başarılı, 1 beklenen atlama.
 - Sonraki kesin adım: mevcut Core yetkisini gerçek etkiye bağlamak; test penceresinde doğru hedefe bir etkiden sonra aynı hedefte sonucu doğrulamak. Eski veya belirsiz hedefte sıfır etki; belirsiz sonuçta kör tekrar yok. Gerçek tıklama ve yazma kabulü açık.

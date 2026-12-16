@@ -462,7 +462,11 @@ try {
                 $info.IsEnabled -and -not $info.IsOffscreen -and -not $info.IsPassword -and
                 [JarvisInterop.Foreground]::GetForegroundWindow().ToInt64() -eq [long]$request.handle)
         }
-        if (-not (SelectionIsCurrent)) { throw 'selection changed before admission' }
+        function SelectionCanApply {
+            return ((SelectionIsCurrent) -and
+                [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() -lt [long]$request.selection.expires_at)
+        }
+        if (-not (SelectionCanApply)) { throw 'selection changed or expired before admission' }
         $pattern = $null
         if ($request.selection.pattern -ceq 'value') {
             if (-not $chosen.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$pattern) -or
@@ -474,13 +478,13 @@ try {
         } else { throw 'unsupported typed action' }
         [Console]::WriteLine('READY')
         [Console]::Out.Flush()
-        if ([Console]::ReadLine() -cne 'APPLY' -or -not (SelectionIsCurrent)) {
+        if ([Console]::ReadLine() -cne 'APPLY' -or -not (SelectionCanApply)) {
             throw 'selection not admitted or target changed'
         }
         if ($request.selection.pattern -ceq 'value') {
             if ($pattern.Current.IsReadOnly) { throw 'field became read only' }
             if ($pattern.Current.Value -cne $request.selection.text) {
-                if (-not (SelectionIsCurrent)) { throw 'focus changed before write' }
+                if (-not (SelectionCanApply)) { throw 'target changed or expired before write' }
                 $pattern.SetValue([string]$request.selection.text)
             }
             if (-not (SelectionIsCurrent) -or $pattern.Current.Value -cne $request.selection.text) {
@@ -488,7 +492,7 @@ try {
             }
         } else {
             if (-not $pattern.Current.IsSelected) {
-                if (-not (SelectionIsCurrent)) { throw 'focus changed before selection' }
+                if (-not (SelectionCanApply)) { throw 'target changed or expired before selection' }
                 $pattern.Select()
             }
             if (-not (SelectionIsCurrent) -or -not $pattern.Current.IsSelected) {
@@ -532,7 +536,7 @@ def _selection_token(target, issued):
     return f"{issued}." + sha256(identity.encode("utf-8")).hexdigest()
 
 
-def _uia_apply(target, admit, *, text=None):
+def _uia_apply(target, admit, *, expires_at, text=None):
     """Prepare one element, then authorize and verify that same local effect."""
     window = target.window
     _require_window_identity(window)
@@ -540,7 +544,8 @@ def _uia_apply(target, admit, *, text=None):
     request = {"handle": window.handle, "pid": window.pid, "process_started": window.process_started,
                "selection": {"root_id": target.root_runtime_id, "runtime_id": item.runtime_id,
                              "automation_id": item.automation_id, "control_type": item.control_type,
-                             "name": item.name, "pattern": target.pattern, "text": text}}
+                             "name": item.name, "pattern": target.pattern, "text": text,
+                             "expires_at": expires_at}}
     # This string is only used as input to the existing Core target digest.
     identity = _control_target_identity(target)
     child = subprocess.Popen(
@@ -556,7 +561,8 @@ def _uia_apply(target, admit, *, text=None):
     try:
         child.stdin.write(json.dumps(request) + "\n")
         child.stdin.flush()
-        if reply() != "READY" or not admit(identity):
+        if (reply() != "READY" or time() >= expires_at
+                or not admit(identity) or time() >= expires_at):
             raise OSError("selection not ready or admitted")
         child.stdin.write("APPLY\n")
         child.stdin.flush()
@@ -746,15 +752,17 @@ class WindowsDevice:
         if (not 0 <= int(time()) - timestamp <= _CONTROL_OBSERVATION_LIFETIME
                 or _selection_token(target, timestamp) != token):
             raise OSError("observed window or control changed")
-        return target
+        return target, timestamp + _CONTROL_OBSERVATION_LIFETIME + 1
 
     def select_foreground_item(self, binding, *, admit):
-        return _uia_apply(self._bound_foreground_item(binding, pattern="select"), admit)
+        target, expires_at = self._bound_foreground_item(binding, pattern="select")
+        return _uia_apply(target, admit, expires_at=expires_at)
 
     def write_foreground_field(self, binding, text, *, admit):
         if type(text) is not str or not 1 <= len(text) <= 512 or not text.isprintable():
             raise ValueError("one printable line required")
-        return _uia_apply(self._bound_foreground_item(binding, pattern="value"), admit, text=text)
+        target, expires_at = self._bound_foreground_item(binding, pattern="value")
+        return _uia_apply(target, admit, expires_at=expires_at, text=text)
 
     def launch(self, path):
         if path.resolve(strict=True) != path:

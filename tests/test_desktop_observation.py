@@ -192,6 +192,55 @@ class ControlObservationTests(unittest.TestCase):
             native.assert_not_called()
 
 
+    def test_expired_observation_cannot_reach_apply(self):
+        import io
+        import json
+        from unittest.mock import Mock
+
+        row = {**self.row, "control_type": "ControlType.ListItem", "patterns": ["select"]}
+        root = {**row, "runtime_id": [42, 100], "control_type": "ControlType.Window"}
+        observed = desktop._parse_controls(self.window, {"complete": True, "controls": [root, row]})
+        target = desktop.select_control(observed, (42, 101), pattern="select")
+        binding = desktop._selection_token(target, 1000) + ":entry"
+        device = desktop.WindowsDevice()
+
+        for expiry in ("ready", "admitted", None):
+            with self.subTest(expiry=expiry):
+                now = [1030]
+                stdin = Mock(spec=io.StringIO)
+
+                def receive():
+                    if expiry == "ready":
+                        now[0] = 1031
+                    return "READY\n"
+
+                def authorize(_):
+                    if expiry == "admitted":
+                        now[0] = 1031
+                    return True
+
+                stdout = io.StringIO("VERIFIED\n")
+                child = Mock(stdin=stdin, stdout=Mock(wraps=stdout), wait=Mock(return_value=0))
+                child.stdout.readline = Mock(side_effect=lambda: receive() if child.stdout.readline.call_count == 1 else stdout.readline())
+                admit = Mock(side_effect=authorize)
+                with patch.object(device, "_foreground_item", return_value=target), \
+                        patch.object(desktop, "time", side_effect=lambda: now[0]), \
+                        patch.object(desktop, "_system_powershell", return_value=Path("powershell.exe")), \
+                        patch.object(desktop, "_require_window_identity"), \
+                        patch.object(desktop.subprocess, "Popen", return_value=child):
+                    if expiry is None:
+                        device.select_foreground_item(binding, admit=admit)
+                    else:
+                        with self.assertRaises(OSError):
+                            device.select_foreground_item(binding, admit=admit)
+                request = json.loads(stdin.write.call_args_list[0].args[0])
+                if expiry is None:
+                    self.assertEqual(request["selection"]["expires_at"], 1031)
+                    self.assertEqual(stdin.write.call_args_list[1].args, ("APPLY\n",))
+                else:
+                    self.assertEqual(stdin.write.call_count, 1)
+                self.assertEqual(admit.call_count, 0 if expiry == "ready" else 1)
+
     def test_selection_binding_rejects_same_control_id_in_a_different_window(self):
         source = self.window
         other = observation(handle=source.handle + 1).identity
