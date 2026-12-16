@@ -582,6 +582,75 @@ raise SystemExit(app.main())
                     device.return_value.check_foreground_box.assert_called_once()
                 self.assertEqual(key + "; g\u00f6zlenen=True" in out.getvalue(), verified)
 
+    def test_typed_form_never_reports_unverified_fields_or_persists_values(self):
+        from jarvis.__main__ import main
+        from jarvis.windows_worker import WindowsWorker
+
+        key = "pc.write_foreground_form"
+        values = ("Synthetic first 731", "Synthetic second 541")
+        self.assertNotIn(key, {e.entry_id for e in WindowsWorker.catalog.cards()})
+        binding = ("1000." + "a" * 64 + ":first", "1000." + "b" * 64 + ":second")
+
+        for verified in (True, False):
+            with self.subTest(verified=verified), tempfile.TemporaryDirectory() as isolated:
+                out = StringIO()
+
+                def fill(bindings, texts, *, admit):
+                    self.assertEqual(bindings, binding)
+                    self.assertEqual(texts, values)
+                    target = "fixture:two-fields"
+                    self.assertTrue(admit(target))
+                    if not verified:
+                        raise OSError("second field outcome unverified")
+                    return target
+
+                with patch.dict(os.environ, {"LOCALAPPDATA": isolated}), redirect_stdout(out), \
+                        patch("sys.stdin", StringIO("\n".join(values) + "\n")), \
+                        patch("sys.argv", ["jarvis", "--control", key, "|".join(binding)]), \
+                        patch("jarvis.windows_worker.desktop_effect_reservation",
+                              side_effect=lambda: nullcontext(True)), \
+                        patch("jarvis.__main__.WindowsDevice") as device:
+                    device.return_value.write_foreground_form.side_effect = fill
+                    self.assertEqual(main(), 0 if verified else 1)
+                self.assertEqual(key + "; g\u00f6zlenen=True" in out.getvalue(), verified)
+                for text in values:
+                    self.assertNotIn(text, out.getvalue())
+                    for file in Path(isolated).rglob("*"):
+                        if file.is_file():
+                            raw = file.read_bytes()
+                            self.assertNotIn(text.encode(), raw)
+                            self.assertNotIn(text.encode("utf-16-le"), raw)
+
+    def test_typed_field_copy_binds_both_endpoints_and_reports_only_verification(self):
+        from jarvis.__main__ import main
+        from jarvis.windows_worker import WindowsWorker
+
+        key = "pc.copy_foreground_field"
+        self.assertNotIn(key, {e.entry_id for e in WindowsWorker.catalog.cards()})
+        bindings = ("1000." + "a" * 64 + ":source", "1000." + "b" * 64 + ":destination")
+
+        for verified in (True, False):
+            with self.subTest(verified=verified), tempfile.TemporaryDirectory() as isolated:
+                out = StringIO()
+
+                def copy(endpoints, *, admit):
+                    self.assertEqual(endpoints, bindings)
+                    target = "fixture:copy-source-and-destination"
+                    self.assertTrue(admit(target))
+                    if not verified:
+                        raise OSError("destination not verified")
+                    return target
+
+                with patch.dict(os.environ, {"LOCALAPPDATA": isolated}), redirect_stdout(out), \
+                        patch("sys.stdin", StringIO()), \
+                        patch("sys.argv", ["jarvis", "--control", key, "|".join(bindings)]), \
+                        patch("jarvis.windows_worker.desktop_effect_reservation",
+                              side_effect=lambda: nullcontext(True)), \
+                        patch("jarvis.__main__.WindowsDevice") as device:
+                    device.return_value.copy_foreground_field.side_effect = copy
+                    self.assertEqual(main(), 0 if verified else 1)
+                self.assertEqual(key + "; g\u00f6zlenen=True" in out.getvalue(), verified)
+
     def test_foreground_control_summary_uses_local_receipt(self):
         from jarvis.decision import ActionProposal, Argument, GoalRelation, TaskShape
         from jarvis.windows_device import ControlObservation, ControlTree, Window, WindowObservation

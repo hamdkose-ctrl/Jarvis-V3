@@ -388,6 +388,8 @@ try {
     $controls = [Collections.Generic.List[object]]::new()
     $chosen = $null
     $matches = 0
+    $peer = $null
+    $peerMatches = 0
     $complete = $true
     $visited = 0
     while ($queue.Count -gt 0) {
@@ -419,6 +421,13 @@ try {
             ($runtimeId -join ',') -ceq ($request.selection.runtime_id -join ',')) {
             if ($null -ne $chosen) { throw 'ambiguous selection' }
             $chosen = $element
+        }
+        if ($null -ne $request.peer) {
+            if ($current.AutomationId -ceq $request.peer.automation_id) { $peerMatches++ }
+            if (($runtimeId -join ',') -ceq ($request.peer.runtime_id -join ',')) {
+                if ($null -ne $peer) { throw 'ambiguous second field' }
+                $peer = $element
+            }
         }
         $controlType = [string]$current.ControlType.ProgrammaticName
         # UIA proxies can expose editable text as the Name of a generic pane.
@@ -453,15 +462,26 @@ try {
         Add-Type -Name Foreground -Namespace JarvisInterop -MemberDefinition '
             [System.Runtime.InteropServices.DllImport("user32.dll")]
             public static extern System.IntPtr GetForegroundWindow();'
+        function ControlIsCurrent($control, $binding) {
+            $info = $control.Current
+            return ($info.ProcessId -eq $request.pid -and
+                ($control.GetRuntimeId() -join ',') -ceq ($binding.runtime_id -join ',') -and
+                $info.AutomationId -ceq $binding.automation_id -and
+                $info.ControlType.ProgrammaticName -ceq $binding.control_type -and
+                ($binding.pattern -ceq "value" -or $info.Name -ceq $binding.name) -and
+                $info.IsEnabled -and -not $info.IsOffscreen -and -not $info.IsPassword)
+        }
+        if ($null -ne $request.peer -and
+            ($null -eq $peer -or $peerMatches -ne 1 -or
+             ($request.peer.runtime_id -join ',') -ceq ($request.selection.runtime_id -join ',') -or
+             ($request.peer.root_id -join ',') -cne ($request.selection.root_id -join ',') -or
+             $request.peer.pattern -cne 'value' -or $request.selection.pattern -cne 'value')) {
+            throw 'incomplete or mismatched form'
+        }
         function SelectionIsCurrent {
-            $info = $chosen.Current
-            return (-not $process.HasExited -and
-                $root.Current.ProcessId -eq $request.pid -and $info.ProcessId -eq $request.pid -and
-                ($chosen.GetRuntimeId() -join ',') -ceq ($request.selection.runtime_id -join ',') -and
-                $info.AutomationId -ceq $request.selection.automation_id -and
-                $info.ControlType.ProgrammaticName -ceq $request.selection.control_type -and
-                ($request.selection.pattern -ceq "value" -or $info.Name -ceq $request.selection.name) -and
-                $info.IsEnabled -and -not $info.IsOffscreen -and -not $info.IsPassword -and
+            return (-not $process.HasExited -and $root.Current.ProcessId -eq $request.pid -and
+                (ControlIsCurrent $chosen $request.selection) -and
+                ($null -eq $request.peer -or (ControlIsCurrent $peer $request.peer)) -and
                 [JarvisInterop.Foreground]::GetForegroundWindow().ToInt64() -eq [long]$request.handle)
         }
         function SelectionCanApply {
@@ -472,7 +492,13 @@ try {
         $pattern = $null
         if ($request.selection.pattern -ceq 'value') {
             if (-not $chosen.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$pattern) -or
-                $pattern.Current.IsReadOnly) { throw 'editable field unavailable' }
+                ($pattern.Current.IsReadOnly -and -not $request.copy_field)) {
+                throw 'editable field unavailable'
+            }
+            $peerPattern = $null
+            if ($null -ne $request.peer -and
+                (-not $peer.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$peerPattern) -or
+                 $peerPattern.Current.IsReadOnly)) { throw 'second editable field unavailable' }
         } elseif ($request.selection.pattern -ceq 'select') {
             if (-not $chosen.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) {
                 throw 'selection pattern unavailable'
@@ -496,13 +522,37 @@ try {
             throw 'selection not admitted or target changed'
         }
         if ($request.selection.pattern -ceq 'value') {
-            if ($pattern.Current.IsReadOnly) { throw 'field became read only' }
-            if ($pattern.Current.Value -cne $request.selection.text) {
-                if (-not (SelectionCanApply)) { throw 'target changed or expired before write' }
-                $pattern.SetValue([string]$request.selection.text)
+            function WriteField($fieldPattern, $expectedText) {
+                if ($fieldPattern.Current.IsReadOnly) { throw 'field became read only' }
+                if ($fieldPattern.Current.Value -cne $expectedText) {
+                    if (-not (SelectionCanApply)) { throw 'target changed or expired before write' }
+                    $fieldPattern.SetValue([string]$expectedText)
+                }
+                if (-not (SelectionIsCurrent) -or $fieldPattern.Current.Value -cne $expectedText) {
+                    throw 'write outcome unverified'
+                }
             }
-            if (-not (SelectionIsCurrent) -or $pattern.Current.Value -cne $request.selection.text) {
-                throw 'write outcome unverified'
+            if ($null -ne $peerPattern -and $peerPattern.Current.IsReadOnly) {
+                throw 'second field became read only'
+            }
+            if ($request.copy_field) {
+                if (-not (SelectionCanApply) -or $null -eq $peerPattern) { throw 'copy target unavailable' }
+                $sourceValue = [string]$pattern.Current.Value
+                if ($sourceValue.Length -lt 1 -or $sourceValue.Length -gt 512 -or
+                    $sourceValue -match '[\p{Cc}\p{Zl}\p{Zp}]') { throw 'unsupported source value' }
+                if ($pattern.Current.Value -cne $sourceValue) { throw 'source changed before copy' }
+                WriteField $peerPattern $sourceValue
+                if ($pattern.Current.Value -cne $sourceValue -or -not (SelectionIsCurrent)) {
+                    throw 'copy source changed'
+                }
+            } else {
+                WriteField $pattern $request.selection.text
+                if ($null -ne $peerPattern) {
+                    WriteField $peerPattern $request.peer.text
+                    if ($pattern.Current.Value -cne $request.selection.text -or -not (SelectionIsCurrent)) {
+                        throw 'earlier field changed during form write'
+                    }
+                }
             }
         } elseif ($request.selection.pattern -ceq 'expand') {
             if ($pattern.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Expanded) {
@@ -574,18 +624,29 @@ def _selection_token(target, issued):
     return f"{issued}." + sha256(identity.encode("utf-8")).hexdigest()
 
 
-def _uia_apply(target, admit, *, expires_at, text=None):
-    """Prepare one element, then authorize and verify that same local effect."""
+def _field_payload(target, text):
+    item = target.control
+    return {"root_id": target.root_runtime_id, "runtime_id": item.runtime_id,
+            "automation_id": item.automation_id, "control_type": item.control_type,
+            "name": item.name, "pattern": target.pattern, "text": text}
+
+
+def _uia_apply(target, admit, *, expires_at, text=None, peer=None, peer_text=None, copy_field=False):
+    """Prepare scoped controls, then authorize and verify the local effect."""
     window = target.window
     _require_window_identity(window)
-    item = target.control
     request = {"handle": window.handle, "pid": window.pid, "process_started": window.process_started,
-               "selection": {"root_id": target.root_runtime_id, "runtime_id": item.runtime_id,
-                             "automation_id": item.automation_id, "control_type": item.control_type,
-                             "name": item.name, "pattern": target.pattern, "text": text,
-                             "expires_at": expires_at}}
-    # This string is only used as input to the existing Core target digest.
+               "selection": {**_field_payload(target, text), "expires_at": expires_at}}
+    # These identities are only used as input to the existing Core target digest.
     identity = _control_target_identity(target)
+    if peer is not None:
+        if (peer.window != window or peer.root_runtime_id != target.root_runtime_id
+                or peer.control.runtime_id == target.control.runtime_id
+                or target.pattern != "value" or peer.pattern != "value"):
+            raise OSError("form requires distinct fields in one observed window")
+        request["peer"] = _field_payload(peer, peer_text)
+        request["copy_field"] = copy_field
+        identity = json.dumps([identity, _control_target_identity(peer)], separators=(",", ":"))
     child = subprocess.Popen(
         [str(_system_powershell()), "-NoProfile", "-NonInteractive", "-Command", _UIA_READ],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -747,29 +808,36 @@ class WindowsDevice:
         return tree
 
     def _foreground_item(self, control_id, *, pattern):
-        if (type(control_id) is not str or not 1 <= len(control_id) <= 128
-                or not control_id.isascii()
-                or any(not ch.isalnum() and ch not in "-_.:" for ch in control_id)):
+        target, = self._foreground_items((control_id,), pattern=pattern)
+        return target
+
+    def _foreground_items(self, control_ids, *, pattern):
+        if any(type(control_id) is not str or not 1 <= len(control_id) <= 128
+               or not control_id.isascii()
+               or any(not ch.isalnum() and ch not in "-_.:" for ch in control_id)
+               for control_id in control_ids):
             raise ValueError("invalid selection control id")
-        handle = _foreground_handle()
-        if not handle:
-            raise OSError("no foreground window")
-        observed = _inspect_window(handle, details=False)
-        if observed is None or _foreground_handle() != handle:
-            raise OSError("foreground changed")
-        tree = self.observe_controls(observed.identity)
-        candidates = [item for item in tree.controls[1:] if item.automation_id == control_id]
+        if len(set(control_ids)) != len(control_ids):
+            raise OSError("repeated form control")
+        tree = self.observe_foreground_controls()
+        if not tree.complete:
+            raise OSError("incomplete control observation")
         kinds = {
             "value": ("ControlType.Edit",),
             "select": ("ControlType.ListItem", "ControlType.TabItem"),
             "expand": ("ControlType.MenuItem",),
             "toggle": ("ControlType.CheckBox",),
         }[pattern]
-        if (not tree.complete or tree.window != observed.identity or len(candidates) != 1
-                or candidates[0].control_type not in kinds
-                or _foreground_handle() != handle):
-            raise OSError("selection target ambiguous or changed")
-        return select_control(tree, candidates[0].runtime_id, pattern=pattern)
+        by_id = {control_id: [] for control_id in control_ids}
+        for item in tree.controls[1:]:
+            if item.automation_id in by_id:
+                by_id[item.automation_id].append(item)
+        targets = []
+        for candidates in by_id.values():
+            if len(candidates) != 1 or candidates[0].control_type not in kinds:
+                raise OSError("selection target ambiguous or changed")
+            targets.append(select_control(tree, candidates[0].runtime_id, pattern=pattern))
+        return tuple(targets)
 
     def foreground_item_token(self, control_id):
         """Identify one explicitly named item without exposing window text."""
@@ -784,7 +852,8 @@ class WindowsDevice:
     def foreground_box_token(self, control_id):
         return _selection_token(self._foreground_item(control_id, pattern="toggle"), int(time()))
 
-    def _bound_foreground_item(self, binding, *, pattern):
+    @staticmethod
+    def _parse_control_binding(binding):
         if type(binding) is not str:
             raise ValueError("invalid selection binding")
         token, separator, control_id = binding.partition(":")
@@ -796,11 +865,28 @@ class WindowsDevice:
         timestamp = int(issued)
         if not 0 <= int(time()) - timestamp <= _CONTROL_OBSERVATION_LIFETIME:
             raise OSError("control observation expired")
-        target = self._foreground_item(control_id, pattern=pattern)
+        return token, timestamp, control_id
+
+    @staticmethod
+    def _verify_control_binding(target, token, timestamp):
         if (not 0 <= int(time()) - timestamp <= _CONTROL_OBSERVATION_LIFETIME
                 or _selection_token(target, timestamp) != token):
             raise OSError("observed window or control changed")
-        return target, timestamp + _CONTROL_OBSERVATION_LIFETIME + 1
+        return timestamp + _CONTROL_OBSERVATION_LIFETIME + 1
+
+    def _bound_foreground_item(self, binding, *, pattern):
+        token, timestamp, control_id = self._parse_control_binding(binding)
+        target = self._foreground_item(control_id, pattern=pattern)
+        return target, self._verify_control_binding(target, token, timestamp)
+
+    def _bound_form_fields(self, bindings):
+        if len(bindings) != 2:
+            raise ValueError("two field bindings required")
+        parsed = tuple(self._parse_control_binding(binding) for binding in bindings)
+        targets = self._foreground_items(tuple(data[2] for data in parsed), pattern="value")
+        expires_at = min(self._verify_control_binding(target, token, issued)
+                         for target, (token, issued, _) in zip(targets, parsed, strict=True))
+        return targets[0], targets[1], expires_at
 
     def select_foreground_item(self, binding, *, admit):
         target, expires_at = self._bound_foreground_item(binding, pattern="select")
@@ -819,6 +905,19 @@ class WindowsDevice:
             raise ValueError("one printable line required")
         target, expires_at = self._bound_foreground_item(binding, pattern="value")
         return _uia_apply(target, admit, expires_at=expires_at, text=text)
+
+    def write_foreground_form(self, bindings, texts, *, admit):
+        if len(bindings) != 2 or len(texts) != 2 or any(
+                type(text) is not str or not 1 <= len(text) <= 512 or not text.isprintable()
+                for text in texts):
+            raise ValueError("two printable form values required")
+        first, second, expires_at = self._bound_form_fields(bindings)
+        return _uia_apply(first, admit, expires_at=expires_at,
+                          text=texts[0], peer=second, peer_text=texts[1])
+
+    def copy_foreground_field(self, bindings, *, admit):
+        source, destination, expires_at = self._bound_form_fields(bindings)
+        return _uia_apply(source, admit, expires_at=expires_at, peer=destination, copy_field=True)
 
     def launch(self, path):
         if path.resolve(strict=True) != path:

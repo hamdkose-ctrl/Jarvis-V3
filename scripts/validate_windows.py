@@ -22,6 +22,9 @@ PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
     "test_desktop_observation.ControlObservationTests.test_selection_binding_expires_before_native_dispatch",
+    "test_desktop_observation.ControlObservationTests.test_two_field_bindings_share_one_observation_and_reject_stale_peer",
+    "test_application.ApplicationTests.test_typed_form_never_reports_unverified_fields_or_persists_values",
+    "test_application.ApplicationTests.test_typed_field_copy_binds_both_endpoints_and_reports_only_verification",
     "test_desktop_observation.ControlObservationTests.test_expired_observation_cannot_reach_apply",
     "test_desktop_observation.ControlObservationTests.test_menu_binding_is_limited_to_menu_item_and_expand_operation",
     "test_application.ApplicationTests.test_typed_foreground_expand_requires_verified_menu_state",

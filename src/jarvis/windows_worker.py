@@ -22,12 +22,14 @@ _FOREGROUND_SELECT = "pc.select_foreground_item"
 _FOREGROUND_IDENTIFY = "pc.identify_foreground_item"
 _FIELD_IDENTIFY = "pc.identify_foreground_field"
 FOREGROUND_WRITE = "pc.write_foreground_field"
+FOREGROUND_FORM = "pc.write_foreground_form"
+_FIELD_COPY = "pc.copy_foreground_field"
 _MENU_IDENTIFY = "pc.identify_foreground_menu"
 _MENU_EXPAND = "pc.expand_foreground_menu"
 _BOX_IDENTIFY = "pc.identify_foreground_box"
 _BOX_CHECK = "pc.check_foreground_box"
 _TYPED_OBSERVATIONS = frozenset((_FOREGROUND_IDENTIFY, _FIELD_IDENTIFY, _MENU_IDENTIFY, _BOX_IDENTIFY))
-_TYPED_EFFECTS = frozenset((_FOREGROUND_SELECT, FOREGROUND_WRITE, _MENU_EXPAND, _BOX_CHECK))
+_TYPED_EFFECTS = frozenset((_FOREGROUND_SELECT, FOREGROUND_WRITE, FOREGROUND_FORM, _FIELD_COPY, _MENU_EXPAND, _BOX_CHECK))
 _TYPED_ONLY = _TYPED_OBSERVATIONS | _TYPED_EFFECTS
 _DESKTOP_EFFECTS = _TYPED_EFFECTS | {"pc.open_app", "pc.close_app"}
 _READ_ONLY = _TYPED_OBSERVATIONS | {"clock.read", "date.read", _FOREGROUND_READ}
@@ -115,6 +117,11 @@ _CAPABILITIES = (
                 _CONTROL_ID, ValueKind.TEXT, EffectKind.READ_ONLY),
     Capability(FOREGROUND_WRITE, "pc", "pc", "Explicit local text replacement", Support.SUPPORTED,
                (_CONTROL_ID, ArgumentSpec("text", ValueKind.TEXT)), ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
+    Capability(FOREGROUND_FORM, "pc", "pc", "Fill and verify two explicit local form fields", Support.SUPPORTED,
+               (_CONTROL_ID, ArgumentSpec("text", ValueKind.TEXT), ArgumentSpec("second_text", ValueKind.TEXT)),
+               ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
+    _capability(_FIELD_COPY, "Copy between two identified fields in one window without the clipboard",
+                _CONTROL_ID, ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
     _capability("pc.set_volume", "Varsayılan çıkış sesi (level 0–100)", _LEVEL,
                 ValueKind.INTEGER, EffectKind.LOCAL_CHANGE, level_subject="audio",
                 level_labels=("ses", "sesi", "sesini", "sese", "hoparlör", "hoparlörü", "hoparlöre", "hoparlörün")),
@@ -257,6 +264,15 @@ class WindowsWorker:
                     if contains_secret(text):
                         return failure("windows_private_field_input")
                     selected = self.device.write_foreground_field(value, text, admit=authorize_selection)
+                elif key in (FOREGROUND_FORM, _FIELD_COPY):
+                    bindings = tuple(value.split("|"))
+                    texts = tuple(argument.value for argument in action.arguments[1:])
+                    if len(bindings) != 2 or any(contains_secret(text) for text in texts):
+                        return failure("windows_form_input_invalid")
+                    if key == _FIELD_COPY:
+                        selected = self.device.copy_foreground_field(bindings, admit=authorize_selection)
+                    else:
+                        selected = self.device.write_foreground_form(bindings, texts, admit=authorize_selection)
                 elif key == _BOX_CHECK:
                     selected = self.device.check_foreground_box(value, admit=authorize_selection)
                 elif key == _MENU_EXPAND:

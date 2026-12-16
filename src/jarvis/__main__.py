@@ -33,7 +33,7 @@ from .plan_model import PlanUnavailable, propose_plan
 from .resource_probe import WindowsResourceProbe
 from .scheduler import SchedulerSession
 from .windows_device import WindowsDevice
-from .windows_worker import FOREGROUND_WRITE, WindowsWorker
+from .windows_worker import FOREGROUND_FORM, FOREGROUND_WRITE, WindowsWorker
 from .worker import describe as step_describe, execute
 from .permission import apply as permission_apply
 from .credentials import CredentialError, ProfileSecrets
@@ -199,12 +199,15 @@ def spoken_response(response, receipt):
 def control_proposal(capability_id, value):
     """Translate explicit CLI fields using the registered Windows schema, never stdin text."""
     capability = WindowsWorker.typed_catalog.hub.get(capability_id)
-    if capability_id == FOREGROUND_WRITE:
+    if capability_id in (FOREGROUND_WRITE, FOREGROUND_FORM):
         # Input text stays out of the process command line and the model path.
-        text = sys.stdin.readline(514).removesuffix("\n").removesuffix("\r")
-        if not 1 <= len(text) <= 512 or not text.isprintable():
-            raise ValueError("one printable input line required")
-        return ActionProposal(capability_id, (Argument("control_id", value), Argument("text", text)))
+        fields = [Argument("control_id", value)]
+        for spec in capability.arguments[1:]:
+            text = sys.stdin.readline(514).removesuffix("\n").removesuffix("\r")
+            if not 1 <= len(text) <= 512 or not text.isprintable():
+                raise ValueError("one printable input line per field required")
+            fields.append(Argument(spec.name, text))
+        return ActionProposal(capability_id, tuple(fields))
     if len(capability.arguments) != 1:
         raise ValueError("control requires one argument")
     spec = capability.arguments[0]

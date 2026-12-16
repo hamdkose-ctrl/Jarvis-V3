@@ -287,6 +287,31 @@ class ControlObservationTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 device.foreground_menu_token("entry")
 
+    def test_two_field_bindings_share_one_observation_and_reject_stale_peer(self):
+        device = desktop.WindowsDevice()
+        first = {**self.row, "automation_id": "first"}
+        second = {**self.row, "automation_id": "second", "runtime_id": [42, 102]}
+        root = {**self.row, "automation_id": "root", "runtime_id": [42, 100],
+                "control_type": "ControlType.Window"}
+        tree = desktop._parse_controls(self.window, {"complete": True, "controls": [root, first, second]})
+        targets = tuple(desktop.select_control(tree, (42, i), pattern="value") for i in (101, 102))
+        pair = tuple(desktop._selection_token(target, stamp) + ":" + target.control.automation_id
+                     for target, stamp in zip(targets, (1000, 999), strict=True))
+        with patch.object(device, "observe_foreground_controls", return_value=tree) as observe, \
+                patch.object(desktop, "time", return_value=1029), \
+                patch.object(desktop, "_uia_apply", return_value="bound") as native:
+            self.assertEqual(device.copy_foreground_field(pair, admit=lambda _: True), "bound")
+            observe.assert_called_once_with()
+            self.assertEqual(native.call_args.kwargs["expires_at"], 1030)
+            self.assertEqual(native.call_args.kwargs["peer"], targets[1])
+        with patch.object(device, "observe_foreground_controls") as observe, \
+                patch.object(desktop, "time", return_value=1030), \
+                patch.object(desktop, "_uia_apply") as native:
+            with self.assertRaises(OSError):
+                device.copy_foreground_field(pair, admit=lambda _: True)
+            observe.assert_not_called()
+            native.assert_not_called()
+
     def test_action_target_excludes_root_and_rejects_pattern_or_identity_changes(self):
         root = {**self.row, "runtime_id": [42, 100], "control_type": "ControlType.Window",
                 "automation_id": "root"}
