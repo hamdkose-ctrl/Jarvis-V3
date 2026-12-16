@@ -93,13 +93,27 @@ def load(path=CASES):
         return [json.loads(line) for line in handle if line.strip()]
 
 
-def sample_catalog():
+def sample_catalog(position=None):
     """Read-only synthetic records. No worker registration or execution."""
+    entries = [("book.title", "Kitap numarasından başlık"),
+               ("book.author", "Kitap numarasından yazar")]
+    if position is not None:
+        # 18 record types x 11 fields: 198 distinct, plausible distractors.
+        subjects = ("dergi", "gazete", "film", "albüm", "podcast", "tez",
+                    "makale", "harita", "fotoğraf", "heykel", "tablo", "afiş",
+                    "nota", "mektup", "el yazması", "arşiv belgesi", "broşür", "katalog")
+        fields = ("başlık", "yazar", "tarih", "dil", "konu", "yayıncı",
+                  "konum", "tür", "kaynak", "açıklama", "boyut")
+        distractors = [(f"record{index}.field{field_index}", f"{subject} numarasından {field}")
+                       for index, subject in enumerate(subjects)
+                       for field_index, field in enumerate(fields)]
+        offset = {"first": 0, "middle": len(distractors) // 2,
+                  "last": len(distractors)}[position]
+        entries = distractors[:offset] + entries + distractors[offset:]
     capabilities = tuple(
         Capability(key, "library", "library", label, Support.SUPPORTED,
                    (ArgumentSpec("number", ValueKind.INTEGER),), ValueKind.TEXT, EffectKind.READ_ONLY)
-        for key, label in (("book.title", "Kitap numarasından başlık"),
-                           ("book.author", "Kitap numarasından yazar")))
+        for key, label in entries)
     return Catalog(CapabilityHub(capabilities),
                    tuple(CatalogEntry(c.capability_id, c.summary, "Kütüphane kaydı")
                          for c in capabilities))
@@ -205,9 +219,13 @@ async def main(argv=None):
                         help="Exit nonzero unless the full corpus passes on the same clean source checkout.")
     parser.add_argument("--groq-comparison", choices=tuple(GROQ_COMPARISONS),
                         help="Opt-in synthetic comparison; no fallback, no runtime default change.")
+    parser.add_argument("--large-catalog-position", choices=("first", "middle", "last"),
+                        help="With --catalog-check, test 200 cards and vary target position.")
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--delay", type=float, default=4.0)
     args = parser.parse_args(argv)
+    if args.large_catalog_position is not None and not args.catalog_check:
+        parser.error("--large-catalog-position requires --catalog-check")
     if args.limit < 0 or args.delay < 0:
         parser.error("limit and delay must be nonnegative")
     profile = development_profile()
@@ -221,7 +239,8 @@ async def main(argv=None):
         parser.error("Groq comparison requires at least 20 seconds between cases")
     now = datetime.now(timezone.utc)
     results = []
-    catalog = sample_catalog() if args.catalog_check or args.communication_check else Catalog(CapabilityHub())
+    catalog = (sample_catalog(args.large_catalog_position) if args.catalog_check or args.communication_check
+               else Catalog(CapabilityHub()))
     corpus = CASES.with_name("communication.jsonl") if args.communication_check else (
         CASES.with_name("library.jsonl") if args.catalog_check else CASES)
     before = checkout_identity()
@@ -244,6 +263,8 @@ async def main(argv=None):
     report = {
         "measured_at": now.isoformat(), "provider": args.provider, "model": args.model,
         "comparison": comparison,
+        "catalog_cards": len(catalog.cards()),
+        "large_catalog_position": args.large_catalog_position,
         "model_attempts": sum(event["event"] == "model.attempt" for row in results
                               for event in row["model_events"]),
         "cases": total, "parsed": len(ok), "corpus_cases": len(cases),
