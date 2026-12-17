@@ -1019,6 +1019,94 @@ with profile_owner(profile):
         self.assertEqual(result.lifecycle, GoalLifecycle.FAILED)
         self.assertFalse(result.steps[0].evidence)
 
+    async def test_incomplete_revision_fences_running_read_and_resumes_same_goal(self):
+        request, state = self.plan("read_a")
+        task = asyncio.create_task(self.run_step(request, ready_candidates(state)[0], "read_a",
+                                                  exclusive=("file:a",)))
+        try:
+            await self.wait_started("read_a")
+            live = self.current(request, state)
+            origin = replace(self.origin, available_references=(live.card.reference,))
+            revision = origin.create(uuid4().hex, datetime.now(timezone.utc), text="Diğer dosyaya geç")
+            proposal = BrainDecision(revision, DecisionKind.TASK, "Diğer dosyayı oku",
+                GoalRelation.CHANGE, task_shape=TaskShape.LONG, references=(live.card.reference,),
+                missing_fields=("dosya",))
+            waiting = self.core.resolve(proposal, self.conv, origin=origin, cards=(live.card,)).state
+            self.assertEqual(waiting.identity, state.identity)
+            self.assertEqual(waiting.original_request_id, request.request_id)
+            self.assertEqual(waiting.lifecycle, GoalLifecycle.WAITING)
+            self.assertEqual(waiting.missing_fields, ("dosya",))
+            self.assertIsNone(waiting.current_plan)
+            self.assertEqual(waiting.plan, live.plan)
+            self.assertGreater(waiting.plan_version, live.plan_version)
+            self.assertEqual(waiting.steps[0].lifecycle, GoalLifecycle.CREATED)
+            self.assertIsNone(waiting.steps[0].attempt_id)
+            self.assertEqual(ready_candidates(waiting), ())
+            self.assertFalse(task.done())
+            self.assertEqual(self.core.execution_records(state.identity.goal_id, self.conv,
+                request, origin=self.origin)[0].status, AttemptStatus.INTERRUPTED)
+            stale = self.core.resolve(proposal, self.conv, origin=origin, cards=(live.card,))
+            self.assertEqual(stale.feedback.reason, "stale_goal")
+        finally:
+            self.gate.set()
+        await asyncio.wait_for(task, 5)
+        self.assertEqual(self.current(request, state), waiting)
+        # Reopen persistence and bind a fresh answer to the same goal, not the old plan.
+        reopened = GoalCore(ProfilePaths(self.root / "p"))
+        origin = replace(self.origin, available_references=(waiting.card.reference,))
+        answer = origin.create(uuid4().hex, datetime.now(timezone.utc), text="read_b")
+        completed = BrainDecision(answer, DecisionKind.TASK, "read_b dosyasını oku",
+            GoalRelation.CONTINUE, task_shape=TaskShape.LONG, references=(waiting.card.reference,))
+        ready = reopened.resolve(completed, self.conv, origin=origin, cards=(waiting.card,)).state
+        self.assertEqual(ready.identity, state.identity)
+        self.assertEqual(ready.original_request_id, request.request_id)
+        self.assertEqual(ready.last_request_id, answer.request_id)
+        self.assertEqual(ready.lifecycle, GoalLifecycle.CREATED)
+        self.assertFalse(ready.missing_fields)
+        plan = PlanProposal(ready.identity, ready.version, TaskShape.LONG, answer.request_id,
+                            ready.plan_version,
+                            (PlanStep(uuid4().hex, ActionProposal("read_b"), "Oku", "observed"),))
+        fresh = self.core.install_plan(plan, answer, self.conv, origin=origin, catalog=self.catalog)
+        result = await self.scheduler.run_read_step(ready_candidates(fresh)[0], answer, self.conv,
+            origin=origin, catalog=self.catalog, workers=self.workers, verifiers=self.verifiers)
+        self.assertEqual(result.lifecycle, GoalLifecycle.SUCCEEDED)
+        self.assertEqual(result.identity, state.identity)
+        self.assertEqual(result.steps[0].observed, "read_b")
+        self.assertEqual(self.count, {"read_a": 1, "read_b": 1})
+        self.assertEqual(len(self.core.cards(self.conv, answer, origin=origin)), 1)
+
+    async def test_incomplete_revision_does_not_replace_running_local_effect(self):
+        request, state = self.local_plan()
+        path = self.root / "clarification-local.txt"
+        started, proceed = asyncio.Event(), asyncio.Event()
+        class Writer:
+            async def run_guarded(self, auth, admit):
+                started.set()
+                await proceed.wait()
+                # No physical write is performed by this regression.
+                return fixture_result(auth, auth.correlation, None)
+        task = asyncio.create_task(self.scheduler.run_step(
+            ready_candidates(state)[0], request, self.conv, origin=self.origin,
+            catalog=self.catalog, workers={"fixture.local": Writer()},
+            verifiers={"fixture.local": file_verifier(path)},
+            allow_local_change=True, exclusive=("file:fixture",)))
+        try:
+            await asyncio.wait_for(started.wait(), 5)
+            live = self.current(request, state)
+            origin = replace(self.origin, available_references=(live.card.reference,))
+            revision = origin.create(uuid4().hex, datetime.now(timezone.utc), text="Değiştir")
+            decision = BrainDecision(revision, DecisionKind.TASK, "Dosya değişikliği",
+                GoalRelation.CHANGE, task_shape=TaskShape.LONG, references=(live.card.reference,),
+                missing_fields=("içerik",))
+            result = self.core.resolve(decision, self.conv, origin=origin, cards=(live.card,))
+            self.assertEqual(result.feedback.reason, "clarification_active_effect")
+            self.assertEqual(self.current(request, state), live)
+            self.assertFalse(task.done())
+        finally:
+            proceed.set()
+        await asyncio.wait_for(task, 5)
+        self.assertFalse(path.exists())
+
     async def test_revised_plan_admits_independent_work_while_old_worker_drains(self):
         await self._independent_revision_while_old_worker_drains(GoalRelation.CHANGE)
 

@@ -25,7 +25,7 @@ from .context import MAX_HISTORY, build_context, with_recall
 from .capability import EffectKind, ValueKind
 from .core import Authorization, Instruction, Receipt, Refusal, Refused, TrustedScope, describe as core_describe
 from .core_goals import (
-    CONTROL_REFERENCES, TERMINAL, BrainFeedback, GoalConflict, GoalCore, GoalResolution, GoalState, GoalStorageError,
+    CONTROL_REFERENCES, RUNNABLE, TERMINAL, BrainFeedback, GoalConflict, GoalCore, GoalResolution, GoalState, GoalStorageError,
     describe_resolution,
 )
 from .decision import ActionProposal, Argument, BrainDecision, GoalRelation, TaskShape
@@ -566,9 +566,10 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         state = goal_resolution.state
                         installed = False
                         response = describe_resolution(goal_resolution)
-                        if (state is not None and state.lifecycle not in TERMINAL
+                        if (state is not None and state.lifecycle in RUNNABLE
                                 and state.task_shape in (TaskShape.BATCH, TaskShape.LONG)
                                 and state.current_plan is None and not decision.missing_fields
+                                and not state.missing_fields
                                 and request.request_id == (state.last_request_id or state.original_request_id)
                                 and decision.relation in (GoalRelation.NEW, GoalRelation.ADD, GoalRelation.CHANGE,
                                                           GoalRelation.CONTINUE, GoalRelation.RESUME)):
@@ -600,7 +601,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                 response = "Hedef değişti veya plan güvenle kabul edilemedi; yeni plan kurulmadı."
                         if state is not None and state.lifecycle in TERMINAL:
                             response = goal_core.delivery(state, workers=registered_workers)
-                        record(log, session_id, "goal.resolved", "waiting" if goal_resolution.feedback else "ok",
+                        record(log, session_id, "goal.resolved",
+                               "waiting" if goal_resolution.feedback or (state and state.missing_fields) else "ok",
                                received, request=request, goal=state,
                                error_code=None if goal_resolution.feedback is None else
                                "goal." + goal_resolution.feedback.reason)

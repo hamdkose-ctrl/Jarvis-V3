@@ -272,10 +272,6 @@ class GoalState:
         if self.plan_version > self.version:
             raise ValueError("invalid plan version")
         require_missing_fields(self.missing_fields)
-        if self.missing_fields and (self.lifecycle is not GoalLifecycle.WAITING
-                or self.task_shape not in (TaskShape.DIRECT, TaskShape.BATCH, TaskShape.LONG)
-                or self.steps or self.plan is not None):
-            raise ValueError("unresolved goal cannot have a plan or running steps")
         if type(self.steps) is not tuple or not all(isinstance(s, GoalStep) for s in self.steps):
             raise ValueError("invalid goal steps")
         if len({s.step_id for s in self.steps}) != len(self.steps):
@@ -291,6 +287,15 @@ class GoalState:
                 raise ValueError("invalid persisted plan binding")
             if any(s.lifecycle is GoalLifecycle.SUCCEEDED and s.observed is None for s in self.steps):
                 raise ValueError("completed plan step requires accepted observation")
+        if self.missing_fields and (
+                self.lifecycle not in (GoalLifecycle.WAITING, GoalLifecycle.PAUSED)
+                or self.task_shape not in (TaskShape.DIRECT, TaskShape.BATCH, TaskShape.LONG)
+                or self.current_plan is not None
+                or (self.steps and (self.plan is None or self.task_shape is TaskShape.DIRECT))
+                or any(step.lifecycle not in (GoalLifecycle.CREATED, GoalLifecycle.SUCCEEDED)
+                       or (step.local_effect and step.lifecycle is not GoalLifecycle.CREATED)
+                       for step in self.steps)):
+            raise ValueError("unresolved goal cannot have an active plan or unsafe prior steps")
         if self.result_reference is not None and not isinstance(self.result_reference, ContextReference):
             raise ValueError("invalid result reference")
         require_value(self.result_value)
@@ -347,7 +352,8 @@ class GoalCard:
             raise ValueError("invalid card state")
         require_missing_fields(self.missing_fields)
         if self.missing_fields:
-            if (self.lifecycle is not GoalLifecycle.WAITING or self.pending_shape not in (
+            if (self.lifecycle not in (GoalLifecycle.WAITING, GoalLifecycle.PAUSED)
+                    or self.pending_shape not in (
                     TaskShape.DIRECT, TaskShape.BATCH, TaskShape.LONG)):
                 raise ValueError("invalid pending goal card")
         elif self.pending_shape is not None:
@@ -433,6 +439,7 @@ class GoalResolution:
             raise ValueError("conflicting goal resolution")
         if self.direct_goal is not None and (not isinstance(self.direct_goal, GoalCard)
                 or self.direct_goal.pending_shape is not TaskShape.DIRECT
+                or self.direct_goal.lifecycle is not GoalLifecycle.WAITING
                 or self.state is not None or self.feedback is not None):
             raise ValueError("invalid direct clarification continuation")
         if self.direct_goal is not None:
@@ -528,10 +535,14 @@ def _reduce(state: GoalState, relation: GoalRelation, intent: str, sources=()) -
     if problem := _lifecycle_problem(state.lifecycle, relation):
         raise GoalConflict(problem)
     if state.missing_fields:
-        if relation is not GoalRelation.CANCEL:
-            raise GoalConflict("clarification_required")
-        return replace(state, lifecycle=GoalLifecycle.CANCELLED, missing_fields=(),
-                       version=state.version + 1)
+        if relation is GoalRelation.CANCEL:
+            return replace(state, lifecycle=GoalLifecycle.CANCELLED, missing_fields=(),
+                           version=state.version + 1)
+        if relation is GoalRelation.PAUSE:
+            return replace(state, lifecycle=GoalLifecycle.PAUSED, version=state.version + 1)
+        if relation is GoalRelation.RESUME:
+            return replace(state, lifecycle=GoalLifecycle.WAITING, version=state.version + 1)
+        raise GoalConflict("clarification_required")
     next_state = state.lifecycle
     plan_version = state.plan_version
     new_intent = state.intent
@@ -1229,29 +1240,40 @@ class GoalCore:
             if (decision.kind is DecisionKind.TASK and decision.missing_fields
                     and not {"goal", "reference"} & set(decision.missing_fields)
                     and relation in (GoalRelation.CONTINUE, GoalRelation.CHANGE, GoalRelation.ADD)):
-                return self._park_unstarted_goal(decision, card, sources)
+                return self._park_goal(decision, card, sources)
         if decision.missing_fields:
             return self._feedback(request, "missing_data", decision.missing_fields)
         return self._apply_card(request, card, relation, decision.intent, sources=sources,
                                 question_id=question_refs[0].reference_id if question_refs else None)
 
-    def _park_unstarted_goal(self, decision, card, sources):
-        """Do not interrupt an installed plan or an effect just to ask a question."""
+    def _park_goal(self, decision, card, sources):
+        """Fence an incomplete amendment in the same goal; never replay uncertain effects."""
         request = decision.request
         try:
             with self._transaction(write=True) as db:
                 old = self._read(db, card.identity.goal_id)
                 if old.card != card:
                     raise GoalConflict("stale_goal")
-                if (old.lifecycle is not GoalLifecycle.CREATED or old.plan is not None or old.steps
+                if (old.lifecycle not in RUNNABLE
                         or old.task_shape not in (TaskShape.BATCH, TaskShape.LONG)):
                     return self._feedback(request, "missing_data", decision.missing_fields)
-                # The Brain supplies the complete amended intent; the original goal identity stays.
-                revised = replace(old, intent=decision.intent, lifecycle=GoalLifecycle.WAITING,
+                if any(step.local_effect and step.lifecycle is GoalLifecycle.RUNNING for step in old.steps):
+                    return self._feedback(request, "clarification_active_effect", decision.missing_fields)
+                if (any(step.lifecycle not in (GoalLifecycle.CREATED, GoalLifecycle.RUNNING,
+                                               GoalLifecycle.SUCCEEDED)
+                        or (step.local_effect and step.lifecycle is not GoalLifecycle.CREATED)
+                        for step in old.steps)
+                        or db.execute("SELECT 1 FROM effect_journal WHERE goal_id=? LIMIT 1",
+                                      (old.identity.goal_id,)).fetchone()):
+                    return self._feedback(request, "clarification_reconciliation_required", decision.missing_fields)
+                # Reuse the canonical revision reducer: invalidate the old plan and
+                # read attempt identities while retaining prior observations. The
+                # physical reservations remain held until those workers actually exit.
+                combined = tuple(dict.fromkeys(old.source_references + sources))
+                revision = _reduce(old, GoalRelation.CHANGE, decision.intent, combined)
+                revised = replace(revision, lifecycle=GoalLifecycle.WAITING,
                                   missing_fields=decision.missing_fields,
-                                  source_references=tuple(dict.fromkeys(old.source_references + sources)),
-                                  last_request_id=request.request_id, version=old.version + 1,
-                                  plan_version=old.plan_version + 1)
+                                  last_request_id=request.request_id)
                 self._cas(db, old, revised, request.request_id)
         except GoalConflict as error:
             return self._feedback(request, str(error))
@@ -1269,6 +1291,8 @@ class GoalCore:
                 old = self._read(db, card.identity.goal_id)
                 if old.card != card:
                     raise GoalConflict("stale_goal")
+                if old.lifecycle is not GoalLifecycle.WAITING:
+                    raise GoalConflict("paused_goal_requires_resume")
                 if old.task_shape is TaskShape.DIRECT and not decision.missing_fields:
                     if decision.action is None:
                         return self._feedback(request, "missing_action", ("action",))
@@ -1786,7 +1810,8 @@ class GoalCore:
                     raise GoalConflict("stale_clarification")
                 try:
                     old = self._read(db, pending_goal.identity.goal_id)
-                    if (old.card != pending_goal or (auth.clarification_origin_id is not None
+                    if (old.card != pending_goal or old.lifecycle is not GoalLifecycle.WAITING
+                            or (auth.clarification_origin_id is not None
                             and auth.clarification_origin_id != old.original_request_id)):
                         raise GoalConflict("stale_clarification")
                     self._no_duplicate(db, request.request_id)
@@ -2006,6 +2031,8 @@ def describe_resolution(resolution: GoalResolution) -> str:
             "invalid_source_answer": "Kaynak yanıtı doğrulanmadı; işlem yapılmadı.",
             "goal_store_unavailable": "Hedef kayıtlarına erişilemiyor; hiçbir görev değiştirilmedi.",
             "clarification_required": "Hedef eksik bilgi bekliyor; işlem yapılmadı.",
+            "clarification_active_effect": "Mevcut işlem halen çalışıyor; eksik değişiklik uygulanmadı. İptal edebilir veya sonucu bekleyebilirsin.",
+            "clarification_reconciliation_required": "Önceki işlem sonuçları uzlaştırılmadan değişiklik uygulanmadı.",
             "clarification_scope_changed": "Yanıt bekleyen görevin kapsamıyla uyuşmadı; hedef değiştirilmedi.",
             "missing_action": "Eksik bilgi giderilmiş olabilir ancak geçerli araç önerisi yok; işlem yapılmadı.",
         }
@@ -2029,7 +2056,9 @@ def describe_resolution(resolution: GoalResolution) -> str:
     }
     summary = f"Hedef {state.identity.goal_id}: {labels[state.lifecycle]} (sürüm {state.version})."
     if state.missing_fields:
-        return summary + " İşlem yapılmadı. Eksik bilgi: " + ", ".join(state.missing_fields) + ". Netleştirir misin?"
+        summary += " Yeni işlem başlatılmadı. Eksik bilgi: " + ", ".join(state.missing_fields) + "."
+        if state.lifecycle is GoalLifecycle.WAITING:
+            summary += " Netleştirir misin?"
     if state.steps:
         values = [step.observed for step in state.steps if step.lifecycle is GoalLifecycle.SUCCEEDED
                   and step.observed is not None and not isinstance(step.observed, ContextReference)]

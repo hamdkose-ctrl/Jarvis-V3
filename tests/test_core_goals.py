@@ -800,6 +800,35 @@ class GoalTests(unittest.TestCase):
         self.assertEqual(core.committed_source_answer(self.conv, question, retry, origin=origin), first)
         self.assertEqual(len(core.cards(self.conv, retry, origin=origin)), 1)
 
+    def test_waiting_goal_pause_resume_retains_gaps_and_blocks_answer_while_paused(self):
+        initial = self.request("Araştırma")
+        waiting = self.core.resolve(self.decision(initial, missing=("konu",)), self.conv,
+                                    origin=self.origin, cards=()).state
+        paused = self.propose(waiting.card, GoalRelation.PAUSE).state
+        self.assertEqual(paused.lifecycle, GoalLifecycle.PAUSED)
+        self.assertEqual(paused.missing_fields, waiting.missing_fields)
+        self.assertIsNone(paused.current_plan)
+        origin = replace(self.origin, available_references=(paused.card.reference,))
+        answer = self.request("Enerji", origin=origin)
+        result = self.core.resolve(self.decision(answer, GoalRelation.CONTINUE,
+            intent="Enerji araştırması", refs=(paused.card.reference,)),
+            self.conv, origin=origin, cards=(paused.card,))
+        self.assertEqual(result.feedback.reason, "paused_goal_requires_resume")
+        resumed = self.propose(paused.card, GoalRelation.RESUME).state
+        self.assertEqual(resumed.identity, waiting.identity)
+        self.assertEqual(resumed.lifecycle, GoalLifecycle.WAITING)
+        self.assertEqual(resumed.missing_fields, ("konu",))
+        self.assertIsNone(resumed.current_plan)
+        origin = replace(self.origin, available_references=(resumed.card.reference,))
+        answer = self.request("Enerji", origin=origin)
+        resolved = self.core.resolve(self.decision(answer, GoalRelation.CONTINUE,
+            intent="Enerji araştırması", refs=(resumed.card.reference,)),
+            self.conv, origin=origin, cards=(resumed.card,)).state
+        self.assertEqual(resolved.identity, waiting.identity)
+        self.assertEqual(resolved.lifecycle, GoalLifecycle.CREATED)
+        self.assertFalse(resolved.missing_fields)
+        self.assertEqual(len(self.core.cards(self.conv, answer, origin=origin)), 1)
+
     def test_existing_unstarted_goal_parks_missing_input_without_second_goal(self):
         old = self.create("Araştırma")
         origin = replace(self.origin, available_references=(old.card.reference,))
