@@ -131,7 +131,9 @@ class DecisionTests(unittest.TestCase):
             if kind is DecisionKind.CONDITIONAL_TASK:
                 decision = deferred
             elif kind is DecisionKind.TASK:
-                decision = self.direct(action=None)
+                # An empty catalog cannot supply a domain. Preserve task intent
+                # without inventing a registered expert or executable action.
+                decision = self.direct(action=None, domain_id=None)
             else:
                 decision = BrainDecision(self.request, kind, "describe", reply="Anladım.")
             raw = json.loads(encode_message(decision))
@@ -141,11 +143,15 @@ class DecisionTests(unittest.TestCase):
         raw["payload"]["kind"] = "unknown_communication_kind"
         with self.assertRaises(ValueError):
             decode_brain_decision(json.dumps(raw), request=self.request, hub=CapabilityHub())
-        for decision in (deferred, *(BrainDecision(self.request, kind, "describe", reply="Anladım.")
-                                     for kind in (DecisionKind.REPORT, DecisionKind.PROHIBITION,
-                                                  DecisionKind.METHOD, DecisionKind.EXAMPLE))):
-            self.assertEqual(decode_brain_decision(encode_message(decision), request=self.request,
-                                                   hub=CapabilityHub()), decision)
+        # Missing capability is not an invalid intent; inventing a catalog
+        # domain or expert is invalid even when no execution is proposed.
+        unavailable = self.direct(action=None, domain_id=None)
+        self.assertEqual(decode_brain_decision(encode_message(unavailable), request=self.request,
+                                               hub=CapabilityHub()), unavailable)
+        for changes in ({"domain_id": "files"}, {"expert_id": "files"}):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "unknown domain or expert"):
+                decode_brain_decision(encode_message(replace(unavailable, **changes)),
+                                      request=self.request, hub=CapabilityHub())
         self.assertIsNone(deferred.action)
         for changes in ({"task_shape": TaskShape.DIRECT},
                         {"action": self.action},
