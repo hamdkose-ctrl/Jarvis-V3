@@ -51,6 +51,10 @@
 - Gercek tahmin farkinda iki kaynagin kendi ozet baslangici ayri birer birebir, sinirli alinti olarak ekleniyor; nedeni veya yontem esdegerligini uydurmuyor. Normal Windows yazili girisi, kontrollu tek Brain: Planck CMB ve SH0ES Sefeid gozlemleri dogru kaynaga bagli; ikinci model cagrisi yok. 85 ilgili test gecti. Serbest metinde genel kaynak guveni ve dagitim CI/kabul henuz acik.
 - Kaynak guveni: dogrudan alinti ve tarih rolu dogrulansa da iddianin dogrulugu, hakem incelemesi, yayin ve bagimsiz teyit ilan edilmiyor. Gorunur arXiv tarih satirindan ilk yukleme ve surum guncellemesi ayri gosterildi (Planck 2018-07-17 / 2021-08-09, SH0ES 2021-12-08 / 2022-07-18). Sahte baska sitede arsiv tarihi reddedildi. 111 ilgili test gecti ve iki gercek belge desteklenen yerel arastirma dilimini dogruladi. Genel site guven puani, uzak model, hakem dogrulamasi ve GitHub CI kabul edilmedi. Sirada 14.4.
 
+## 14.4 - Yeniden hesaplanabilir analiz (yerel)
+
+- Hazirliktaki agirlikli hesap ayiklanarak alindi. Acik olcut, normalizasyon, agirlik ve ayni tam puan tablosu gerekli; eksik veri, tekrar, sayi disi puan ve sifir toplam agirlik kabul edilmiyor. Hesap kesin kesirlerle; sonuc yeniden hesaplanabiliyor, otomatik kazanan veya kaynak guven iddiasi yok. Ornek A=29/50 ve B=3/5; 71 ilgili Windows testi gecti. Normal Jarvis girisi, kaynakli sentez ve modelin yorumu henuz baglanmadi.
+
 ## 13 — kapanış kabulü
 
 - [#52](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/52), #51'in tipli Windows temelini normal yazılı Jarvis isteğine bağlar. Denetlenen kod SHA'sı: `733cff15004b5e076e0c7be2946f3a568dc9d21c`. [Bu SHA'nın Windows raporu](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/50093724887/job/154446518865): 542 başarılı, 1 beklenen atlama, 0 hata; 8/8 doğrulama ve iki çıkış kodu 0. Bağımsız izole sınama 18/18; 13.1–13.5 kabulü 5/5. D13-004 kapandı; eski dosyanın doğrulama teklifi yeni aktarımda geçersizdir.
