@@ -143,9 +143,20 @@ def _reject_constant(_):
     raise ValueError("invalid JSON constant")
 
 
+class ContractFieldsError(ValueError):
+    """Structural diagnostics contain only trusted field names and an extra count."""
+
+    def __init__(self, value, expected, *, optional=()):
+        super().__init__("unexpected or missing contract fields")
+        self.missing = tuple(sorted(set(expected) - set(value))) if type(value) is dict else ()
+        self.extra_count = len(set(value) - set(expected) - set(optional)) if type(value) is dict else 0
+        self.object_required = type(value) is not dict
+
+
 def _object(value, names):
-    if type(value) is not dict or set(value) != set(names):
-        raise ValueError("unexpected or missing contract fields")
+    expected = set(names)
+    if type(value) is not dict or set(value) != expected:
+        raise ContractFieldsError(value, expected)
     return value
 
 
@@ -239,7 +250,7 @@ def _proposal_payload(raw, kind, cls, request):
     expected = set(names)
     got = set(payload)
     if got not in (expected, expected | {"request_id"}):
-        raise ValueError("unexpected or missing contract fields")
+        raise ContractFieldsError(payload, expected, optional=("request_id",))
     data = dict(payload)
     if "request_id" in data:
         if type(data["request_id"]) is not str or data.pop("request_id") != request.request_id:
