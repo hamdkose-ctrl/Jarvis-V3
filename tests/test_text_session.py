@@ -679,7 +679,18 @@ class DesktopSessionTests(unittest.TestCase):
         ui.view = Mock()
         ui._text_origin = RequestOrigin(uuid4().hex, "local", "fixture", RequestSource.TEXT)
         old = ui.track_document_transfer()
+        ui.saved_text("already-shown.txt", "previous", "a" * 64, verify_only=True, ticket=old)
+        while not ui._events.empty():
+            ui._consume(*ui._events.get_nowait())
+        ui.view.offer_saved_text.assert_called_with(True, verify_only=True)
+
         current = ui.track_document_transfer()
+        self.assertFalse(ui._open_saved_notepad())
+        self.assertTrue(ui._requests.empty())
+        while not ui._events.empty():
+            ui._consume(*ui._events.get_nowait())
+        ui.view.offer_saved_text.assert_called_with(False, verify_only=False)
+        ui.view.offer_saved_text.reset_mock()
         ui.saved_text("old.txt", "old", "a" * 64, verify_only=True, ticket=old)
         ui._consume(*ui._events.get_nowait())
         self.assertFalse(ui._open_saved_notepad())

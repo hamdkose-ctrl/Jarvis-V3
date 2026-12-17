@@ -173,8 +173,11 @@ class DesktopSession:
 
     def track_document_transfer(self):
         with self._confirmation_lock:
-            self._document_ticket = object()
-            return self._document_ticket
+            self._document_ticket = ticket = object()
+            self._saved_text = None
+            self._saved_open_requested = False
+            self._events.put(("clear_saved_text", ticket))
+            return ticket
 
     def saved_text(self, path, text, identity, *, verify_only=False, ticket=None):
         self._events.put(("saved_text", ((path, text, identity), verify_only, ticket)))
@@ -184,22 +187,23 @@ class DesktopSession:
             if verify_only and (ticket is None or self._document_ticket is not ticket):
                 return
             self._document_ticket = None
-        self._saved_text = saved
-        self._saved_open_requested = verify_only
+            self._saved_text = saved
+            self._saved_open_requested = verify_only
         if self.view is not None:
             self.view.offer_saved_text(saved is not None, verify_only=verify_only)
         if verify_only:
             self._status = "Dosya kaydedildi. A\u00e7\u0131k sekmeyi dosyay\u0131 yeniden a\u00e7madan do\u011frulayabilirsin."
 
     def _open_saved_notepad(self):
-        if self._saved_text is None:
-            return False
-        path, text, identity = self._saved_text
-        recheck = self._saved_open_requested
-        if not self._submit_control(OPEN_SAVED_NOTEPAD, lambda request: DesktopSavedNotepad(
-                request, path, text, identity, self._closed if recheck else None)):
-            return False
-        self._saved_open_requested = True
+        with self._confirmation_lock:
+            if self._saved_text is None:
+                return False
+            path, text, identity = self._saved_text
+            recheck = self._saved_open_requested
+            if not self._submit_control(OPEN_SAVED_NOTEPAD, lambda request: DesktopSavedNotepad(
+                    request, path, text, identity, self._closed if recheck else None)):
+                return False
+            self._saved_open_requested = True
         if not recheck and self.view is not None:
             self.view.offer_saved_text(True, verify_only=True)
         return True
@@ -374,6 +378,11 @@ class DesktopSession:
                     self._messages.append(Message(Speaker.USER, turn.request.text))
                 if turn.reply:
                     self._messages.append(Message(Speaker.JARVIS, turn.reply))
+        elif code == "clear_saved_text":
+            with self._confirmation_lock:
+                current = self._document_ticket is value
+            if current and not self._closed.is_set() and self.view is not None:
+                self.view.offer_saved_text(False, verify_only=False)
         elif code == "saved_text":
             if not self._closed.is_set():
                 saved, verify_only, ticket = value
