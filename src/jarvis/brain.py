@@ -129,6 +129,18 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
             "tam sayıyı intent içinde rakamla belirt ve aynı değeri aktar. ? isteğe bağlı alan. "
             "Kartlar references listesine girmez.",
         ))
+    if "pc.preview_menu" in capabilities:
+        lines.append("Menü veya form önizlemesinde etiketleri ve değerleri son kullanıcı cümlesinden "
+                     "aynen kopyala; eksikse sor. Önizleme izin veya yürütme değildir.")
+    if "pc.read_calculator_result" in capabilities:
+        lines.append(
+            "Yeni bir g\u00f6revde Hesap Makinesi ekran sonucunu yeni metin dosyas\u0131na kaydetme "
+            "ve o dosyay\u0131 Not Defteri'nde a\u00e7ma birlikte a\u00e7\u0131k\u00e7a istenmi\u015fse "
+            'task_shape=long, action=null ve plan_seed={"capability_id":"pc.read_calculator_result",'
+            '"arguments":[{"name":"scope","value":"calculator_document"}]} d\u00f6nd\u00fcr. '
+            "Bu bir yerel plan ba\u015flang\u0131c\u0131d\u0131r, izin de\u011fildir; dosya yolunu veya "
+            "ekran de\u011ferini uydurma. Di\u011fer t\u00fcm g\u00f6revlerde plan_seed=null."
+        )
     if context.selected_references or context.available_references:
         lines.append('references yalnız kind ve reference_id alanlı JSON nesnelerinin dizisidir. '
                      'Düz metin veya tek başına kimlik geçersizdir. İstek bir kaynağa işaret ediyorsa '

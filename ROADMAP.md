@@ -388,7 +388,7 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. 21.6 deney hedefleri: konuşma bit
 
 ### 13 — Windows masaüstü uzmanı
 
-**Durum:** DEVAM EDİYOR (yerel dal; gerçek uygulama kabulü açık)\
+**Durum:** KABUL TAMAM (5/5; #52 ana dala alınırken kapanır)\
 **Bağımlılık:** 06,10–11  
 **Kazanım:** Gerçek bilgisayar kontrolü.
 
@@ -406,7 +406,7 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. 21.6 deney hedefleri: konuşma bit
 
 **Gerçek kabul:** Hesap Makinesi/Not Defteri ve en az bir çok uygulamalı gerçek akış; doğru pencere/sonuç alanı, form, dosya ve iptal; yanlış tıklama/yazma yok.
 
-**Kanıt / SHA:** Yalıtılmış yerel Windows doğrulaması: 9f5f44d, 493 başarılı ve 1 beklenen atlama. Gerçek uygulama, PR ve Windows Actions kabulü henüz yok.
+**Kanıt / SHA:** [#51](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/51) tipli masaüstü temeli: aday `5fc0950`, ana dal `d86c629`. [#52](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/52) Brain bağlantısı ve kapanış: denetlenen kod `733cff15004b5e076e0c7be2946f3a568dc9d21c`, [Windows CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/50093724887) 542 başarılı, 1 beklenen atlama; bağımsız denetim 18/18 izole sınama, aşama 5/5. Cihaz sınamaları ve model kalitesi ayrımı PROGRESS.md’de. Birleştirme, belge farkını da içeren son SHA’nın Windows kabulüne bağlıdır.
 
 ### 14 — Web, YouTube, araştırma ve analiz
 

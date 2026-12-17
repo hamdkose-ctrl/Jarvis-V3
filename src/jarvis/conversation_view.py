@@ -7,6 +7,15 @@ from enum import Enum
 from typing import Callable
 
 
+def choose_new_text_path(parent, title):
+    from tkinter import filedialog
+
+    return filedialog.asksaveasfilename(
+        parent=parent, title=title, defaultextension=".txt",
+        filetypes=[("Metin dosyas\u0131", "*.txt")], confirmoverwrite=False,
+    )
+
+
 class Activity(Enum):
     STARTING_CAPTURE = 'Mikrofon açılıyor'
     LISTENING = 'Dinliyor'
@@ -296,17 +305,12 @@ class ConversationView:
         self.target_cancel.state(["!disabled"] if cancellable else ["disabled"])
 
     def _save_entry(self, text=None):
-        from tkinter import filedialog
-
         snapshot = self.binding.snapshot
         if text is None:
             text = self.entry.get()
         if snapshot is None or not request_available(snapshot) or not text.strip() or len(text) > 512:
             return
-        target = filedialog.asksaveasfilename(
-            parent=self.frame, title='Giri\u015fteki metni yeni dosyaya kaydet',
-            defaultextension='.txt', filetypes=[('Metin dosyas\u0131', '*.txt')], confirmoverwrite=False,
-        )
+        target = choose_new_text_path(self.frame, "Giri\u015fteki metni yeni dosyaya kaydet")
         if target:
             self._save_new_text(target, text)
 

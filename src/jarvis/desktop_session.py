@@ -8,7 +8,7 @@ from queue import Queue, SimpleQueue
 from threading import Event, Lock, RLock, Thread
 from uuid import uuid4
 
-from .conversation_view import Activity, Control, ConversationView, Message, Snapshot, Speaker
+from .conversation_view import Activity, Control, ConversationView, Message, Snapshot, Speaker, choose_new_text_path
 from .request import Request, RequestSource, UIInput
 from .datapolicy import contains_secret
 from .windows_device import Window
@@ -38,6 +38,7 @@ class DesktopSavedNotepad:
     request: Request
     path: str = field(repr=False)
     text: str = field(repr=False)
+    saved_identity: str = field(repr=False)
     verify_stop: Event | None = field(default=None, repr=False)
 
 
@@ -78,7 +79,9 @@ class DesktopSession:
         self._previous = None
         self._saved_text = None
         self._saved_open_requested = False
+        self._document_ticket = None
         self._target_stop = self._target_choice = None
+        self._chat_target_request = None
         self._voice_origin = self._text_origin = None
         self._microphone = self._output = None
         self.view = None
@@ -135,6 +138,7 @@ class DesktopSession:
         request = self._text_origin.create(uuid4().hex, datetime.now(timezone.utc), text=text)
         self._cancel_target()
         self._messages.append(Message(Speaker.USER, text))
+        self._chat_target_request = request.request_id
         self._status = ""
         self._busy = True
         self._requests.put(request)
@@ -146,6 +150,7 @@ class DesktopSession:
         origin = replace(self._text_origin, source=RequestSource.UI)
         request = origin.create(uuid4().hex, datetime.now(timezone.utc), ui=UIInput(capability))
         item = build_input(request)
+        self._chat_target_request = None
         self._status = ""
         self._busy = True
         self._requests.put(item)
@@ -169,27 +174,45 @@ class DesktopSession:
         self._offer_saved_text(None)
         return True
 
-    def saved_text(self, path, text):
-        self._events.put(("saved_text", (path, text)))
+    def track_document_transfer(self):
+        with self._confirmation_lock:
+            self._document_ticket = ticket = object()
+            self._saved_text = None
+            self._saved_open_requested = False
+            self._events.put(("clear_saved_text", ticket))
+            return ticket
 
-    def _offer_saved_text(self, saved):
-        self._saved_text = saved
-        self._saved_open_requested = False
+    def saved_text(self, path, text, identity, *, verify_only=False, ticket=None):
+        self._events.put(("saved_text", ((path, text, identity), verify_only, ticket)))
+
+    def _offer_saved_text(self, saved, *, verify_only=False, ticket=None):
+        with self._confirmation_lock:
+            if verify_only and (ticket is None or self._document_ticket is not ticket):
+                return
+            self._document_ticket = None
+            self._saved_text = saved
+            self._saved_open_requested = verify_only
         if self.view is not None:
-            self.view.offer_saved_text(saved is not None)
+            self.view.offer_saved_text(saved is not None, verify_only=verify_only)
+        if verify_only:
+            self._status = "Dosya kaydedildi. A\u00e7\u0131k sekmeyi dosyay\u0131 yeniden a\u00e7madan do\u011frulayabilirsin."
 
     def _open_saved_notepad(self):
-        if self._saved_text is None:
-            return False
-        path, text = self._saved_text
-        recheck = self._saved_open_requested
-        if not self._submit_control(OPEN_SAVED_NOTEPAD, lambda request: DesktopSavedNotepad(
-                request, path, text, self._closed if recheck else None)):
-            return False
-        self._saved_open_requested = True
+        with self._confirmation_lock:
+            if self._saved_text is None:
+                return False
+            path, text, identity = self._saved_text
+            recheck = self._saved_open_requested
+            if not self._submit_control(OPEN_SAVED_NOTEPAD, lambda request: DesktopSavedNotepad(
+                    request, path, text, identity, self._closed if recheck else None)):
+                return False
+            self._saved_open_requested = True
         if not recheck and self.view is not None:
             self.view.offer_saved_text(True, verify_only=True)
         return True
+
+    def offer_chat_target(self, request_id, operation, label, texts):
+        self._events.put(("chat_target", (request_id, operation, label, texts)))
 
     def _inspect_target(self, operation, label, texts=()):
         if operation not in (FOREGROUND_SELECT, MENU_EXPAND, FOREGROUND_FORM, FIND_VISIBLE_TEXT):
@@ -305,18 +328,26 @@ class DesktopSession:
             Thread(target=audio_control, daemon=True).start()
 
     def confirm_plan_volume(self, level):
+        return self._request_confirmation("confirm_volume", level) is True
+
+    def choose_document_path(self):
+        """Ask Tk for a local destination, never write or issue a request."""
+        target = self._request_confirmation("choose_document", None)
+        return target if type(target) is str and target else None
+
+    def _request_confirmation(self, event, payload):
         with self._confirmation_lock:
             if self._closed.is_set() or self._confirmation is not None:
                 return False
             decision = self._confirmation = Future()
-            self._events.put(("confirm_volume", (level, decision)))
+            self._events.put((event, (payload, decision)))
         return decision.result()
 
-    def _answer_confirmation(self, decision, approved):
+    def _answer_confirmation(self, decision, answer):
         with self._confirmation_lock:
             if self._confirmation is decision:
                 self._confirmation = None
-                decision.set_result(approved is True and not self._closed.is_set())
+                decision.set_result(None if self._closed.is_set() else answer)
 
     def close(self):
         self._closed.set()
@@ -353,9 +384,23 @@ class DesktopSession:
                     self._messages.append(Message(Speaker.USER, turn.request.text))
                 if turn.reply:
                     self._messages.append(Message(Speaker.JARVIS, turn.reply))
+        elif code == "clear_saved_text":
+            with self._confirmation_lock:
+                current = self._document_ticket is value
+            if current and not self._closed.is_set() and self.view is not None:
+                self.view.offer_saved_text(False, verify_only=False)
         elif code == "saved_text":
             if not self._closed.is_set():
-                self._offer_saved_text(value)
+                saved, verify_only, ticket = value
+                self._offer_saved_text(saved, verify_only=verify_only, ticket=ticket)
+        elif code == "chat_target":
+            request_id, operation, label, texts = value
+            if (self._chat_target_request == request_id and self._busy
+                    and not self._closed.is_set() and self.view is not None):
+                self._chat_target_request = None
+                self._busy = False
+                if not self._inspect_target(operation, label, texts):
+                    self._status = "Hedef önizlemesi hazırlanamadı. İşlem yapılmadı."
         elif code == "target_observed":
             self._busy = False
             stop, choice, preview = value
@@ -411,6 +456,17 @@ class DesktopSession:
                 pass  # A closed window cannot grant permission.
             finally:
                 self._answer_confirmation(decision, approved)
+        elif code == "choose_document":
+            from tkinter import TclError
+            _, decision = value
+            target = None
+            try:
+                if not self._closed.is_set():
+                    target = choose_new_text_path(self.root, "Sonucu yeni dosyaya kaydet ve Not Defteri\u2019nde a\u00e7")
+            except TclError:
+                pass
+            finally:
+                self._answer_confirmation(decision, target)
         elif code == "audio_done":
             self._audio_busy = False
 

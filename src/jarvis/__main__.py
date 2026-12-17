@@ -30,12 +30,14 @@ from .core_goals import (
 )
 from .decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape
 from .plan_model import PlanUnavailable, propose_plan
+from .planning import PlanProposal, PlanStep, StepInput
 from .resource_probe import WindowsResourceProbe
 from .scheduler import SchedulerSession
 from .desktop_session import (DesktopCalculatorRead, DesktopNewText, DesktopSavedNotepad,
                               DesktopTargetControl, DesktopWindowReturn, FIND_VISIBLE_TEXT)
 from .windows_device import WindowsDevice
-from .windows_worker import (FOREGROUND_FORM, FOREGROUND_INVOKE, FOREGROUND_SELECT, FOREGROUND_WRITE, MENU_EXPAND,
+from .windows_worker import (CALCULATOR_DOCUMENT_SCOPE, FOREGROUND_FORM, FOREGROUND_INVOKE, FOREGROUND_SELECT, FOREGROUND_WRITE,
+                             FORM_PREVIEW, MENU_EXPAND, MENU_PREVIEW,
                              INVOKE_CALCULATOR_DIGIT, OPEN_SAVED_NOTEPAD, READ_CALCULATOR_RESULT, SAVE_NEW_TEXT, SWITCH_FOCUS_REQUIRED,
                              VERIFY_CALCULATOR_DISPLAY, VERIFY_TEXT_FILE, WINDOW_ACTIVATE, WindowsWorker)
 from .worker import describe as step_describe, execute
@@ -172,6 +174,8 @@ def report_core_verdict(log, decision, catalog, scope, received, *, workers, ver
             response = "Windows pencereyi öne almadı. Jarvis'i öne getirip geçişi oradan başlat."
         elif state is not None and state.lifecycle is GoalLifecycle.UNKNOWN:
             response = "Sonuç kabul edilmedi: etki belirsiz. İşlem tekrarlanmadı."
+        elif receipt is not None and verdict.capability.capability_id == SAVE_NEW_TEXT:
+            response = "Yeni metin dosyas\u0131 kaydedildi ve do\u011fruland\u0131."
         elif state is not None and isinstance(state.result_value, ContextReference):
             response = direct[0].delivery(state, workers=workers)
         elif state is not None and isinstance(step, Receipt) and receipt is None:
@@ -314,6 +318,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
     origin = voice_origin if source is RequestSource.VOICE else text_origin
     scope = TrustedScope(origin.profile_id, origin.session_id, origin.owner_id)
     worker = WindowsWorker(WindowsDevice())
+    desktop_brain_catalog = worker.desktop_brain_catalog if desktop is not None and catalog is None else None
     catalog = worker.catalog if catalog is None else catalog
     registered_workers = worker.registry if workers is None else workers
     registered_verifiers = (worker.verifiers if workers is None else {}) if verifiers is None else verifiers
@@ -368,7 +373,52 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 receipt, speak=speak)
         if recorded is not None:
             acknowledge(recorded)
-        return receipt is not None
+        return receipt
+
+    def transfer_calculator_result(decision, receipt, goal_origin):
+        if receipt is None:
+            request_status("Hesap Makinesi sonucu do\u011frulanamad\u0131. Dosya olu\u015fturulmad\u0131.")
+            return
+        path = desktop.choose_document_path()
+        if path is None:
+            request_status("Dosya se\u00e7ilmedi. Kaydetme iptal edildi.")
+            return
+
+        request = decision.request
+        try:
+            resolution = goal_core.resolve(replace(decision, task_shape=TaskShape.LONG, action=None),
+                                           conversation_id, origin=goal_origin, cards=())
+            state = resolution.state
+            if state is not None and state.lifecycle not in TERMINAL:
+                # The plan contains only a random text token, never the local display.
+                token = uuid4().hex
+                values = (Argument("path", path), Argument("text", token))
+                save = PlanStep(uuid4().hex, ActionProposal(SAVE_NEW_TEXT, values),
+                                "Yeni metin dosyas\u0131", "Dosya do\u011fruland\u0131")
+                opening = PlanStep(uuid4().hex, ActionProposal(OPEN_SAVED_NOTEPAD, values),
+                                   "Not Defteri", "Do\u011fru dosya sekmesi",
+                                   dependencies=(save.step_id,), inputs=(StepInput("saved_identity", save.step_id),))
+                proposal = PlanProposal(state.identity, state.version, TaskShape.LONG, request.request_id,
+                                        steps=(save, opening))
+                state = goal_core.install_plan(proposal, request, conversation_id,
+                                               origin=goal_origin, catalog=execution_catalog)
+                ticket = desktop.track_document_transfer()
+
+                def offer_recheck(final):
+                    saved, opened = final.steps
+                    if (saved.step_id == save.step_id and saved.lifecycle is GoalLifecycle.SUCCEEDED
+                            and opened.step_id == opening.step_id and opened.lifecycle is GoalLifecycle.UNKNOWN):
+                        desktop.saved_text(path, receipt.observed, saved.observed, verify_only=True, ticket=ticket)
+
+                if plans.submit_document(state, request, conversation_id, origin=goal_origin,
+                                         approved_path=path, approved_text=receipt.observed, document_token=token,
+                                         on_terminal=offer_recheck):
+                    request_status("Kaydetme ve a\u00e7ma ba\u015flat\u0131ld\u0131. Not Defteri a\u00e7\u0131ld\u0131\u011f\u0131nda "
+                                   "se\u00e7ili sekmenin \u00fczerinde imleci tut.")
+                    return
+        except (GoalConflict, GoalStorageError, ValueError):
+            pass
+        request_status("Dosya i\u015flemi ba\u015flat\u0131lamad\u0131.")
 
     def show_notice(message, state=None):
         print("JARVIS: " + message, flush=True)
@@ -386,7 +436,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
         else:
             show_notice(result)
 
-    plans = SchedulerSession(goal_core, catalog=catalog, workers=registered_workers,
+    execution_catalog = worker.desktop_plan_catalog if desktop_brain_catalog is not None else catalog
+    plans = SchedulerSession(goal_core, catalog=execution_catalog, workers=registered_workers,
                              verifiers=registered_verifiers, report=plan_notice,
                              resource_probe=WindowsResourceProbe())
     if isinstance(hub, ProviderHub) and any(isinstance(item.adapter, LlamaCppAdapter) for item in hub.bindings):
@@ -459,7 +510,16 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     else:
                         title = " ".join(observed.title.split())[:140] or observed.identity.path.name
                         choice = (item.request.ui.action_id, observed.identity, binding, item.texts)
-                        preview = "Yerel ekran okuması" if operation == FIND_VISIBLE_TEXT else " / ".join(item.labels)
+                        if operation == FIND_VISIBLE_TEXT:
+                            preview = "Yerel ekran okuması"
+                        elif operation == FOREGROUND_FORM:
+                            fields = "\n".join(f"{label}: {value}" for label, value
+                                               in zip(item.labels, item.texts, strict=True))
+                            preview = "Formu doldur:\n" + fields
+                        elif operation == MENU_EXPAND:
+                            preview = "Menüyü aç: " + item.labels[0]
+                        else:
+                            preview = " / ".join(item.labels)
                         desktop.target_observed(item.stop, choice, f"{title} · {preview}")
                     continue
                 if desktop_control and type(item) is DesktopTargetControl and item.request.ui.action_id == FIND_VISIBLE_TEXT:
@@ -483,7 +543,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 if type(item) is DesktopSavedNotepad and item.verify_stop is not None:
                     desktop.notice("Not Defteri’ndeki açık sekmenin üstünde imleci tut.")
                     try:
-                        worker.device.verify_open_saved_notepad(item.path, item.text, cancelled=item.verify_stop)
+                        worker.device.verify_open_saved_notepad(
+                            item.path, item.text, cancelled=item.verify_stop, saved_identity=item.saved_identity)
                     except (OSError, ValueError):
                         status = "Açık sekmenin tam yolu doğrulanamadı. Dosya tekrar açılmadı."
                     else:
@@ -540,7 +601,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         success = "Yeni metin dosyası kaydedildi ve doğrulandı."
                     elif type(item) is DesktopSavedNotepad:
                         proposal = ActionProposal(
-                            OPEN_SAVED_NOTEPAD, (Argument("path", item.path), Argument("text", item.text)))
+                            OPEN_SAVED_NOTEPAD, (Argument("path", item.path), Argument("text", item.text),
+                                                 Argument("saved_identity", item.saved_identity)))
                         desktop.notice("Açılan sekmenin üstünde imleci tut: Jarvis tam yolu doğrulayacak.")
                         success = "Not Defteri’nde doğru dosyanın açıldığı doğrulandı."
                     else:
@@ -553,8 +615,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         success = "Not Defteri \u00f6ne getirildi."
                     verified = publish_direct(log, request, proposal, worker.typed_catalog, ui_origin, received,
                                               speak=False, can_apply=desktop.local_effect_allowed, success=success)
-                    if verified and type(item) is DesktopNewText:
-                        desktop.saved_text(item.path, item.text)
+                    if verified is not None and type(item) is DesktopNewText:
+                        desktop.saved_text(item.path, item.text, verified.observed)
                     continue
                 # A context-free protocol command cannot consume a pending question.
                 reflex_started = perf_counter()
@@ -625,9 +687,11 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 if route is None:
                     request_status(f"İstek alındı ({request.request_id}); henüz işlenemiyor.")
                     continue
+                brain_catalog = (desktop_brain_catalog if desktop_brain_catalog is not None
+                                 and request.source is RequestSource.TEXT else catalog)
                 try:
                     turn = asyncio.run(brain_decide(
-                        hub, profile, context, catalog, route=route,
+                        hub, profile, context, brain_catalog, route=route,
                         allow_alternative=allow_alternative, allow_remote_recall=allow_remote_recall,
                         lookup_record=lambda target: memory.match_record(
                             conversation_id, request, label=target.label, mention=target.mention),
@@ -653,6 +717,15 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                    "Soruyu daha açık yazar mısınız?")
                 else:
                     decision = turn.decision
+                    document_seed = ActionProposal(
+                        READ_CALCULATOR_RESULT, (Argument("scope", CALCULATOR_DOCUMENT_SCOPE),))
+                    calculator_document = decision.plan_seed is not None
+                    if calculator_document:
+                        if brain_catalog is not desktop_brain_catalog or decision.plan_seed != document_seed:
+                            request_status("Yerel dosya planı doğrulanamadı. İşlem yapılmadı.")
+                            continue
+                        # Use the same verified read as the first phase, before the file picker.
+                        decision = replace(decision, plan_seed=None, action=document_seed, task_shape=TaskShape.DIRECT)
                     receipt = None
                     record(log, session_id, "brain.decided", "ok", received, request=request)
                     print(f"JARVIS: Karar: {decision.kind.value}; istem={turn.prompt_chars} karakter.", flush=True)
@@ -750,21 +823,52 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                    request=request)
                         response = "Hangi önceki yanıtı kastediyorsun?"
                     elif decision.kind is DecisionKind.TASK:
+                        if (brain_catalog is desktop_brain_catalog and decision.action is not None
+                                and decision.action.capability_id in (MENU_PREVIEW, FORM_PREVIEW)):
+                            proposal = decision.action
+                            fields = {arg.name: arg.value for arg in proposal.arguments}
+                            if (decision.relation is not GoalRelation.NEW or decision.task_shape is not TaskShape.DIRECT
+                                    or decision.references or request.context or decision.missing_fields
+                                    or decision.local_effect is not None
+                                    or any(not value.strip() or value not in request.text or contains_secret(value)
+                                           for value in fields.values())):
+                                request_status("Menü veya form için etiketleri ve değerleri açıkça yaz. İşlem yapılmadı.")
+                            elif proposal.capability_id == MENU_PREVIEW:
+                                desktop.offer_chat_target(request.request_id, MENU_EXPAND, fields["label"], ())
+                            else:
+                                desktop.offer_chat_target(request.request_id, FOREGROUND_FORM,
+                                                          (fields["label"], fields["second_label"]),
+                                                          (fields["text"], fields["second_text"]))
+                            continue
                         scoped = TrustedScope(
                             profile.root.name, session_id, request_id=request.request_id,
                             available_references=tuple(dict.fromkeys(
                                 context.selected_references + context.available_references)),
                         )
-                        instruction = (catalog.bind_input(request, decision.action)
-                                       if catalog.bind_input is not None else None)
+                        local_display = (brain_catalog is desktop_brain_catalog
+                                         and decision.action is not None
+                                         and decision.action.capability_id == READ_CALCULATOR_RESULT
+                                         and decision.relation is GoalRelation.NEW
+                                         and decision.task_shape is TaskShape.DIRECT
+                                         and not decision.references and not request.context)
+                        action_catalog = brain_catalog if local_display else catalog
+                        instruction = (action_catalog.bind_input(request, decision.action)
+                                       if action_catalog.bind_input is not None else None)
                         if instruction is None and (turn.provider_id, turn.model_id) == _WINDOWS_DIRECT_ENGINE:
                             instruction = ingress
                         response, receipt, recorded = report_core_verdict(
-                            log, decision, catalog, scoped, received,
+                            log, decision, action_catalog, scoped, received,
                             workers=registered_workers, verifiers=registered_verifiers,
                             instruction=instruction, on_working=on_working,
-                            direct=(goal_core, conversation_id, goal_origin),
+                            direct=None if local_display else (goal_core, conversation_id, goal_origin),
                         )
+                        if local_display:
+                            # This display is session-local, never a persisted or model-visible result.
+                            if calculator_document:
+                                transfer_calculator_result(decision, receipt, goal_origin)
+                            else:
+                                desktop.calculator_result(None if receipt is None else receipt.observed)
+                            continue
                         if recorded is not None:
                             record(log, session_id, "goal.receipt", "ok" if receipt else "error",
                                    received, request=request, goal=recorded,

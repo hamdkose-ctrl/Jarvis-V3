@@ -1838,6 +1838,14 @@ class WindowsDevice:
             raise OSError("Notepad tab or file changed")
         return True
 
+    @staticmethod
+    def _saved_file_identity(info):
+        # Bind the object, not its pathname or the saved bytes.
+        if info.st_ino <= 0:
+            raise OSError("saved document identity unavailable")
+        birth = getattr(info, "st_birthtime_ns", info.st_ctime_ns)
+        return sha256(f"{info.st_dev}:{info.st_ino}:{birth}".encode("ascii")).hexdigest()
+
     def save_new_text(self, value, text, *, admit):
         """Create only the explicit local file; never replace an existing entry."""
         data = self._document_bytes(text)
@@ -1861,16 +1869,16 @@ class WindowsDevice:
                             or reopened.read(len(data) + 1) != data
                             or not os.path.samestat(saved, path.lstat())):
                         raise OSError("saved document not verified")
-            return identity
+            return identity, self._saved_file_identity(saved)
 
     def verify_text_file(self, value, expected):
         """Read and compare an explicit existing file without exposing its data."""
         with self._checked_text_file(value, expected):
             pass
 
-    def open_saved_notepad(self, value, expected, *, admit, cancelled):
+    def open_saved_notepad(self, value, expected, *, admit, cancelled, saved_identity=None):
         """Hand off exactly once; without confirmed tab identity the effect is unknown."""
-        with self._checked_text_file(value, expected) as (path, opened):
+        with self._checked_text_file(value, expected, saved_identity=saved_identity) as (path, opened):
             identity = str(path)
             if cancelled.is_set() or not admit(identity) or cancelled.is_set():
                 raise OSError("Notepad handoff not admitted")
@@ -1879,11 +1887,11 @@ class WindowsDevice:
             self._wait_for_notepad_path(path, opened, cancelled)
             return identity
 
-    def verify_open_saved_notepad(self, value, expected, *, cancelled):
+    def verify_open_saved_notepad(self, value, expected, *, cancelled, saved_identity=None):
         """Recheck the current tab and saved bytes without another file handoff."""
         if cancelled.is_set():
             raise OSError("Notepad verification cancelled")
-        with self._checked_text_file(value, expected) as (path, opened):
+        with self._checked_text_file(value, expected, saved_identity=saved_identity) as (path, opened):
             return self._wait_for_notepad_path(path, opened, cancelled)
 
     def _wait_for_notepad_path(self, path, opened, cancelled):
@@ -1901,7 +1909,7 @@ class WindowsDevice:
 
 
     @contextmanager
-    def _checked_text_file(self, value, expected):
+    def _checked_text_file(self, value, expected, *, saved_identity=None):
         """Pin ancestors and hold an exact read-only file without write/delete sharing."""
         import msvcrt
         expected_bytes = self._document_bytes(expected)
@@ -1926,6 +1934,8 @@ class WindowsDevice:
                 opened = os.fstat(fd)
                 if not os.path.samestat(entry, opened):
                     raise OSError("document changed before reading")
+                if saved_identity is not None and self._saved_file_identity(opened) != saved_identity:
+                    raise OSError("saved document was replaced")
                 if opened.st_size != len(expected_bytes) or os.read(fd, len(expected_bytes) + 1) != expected_bytes:
                     raise OSError("document content did not match")
                 current = path.lstat()
