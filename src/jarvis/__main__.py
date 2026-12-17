@@ -19,7 +19,7 @@ from uuid import uuid4
 
 from .browser_session import (
     BROWSER_CAPABILITY_IDS, BROWSER_CHECK, BROWSER_FORM_DRAFT, BROWSER_LINK, BROWSER_READ_LINK,
-    BROWSER_SEARCH, BROWSER_SEARCH_RESULT,
+    BROWSER_SEARCH, BROWSER_SEARCH_RESULT, BROWSER_TAB_READ,
     BrowserWorker, render_public_search, with_browser_check,
 )
 from .paths import ProfilePaths, development_profile
@@ -931,7 +931,9 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                     destination, _, excerpt = receipt.observed.partition("\n")
                                     message = heading + excerpt + "\nKaynak: " + destination
                                 else:
-                                    message = heading + receipt.observed + "\nKaynak: " + args["url"]
+                                    source_key = ("selected" if decision.action.capability_id == BROWSER_TAB_READ.capability_id
+                                                  else "url")
+                                    message = heading + receipt.observed + "\nKaynak: " + args[source_key]
                             else:
                                 message = ("Bağlantı doğrulanamadı. Tam etiketi çift tırnakla ve kaynak adresini yaz."
                                            if link or follow else "Sayfa doğrulanamadı. Yalnız istekteki desteklenen açık adres okunabilir.")

@@ -21,6 +21,12 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_browser_session.OwnedBrowserTests.test_two_snapshot_routes_are_bound_to_their_own_tab_and_used_once",
+    "test_browser_session.OwnedBrowserTests.test_selected_tab_uses_exact_url_and_same_loaded_document",
+    "test_browser_session.OwnedBrowserTests.test_public_transport_pins_the_checked_address_and_keeps_tls_hostname",
+    "test_text_session.DesktopSessionTests.test_public_search_choice_only_reads_one_current_bound_result",
+    "test_text_session.DesktopSessionTests.test_offline_form_fill_uses_core_intent_and_rejects_changed_value",
+    "test_text_session.DesktopSessionTests.test_written_tab_read_uses_only_explicit_selected_public_url",
     "test_application.ApplicationTests.test_text_rename_denies_late_destination_and_cannot_rename_unadmitted_source",
     "test_application.ApplicationTests.test_typed_text_rename_round_trips_same_file_without_overwrite",
     "test_desktop_observation.ControlObservationTests.test_native_last_guard_rechecks_root_and_focus_before_effect",

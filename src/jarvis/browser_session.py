@@ -19,7 +19,8 @@ from time import monotonic
 from urllib.parse import quote, urlencode, urlsplit
 
 from .browser_observation import (
-    fill_form_field, observe_document, observe_form_fields, observe_public_links, observe_public_region,
+    bind_tab, fill_form_field, observe_document, observe_form_fields, observe_public_links,
+    observe_public_region, observe_tabs,
 )
 from .capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
 from .catalog import Catalog, CatalogEntry
@@ -136,14 +137,8 @@ class _OwnedPage:
 
 
 @contextmanager
-def open_isolated_browser(*, snapshot=None, source_url=None):
-    """Own offline Chrome for one blank page or one given public snapshot."""
-    if (snapshot is None) != (source_url is None):
-        raise ValueError("snapshot and source must be supplied together")
-    if source_url is not None:
-        _public_url_parts(source_url)
-    if snapshot is not None and (type(snapshot) is not bytes or not 0 < len(snapshot) <= _MAX_BYTES):
-        raise ValueError("invalid public snapshot")
+def _open_isolated_pages(snapshots):
+    """Own exactly one context and the approved snapshot-to-tab bindings."""
     with ExitStack() as resources:
         if not _BROWSER_OWNER.acquire(blocking=False):
             raise OSError("An isolated browser already has an owner")
@@ -156,26 +151,84 @@ def open_isolated_browser(*, snapshot=None, source_url=None):
         context = browser.new_context(
             offline=True, accept_downloads=False, service_workers="block", java_script_enabled=False)
         resources.callback(context.close)
-        page = context.new_page()
+        pages = {url: context.new_page() for url in snapshots}
+        fulfilled = set()
 
         def route_snapshot(route):
-            if (snapshot is None or route.request.method != "GET" or route.request.url != source_url
-                    or not route.request.is_navigation_request() or route.request.frame != page.main_frame):
+            request = route.request
+            url = request.url
+            if (url not in snapshots or url in fulfilled or request.method != "GET"
+                    or not request.is_navigation_request() or request.frame != pages[url].main_frame):
                 route.abort()
                 return
-            route.fulfill(status=200, body=snapshot, headers={
+            fulfilled.add(url)
+            route.fulfill(status=200, body=snapshots[url], headers={
                 "content-type": "text/html; charset=utf-8",
                 "content-security-policy": "default-src 'none'; base-uri 'none'; form-action 'none'",
             })
 
         context.route("**/*", route_snapshot)
-        if snapshot is not None:
-            page.goto(source_url, wait_until="load", timeout=5_000)
-        cdp = context.new_cdp_session(page)
-        resources.callback(cdp.detach)
-        owned = _OwnedPage(page, cdp, source_url)
-        resources.callback(owned._invalidate)
-        yield owned
+        owned = {}
+        for url, page in pages.items():
+            if url is not None:
+                page.goto(url, wait_until="load", timeout=5_000)
+            cdp = context.new_cdp_session(page)
+            resources.callback(cdp.detach)
+            owned[url] = _OwnedPage(page, cdp, url)
+            resources.callback(owned[url]._invalidate)
+        browser_cdp = None
+        if len(owned) > 1:
+            browser_cdp = browser.new_browser_cdp_session()
+            resources.callback(browser_cdp.detach)
+        yield owned, browser_cdp
+
+
+def _validate_snapshot(source, snapshot):
+    _public_url_parts(source)
+    if type(snapshot) is not bytes or not 0 < len(snapshot) <= _MAX_BYTES:
+        raise ValueError("invalid public snapshot")
+
+
+@contextmanager
+def open_isolated_browser(*, snapshot=None, source_url=None):
+    """Own offline Chrome for one blank page or one given public snapshot."""
+    if (snapshot is None) != (source_url is None):
+        raise ValueError("snapshot and source must be supplied together")
+    if source_url is not None:
+        _validate_snapshot(source_url, snapshot)
+    with _open_isolated_pages({source_url: snapshot}) as (owned, _):
+        yield owned[source_url]
+
+
+def _selected_tab_excerpt(pages, browser_cdp, context_id, selected_url):
+    tabs = observe_tabs(browser_cdp, context_id=context_id)
+    if len(tabs) != len(pages) or {tab.url for tab in tabs} != set(pages) or selected_url not in pages:
+        raise ValueError("browser tab list changed")
+    tab = next(tab for tab in tabs if tab.url == selected_url)
+    page = pages[selected_url]
+    before = bind_tab(page._cdp, context_id=context_id, selected=tab)
+    excerpt = page.public_excerpt()
+    if bind_tab(page._cdp, context_id=context_id, selected=tab) != before:
+        raise ValueError("selected tab document changed during read")
+    return excerpt
+
+
+def _read_public_tab(first_url, second_url, selected_url):
+    if first_url == second_url or selected_url not in (first_url, second_url):
+        raise ValueError("one of two distinct public tabs must be selected")
+    urls = (first_url, second_url)
+    destinations = [_public_url_parts(url) for url in urls]
+    snapshots = {}
+    for url, (host, path) in zip(urls, destinations, strict=True):
+        snapshot = _fetch_public_body(host, path, media="text/html")
+        _validate_snapshot(url, snapshot)
+        snapshots[url] = snapshot
+    with _open_isolated_pages(snapshots) as (pages, browser_cdp):
+        # This session is attached to a page we just created; never accept a supplied browser context.
+        target = pages[first_url]._cdp.send("Target.getTargetInfo").get("targetInfo")
+        if type(target) is not dict or target.get("type") != "page" or target.get("url") != first_url:
+            raise ValueError("isolated browser context unavailable")
+        return _selected_tab_excerpt(pages, browser_cdp, target.get("browserContextId"), selected_url)
 
 
 BROWSER_CHECK = Capability(
@@ -223,9 +276,16 @@ BROWSER_FORM_DRAFT = Capability(
     Support.SUPPORTED, tuple(ArgumentSpec(name, ValueKind.TEXT) for name in ("url", "form", "label", "text")),
     ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE,
 )
+BROWSER_TAB_READ = Capability(
+    "web.read_selected_public_tab", "web", "web",
+    "Open two explicitly typed different public HTTPS URLs in one isolated offline browser, "
+    "and read only the URL explicitly selected in double quotes in that request.",
+    Support.SUPPORTED, tuple(ArgumentSpec(name, ValueKind.TEXT) for name in ("first", "second", "selected")),
+    ValueKind.TEXT, EffectKind.READ_ONLY,
+)
 _BROWSER_CAPABILITIES = (
     BROWSER_CHECK, BROWSER_READ, BROWSER_LINK, BROWSER_READ_LINK, BROWSER_SEARCH, BROWSER_SEARCH_RESULT,
-    BROWSER_FORM_DRAFT,
+    BROWSER_FORM_DRAFT, BROWSER_TAB_READ,
 )
 BROWSER_CAPABILITY_IDS = tuple(capability.capability_id for capability in _BROWSER_CAPABILITIES)
 
@@ -274,6 +334,27 @@ def _quoted_literal(text, value, limit):
             and ('"' + value + '"') in text)
 
 
+def _explicit_urls(text):
+    return frozenset(token.strip('<>()"\'') for token in text.split() if "https://" in token)
+
+
+def _tab_request(request, proposal):
+    args = {arg.name: arg.value for arg in proposal.arguments}
+    if len(proposal.arguments) != 3 or args.keys() != {"first", "second", "selected"}:
+        return False
+    first, second, selected = args["first"], args["second"], args["selected"]
+    try:
+        _public_url_parts(first)
+        _public_url_parts(second)
+    except ValueError:
+        return False
+    other = second if selected == first else first
+    return (first != second and selected in (first, second)
+            and other in _explicit_urls(request.text)
+            and _quoted_literal(request.text, selected, 512)
+            and not _quoted_literal(request.text, other, 512))
+
+
 def _allowed_proposal(request, proposal):
     if request.source is not RequestSource.TEXT:
         return False
@@ -281,6 +362,8 @@ def _allowed_proposal(request, proposal):
         return True
     if proposal is None or not request.text:
         return False
+    if proposal.capability_id == BROWSER_TAB_READ.capability_id:
+        return _tab_request(request, proposal)
     if proposal.capability_id == BROWSER_SEARCH_RESULT.capability_id:
         if len(proposal.arguments) != 1 or proposal.arguments[0].name != "title":
             return False
@@ -314,7 +397,7 @@ def _allowed_proposal(request, proposal):
         _public_url_parts(url)
     except ValueError:
         return False
-    return url in (token.strip('<>()"\'') for token in request.text.split())
+    return url in _explicit_urls(request.text)
 
 
 def with_browser_check(catalog):
@@ -586,6 +669,11 @@ class BrowserWorker:
                 args = {argument.name: argument.value for argument in proposal.arguments}
                 with _open_public_snapshot(args["url"]) as browser:
                     value = browser.public_link(args["label"])
+            elif authorization.capability == BROWSER_TAB_READ:
+                args = {arg.name: arg.value for arg in proposal.arguments}
+                value = _read_public_tab(args["first"], args["second"], args["selected"])
+                if not _valid_excerpt(value):
+                    return failure()
             elif authorization.capability == BROWSER_SEARCH:
                 args = {arg.name: arg.value for arg in proposal.arguments}
                 value = _search_turkish_wikipedia(args["query"])
@@ -616,7 +704,7 @@ class BrowserWorker:
         if authorization.capability == BROWSER_FORM_DRAFT:
             effect = EffectState.CONFIRMED
             value_ok = result.value is True
-        elif authorization.capability == BROWSER_READ:
+        elif authorization.capability in (BROWSER_READ, BROWSER_TAB_READ):
             value_ok = _valid_excerpt(result.value)
         elif authorization.capability == BROWSER_LINK:
             value_ok = _valid_link(result.value)

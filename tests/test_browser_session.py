@@ -254,6 +254,68 @@ class OwnedBrowserTests(unittest.TestCase):
                 self.page.goto.assert_not_called()
 
 
+    def test_selected_tab_uses_exact_url_and_same_loaded_document(self):
+        from jarvis import browser_session as reader
+        from jarvis.browser_observation import TabCandidate
+
+        first = "https://www.iana.org/help/example-domains"
+        second = "https://www.iana.org/help/abuse-answers"
+        tabs = (TabCandidate("scope", "first", "Same title", first),
+                TabCandidate("scope", "second", "Same title", second))
+        original = DocumentState("frame", "loader", second, "complete")
+        replaced = DocumentState("frame", "new-loader", second, "complete")
+        first_page, second_page = MagicMock(), MagicMock()
+        for candidates, after, expected in (
+            (tabs, original, "Selected excerpt"),
+            (tabs, replaced, None),
+            ((tabs[1], TabCandidate("scope", "other", "Same title", second)), original, None),
+        ):
+            with (self.subTest(after=after, count=len(candidates)),
+                  patch.object(reader, "observe_tabs", return_value=candidates),
+                  patch.object(reader, "bind_tab", side_effect=(original, after)) as bind):
+                second_page.public_excerpt.return_value = "Selected excerpt"
+                select = reader._selected_tab_excerpt
+                pages = {first: first_page, second: second_page}
+                if expected is None:
+                    with self.assertRaises(ValueError):
+                        select(pages, MagicMock(), "scope", second)
+                else:
+                    self.assertEqual(select(pages, MagicMock(), "scope", second), expected)
+                    self.assertEqual(bind.call_count, 2)
+                    for call in bind.call_args_list:
+                        self.assertIs(call.args[0], second_page._cdp)
+                        self.assertEqual(call.kwargs["selected"], tabs[1])
+                first_page.public_excerpt.assert_not_called()
+
+
+    def test_two_snapshot_routes_are_bound_to_their_own_tab_and_used_once(self):
+        from jarvis import browser_session as reader
+        from types import SimpleNamespace
+
+        first = "https://www.iana.org/help/example-domains"
+        second = "https://www.iana.org/help/abuse-answers"
+        page_one, page_two = MagicMock(), MagicMock()
+        self.context.new_page.side_effect = (page_one, page_two)
+        with (patch.object(reader, "_playwright", return_value=self.manager),
+              reader._open_isolated_pages({first: b"ONE", second: b"TWO"})):
+            _, apply = self.context.route.call_args.args
+
+            def request(url, frame, method="GET"):
+                route = MagicMock(request=SimpleNamespace(
+                    url=url, frame=frame, method=method, is_navigation_request=lambda: True))
+                apply(route)
+                return route
+
+            request(first, page_two.main_frame).abort.assert_called_once()
+            request(second, page_two.main_frame, method="POST").abort.assert_called_once()
+            allowed = request(first, page_one.main_frame)
+            self.assertEqual(allowed.fulfill.call_args.kwargs["body"], b"ONE")
+            request(first, page_one.main_frame).abort.assert_called_once()
+            allowed = request(second, page_two.main_frame)
+            self.assertEqual(allowed.fulfill.call_args.kwargs["body"], b"TWO")
+            request("https://www.iana.org/help/", page_one.main_frame).abort.assert_called_once()
+
+
     def test_single_owned_profile_and_exact_cleanup(self):
         state = DocumentState("frame", "loader", "about:blank", "complete")
         with (patch("jarvis.browser_session._playwright", return_value=self.manager),

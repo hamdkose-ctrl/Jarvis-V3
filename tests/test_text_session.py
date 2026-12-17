@@ -483,6 +483,57 @@ class DesktopSessionTests(unittest.TestCase):
                 self.assertEqual(any("dolduruldu" in reply for reply in replies), verified)
 
 
+    def test_written_tab_read_uses_only_explicit_selected_public_url(self):
+        from unittest.mock import Mock
+
+        first="https://www.iana.org/help/example-domains"
+        second="https://www.iana.org/help/abuse-answers"
+        cases=[
+            (first,second,second,f'Open {first} and "{second}"; read the quoted tab.',True),
+            (first,second,first,f'Open {first} and "{second}"; read the quoted tab.',False),
+            (first,second,second,f'Open "{first}" and "{second}"; read a tab.',False),
+        ]
+        route=ModelRoute("fixture","local-test",ModelAccess.LOCAL)
+        for a,b,choice,request,accepted in cases:
+            calls=[]
+            class Model:
+                async def generate(self,route,call,*,credential):
+                    calls.append(repr(call.messages))
+                    payload=dict(kind="task",intent=request,relation="new",task_shape="direct",domain_id="web",
+                                 expert_id="web",references=[],missing_fields=[],memory_question=False,reply="fixture",
+                                 action=dict(capability_id="web.read_selected_public_tab",arguments=[
+                                     dict(name="first",value=a),dict(name="second",value=b),dict(name="selected",value=choice)]))
+                    return ModelReply(route.model_id,json.dumps(dict(schema_version=1,kind="brain_decision",payload=payload)))
+            with tempfile.TemporaryDirectory() as root:
+                profile=ProfilePaths(Path(root)/"fixture")
+                memory=Memory(profile)
+                conversation=memory.create_conversation(datetime.now(timezone.utc))
+                desktop=DesktopSession(Mock())
+                desktop.view=Mock()
+                def config(origin,*_):
+                    desktop._text_origin=origin
+                def requests():
+                    self.assertTrue(desktop._submit(request))
+                    yield desktop._requests.get_nowait()
+                desktop.configure,desktop.requests=config,requests
+                hub=ProviderHub((ProviderBinding(route,Model(),(ModelClass.BRAIN,)),))
+                with redirect_stdout(io.StringIO()) as output, patch("jarvis.browser_session._read_public_tab", return_value="Selected public excerpt.") as read:
+                    self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop,
+                                                  route=route, conversation_id=conversation), 0)
+                    self.assertEqual(read.call_count, int(accepted))
+                    if accepted:
+                        read.assert_called_once_with(first, second, second)
+                replies=[]
+                while not desktop._events.empty():
+                    kind,value=desktop._events.get_nowait()
+                    if kind=="reply":
+                        replies.append(value)
+                self.assertEqual(any("Kaynak: " + second in message and first not in message
+                                     for message in replies), accepted)
+                self.assertFalse(any("Kaynak: " + first in message for message in replies))
+                self.assertEqual(len(calls), 1)
+                self.assertNotIn("Selected public excerpt.", repr(memory.history(conversation)) + output.getvalue() + calls[0])
+
     def test_written_browser_check_verifies_only_an_isolated_blank_page(self):
         from contextlib import contextmanager
         from types import SimpleNamespace
