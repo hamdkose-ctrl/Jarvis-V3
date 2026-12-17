@@ -281,6 +281,39 @@ class DesktopObservationTests(unittest.TestCase):
                   self.assertRaises(OSError)):
                 device.read_calculator_result()
 
+    def test_native_field_writer_preserves_intervening_edit_on_the_same_control(self):
+        import subprocess
+
+        # Execute the actual native guard in isolation: same control, inert
+        # fixture state, no physical input, no effect on any desktop window.
+        program = r"""
+$ErrorActionPreference = 'Stop'
+[Console]::InputEncoding = [Text.Encoding]::UTF8
+$tokens = $null
+$errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseInput(
+    [Console]::In.ReadToEnd(),[ref]$tokens,[ref]$errors)
+if ($errors.Count -ne 0) { exit 4 }
+$writer = $ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+    $n.Name -ceq 'WriteField'}, $true)
+if ($null -eq $writer) { exit 4 }
+. ([scriptblock]::Create($writer.Extent.Text))
+function SelectionCanApply { return $true }
+function SelectionIsCurrent { return $true }
+$field = [pscustomobject]@{Current=[pscustomobject]@{IsReadOnly=$false; Value='user revision'}}
+$field | Add-Member -MemberType ScriptMethod -Name SetValue -Value {param($v) $this.Current.Value=$v}
+$rejected=$false
+try { WriteField $field 'jarvis text' 'old value' } catch { $rejected=$true }
+if (-not $rejected -or $field.Current.Value -cne 'user revision') { exit 1 }
+WriteField $field 'jarvis text' 'user revision'
+if ($field.Current.Value -cne 'jarvis text') { exit 2 }
+exit 0
+"""
+        checked = subprocess.run(
+            [str(desktop._system_powershell()), "-NoProfile", "-NonInteractive", "-Command", program],
+            input=desktop._UIA_READ, encoding="utf-8", capture_output=True, timeout=20)
+        self.assertEqual(checked.returncode, 0, "native write must reject changed values before mutation")
+
     def test_notepad_tooltip_needs_exact_path_and_current_tab_identity(self):
         from contextlib import nullcontext
         from unittest.mock import Mock
@@ -639,7 +672,7 @@ class ControlObservationTests(unittest.TestCase):
         guard = "function SelectionIsCurrent {" + source.split("function SelectionIsCurrent {", 1)[1].split(
             "        if (-not (SelectionCanApply))", 1)[0]
         write = source.split("        [Console]::Out.Flush()\n", 1)[1].split(
-            "            if ($null -ne $peerPattern -and $peerPattern.Current.IsReadOnly)", 1)[0]
+            "            if ($null -ne $peerPattern) {", 1)[0]
         self.assertIn("$fieldPattern.SetValue", write)
         prefix = dedent("""
             $ErrorActionPreference='Stop'
@@ -686,7 +719,7 @@ class ControlObservationTests(unittest.TestCase):
                 try {
         """)
         suffix = dedent("""
-                        WriteField $pattern $request.selection.text
+                        WriteField $pattern $request.selection.text 'synthetic original'
                     }
                 } catch { $failure=$_.Exception.Message }
                 $records += [pscustomobject]@{scenario=$scenario;writes=$script:writes;unchanged=$script:stored -ceq 'synthetic original';why=$failure}

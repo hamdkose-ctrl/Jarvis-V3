@@ -772,6 +772,10 @@ try {
             if ($null -ne $request.peer -and
                 (-not $peer.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$peerPattern) -or
                  $peerPattern.Current.IsReadOnly)) { throw 'second editable field unavailable' }
+            # Hold only the inspected controls' local values across admission.
+            # Changed window or control identity is already checked separately.
+            $beforeField = [string]$pattern.Current.Value
+            if ($null -ne $peerPattern) { $beforePeer = [string]$peerPattern.Current.Value }
         } elseif ($request.selection.pattern -ceq 'invoke') {
             if ($null -eq $peer -or
                 (-not $calculatorApply -and
@@ -804,9 +808,13 @@ try {
             throw 'selection not admitted or target changed'
         }
         if ($request.selection.pattern -ceq 'value') {
-            function WriteField($fieldPattern, $expectedText) {
-                if ($fieldPattern.Current.IsReadOnly) { throw 'field became read only' }
-                if ($fieldPattern.Current.Value -cne $expectedText) {
+            function WriteField($fieldPattern, $expectedText, $observedText) {
+                if (-not (SelectionCanApply)) { throw 'target changed or expired before write' }
+                $field = $fieldPattern.Current
+                if ($field.IsReadOnly -or $field.Value -cne $observedText) {
+                    throw 'field changed since preparation'
+                }
+                if ($field.Value -cne $expectedText) {
                     if (-not (SelectionCanApply)) { throw 'target changed or expired before write' }
                     $fieldPattern.SetValue([string]$expectedText)
                 }
@@ -814,23 +822,28 @@ try {
                     throw 'write outcome unverified'
                 }
             }
-            if ($null -ne $peerPattern -and $peerPattern.Current.IsReadOnly) {
-                throw 'second field became read only'
+            if ($null -ne $peerPattern) {
+                $peerState = $peerPattern.Current
+                if ($peerState.IsReadOnly -or $peerState.Value -cne $beforePeer) {
+                    throw 'second field changed since preparation'
+                }
             }
             if ($request.copy_field) {
                 if (-not (SelectionCanApply) -or $null -eq $peerPattern) { throw 'copy target unavailable' }
                 $sourceValue = [string]$pattern.Current.Value
                 if ($sourceValue.Length -lt 1 -or $sourceValue.Length -gt 512 -or
                     $sourceValue -match '[\p{Cc}\p{Zl}\p{Zp}]') { throw 'unsupported source value' }
-                if ($pattern.Current.Value -cne $sourceValue) { throw 'source changed before copy' }
-                WriteField $peerPattern $sourceValue
+                if ($sourceValue -cne $beforeField -or $pattern.Current.Value -cne $sourceValue) {
+                    throw 'source changed before copy'
+                }
+                WriteField $peerPattern $sourceValue $beforePeer
                 if ($pattern.Current.Value -cne $sourceValue -or -not (SelectionIsCurrent)) {
                     throw 'copy source changed'
                 }
             } else {
-                WriteField $pattern $request.selection.text
+                WriteField $pattern $request.selection.text $beforeField
                 if ($null -ne $peerPattern) {
-                    WriteField $peerPattern $request.peer.text
+                    WriteField $peerPattern $request.peer.text $beforePeer
                     if ($pattern.Current.Value -cne $request.selection.text -or -not (SelectionIsCurrent)) {
                         throw 'earlier field changed during form write'
                     }
