@@ -18,7 +18,7 @@ from time import perf_counter
 from uuid import uuid4
 
 from .browser_session import (
-    BROWSER_CAPABILITY_IDS, BROWSER_CHECK, BROWSER_LINK, BROWSER_READ_LINK, BROWSER_SEARCH,
+    BROWSER_CAPABILITY_IDS, BROWSER_CHECK, BROWSER_LINK, BROWSER_READ_LINK, BROWSER_SEARCH, BROWSER_SEARCH_RESULT,
     BrowserWorker, render_public_search, with_browser_check,
 )
 from .paths import ProfilePaths, development_profile
@@ -327,6 +327,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
     catalog = worker.catalog if catalog is None else catalog
     registered_workers = worker.registry if workers is None else workers
     registered_verifiers = (worker.verifiers if workers is None else {}) if verifiers is None else verifiers
+    browser_worker = None
     if desktop_brain_catalog is not None and workers is None and verifiers is None:
         browser_worker = BrowserWorker()
         registered_workers = {**registered_workers, **dict.fromkeys(BROWSER_CAPABILITY_IDS, browser_worker)}
@@ -867,6 +868,9 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                          and decision.task_shape is TaskShape.DIRECT
                                          and not decision.references and not request.context
                                          and decision.local_effect is None)
+                        if (browser_worker is not None and browser_check
+                                and decision.action.capability_id == BROWSER_SEARCH.capability_id):
+                            browser_worker.clear_search_results()
                         action_catalog = brain_catalog if local_display or browser_check else catalog
                         instruction = (action_catalog.bind_input(request, decision.action)
                                        if action_catalog.bind_input is not None else None)
@@ -892,8 +896,18 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                     message = "Arama doğrulanamadı."
                                 else:
                                     rows = render_public_search(receipt.observed)
+                                    if browser_worker is not None and rows:
+                                        browser_worker.offer_search_results(request, receipt.observed)
                                     message = ("Türkçe Vikipedi sonuçları (açılmadı):\n" + "\n".join(rows)
                                                if rows else "Türkçe Vikipedi sonuç döndürmedi.")
+                                desktop.reply(message, None)
+                                continue
+                            if decision.action.capability_id == BROWSER_SEARCH_RESULT.capability_id:
+                                if receipt is None:
+                                    message = "Sonuç doğrulanamadı. Son listede gördüğün tam başlığı çift tırnakla yaz."
+                                else:
+                                    destination, _, excerpt = receipt.observed.partition("\n")
+                                    message = "Sayfadan alıntı: " + excerpt + "\nKaynak: " + destination
                                 desktop.reply(message, None)
                                 continue
                             link = decision.action.capability_id == BROWSER_LINK.capability_id

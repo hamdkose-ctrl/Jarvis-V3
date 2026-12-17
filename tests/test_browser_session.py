@@ -153,10 +153,10 @@ class OwnedBrowserTests(unittest.TestCase):
             response.headers.get_content_type.return_value = "application/json"
             response.headers.get.return_value = "identity"
             response.read.return_value = (
-                b'{"pages":[{"title":"Ankara","key":"Ankara","excerpt":"do not show me",'
+                b'{"pages":[{"title":"Ankara","key":"Ankara","id":77658,"excerpt":"do not show me",'
                 b'"url":"https://not-used.invalid/"}]}')
             search = reader._search_turkish_wikipedia
-            self.assertEqual(search("Ankara merkez"), '[["Ankara","Ankara"]]')
+            self.assertEqual(search("Ankara merkez"), '[["Ankara","Ankara",77658]]')
             connect.assert_called_once_with("tr.wikipedia.org", timeout=8)
             method, path = conn.request.call_args.args
             self.assertEqual(method, "GET")
@@ -169,6 +169,59 @@ class OwnedBrowserTests(unittest.TestCase):
                     search(bad)
             self.assertEqual(conn.request.call_count, 1)
             chrome.assert_not_called()
+
+
+    def test_search_choice_binding_expires_and_cannot_cross_sessions(self):
+        from types import SimpleNamespace
+        from jarvis import browser_session as reader
+
+        browser = reader.BrowserWorker()
+        request = SimpleNamespace(session_id="one", owner_id="owner", profile_id="profile")
+        other = SimpleNamespace(session_id="other", owner_id="owner", profile_id="profile")
+        arm = browser.offer_search_results
+        take = browser._take_search_choice
+        rows = '[["Ankara","Ankara",77658]]'
+        with patch.object(reader, "monotonic") as clock:
+            clock.return_value = 10
+            arm(request, rows)
+            for origin, title in ((other, "Ankara"), (request, "Invented")):
+                with self.assertRaises(ValueError):
+                    take(origin, title)
+            browser.clear_search_results()
+            with self.assertRaises(ValueError):
+                take(request, "Ankara")
+            arm(request, '[["Ankara","Ankara",77658],["Ankara","Other",77659]]')
+            with self.assertRaises(ValueError):
+                take(request, "Ankara")
+            arm(request, rows)
+            self.assertEqual(take(request, "Ankara"), ("Ankara", 77658))
+            with self.assertRaises(ValueError):
+                take(request, "Ankara")
+            arm(request, rows)
+            clock.return_value = 400
+            with self.assertRaises(ValueError):
+                take(request, "Ankara")
+
+
+    def test_selected_page_requires_exact_wiki_identity_and_clean_excerpt(self):
+        from urllib.parse import parse_qs, urlsplit
+        from jarvis import browser_session as reader
+
+        original = dict(ns=0, pageid=77658, title="Ankara", extract="Verified public introduction.")
+        for changes in ({}, {"pageid": 77659}, {"title": "Different"}, {"ns": 1},
+                        {"missing": True}, {"extract": None}):
+            with self.subTest(changes=changes), patch.object(reader, "_wiki_json",
+                    return_value={"query": {"pages": [{**original, **changes}]}}) as fetch:
+                if changes:
+                    with self.assertRaises(ValueError):
+                        reader._read_wiki_result("Ankara", 77658)
+                else:
+                    self.assertEqual(reader._read_wiki_result("Ankara", 77658),
+                                     "https://tr.wikipedia.org/wiki/Ankara\nVerified public introduction.")
+                path = urlsplit(fetch.call_args.args[0])
+                self.assertEqual(path.path, "/w/api.php")
+                self.assertEqual(parse_qs(path.query)["pageids"], ["77658"])
+                self.assertNotIn("redirects", parse_qs(path.query))
 
 
     def test_single_owned_profile_and_exact_cleanup(self):

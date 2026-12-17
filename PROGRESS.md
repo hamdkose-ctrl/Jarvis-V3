@@ -17,6 +17,8 @@
 - Secilen baglantiyi okuma: yazili istekte tam etiketle secilen ayni site hedefi okunuyor; hedef URL ve alinti ekranda. Baska alan adi, ayni sayfaya donus, sorgu, belirsizlik ve yonlendirme reddediliyor. Gercek IANA kaynak ve hedefiyle normal yazili giristen PASS (kontrollu Brain, gercek ag ve yalitilmis Chrome). 169 ilgili Windows testi PASS. Canli model ve GitHub CI yapilmadi.
 - Arama dilimi: yazili istekte acik Turkce Vikipedi adresi ve tam tirnakli sorgu bulunursa [belgelenmis MediaWiki REST aramasi](https://www.mediawiki.org/wiki/API:REST_API/Reference/en) tek HTTPS istegiyle en fazla bes baslik/adres getiriyor. Yalniz ekran; ham ozet, otomatik acma ve kalici kayit yok.
 - Kanit: normal yazili yoldan sentetik Ankara sorgusu gercek serviste 5 sonuc ve tam 1 GET (kontrollu Brain); 171 ilgili Windows testi PASS. Guncel CI/canli model kaniti yok. Sirada sonuc seciminin gozlenen listeye baglanmasi; form, genel web aramasi ve YouTube acik.
+- Secim dogrulandi: son listenin tam basligi ayni oturumda 180 saniye ve bir kullanim siniriyla bagli. [TextExtracts](https://www.mediawiki.org/wiki/Extension:TextExtracts) ile kimlik ve baslik eslesiyorsa kisa alinti ve kaynak gosteriliyor. Gercek Ankara arama + secim: 2 GET, tek alinti; uydurma ve tekrarlanan secimde ek ag istegi yok. Kontrollu Brain; 174 ilgili Windows testi. GitHub CI ve canli model yok. Siradaki 14.1 aciklari: genel arama, izinli form ve genel sekme yonetimi.
+
 
 ## 13 — kapanış kabulü
 

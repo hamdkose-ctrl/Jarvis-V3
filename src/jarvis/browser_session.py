@@ -15,6 +15,7 @@ import re
 import socket
 import ssl
 from threading import Lock, current_thread
+from time import monotonic
 from urllib.parse import quote, urlencode, urlsplit
 
 from .browser_observation import observe_document, observe_public_links, observe_public_region
@@ -34,6 +35,8 @@ _MAX_QUOTE = 320
 _SEARCH_HOST = "tr.wikipedia.org"
 _SEARCH_SITE = f"https://{_SEARCH_HOST}/"
 _SEARCH_LIMIT = 5
+_SEARCH_LIFETIME_S = 180
+_WIKI_AGENT = "JarvisV3/0.1 (desktop public search)"
 
 
 def _playwright():
@@ -182,7 +185,15 @@ BROWSER_SEARCH = Capability(
     Support.SUPPORTED, (ArgumentSpec("url", ValueKind.TEXT), ArgumentSpec("query", ValueKind.TEXT)),
     ValueKind.TEXT, EffectKind.READ_ONLY,
 )
-_BROWSER_CAPABILITIES = (BROWSER_CHECK, BROWSER_READ, BROWSER_LINK, BROWSER_READ_LINK, BROWSER_SEARCH)
+BROWSER_SEARCH_RESULT = Capability(
+    "web.read_turkish_wikipedia_result", "web", "web",
+    "Read a result from the latest local Turkish Wikipedia search only when the user "
+    "explicitly asks to read/open its exact double-quoted title. This is a new direct read, not a goal continuation.",
+    Support.SUPPORTED, (ArgumentSpec("title", ValueKind.TEXT),), ValueKind.TEXT, EffectKind.READ_ONLY,
+)
+_BROWSER_CAPABILITIES = (
+    BROWSER_CHECK, BROWSER_READ, BROWSER_LINK, BROWSER_READ_LINK, BROWSER_SEARCH, BROWSER_SEARCH_RESULT,
+)
 BROWSER_CAPABILITY_IDS = tuple(capability.capability_id for capability in _BROWSER_CAPABILITIES)
 
 
@@ -224,6 +235,12 @@ class _PublicHTTPS(HTTPSConnection):
             raise
 
 
+def _quoted_literal(text, value, limit):
+    return (type(value) is str and 0 < len(value) <= limit and value.strip() == value
+            and '"' not in value and value.isprintable() and not contains_secret(value)
+            and ('"' + value + '"') in text)
+
+
 def _allowed_proposal(request, proposal):
     if request.source is not RequestSource.TEXT:
         return False
@@ -231,6 +248,10 @@ def _allowed_proposal(request, proposal):
         return True
     if proposal is None or not request.text:
         return False
+    if proposal.capability_id == BROWSER_SEARCH_RESULT.capability_id:
+        if len(proposal.arguments) != 1 or proposal.arguments[0].name != "title":
+            return False
+        return _quoted_literal(request.text, proposal.arguments[0].value, 180)
     if proposal.capability_id == BROWSER_READ.capability_id:
         names = {"url"}
     elif proposal.capability_id in (BROWSER_LINK.capability_id, BROWSER_READ_LINK.capability_id):
@@ -242,15 +263,11 @@ def _allowed_proposal(request, proposal):
     args = {argument.name: argument.value for argument in proposal.arguments}
     if len(proposal.arguments) != len(names) or args.keys() != names:
         return False
-    if "label" in args:
-        label = args["label"]
-        if (type(label) is not str or not 0 < len(label) <= 100 or label.strip() != label
-                or '"' in label or not label.isprintable() or contains_secret(label)
-                or ('"' + label + '"') not in request.text):
-            return False
+    if "label" in args and not _quoted_literal(request.text, args["label"], 100):
+        return False
     url = args["url"]
     if "query" in args and (url != _SEARCH_SITE or not _valid_public_query(args["query"])
-                            or ('"' + args["query"] + '"') not in request.text):
+                            or not _quoted_literal(request.text, args["query"], 100)):
         return False
     try:
         _public_url_parts(url)
@@ -312,17 +329,20 @@ def _search_rows(rows):
     if type(rows) is not list or len(rows) > _SEARCH_LIMIT:
         raise ValueError("invalid search result list")
     seen = set()
+    ids = set()
     for row in rows:
-        if type(row) is not list or len(row) != 2:
+        if type(row) is not list or len(row) != 3:
             raise ValueError("invalid search row")
-        title, key = row
+        title, key, page_id = row
         if (type(title) is not str or not 0 < len(title) <= 180 or not title.isprintable()
                 or title != title.strip() or any(ch in title for ch in "<>") or contains_secret(title)
                 or type(key) is not str or not 0 < len(key) <= 180 or not key.isprintable()
                 or key in (".", "..") or any(ch in key for ch in "/\\:%?#<>")
-                or key != key.strip() or contains_secret(key) or key in seen):
+                or key != key.strip() or contains_secret(key) or key in seen
+                or type(page_id) is not int or not 0 < page_id <= 2**53 - 1 or page_id in ids):
             raise ValueError("unverified search row")
         seen.add(key)
+        ids.add(page_id)
     return rows
 
 
@@ -330,18 +350,13 @@ def _search_turkish_wikipedia(query):
     if not _valid_public_query(query):
         raise ValueError("unsupported public search query")
     path = "/w/rest.php/v1/search/page?" + urlencode({"q": query, "limit": _SEARCH_LIMIT})
-    body = _fetch_public_body(_SEARCH_HOST, path, media="application/json",
-                              user_agent="JarvisV3/0.1 (desktop public search)")
-    try:
-        payload = json.loads(body)
-    except RecursionError as error:
-        raise ValueError("invalid search response") from error
+    payload = _wiki_json(path)
     if type(payload) is not dict or type(payload.get("pages")) is not list:
         raise ValueError("search results unavailable")
     pages = payload["pages"]
     if len(pages) > _SEARCH_LIMIT or any(type(page) is not dict for page in pages):
         raise ValueError("invalid search response")
-    rows = _search_rows([[page.get("title"), page.get("key")] for page in pages])
+    rows = _search_rows([[page.get("title"), page.get("key"), page.get("id")] for page in pages])
     # Excerpts, arbitrary URLs and other untrusted response data never leave this adapter.
     return json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
 
@@ -357,7 +372,44 @@ def _decode_search_rows(value):
 
 def render_public_search(value):
     rows = _decode_search_rows(value)
-    return tuple(f"{title} - {_SEARCH_SITE}wiki/{quote(key, safe='')}" for title, key in rows)
+    return tuple(f"{title} - {_wiki_page_url(key)}" for title, key, _ in rows)
+
+
+def _wiki_page_url(key):
+    return _SEARCH_SITE + "wiki/" + quote(key, safe="")
+
+
+def _wiki_json(path):
+    body = _fetch_public_body(_SEARCH_HOST, path, media="application/json", user_agent=_WIKI_AGENT)
+    try:
+        return json.loads(body)
+    except RecursionError as error:
+        raise ValueError("invalid wiki response") from error
+
+
+def _read_wiki_result(key, page_id):
+    """Read only the verified search row, by ID, without following a redirect."""
+    path = "/w/api.php?" + urlencode(dict(action="query", prop="extracts", pageids=page_id,
+                                           exintro=1, explaintext=1, exchars=_MAX_QUOTE,
+                                           format="json", formatversion=2))
+    payload = _wiki_json(path)
+    query = payload.get("query") if type(payload) is dict else None
+    pages = query.get("pages") if type(query) is dict else None
+    if type(pages) is not list or len(pages) != 1 or type(pages[0]) is not dict:
+        raise ValueError("wiki page unverified")
+    page = pages[0]
+    title, extract = page.get("title"), page.get("extract")
+    if (type(page.get("pageid")) is not int or page["pageid"] != page_id or page.get("ns") != 0
+            or "missing" in page or "invalid" in page or type(title) is not str
+            or title.replace(" ", "_") != key or type(extract) is not str):
+        raise ValueError("wiki page identity changed")
+    words = extract.split()[:20]
+    while words and len(" ".join(words)) > _MAX_QUOTE:
+        words.pop()
+    excerpt = " ".join(words)
+    if not _valid_excerpt(excerpt) or not excerpt.isprintable():
+        raise ValueError("wiki excerpt unverified")
+    return _wiki_page_url(key) + "\n" + excerpt
 
 
 def _read_public_excerpt(url):
@@ -412,11 +464,39 @@ def _evidence(correlation, proposal, value):
 class BrowserWorker:
     """Run one authorized desktop read through Core's existing dispatch."""
 
+    def __init__(self):
+        self._search_lock = Lock()
+        self._search_offer = None
+
+    @staticmethod
+    def _request_scope(request):
+        return request.profile_id, request.owner_id, request.session_id
+
+    def clear_search_results(self):
+        with self._search_lock:
+            self._search_offer = None
+
+    def offer_search_results(self, request, value):
+        """Only the verified desktop receipt may populate the local, short-lived list."""
+        rows = _decode_search_rows(value)
+        with self._search_lock:
+            self._search_offer = (self._request_scope(request), monotonic() + _SEARCH_LIFETIME_S, rows)
+
+    def _take_search_choice(self, request, title):
+        with self._search_lock:
+            offer = self._search_offer
+            if offer is None or offer[0] != self._request_scope(request) or monotonic() >= offer[1]:
+                raise ValueError("no current search result list")
+            matches = [(key, page_id) for name, key, page_id in offer[2] if name == title]
+            if len(matches) != 1:
+                raise ValueError("search result title missing or ambiguous")
+            self._search_offer = None
+            return matches[0]
+
     async def run(self, authorization, *, correlation):
         return await asyncio.to_thread(self._read, authorization, correlation)
 
-    @staticmethod
-    def _read(authorization, correlation):
+    def _read(self, authorization, correlation):
         proposal = authorization.proposal
 
         def failure():
@@ -439,6 +519,9 @@ class BrowserWorker:
             elif authorization.capability == BROWSER_SEARCH:
                 args = {arg.name: arg.value for arg in proposal.arguments}
                 value = _search_turkish_wikipedia(args["query"])
+            elif authorization.capability == BROWSER_SEARCH_RESULT:
+                key, page_id = self._take_search_choice(authorization.request, proposal.arguments[0].value)
+                value = _read_wiki_result(key, page_id)
             elif authorization.capability == BROWSER_READ_LINK:
                 args = {arg.name: arg.value for arg in proposal.arguments}
                 destination, excerpt = _read_linked_excerpt(args["url"], args["label"])
@@ -468,6 +551,12 @@ class BrowserWorker:
             except ValueError:
                 return False
             value_ok = True
+        elif authorization.capability == BROWSER_SEARCH_RESULT:
+            if type(result.value) is not str:
+                return False
+            url, separator, excerpt = result.value.partition("\n")
+            value_ok = (bool(separator) and url.startswith(_SEARCH_SITE + "wiki/")
+                        and _valid_excerpt(excerpt))
         elif authorization.capability == BROWSER_READ_LINK:
             args = {arg.name: arg.value for arg in authorization.proposal.arguments}
             value_ok = _valid_linked_excerpt(args.get("url"), result.value)

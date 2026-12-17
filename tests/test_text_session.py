@@ -301,7 +301,7 @@ class DesktopSessionTests(unittest.TestCase):
 
         site = "https://tr.wikipedia.org/"
         target = site + "wiki/Ankara"
-        result = '[["Ankara","Ankara"]]'
+        result = '[["Ankara","Ankara",77658]]'
         question = f'Search {site} for "Ankara".'
         route = ModelRoute("fixture", "local-test", ModelAccess.LOCAL)
         for request_text, url, query, returned, accepted, shown in (
@@ -309,7 +309,7 @@ class DesktopSessionTests(unittest.TestCase):
             (question, site, "Izmir", result, False, False),
             ('Search for "Ankara".', site, "Ankara", result, False, False),
             (question, "https://en.wikipedia.org/", "Ankara", result, False, False),
-            (question, site, "Ankara", '[["Ankara","Special:Random"]]', True, False),
+            (question, site, "Ankara", '[["Ankara","Special:Random",77658]]', True, False),
             (question, site, "Ankara", '[]', True, False),
         ):
             with (self.subTest(url=url, query=query, returned=returned),
@@ -357,6 +357,64 @@ class DesktopSessionTests(unittest.TestCase):
                 self.assertEqual(len(calls), 1)
                 self.assertNotIn(target, repr(memory.history(conversation)) + out.getvalue() + calls[0])
 
+
+    def test_public_search_choice_only_reads_one_current_bound_result(self):
+        from unittest.mock import Mock
+
+        site="https://tr.wikipedia.org/"
+        target=site+"wiki/Ankara"
+        calls=[]
+        entries=[
+            (f'{site} sitesinde "Ankara" ara.', "web.search_turkish_wikipedia",
+             [dict(name="url",value=site),dict(name="query",value="Ankara")]),
+            ('Sonuclar arasindan "Olmayan Sonuc" sayfasini oku.',"web.read_turkish_wikipedia_result",
+             [dict(name="title",value="Olmayan Sonuc")]),
+            ('Sonuclar arasindan "Ankara" sayfasini oku.',"web.read_turkish_wikipedia_result",
+             [dict(name="title",value="Ankara")]),
+            ('Sonuclar arasindan "Ankara" sayfasini tekrar oku.',"web.read_turkish_wikipedia_result",
+             [dict(name="title",value="Ankara")]),
+        ]
+        route=ModelRoute("fixture","local-test",ModelAccess.LOCAL)
+        class Model:
+            async def generate(self,route,call,*,credential):
+                request,key,args=entries[len(calls)]
+                calls.append(repr(call.messages))
+                payload=dict(kind="task",intent=request,relation="new",task_shape="direct",domain_id="web",
+                             expert_id="web",references=[],missing_fields=[],memory_question=False,reply="fixture",
+                             action=dict(capability_id=key,arguments=args))
+                return ModelReply(route.model_id,json.dumps(dict(schema_version=1,kind="brain_decision",payload=payload)))
+        with tempfile.TemporaryDirectory() as root:
+            profile=ProfilePaths(Path(root)/"fixture")
+            memory=Memory(profile)
+            conversation=memory.create_conversation(datetime.now(timezone.utc))
+            desktop=DesktopSession(Mock())
+            desktop.view=Mock()
+            def config(origin,*_):
+                desktop._text_origin=origin
+            def requests():
+                for text,*_ in entries:
+                    desktop._busy=False
+                    self.assertTrue(desktop._submit(text))
+                    yield desktop._requests.get_nowait()
+            desktop.configure,desktop.requests=config,requests
+            hub=ProviderHub((ProviderBinding(route,Model(),(ModelClass.BRAIN,)),))
+            pages = {"pages":[{"id":77658,"key":"Ankara","title":"Ankara"}]}
+            extract = {"query":{"pages":[{"pageid":77658,"ns":0,"title":"Ankara","extract":"Public fixture."}]}}
+            with redirect_stdout(io.StringIO()) as out, patch("jarvis.browser_session._wiki_json",
+                                                              side_effect=(pages, extract)) as fetch:
+                self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop, route=route,
+                                              conversation_id=conversation), 0)
+                self.assertEqual(fetch.call_count, 2)
+                self.assertIn("pageids=77658", fetch.call_args.args[0])
+            replies=[]
+            while not desktop._events.empty():
+                kind,value=desktop._events.get_nowait()
+                if kind=="reply":
+                    replies.append(value)
+            self.assertEqual(sum(target in value for value in replies), 2)
+            self.assertEqual(sum("Kaynak: " + target in value for value in replies), 1)
+            self.assertEqual(len(calls),4)
+            self.assertNotIn(target, repr(memory.history(conversation)) + out.getvalue() + "".join(calls))
 
     def test_written_browser_check_verifies_only_an_isolated_blank_page(self):
         from contextlib import contextmanager
