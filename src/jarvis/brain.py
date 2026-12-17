@@ -70,7 +70,7 @@ def system_prompt(catalog: Catalog, context: ConversationContext, *, include_exa
         "method nasıl yapılacağını öğrenme; example varsayımsal gösterim; explanation diğer açıklamalar; "
         "audit geçmiş işlem/sonuç denetimi. task işlem/dış bilgi isteği veya mevcut görev kontrolü; "
         "rica/soru da task olabilir; araç veya kayıt yokluğu task niyetini sohbet yapmaz. "
-        "task/conditional_task dışındaki türlerde relation=new, task_shape/action/local_effect=null. "
+        "task/conditional_task dışındaki türlerde task_shape/action/local_effect=null. "
         "Aktarma yanında uygulama isteniyorsa, olumsuz sınırla birlikte "
         "olumlu iş isteniyorsa olumlu hedef task. conditional_task yalnız gerçekleşmemiş koşula bağlı "
         "gerçek gelecek işi; relation=new, task_shape=scheduled, action/local_effect=null, mevcut goal kontrolü yok. "
