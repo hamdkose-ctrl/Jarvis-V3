@@ -261,6 +261,8 @@ REQUIRED_TESTS = frozenset({
     "test_worker.WorkerTests.test_dispatch_rejects_unbound_authorization_before_worker",
     "test_brain.BrainPromptTests.test_prompt_exposes_typed_action_schema_to_model",
     "test_brain.BrainPromptTests.test_compact_prompt_removes_only_examples",
+    "test_brain.BrainPromptTests.test_revised_prompt_keeps_intent_independent_of_tool_availability",
+    "test_brain.BrainDecideTests.test_user_reminder_preserves_negation_and_method_boundaries",
     "test_application.ApplicationTests.test_natural_read_uses_worker_receipt_instead_of_model_claim",
     "test_application.ApplicationTests.test_voice_final_uses_same_brain_core_and_clock_receipt_without_write_authority",
     "test_application.ApplicationTests.test_released_and_raw_voice_cannot_write_windows_state",
