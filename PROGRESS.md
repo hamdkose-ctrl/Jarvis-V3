@@ -1,15 +1,23 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 17 Aralık 2026 · #51 birleşti; Aşama 13 Brain bağlantısı ve kapanış kabulü açık. Aşama 14 beklemede.
+**Güncelleme:** 17 Aralık 2026 · Aşama 13 kabulü 5/5. Ana dala geçiş #52'nin son Windows doğrulamasına bağlı.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
 | Alan | Değer |
 |---|---|
-| Son tamamlanan aşama | 12 — Hafıza ve kişisel uyum |
-| Sıradaki entegrasyon | 13 — normal sohbetten Brain, Core ve Windows Worker kabulü |
+| Kabulü tamamlanan son aşama | 13 — Windows masaüstü uzmanı |
+| Sıradaki entegrasyon | 14 — Web, YouTube, araştırma ve analiz; #52 ana dala alındıktan sonra |
 
-## 13 — kapanış için açık bağlantı
+## 13 — kapanış kabulü
+
+- [#52](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/52), #51'in tipli Windows temelini normal yazılı Jarvis isteğine bağlar. Denetlenen kod SHA'sı: `733cff15004b5e076e0c7be2946f3a568dc9d21c`. [Bu SHA'nın Windows raporu](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/50093724887/job/154446518865): 542 başarılı, 1 beklenen atlama, 0 hata; 8/8 doğrulama ve iki çıkış kodu 0. Bağımsız izole sınama 18/18; 13.1–13.5 kabulü 5/5. D13-004 kapandı; eski dosyanın doğrulama teklifi yeni aktarımda geçersizdir.
+- Gerçek Windows, canlı model: önceki #52 adayında tek yazılı istekle Hesap Makinesi → birebir geçici dosya → Not Defteri tam yol doğrulaması; tek açma, Core 2/2. Denetlenen kod sürümünde yazılı Actions menüsü komutu doğru Windows menüsünü açtı ve doğruladı.
+- Gerçek Windows, kontrollü doğru model kararı: yazılı istek ve yerel onayla iki alan Ankara / 621 oldu. Bursa / 947 önizlemesi iptal edilince iki değer ve komşu alan değişmedi. Canlı Gemini aynı form niyetini bazı denemelerde plan olarak yorumladı; bu, Jarvis'in doğru karar altındaki yürütmesinden ayrı model kalitesi bulgusudur.
+- Tek Brain, Core yetkisi, Scheduler ve Windows Worker korunur. Önizleme işlem izni değildir. Bu kabul tüm masaüstü araçlarının sınırsız doğal dil kontrolüne açıldığı anlamına gelmez.
+- Bu kayıt çalışma zamanı kodunu değiştirmez. Son belge SHA'sı önceki CI'yı devralmaz: birleştirmeden önce aynı Windows doğrulaması güncel tam HEAD'de geçmelidir.
+
+## 13 — önceki geliştirme kayıtları (tarihî; güncel kabul yukarıda)
 
 - Aktif 13.3 kabul: 1669c9a gercek Gemini ve Hesap Makinesiyle dosyayi birebir kaydetti; Windows tek Not Defteri acma istegini kabul etti ama hedef on planda dogrulanmadi. Core UNKNOWN, tekrar yok. Yerel duzeltme secili sekme icin var olan Acilani dogrula secenegini yalniz guncel ve kaydi kanitli planin belirsiz sonucuna bagladi. Eski sonuclar guncel dosyayi ezmez; tiklama ikinci acma veya yeni islem makbuzu uretmez. 97 Windows oturum/Scheduler testi ve ek masaustu dugme testi gecti. Gercek secili sekme yolu ve kullanici kabulunun tamamlanmasi acik.
 
@@ -40,14 +48,14 @@
 - **12 ayrı performans doğrulaması:** PR #43 test edilen `f56ac90d7d60b3aec49afefe4e0fda72b1c1361a`, ana dal `05b3861170c12114e9c0459074d7393536c32317`. Windows #49664152289: 441 başarılı, 1 beklenen atlama, 0 hata. 5.000 sentetik kayıt ve 14 ortak karşıt senaryo; doğrudan okuma medyanı 44,70→16,66 ms, sonuçlar aynı. Güncel kayıt ve unutma kontrolü korunur.
 - **12.4 araştırma kararı:** Gerçek yerel Qwen ile doğru niyet kontrollü girişte üç sentetik örnekte bellek yok/tek geçmiş 1/3, tüm geçmiş 2/3, seçilmiş geçmiş 3/3. Doğal model çağrılarında geçerli karar ve kendiliğinden geniş hafıza seçimi sınırlı kaldı. Groq/Gemini/Cloudflare kıyası kota ve erişim nedeniyle kısmi; model kazananı ilan edilmedi. Bunlar küçük analog deneylerdir, araştırma sonuçlarının birebir tekrarı değildir. Üretime yeni motor, ağırlık eğitimi, ek çağrı veya rota eklenmedi.
 - **00–11 geriye dönük devir:** #44 ana dal `a600e4e`, son Windows koşusunda 447 başarılı test (#49671953087), bağımsız 13/13. #45 ana dal `40d3ac8`, Windows 447 başarılı (#49674533084). #46 ana dal `113a1d1`, test edilen `fb5a0e9`: Windows 450 başarılı (#49677622586), bağımsız 12/12. #44/#46 için kalıcı sonuç, iptal ve iki sürücünün farklı bitiş sıralarında tek teslim korundu. Eski kayıtlar kişisel veriye veya yazma yetkisine dönüştürülmez.
-- **13.1 ilk adım:** #32 hazırlığı `42472eabed8ce6c96845270e92aff546d12bbb95` eski tabanda; eski CI güncel ana dala taşınmaz. Önce salt okunur Win32/UIA gözlemini ayır ve güncel WindowsDevice ile karşılaştır. Gerçek Not Defteri/Hesap Makinesi veya izole eşdeğerinde doğru pencere, benzer/iki pencere, odak ve eski kimlik; hiçbir tıklama, yazma veya yetki değişimi yok. 13.2’ye geçmeden gerçek 13.1 kabulü gerekli.
+- **13.1 ilk adım (tarihî hazırlık):** #32 hazırlığı `42472eabed8ce6c96845270e92aff546d12bbb95` eski tabanda; eski CI güncel ana dala taşınmaz. Önce salt okunur Win32/UIA gözlemini ayır ve güncel WindowsDevice ile karşılaştır. Gerçek Not Defteri/Hesap Makinesi veya izole eşdeğerinde doğru pencere, benzer/iki pencere, odak ve eski kimlik; hiçbir tıklama, yazma veya yetki değişimi yok. 13.2’ye geçmeden gerçek 13.1 kabulü gerekli.
 - **Açık bırakılanlar:** D05-04 Core–Scheduler bağlantıları mevcut; ayrı izin/görev otoritesi yok. Kullanıcı kararı: 13’te somut engel olmadıkça ayırma. D11-03 arka plan sonucunun sesli okunması açık; yazılı sonuç korunur. Otomatik sesle durdurma, kısa komutlar ve ilk hece kabulü 21.6’da kalır.
 
 - **13 gercek Not Defteri kabul yardimcisi:** scripts/check_notepad_save_windows.py --prepare yalniz sentetik tek kullanimlik dosya acar; --save ID dogrulanmis secili sekmede yazar, sahipli Kaydet menusunu cagirir ve diski Jarvis ile tekrar dogrular. Gercek Windows'ta yazma, kaydetme ve disk okuma gecti; ayni dosya ikinci kez ve rastgele yol reddedildi. Uretim yetenegi degildir; mevcut belgelere yazma, otomatik uygulama gecisi ve 13 kabul kapanisi acik.
 
 - **13.5 gercek Hesap Makinesi ekran olcumu:** Dogrulanmis paket/cerceve/icerik ile ayni pencerede UIA sonuc metni 0 degerini iki kez dogruladi. Bellekte 502x810 bilesik pencere yakalamasi 5,59 ms; yerel Turkce OCR 9,81 ms: Standart modu buldu, gosterge bolgesindeki 0 ve uygulama basligi bulunamadi. Klasik yakalama iki kipte bos uretmisti. Bu tek ornek, kullanici arayuzu veya OCR genellemesi degil. Buna dayanarak OCR basari kaniti veya eylem yetkisi yapilmadi. Gorsel model calistirilmadi; ekran resmi/metin diske ya da baska servise aktarilmadi.
 
-## 13 aktif ekran kabul karti (17 Aralik, yerel devir)
+## 13 ekran kabul kartı (tarihî yerel devir)
 
 - **13.3 Not Defteri tekrar dogrulamasi:** Ilk acma isteginin sonucu belirsiz kalsa bile ayni kayit icin ikinci acma yapilmaz. Mevcut dugme Acilani dogrula olarak degisir; yalniz acik Not Defteri sekmesinin tam yolu ile guvenli sabitlenen dosya ve icerik tekrar dogrulanir. Ilk Worker sonucu geriye donuk basariya cevrilmez, yeni yazma veya acma yok. Guvenli ret ve tek acma karsi senaryosu Windows odakli paketinde PASS (89). Gercek Not Defteri ilk istek ve farkli DPI yazma kabulu acik.
 
@@ -74,7 +82,7 @@
 
 - Actions #49954100552, test edilen `735705f`: dosya hedefi onayina gelmeden WindowsDevice ust dizin yolunun kesin karsilastirmasinda hata (windows_device.py:1639). Duzeltme yalniz dogrulayicinin test surecine ait gecici klasoru, mevcut tekil ve cozumlenmis calisma alaninda olusturuyor. Uretim dosya korumasi ve zorunlu test politikasi degismedi. Gunluk/ozel yol rapora eklenmedi. Sonraki adim: yeni tam SHA'da yerel paket ve GitHub Windows Actions; merge onayi ayri.
 
-## 13.1 - Windows pencere gozlemi (aktif)
+## 13.1 — Windows pencere gözlemi (tarihî)
 
 - Taban 28ebabd, eski hazirlik #32 degistirilmedi. Yerel Win32/UIA denemesi ayni baslikli iki yapay pencereyi ayirdi, yanlis sureci ve kapanan pencereyi reddetti. WPF giris kutusunu icerigini acmadan buldu. Bu ilk gercek Windows gozlemi urun komutu kabulunden ayridir.
 - Yazili komut icin ayni Core ve WindowsWorker uzerinden dar, salt okunur kontrol sayimi eklendi. Sadece dogrulanmis on plan penceresi; baslik, pencere yolu, kontrol kimligi, isim veya deger cevapta yok. Odak kaymasi ve eksik agac basari sayilmaz. Core/Scheduler, tiklama/yazma ve OCR/VLM degismedi.
@@ -83,7 +91,7 @@
 - Gerçek uygulama denemesi (a6872c9): Karakter Eşlem öndeyken Jarvis gerçek pencere kimliğini doğruladı ve 13 öğe saydı. İkinci koşuda gerçek UIA okumasından sonra test penceresi küçültüldü ve Windows odağı gerçekten değişti. Deneyde son doğrulamayı yakalamak için kısa bir bekleme vardı; üretim kodu değişmedi. Jarvis eski sonucu göstermedi (çıkış 1, sayı yok). Hesap Makinesi'nde erişilebilirlik durumu alınamadı; ikinci uygulama kabulü verilmedi.
 - İkinci gerçek uygulama (aynı a6872c9 üretim kodu): Renk Yönetimi öne alındığında Jarvis doğru süreç ve pencereyi doğruladı, 17 görünür öğe bildirdi (çıkış 0). Karakter Eşlem'de 13 öğe ve odak değişiminde eski sonucu reddetme kanıtı korunuyor. Renk ayarı değiştirilmedi; test penceresi kapatıldı. Bu, iki gerçek uygulamada yazılı salt-okunur dilimin yerel kabulüdür; PR/CI veya canlı ses kabulü değildir.
 
-## 13.2 — işleme bağlı hedef doğrulama (aktif)
+## 13.2 — işleme bağlı hedef doğrulama (tarihî)
 
 - **13.2/13.3 aktif devir (16 Aralık):** Yerel ef96b2e tabanındaki boş odak düzeltmesi ve yalnız gerçek Hesap Makinesi rakam tuşuna izin veren pc.invoke_calculator_digit test dalında. Mevcut CLI/Core/Windows Worker tek izin verir; pencere ve alt süreç ile düğme ve salt okunur CalculatorResults kimliği kontrol edilir. Sonuç zaten varsa işlem başlamaz; değişmiş/yanlış hedef kabul edilmez. Gerçek geçici Windows Hesap Makinesi penceresinde 0→1 ve son kodda 1→12 doğrulandı; aynı 12 beklenerek tekrarlanan komut reddedildi, ekran 12 kaldı, eski değer reddedildi. Yerel dar paket 85 koştu: 84 başarılı, 1 beklenen atlama, hata yok. Bağımsız denetim/PR/CI/merge yok. Not Defteri: yeni geçici dosya gerçek uygulamada açıldı. İlk deneme doğru test sekmesi hazır değilken yazma yapmadı; sekme hazır olunca yazma, Kaydet ve tam disk okuması geçti. Arka plandan dönüş ölçümünde aynı kaynak odak kaldı ve Windows SetForegroundWindow doğrudan False döndürdü. Açık ret için dürüst yönerge eklendi; odak karışırsa sonuç belirsiz kalır ve iki durumda da otomatik tekrar yok. Ayrı gerçek iki uygulamalı denemede kaydedilmiş test belgesi ve Hesap Makinesi doğrulandı; öndeki Jarvis deney düğmesinden aynı Not Defteri sekmesine dönüldü, aynı dosya diskte korundu. Bu öndeki test düğmesiyle kabul, arka plandan otomatik dönüş veya nihai masaüstü ürün akışı değil. Son yerel dar paket 86 koştu: 85 geçti, 1 beklenen atlama, 0 hata. Kapanış ön denetiminde izin verilirken gelen iptal kontrollü CLI ve gerçek Core ile sınandı: önce 1 yapay etki ve başarı, düzeltmeden sonra 0 etki ve başarı yok. Zorunlu Windows regresyonuna eklendi. Kullanıcıya sunulan normal masaüstü akışı, bağımsız kabul ve GitHub CI açık; arka plandan otomatik odak kabul edilmedi. Kişisel belgeler ve genel arayüz hedefleri kapsam dışı.
 
@@ -107,7 +115,7 @@
 - 13.5 bağımsız yapay karşılaştırması: Win32 süreç kimliği 5/5 (0,09 ms ortanca); aynı sahipli WPF formunda UIA etiketler 10/10 (395,16 ms ortanca, süreç açılışı dahil); o formun sentetik dökümünde yerel Windows Türkçe OCR 10/10 (yalnız tanıma 2,78 ms ortanca; görüntü alma ve süreç açılışı hariç). Gecikmeler doğrudan eşdeğer değil. Hiçbir görüntü uzak modele gönderilmedi. Tesseract PATH'te yok; VLM gereksinimi bu sentetik örnekte gösterilmedi. Gerçek uygulama karşılaştırması, kaynak tüketimi ve görsel fallback kabulü açık.
 - 0d6f2f5 bağımsız incelemesi sonrasında: gözlenen pencere ve kontrol kimliği 30 saniye içinde kullanılabiliyor; süre aşımı yerel işlem başlatmıyor. Native hazırlık aynı AutomationId'nin tek eşleşmesini istiyor; son UIA bilgisi okunduktan sonra etkiye en yakın noktada odak yeniden sınanıyor. İki bağımsız Windows süreci aynı masaüstü etkisini eşzamanlı alamadı; bu fiziksel koruma, Core ve Scheduler yetkilerinin yerine geçmiyor. Odağı bize ait yapay forma sabitleyen gerçek native testte seçim ve yazma yeniden geçti. Son Windows koşumu: 476 koştu, 475 başarılı, 1 beklenen atlama, 0 hata. 13.2 genel düğme etkisi, kopyala/yapıştır ve çok adımlı arayüz işleri; 13.3 pencere/dosya akışları, 13.4 yerel geri alma, 13.5 gerçek uygulama kıyası açık. PR/CI/merge yok.
 
-## 13.3 — yerel dosya doğrulaması (hazırlık; gerçek 13.2 kabulü açık)
+## 13.3 — yerel dosya doğrulaması (tarihî hazırlık)
 
 - 16 Aralık: açık tipli pc.save_new_text, mevcut CLI → Core → Windows Worker → doğrulanmış makbuz yoluna bağlı. Yalnız sabit yerel diskte açıkça seçilmiş yeni .txt ve stdin'den tek satır; uzak sürücü, özel/yeniden yönlenen üst dizin, göreli hedef, mevcut dosya ve izinsiz işlem reddedilir. Üst dizinler işlem bitene kadar taşınmaya karşı tutulur. Dosya benzersiz oluşturulur, diske yazılır, ayrı okuma ile aynı kimlik ve içerik doğrulanır. Model kartı veya yeni yetki yolu yok. İçerik geçici deneme çıktısında, geçmişinde ve kaydında görülmedi. İlk hedef testinde yetenek yoktu; eklendikten sonra Türkçe içeriğin birebir kaydı, mevcut dosyanın korunması, geçersiz yol ve izin reddi geçti. Tam yerel Windows: 486 koştu, 485 başarılı, 1 beklenen atlama. Bu dosya açma arayüzü veya Not Defteri kabulü değildir; pencere/uygulama geçişi, iki uygulamalı akış, iptal, 13.4 ve 13.5 açık. CI, push ve merge yok.
 
