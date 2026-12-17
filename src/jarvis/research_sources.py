@@ -42,6 +42,8 @@ def collect_sources(urls, topic, read):
             records.append(record)
     if len(records) == 2 and all(item is not None for item in records) and _different_values(*records):
         rows[0]["comparison"] = "different_values"
+    elif len(observations) == 2 and _different_estimates(*rows):
+        rows[0]["comparison"] = "different_estimates"
     if len(observations) == 2 and (relation := _source_relation(*observations)):
         rows[0]["relation"] = relation
     return rows
@@ -88,6 +90,34 @@ def _observed_record(observation, topic):
 def _different_values(first, second):
     left, right = _typed_record(first), _typed_record(second)
     return left is not None and right is not None and left[0] == right[0] and left[1] != right[1]
+
+
+_ESTIMATE = re.compile(
+    r"(?<![\w\\])(?P<symbol>[A-Z][A-Za-z0-9_]{0,11})[ \t]*=[ \t]*"
+    r"(?P<paren>\()?[ \t]*(?P<value>[+-]?[0-9]{1,12}(?:\.[0-9]{1,8})?)[ \t]*"
+    r"(?:\\pm|\+-|\u00b1)[ \t]*(?P<error>[0-9]{1,12}(?:\.[0-9]{1,8})?)[ \t]*"
+    r"(?(paren)\))[ \t]*\$?[ \t]*(?P<unit>[A-Za-z]{1,8}(?:/[A-Za-z]{1,8}){0,3}|%)"
+    r"(?![\w/%^*])"
+)
+
+
+def _reported_estimate(quote):
+    matches = tuple(islice(_ESTIMATE.finditer(quote), 2))
+    if len(matches) != 1:
+        return None
+    match = matches[0]
+    if Decimal(match["error"]) <= 0:
+        return None
+    symbol = re.sub(r"_(?=[0-9]+$)", "", match["symbol"])
+    return (symbol, match["unit"]), Decimal(match["value"])
+
+
+def _different_estimates(first, second):
+    dates = [{value for role, value in row["dates"] if role == "event"} for row in (first, second)]
+    if dates[0] != dates[1] or len(dates[0]) > 1:
+        return False
+    a, b = (_reported_estimate(row["quote"]) for row in (first, second))
+    return a is not None and b is not None and a[0] == b[0] and a[1] != b[1]
 
 
 def _rfc_identity(observation):
@@ -231,7 +261,7 @@ def decode_sources(value, expected_urls):
                 raise ValueError("invalid source relation")
             expected.add("relation")
         if "comparison" in row:
-            if index != 0 or row["comparison"] != "different_values":
+            if index != 0 or row["comparison"] not in ("different_values", "different_estimates"):
                 raise ValueError("invalid source comparison")
             expected.add("comparison")
         status = row.get("status")
@@ -248,9 +278,14 @@ def decode_sources(value, expected_urls):
                 or type(dates) is not list or len(dates) > 6
                 or any(type(item) is not list or len(item) != 2 or not _valid_date(*item) for item in dates)):
             raise ValueError("unverified source evidence")
-    if "comparison" in rows[0] and (rows[1]["status"] != "observed"
-                                    or not _different_values(rows[0]["quote"], rows[1]["quote"])):
-        raise ValueError("unverified source comparison")
+    comparison = rows[0].get("comparison")
+    if comparison is not None:
+        if rows[1]["status"] != "observed":
+            raise ValueError("comparison requires both sources")
+        differs = (_different_values(rows[0]["quote"], rows[1]["quote"])
+                   if comparison == "different_values" else _different_estimates(*rows))
+        if not differs:
+            raise ValueError("unverified source comparison")
     return rows
 
 
@@ -271,6 +306,9 @@ def render_sources(value, expected_urls):
         lines.append("Kaynakların bağımsızlığı doğrulanmadı.")
     if rows[0].get("comparison") == "different_values":
         lines.append("Aynı alan ve zaman için kaynaklar farklı değer bildiriyor; hangisinin doğru olduğu doğrulanmadı.")
+    elif rows[0].get("comparison") == "different_estimates":
+        lines.append("Tahminler aynı birimde farklı değer bildiriyor. Yöntem ve belirsizlik "
+                     "karşılaştırılmadı; bu tek başına kesin çelişki değil.")
     else:
         lines.append("İddiaların uyumu veya çelişkisi doğrulanmadı.")
     for row in rows:

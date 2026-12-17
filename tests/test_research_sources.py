@@ -188,3 +188,31 @@ class ResearchSourcesTests(unittest.TestCase):
                 if expected == "A1=7.25":
                     self.assertNotIn("A1=88", quote)
                     self.assertIn("baseline", quote)
+
+    def test_reported_estimates_are_not_definite_contradictions(self):
+        from jarvis.research_sources import collect_sources, render_sources
+        import json
+        urls = ("https://example.com/team-a", "https://example.org/team-b")
+        now = datetime(2026, 12, 17, tzinfo=timezone.utc)
+        left = r"Result: expansion rate $H_0 = (67.4\pm 0.5)$km/s/Mpc."
+        for right, expected in (
+            ("Result: expansion rate H0=73.04+-1.04 km/s/Mpc.", True),
+            ("Result: expansion rate H0=67.40+-1.04 km/s/Mpc.", False),
+            ("Result: expansion rate H0=73.04+-1.04 m/s/Mpc.", False),
+            ("Result: expansion rate B0=73.04+-1.04 km/s/Mpc.", False),
+            ("Result: expansion rate H0=73.04 km/s/Mpc.", False),
+            ("Result: expansion rate H0=73.04+-1.04 km/s/Mpc; H0=74+-1 km/s/Mpc.", False),
+        ):
+            with self.subTest(right=right):
+                text = dict(zip(urls, (left, right)))
+                def read(url):
+                    return PageObservation(url, url, now, text[url])
+                rows = collect_sources(urls, "expansion rate", read)
+                proof = render_sources(json.dumps(rows), urls)
+                self.assertEqual(rows[0].get("comparison"), "different_estimates" if expected else None)
+                self.assertNotIn("kaynaklar farkl", proof.lower())
+                if expected:
+                    self.assertIn("Tahminler ayn\u0131 birimde farkl\u0131", proof)
+                    self.assertIn("kesin \u00e7eli\u015fki", proof)
+                    self.assertIn("67.4", proof)
+                    self.assertIn("73.04", proof)
