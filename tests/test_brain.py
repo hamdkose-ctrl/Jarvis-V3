@@ -123,6 +123,23 @@ class BrainPromptTests(BrainCase):
         # Developer-only budget for the static, empty-catalog/no-history prompt.
         self.assertLessEqual(len(prompt), 5000)
 
+    def test_local_effect_prompt_matches_available_device_capabilities(self):
+        context = self.ask("Önceki ayarı diğer cihaza da uygula.")
+        for catalog in (Catalog(CapabilityHub()), self.catalog):
+            prompt = system_prompt(catalog, context)
+            self.assertIn("Doğrudan cihaz yeteneği yok: local_effect=null.", prompt)
+            self.assertIn("İsteğin niyetini ve görev şeklini yine belirle.", prompt)
+        device = Capability(
+            "screen.set", "screen", "screen", "Parlaklık ayarla", Support.SUPPORTED,
+            (ArgumentSpec("percent", ValueKind.INTEGER, required=True, requires_request_percent=True),),
+            ValueKind.TEXT, EffectKind.LOCAL_CHANGE, allow_direct_local_text=True,
+            local_level_labels=("ekran",), local_level_subject="screen")
+        catalog = Catalog(CapabilityHub((device,)),
+                          (CatalogEntry("screen.set", "Parlaklık", "Ekranı ayarla"),))
+        prompt = system_prompt(catalog, context)
+        self.assertNotIn("Doğrudan cihaz yeteneği yok", prompt)
+        self.assertIn("set için açık 0–100 tam sayı", prompt)
+
     def test_prompt_exposes_typed_action_schema_to_model(self):
         prompt = system_prompt(self.catalog, self.ask("Please open a.txt"))
         self.assertIn("files.open | (target:text)", prompt)
