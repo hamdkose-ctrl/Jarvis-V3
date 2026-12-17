@@ -17,7 +17,7 @@ from pathlib import Path
 from time import perf_counter
 from uuid import uuid4
 
-from .analysis_worker import WEIGHTED_ANALYSIS, AnalysisWorker, with_weighted_analysis
+from .analysis_worker import WEIGHTED_ANALYSIS, AnalysisWorker, render_analysis, with_weighted_analysis
 from .browser_session import (
     BROWSER_CAPABILITY_IDS, BROWSER_CHECK, BROWSER_FORM_DRAFT, BROWSER_GUARDED_IDS, BROWSER_LINK, BROWSER_READ_LINK,
     BROWSER_RESEARCH_SOURCES, BROWSER_SEARCH, BROWSER_SEARCH_RESULT, BROWSER_TAB_READ,
@@ -905,7 +905,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         )
                         if analysis_display:
                             desktop.reply("Hesap için tüm ölçütleri, ağırlıkları ve her seçeneğin puanlarını yaz."
-                                          if receipt is None else receipt.observed, None)
+                                          if receipt is None else render_analysis(receipt.authorization, receipt.observed), None)
                             continue
                         if local_display:
                             # This display is session-local, never a persisted or model-visible result.

@@ -839,6 +839,7 @@ class DesktopSessionTests(unittest.TestCase):
 
     def test_written_weighted_analysis_uses_only_user_table(self):
         from unittest.mock import Mock
+        from jarvis.web_evidence import PageObservation
 
         capability = "analysis.weighted_compare"
         route = ModelRoute("fixture", "local-test", ModelAccess.LOCAL)
@@ -848,7 +849,8 @@ class DesktopSessionTests(unittest.TestCase):
             "alternatives": [{"name": "A", "scores": {"cost": 0.7, "runtime": 0.4}},
                              {"name": "B", "scores": {"cost": 0.4, "runtime": 0.9}}],
         }
-        for mode in ("valid", "missing", "injected"):
+        urls = ("https://example.com/a", "https://example.org/b")
+        for mode in ("valid", "missing", "injected", "sources", "bad_source", "missing_source"):
             with (self.subTest(mode=mode), tempfile.TemporaryDirectory() as root,
                   redirect_stdout(io.StringIO()) as stdout):
                 profile = ProfilePaths(Path(root) / "fixture")
@@ -856,7 +858,11 @@ class DesktopSessionTests(unittest.TestCase):
                 desktop.view = Mock()
                 memory = Memory(profile)
                 conv = memory.create_conversation(datetime.now(timezone.utc))
-                payload = json.dumps(table)
+                body = dict(table)
+                if mode in ("sources", "bad_source", "missing_source"):
+                    body["research"] = dict(topic="battery", urls=list(urls if mode != "bad_source"
+                                                                      else (urls[0], "https://localhost/")))
+                payload = json.dumps(body)
                 if mode == "missing":
                     payload = payload.replace(', "runtime": 0.9', "")
                 text = "A ve B'yi bu agirliklarla karsilastir: " + payload
@@ -882,14 +888,28 @@ class DesktopSessionTests(unittest.TestCase):
 
                 desktop.configure, desktop.requests = configure, requests
                 hub = ProviderHub((ProviderBinding(route, BrainModel(), (ModelClass.BRAIN,)),))
-                self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop,
-                                              route=route, conversation_id=conv), 0)
+                def read(url):
+                    if url == urls[1] and mode == "missing_source":
+                        raise OSError("offline")
+                    return PageObservation(url, url, datetime.now(timezone.utc), "Quoted battery evidence 7000.")
+                with patch("jarvis.browser_session._read_research_observation", side_effect=read) as fetch:
+                    self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop,
+                                                  route=route, conversation_id=conv), 0)
+                self.assertEqual([call.args[0] for call in fetch.call_args_list],
+                                 list(urls) if mode in ("sources", "missing_source") else [])
                 replies = []
                 while not desktop._events.empty():
                     kind, value = desktop._events.get_nowait()
                     if kind == "reply":
                         replies.append(value)
-                self.assertEqual(any("29/50" in reply and "3/5" in reply for reply in replies), mode == "valid")
+                output = "\n".join(replies)
+                self.assertEqual("29/50" in output and "3/5" in output,
+                                 mode in ("valid", "sources", "missing_source"))
+                if mode in ("sources", "missing_source"):
+                    self.assertIn("Quoted battery evidence 7000.", output)
+                    self.assertIn("varsay", output.lower())
+                    self.assertIn("1/2" if mode == "missing_source" else "2/2", output)
+                self.assertNotIn("Quoted battery evidence 7000.", repr(memory.history(conv)) + stdout.getvalue())
                 self.assertEqual(len(calls), 2 if mode == "injected" else 1)
                 self.assertNotIn("29/50", repr(memory.history(conv)) + stdout.getvalue())
                 self.assertNotIn("Model guessed 99", "\n".join(replies))

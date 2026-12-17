@@ -1,8 +1,13 @@
 """Direct, read-only calculations over the table in the current written request."""
 
+import asyncio
 from hashlib import sha256
+import json
 
-from .analysis_math import evaluate_table, render_evaluation
+from .analysis_math import decode_table, evaluate_table_rows, render_evaluation
+from .browser_session import read_public_research, require_research_urls
+from .datapolicy import contains_secret
+from .research_sources import decode_sources, render_sources
 from .capability import Capability, CapabilityHub, EffectKind, Support, ValueKind
 from .catalog import Catalog, CatalogEntry
 from .core import Instruction
@@ -15,7 +20,8 @@ WEIGHTED_ANALYSIS = Capability(
     "analysis.weighted_compare", "analysis", "analysis",
     "Recompute a weighted comparison from one user-written JSON table in the current request. "
     "Use zero tool arguments. The table needs criteria (name, basis, weight) and alternatives "
-    "(name and scores by criterion). Never supply missing values.",
+    "(name and scores by criterion). Optional research: two explicit public urls and a topic. "
+    "Sources add context only; never supply missing values.",
     Support.SUPPORTED, (), ValueKind.TEXT, EffectKind.READ_ONLY,
 )
 _PROPOSAL = ActionProposal(WEIGHTED_ANALYSIS.capability_id, ())
@@ -52,8 +58,41 @@ def _calculate(authorization):
     if (authorization.capability != WEIGHTED_ANALYSIS or authorization.proposal != _PROPOSAL
             or authorization.correlation is not None):
         raise ValueError("wrong read-only analysis authorization")
-    table = _current_table(authorization.request)
-    return render_evaluation(evaluate_table(table))
+    table = decode_table(_current_table(authorization.request))
+    plan = None
+    if "research" in table:
+        research = table.pop("research")
+        if (type(research) is not dict or research.keys() != {"urls", "topic"}
+                or type(research["urls"]) is not list or type(research["topic"]) is not str
+                or not 0 < len(research["topic"].strip()) <= 100 or contains_secret(research["topic"])):
+            raise ValueError("invalid analysis research request")
+        urls = tuple(research["urls"])
+        require_research_urls(urls)
+        plan = (urls, research["topic"])
+    return render_evaluation(evaluate_table_rows(table)), plan
+
+
+def _decode_result(value):
+    if type(value) is not str or len(value) > 30_000:
+        raise ValueError("invalid analysis result")
+    try:
+        decoded = json.loads(value)
+    except RecursionError as error:
+        raise ValueError("invalid analysis result") from error
+    if (type(decoded) is not dict or decoded.keys() != {"report", "sources"}
+            or type(decoded["report"]) is not str or type(decoded["sources"]) not in (str, type(None))):
+        raise ValueError("invalid analysis result fields")
+    return decoded
+
+
+def render_analysis(authorization, value):
+    result = _decode_result(value)
+    if result["sources"] is None:
+        return result["report"]
+    table = decode_table(_current_table(authorization.request))
+    urls = tuple(table["research"]["urls"])
+    sources = render_sources(result["sources"], urls)
+    return result["report"] + "\n\nKaynaklar bağlam içindir; puanları değiştirmez.\n" + sources
 
 
 def _evidence(correlation, request, text):
@@ -64,8 +103,13 @@ def _evidence(correlation, request, text):
 class AnalysisWorker:
     async def run(self, authorization, *, correlation):
         try:
-            value = _calculate(authorization)
-        except ValueError:
+            report, plan = _calculate(authorization)
+            sources = None
+            if plan is not None:
+                rows = await asyncio.to_thread(read_public_research, *plan)
+                sources = json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
+            value = json.dumps({"report": report, "sources": sources}, ensure_ascii=False, separators=(",", ":"))
+        except (ValueError, OSError):
             return WorkerResult(correlation, WEIGHTED_ANALYSIS.capability_id, ResultStatus.FAILED,
                                 EffectState.NONE, problem=RuntimeProblem("analysis_table_unverified"),
                                 arguments=authorization.proposal.arguments)
@@ -75,8 +119,15 @@ class AnalysisWorker:
     @staticmethod
     def verify(authorization, result):
         try:
-            expected = _calculate(authorization)
+            report, plan = _calculate(authorization)
+            decoded = _decode_result(result.value)
+            if decoded["report"] != report:
+                return False
+            if plan is None:
+                if decoded["sources"] is not None:
+                    return False
+            else:
+                decode_sources(decoded["sources"], plan[0])
+            return result.evidence == _evidence(result.correlation, authorization.request, result.value)
         except ValueError:
             return False
-        return result.value == expected and result.evidence == _evidence(
-            result.correlation, authorization.request, expected)

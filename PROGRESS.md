@@ -55,6 +55,7 @@
 
 - Hazirliktaki agirlikli hesap ayiklanarak alindi. Acik olcut, normalizasyon, agirlik ve ayni tam puan tablosu gerekli; eksik veri, tekrar, sayi disi puan ve sifir toplam agirlik kabul edilmiyor. Hesap kesin kesirlerle; sonuc yeniden hesaplanabiliyor, otomatik kazanan veya kaynak guven iddiasi yok. Ornek A=29/50 ve B=3/5; 71 ilgili Windows testi gecti. Normal Jarvis girisi, kaynakli sentez ve modelin yorumu henuz baglanmadi.
 - 14.4 yazili Jarvis gidisine baglandi: Brain yalniz sifir argumanli analiz niyeti secer, Core mevcut istege yetki verir, AnalysisWorker yazilan acik JSON tablosundan kesin sonucu hesaplar. Alan uydurma, eksik puan veya sahte model argumani sonuc uretmez. Rapor yeniden hesaplanabilir; normal istekte ikinci model cagrisi ve kalici sonuc kaydi yok. Kontrollu Brain ve normal Windows yazi yolu 3 senaryo, 180 ilgili test gecti. Dogal dilden tablo kurma ve kaynakli model aciklamasi acik.
+- Agirlikli analizde istege acikca yazilan iki genel HTTPS kaynak ve konu, mevcut guvenli arastirma okuyucusuyla dogrulaniyor. Kaynaklar ayri baglam; kullanici puanindan hicbir deger degistirilmiyor. Eksik kaynaktan sahte kanit yok, gecersiz adres ciftinde hicbir istek yok. Gercek IANA/RFC 2606, normal Windows yazi girisi ve kontrollu tek Brain ile 29/50 ve 3/5 ayni kaldi; 125 ilgili test gecti. Kaynaklara dayanarak anlam/yorum olusturan model yontemi ve serbest yazidan tablo henüz acik.
 
 ## 13 — kapanış kabulü
 

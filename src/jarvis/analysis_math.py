@@ -164,8 +164,8 @@ def _reject_table_constant(value):
     raise ValueError("nonfinite analysis number")
 
 
-def evaluate_table(value: str) -> Evaluation:
-    """Decode only a user-supplied table; no implicit weights, sources or defaults."""
+def decode_table(value: str) -> dict:
+    """Decode explicit analysis input once without inventing values or defaults."""
     if type(value) is not str or not 0 < len(value) <= 12_000:
         raise ValueError("analysis table is missing or too large")
     try:
@@ -173,6 +173,16 @@ def evaluate_table(value: str) -> Evaluation:
                            parse_float=Decimal, parse_constant=_reject_table_constant)
     except (ValueError, RecursionError, ArithmeticError):
         raise ValueError("invalid analysis table") from None
+    if type(table) is not dict:
+        raise ValueError("expected analysis object")
+    return table
+
+
+def evaluate_table(value: str) -> Evaluation:
+    return evaluate_table_rows(decode_table(value))
+
+
+def evaluate_table_rows(table: dict) -> Evaluation:
     if (type(table) is not dict or table.keys() != {"criteria", "alternatives"}
             or type(table["criteria"]) is not list or not 1 <= len(table["criteria"]) <= 10
             or type(table["alternatives"]) is not list or not 2 <= len(table["alternatives"]) <= 10):

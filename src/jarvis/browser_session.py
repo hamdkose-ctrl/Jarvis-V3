@@ -542,6 +542,18 @@ def _open_public_snapshot(url):
         yield browser
 
 
+def require_research_urls(urls):
+    if type(urls) is not tuple or len(urls) != 2 or urls[0] == urls[1]:
+        raise ValueError("two distinct public URLs required")
+    for url in urls:
+        _public_url_parts(url)
+
+
+def read_public_research(urls, topic):
+    require_research_urls(urls)
+    return collect_sources(urls, topic, _read_research_observation)
+
+
 def _read_research_observation(url):
     host, path = _public_url_parts(url)
     if path.endswith(".txt"):
@@ -812,7 +824,7 @@ class BrowserWorker:
                 value = _read_youtube_identity(proposal.arguments[0].value)
             elif authorization.capability == BROWSER_RESEARCH_SOURCES:
                 args = {arg.name: arg.value for arg in proposal.arguments}
-                rows = collect_sources((args["first"], args["second"]), args["topic"], _read_research_observation)
+                rows = read_public_research((args["first"], args["second"]), args["topic"])
                 value = json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
             elif authorization.capability == BROWSER_TAB_READ:
                 args = {arg.name: arg.value for arg in proposal.arguments}
