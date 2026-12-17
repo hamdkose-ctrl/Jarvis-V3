@@ -50,25 +50,22 @@ def comparison_hub(hub, route, mode, *, gemini_schema=False):
                 or route.model_id != "gemini-3.5-flash-lite"):
             raise ValueError("Gemini schema comparison requires explicit Gemini Flash-Lite route")
         adapter = GeminiAdapter(strict_brain_schema=True)
-        bindings = tuple(replace(binding, adapter=adapter) if binding.route == route else binding
-                         for binding in hub.bindings)
-        return ProviderHub(bindings, alternatives=hub.alternatives), {
-            "mode": "gemini_schema", "max_output_tokens": 2048,
-            "response_format": "json_schema"}
-    if mode is None:
+        comparison = {"mode": "gemini_schema", "max_output_tokens": 2048,
+                      "response_format": "json_schema"}
+    elif mode is None:
         return hub, None
-    if route.provider_id != "groq" or route.model_id != "openai/gpt-oss-20b":
-        raise ValueError("Groq comparison requires explicit GPT-OSS 20B route")
-    budget, effort = GROQ_COMPARISONS[mode]
-    strict = mode == "strict"
-    adapter = GroqAdapter(max_completion_tokens=budget, reasoning_effort=effort,
-                          strict_brain_schema=strict)
+    else:
+        if route.provider_id != "groq" or route.model_id != "openai/gpt-oss-20b":
+            raise ValueError("Groq comparison requires explicit GPT-OSS 20B route")
+        budget, effort = GROQ_COMPARISONS[mode]
+        strict = mode == "strict"
+        adapter = GroqAdapter(max_completion_tokens=budget, reasoning_effort=effort,
+                              strict_brain_schema=strict)
+        comparison = {"mode": mode, "max_completion_tokens": budget, "reasoning_effort": effort,
+                      "response_format": "json_schema" if strict else "json_object"}
     bindings = tuple(replace(binding, adapter=adapter) if binding.route == route else binding
                      for binding in hub.bindings)
-    return ProviderHub(bindings, alternatives=hub.alternatives), {
-        "mode": mode, "max_completion_tokens": budget, "reasoning_effort": effort,
-        "response_format": "json_schema" if strict else "json_object",
-    }
+    return ProviderHub(bindings, alternatives=hub.alternatives), comparison
 
 
 def collect_model_event(events, event):
