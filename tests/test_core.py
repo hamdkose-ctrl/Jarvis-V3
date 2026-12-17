@@ -46,7 +46,8 @@ class CoreTests(unittest.TestCase):
     def decision(self, *, kind=DecisionKind.TASK, action=None, expert="files", domain="files",
                  missing=()):
         return BrainDecision(self.request, kind, "aç", GoalRelation.NEW, domain, expert,
-                             TaskShape.DIRECT, (), missing, action, "Hazırım.")
+                             TaskShape.DIRECT if kind.is_task else None,
+                             (), missing, action, "Hazırım.")
 
     def open_action(self, target="a.txt"):
         return ActionProposal("files.open", (Argument("target", target),))

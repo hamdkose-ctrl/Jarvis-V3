@@ -2,6 +2,7 @@
 
 from dataclasses import FrozenInstanceError, replace
 from datetime import datetime, timezone
+import json
 import unittest
 from uuid import uuid4
 
@@ -91,6 +92,29 @@ class DecisionTests(unittest.TestCase):
                             {"references": (ContextReference("goal", "observed"),)}):
                 with self.subTest(kind=kind, changes=changes), self.assertRaises(ValueError):
                     BrainDecision(self.request, kind, "describe", reply="Anladım.", **changes)
+        # All conversational kinds obey the same no-task-shape rule.
+        # Plain replies may continue reading a source or describe a goal.
+        for kind in (DecisionKind.CHAT, DecisionKind.EXPLANATION, DecisionKind.AUDIT):
+            valid = BrainDecision(self.request, kind, "describe", reply="Anladım.",
+                                  relation=GoalRelation.CONTINUE, references=(self.ref,))
+            self.assertEqual(decode_brain_decision(encode_message(valid), request=self.request,
+                                                   hub=CapabilityHub()), valid)
+            goal_ref = ContextReference("goal", "observed")
+            audit_view = replace(valid, relation=GoalRelation.NEW, references=(goal_ref,))
+            self.assertEqual(decode_brain_decision(encode_message(audit_view), request=self.request,
+                hub=CapabilityHub(), available_references=(goal_ref,)), audit_view)
+            for field, value in (
+                    *(("task_shape", shape) for shape in TaskShape),
+                    *(("relation", relation) for relation in GoalRelation
+                      if relation not in (GoalRelation.NEW, GoalRelation.CONTINUE))):
+                with self.subTest(kind=kind, field=field, value=value):
+                    with self.assertRaises(ValueError):
+                        replace(valid, **{field: value})
+                    raw = json.loads(encode_message(valid))
+                    raw["payload"][field] = value.value
+                    with self.assertRaises(ValueError):
+                        decode_brain_decision(json.dumps(raw), request=self.request,
+                                              hub=CapabilityHub())
         deferred = BrainDecision(self.request, DecisionKind.CONDITIONAL_TASK, "later",
                                  GoalRelation.NEW, task_shape=TaskShape.SCHEDULED)
         self.assertIs(deferred.kind.family, DecisionKind.TASK)

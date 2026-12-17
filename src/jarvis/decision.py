@@ -195,12 +195,13 @@ class BrainDecision:
         if not self.kind.is_task and (
                 self.reply is None or not self.reply.strip()):
             raise ValueError("non-task decision requires a reply")
-        if self.kind in (DecisionKind.REPORT, DecisionKind.PROHIBITION, DecisionKind.METHOD,
-                         DecisionKind.EXAMPLE, DecisionKind.CONDITIONAL_TASK):
-            # A reported, hypothetical, prohibited or deferred effect is not a
-            # current effect. Never let it change an observed existing goal.
-            if (self.relation not in (None, GoalRelation.NEW)
-                    or any(ref.kind in ("goal", "goal_question") for ref in self.references)):
+        if self.kind is not DecisionKind.TASK:
+            # Plain chat/explanation/audit can continue reading a source, but
+            # cannot carry a task shape or request a mutation of a goal.
+            read_only = self.kind in (DecisionKind.CHAT, DecisionKind.EXPLANATION, DecisionKind.AUDIT)
+            relations = (None, GoalRelation.NEW, GoalRelation.CONTINUE) if read_only else (None, GoalRelation.NEW)
+            if self.relation not in relations or (not read_only and any(
+                    ref.kind in ("goal", "goal_question") for ref in self.references)):
                 raise ValueError("communication kind cannot control an existing goal")
             if self.kind is DecisionKind.CONDITIONAL_TASK:
                 if self.relation is not GoalRelation.NEW or self.task_shape is not TaskShape.SCHEDULED:
