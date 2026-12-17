@@ -1,6 +1,7 @@
 """Bounded local evidence comparison, without model output or source authority."""
 
 from datetime import date, datetime
+from decimal import Decimal
 from itertools import islice
 import json
 import re
@@ -21,7 +22,7 @@ def collect_sources(urls, topic, read):
     if (type(urls) is not tuple or len(urls) != 2 or len(set(urls)) != 2
             or type(topic) is not str or not 0 < len(topic.strip()) <= 100 or contains_secret(topic)):
         raise ValueError("two explicit sources and a bounded topic required")
-    rows, observations = [], []
+    rows, observations, records = [], [], []
     for url in urls:
         try:
             observation = read(url)
@@ -30,16 +31,63 @@ def collect_sources(urls, topic, read):
         except (OSError, ValueError):
             rows.append({"url": url, "status": "unreadable"})
             continue
-        excerpt = _topic_excerpt(observation, topic)
+        record = _observed_record(observation, topic)
+        excerpt = record if record is not None else _topic_excerpt(observation, topic)
         if excerpt is None:
             rows.append({"url": url, "status": "no_match"})
         else:
             rows.append({"url": url, "status": "observed", "quote": excerpt,
                          "dates": _source_dates(observation)})
             observations.append(observation)
+            records.append(record)
+    if len(records) == 2 and all(item is not None for item in records) and _different_values(*records):
+        rows[0]["comparison"] = "different_values"
     if len(observations) == 2 and (relation := _source_relation(*observations)):
         rows[0]["relation"] = relation
     return rows
+
+
+_RECORD = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z) \| ([^|\r\n]{1,100}) \| ([^|\r\n]{1,64})")
+_NUMBER_UNIT = re.compile(r"([+-]?[0-9]{1,13}(?:\.[0-9]{1,8})?)(?: ([^\W\d_]{1,20}|%))?")
+
+
+def _typed_record(line):
+    match = _RECORD.fullmatch(line)
+    if not match:
+        return None
+    stamp, label, raw = match.groups()
+    if label != label.strip():
+        return None
+    try:
+        datetime.fromisoformat(stamp)
+    except ValueError:
+        return None
+    if raw in ("true", "false"):
+        return (stamp, label, "boolean", None), raw
+    number = _NUMBER_UNIT.fullmatch(raw)
+    if number:
+        return (stamp, label, "number", number[2]), Decimal(number[1])
+    return None
+
+
+def _observed_record(observation, topic):
+    """Only one complete, literal, explicitly timed record for the exact field."""
+    found, offset = None, 0
+    for original in observation.text.splitlines(keepends=True):
+        line = original.rstrip("\r\n")
+        match = _RECORD.fullmatch(line)
+        if match and match[2] == topic.strip():
+            if (found is not None or _typed_record(line) is None or len(line.split()) > 20
+                    or contains_secret(line) or not line.isprintable()):
+                return None
+            found = bind_excerpt(observation, offset, offset + len(line), line).extract(observation)
+        offset += len(original)
+    return found
+
+
+def _different_values(first, second):
+    left, right = _typed_record(first), _typed_record(second)
+    return left is not None and right is not None and left[0] == right[0] and left[1] != right[1]
 
 
 def _rfc_identity(observation):
@@ -151,6 +199,10 @@ def decode_sources(value, expected_urls):
                     or type(relation) is not str or relation not in _RELATIONS):
                 raise ValueError("invalid source relation")
             expected.add("relation")
+        if "comparison" in row:
+            if index != 0 or row["comparison"] != "different_values":
+                raise ValueError("invalid source comparison")
+            expected.add("comparison")
         status = row.get("status")
         if type(status) is not str or status not in _STATUSES:
             raise ValueError("invalid source status")
@@ -165,6 +217,9 @@ def decode_sources(value, expected_urls):
                 or type(dates) is not list or len(dates) > 6
                 or any(type(item) is not list or len(item) != 2 or not _valid_date(*item) for item in dates)):
             raise ValueError("unverified source evidence")
+    if "comparison" in rows[0] and (rows[1]["status"] != "observed"
+                                    or not _different_values(rows[0]["quote"], rows[1]["quote"])):
+        raise ValueError("unverified source comparison")
     return rows
 
 
@@ -181,7 +236,10 @@ def render_sources(value, expected_urls):
         lines.append("Gözlenen metin aynı; ikinci bir teyit olarak sayılmadı.")
     else:
         lines.append("Kaynakların bağımsızlığı doğrulanmadı.")
-    lines.append("İddiaların uyumu veya çelişkisi doğrulanmadı.")
+    if rows[0].get("comparison") == "different_values":
+        lines.append("Aynı alan ve zaman için kaynaklar farklı değer bildiriyor; hangisinin doğru olduğu doğrulanmadı.")
+    else:
+        lines.append("İddiaların uyumu veya çelişkisi doğrulanmadı.")
     for row in rows:
         lines.append("Kaynak: " + row["url"])
         if row["status"] == "observed":

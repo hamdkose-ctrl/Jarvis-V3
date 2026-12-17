@@ -98,3 +98,40 @@ class ResearchSourcesTests(unittest.TestCase):
                 }
                 rows = collect_sources((first, second), "report", docs.__getitem__)
                 self.assertEqual(rows[0].get("relation"), expected)
+
+    def test_exact_dated_values_disagree_only_on_same_record(self):
+        from jarvis.research_sources import collect_sources, render_sources
+        import json
+        urls = ("https://example.com/report", "https://example.org/report")
+        now = datetime(2026, 12, 17, tzinfo=timezone.utc)
+        samples = (
+            ("2026-12-17T12:00:00Z | Cedar Bridge traffic | 20 vehicles",
+             "2026-12-17T12:00:00Z | Cedar Bridge traffic | 40 vehicles", True),
+            ("2026-12-17T12:00:00Z | Cedar Bridge traffic | 20 vehicles",
+             "2026-12-18T12:00:00Z | Cedar Bridge traffic | 40 vehicles", False),
+            ("2026-12-17T12:00:00Z | Cedar Bridge traffic | 20 vehicles",
+             "2026-12-17T12:00:00Z | Cedar Bridge traffic | 40 persons", False),
+            ("2026-12-17T12:00:00Z | Cedar Bridge traffic | 20 vehicles",
+             "2026-12-17T12:00:00Z | Cedar Bridge traffic | 20.0 vehicles", False),
+            ("2026-12-17T12:00:00Z | Cedar Bridge traffic | true",
+             "2026-12-17T12:00:00Z | Cedar Bridge traffic | false", True),
+            ("2026-12-17T12:00:00Z | Cedar Bridge traffic | true",
+             "2026-12-17T12:00:00Z | Cedar Bridge traffic | false\n2026-12-17T12:00:00Z | Cedar Bridge traffic | true", False),
+            ("2026-12-17T12:00:00Z | Cedar Bridge traffic | true",
+             "2026-12-17T12:00:00Z | Cedar Bridge traffic estimate | false", False),
+            ("Cedar Bridge traffic is open.", "Cedar Bridge traffic is closed.", False),
+            ("2026-02-30T12:00:00Z | Cedar Bridge traffic | true",
+             "2026-02-30T12:00:00Z | Cedar Bridge traffic | false", False),
+        )
+        for left, right, conflict in samples:
+            with self.subTest(left=left, right=right):
+                fixtures = dict(zip(urls, (left, right), strict=True))
+                def read(url):
+                    return PageObservation(url, url, now, fixtures[url])
+                rows = collect_sources(urls, "Cedar Bridge traffic", read)
+                rendered = render_sources(json.dumps(rows), urls)
+                self.assertEqual("kaynaklar farkl" in rendered.lower(), conflict)
+                if conflict:
+                    self.assertEqual(rows[0]["quote"], left)
+                    self.assertEqual(rows[1]["quote"], right)
+                    self.assertIn("ba\u011f\u0131ms\u0131zl\u0131\u011f\u0131 do\u011frulanmad\u0131", rendered)
