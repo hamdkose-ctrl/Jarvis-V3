@@ -248,6 +248,7 @@ REQUIRED_TESTS = frozenset({
     "test_core_goals.GoalTests.test_semantic_goal_candidates_cannot_invent_or_refresh_a_version",
     "test_brain.BrainDecideTests.test_catalog_overflow_fails_before_model_call",
     "test_brain.BrainDecideTests.test_last_catalog_capability_uses_normal_decision_contract",
+    "test_brain.BrainDecideTests.test_argument_schema_repair_uses_trusted_catalog",
     "test_brain.BrainDecideTests.test_semantic_catalog_retrieval_is_bounded_and_not_a_decision",
     "test_brain_measurement.BrainMeasurementTests.test_rate_limit_is_recorded_by_real_provider_event_and_measurement",
     "test_brain_measurement.BrainMeasurementTests.test_contract_rejection_diagnostics_preserve_both_attempts_without_raw_data",

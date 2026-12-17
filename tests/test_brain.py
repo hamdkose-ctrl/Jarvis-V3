@@ -151,6 +151,9 @@ class BrainPromptTests(BrainCase):
     def test_prompt_exposes_typed_action_schema_to_model(self):
         prompt = system_prompt(self.catalog, self.ask("Please open a.txt"))
         self.assertIn("files.open | (target:text)", prompt)
+        self.assertIn("alan adından aynen kopyala", prompt)
+        self.assertIn("Her zorunlu alanı bir kez ver", prompt)
+        self.assertIn("integer JSON tam sayısıdır", prompt)
         self.assertIn('"capability_id"', prompt)
         self.assertIn('"arguments"', prompt)
         payload = json.loads(JSON_SHAPE)["payload"]
@@ -589,6 +592,39 @@ class BrainDecideTests(BrainCase):
         self.assertEqual([item.role.value for item in calls[1].messages],
                          ["system", "user", "assistant", "user"])
         self.assertIn("sözleşmeye uymadı", calls[1].messages[-1].text)
+
+    async def test_argument_schema_repair_uses_trusted_catalog(self):
+        context = self.ask("a.txt dosyasını aç")
+        valid = {"capability_id": "files.open",
+                 "arguments": [{"name": "target", "value": "a.txt"}]}
+        for args, reason in (
+                ([{"name": "untrusted_field", "value": "a.txt"}], "unknown argument"),
+                ([], "missing required argument"),
+                ([{"name": "target", "value": 12}], "argument type mismatch")):
+            with self.subTest(reason=reason):
+                calls = []
+                errors = []
+                rejected = self.decision(context.request, kind="task", relation="new",
+                    task_shape="direct", action={**valid, "arguments": args})
+                corrected = self.decision(context.request, kind="task", relation="new",
+                    task_shape="direct", action=valid)
+
+                async def generate(route, call, *, credential):
+                    calls.append(call)
+                    return ModelReply(route.model_id, rejected if len(calls) == 1 else corrected)
+
+                self.adapter.generate = generate
+                turn = await decide(self.providers, self.profile, context, self.catalog,
+                    route=self.route, on_contract_rejection=lambda n, error: errors.append((n, str(error))))
+                self.assertEqual(errors, [(1, reason)])
+                self.assertEqual(len(calls), 2)
+                hint = calls[1].messages[-1].text
+                self.assertIn("files.open | (target:text)", hint)
+                self.assertIn("arguments[].name", hint)
+                self.assertNotIn("untrusted_field", hint)
+                self.assertNotIn("a.txt", hint)
+                self.assertEqual(turn.decision.action.arguments[0].name, "target")
+                self.assertEqual(turn.decision.action.arguments[0].value, "a.txt")
 
     async def test_repair_is_attempted_once_and_then_waits_instead_of_guessing(self):
         context = self.ask("Merhaba")

@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
 import json
 
-from .capability import CapabilityHub, Support
+from .capability import ArgumentSchemaError, Capability, CapabilityHub, Support
 from .catalog import Catalog
 from .memory import Knowledge, OriginalReply, Preference
 from .context import (ConversationContext, RECALL_SELECTED_LIMIT, SHORT_FIELD_LIMIT as MAX_LINE,
@@ -53,6 +53,26 @@ COMMUNICATION_EXAMPLES = (
         "‘Telefonumu değil adresimi söyle’ → memory_target.label=mention=adresimi; "
         "‘Eşimin doğum günü ne zaman?’ → memory_target.label=mention=Eşimin doğum günü."
 )
+
+
+def action_schema(cap: Capability) -> str:
+    """One representation of the registered argument names and types."""
+    fields = ", ".join(f"{arg.name}:{arg.kind.value}{'' if arg.required else '?'}"
+                       for arg in cap.arguments)
+    return f"{cap.capability_id} | ({fields})"
+
+
+def repair_prompt(error: ValueError) -> str:
+    message = REPAIR_PROMPT.format(reason=str(error)[:80])
+    if isinstance(error, ArgumentSchemaError):
+        message += (
+            "\nReddedilen kartın kayıtlı şeması: " + action_schema(error.capability) +
+            "\narguments[].name için yalnız bu şemadaki alan adını aynen kopyala; "
+            "etiketi, açıklamayı veya kullanıcının sözcüklerini alan adı yapma. "
+            "value alanı şemadaki türde olmalı. Zorunlu değer yoksa action=null ve netleştir; "
+            "yanlış kartı sırf şeması uyuyor diye seçme."
+        )
+    return message
 
 
 def system_prompt(catalog: Catalog, context: ConversationContext, *, include_examples=True) -> str:
@@ -130,10 +150,7 @@ def system_prompt(catalog: Catalog, context: ConversationContext, *, include_exa
             continue
         if cap.support is not Support.SUPPORTED:
             continue
-        fields = ", ".join(f"{arg.name}:{arg.kind.value}{'' if arg.required else '?'}"
-                           for arg in cap.arguments)
-        schema = f"{cap.capability_id} | ({fields})"
-        catalog_lines.append(f"- {schema} | {description}")
+        catalog_lines.append(f"- {action_schema(cap)} | {description}")
     if sum(len(line.encode("utf-8")) + 1 for line in catalog_lines) > MAX_CATALOG_BYTES:
         raise BrainContractError("catalog_context_limit")
     lines.extend(catalog_lines)
@@ -142,10 +159,13 @@ def system_prompt(catalog: Catalog, context: ConversationContext, *, include_exa
             "Kartların varlığı görev yaratmaz. Kullanıcı doğrudan sorgu istiyorsa task. "
             "Sadece kind=task, task_shape=direct, eksiksiz tek hedef ve uygun kart birlikteyse "
             "action öner. Diğer tüm durumlarda action=null. domain_id ve expert_id null olabilir.",
-            'action biçimi {"capability_id":"kart kimliği","arguments":[{"name":"alan","value":0}]}. '
-            "Tüm sayı ifadesini tek değer olarak oku. Birden çok sözcüğün basamaklarını birleştir, "
-            "tam sayıyı intent içinde rakamla belirt ve aynı değeri aktar. ? isteğe bağlı alan. "
-            "Kartlar references listesine girmez.",
+            'action biçimi {"capability_id":"<kart kimliği>","arguments":[{"name":"<karttaki alan adı>","value":0}]}. '
+            "Kart satırındaki (alan_adı:tür) şeması bağlayıcıdır. arguments[].name değerini seçilen kartın "
+            "alan adından aynen kopyala; çevirme, yeni ad uydurma veya yer tutucuyu kullanma. "
+            "Her zorunlu alanı bir kez ver; ? isteğe bağlıdır. value şemadaki türde olmalı "
+            "(integer JSON tam sayısıdır, metin değildir). Eksik zorunlu değer varsa action=null ve netleştir. "
+            "Tüm sayı ifadesini tek değer olarak oku; basamaklarını birleştir, tam sayıyı intent içinde "
+            "rakamla belirt ve aynı değeri aktar. Kartlar references listesine girmez.",
         ))
     if not any(cap.support is Support.SUPPORTED for cap in capabilities.values()):
         lines.append("Eylem kartı yok: domain_id, expert_id, action=null.")
@@ -482,7 +502,7 @@ async def decide(hub: ProviderHub, profile: ProfilePaths, context: ConversationC
             messages.extend((ModelMessage(MessageRole.ASSISTANT,
                                           reply.text[:REPAIR_ECHO_LIMIT]),
                              ModelMessage(MessageRole.USER,
-                                          REPAIR_PROMPT.format(reason=str(error)[:80]))))
+                                          repair_prompt(error))))
             continue
         sources = prompt_memory_sources(context)
         provider_id, model_id = reply.provider_id, reply.model_id

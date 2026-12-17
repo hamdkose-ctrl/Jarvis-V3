@@ -147,6 +147,14 @@ class Capability:
             raise ValueError("duplicate argument specification")
 
 
+class ArgumentSchemaError(ValueError):
+    """Rejected proposal; expose only its trusted capability declaration."""
+
+    def __init__(self, reason: str, capability: Capability):
+        super().__init__(reason)
+        self.capability = capability
+
+
 @dataclass(frozen=True, slots=True)
 class CapabilityCard:
     """Short Brain view derived from the same catalog record."""
@@ -197,9 +205,9 @@ class CapabilityHub:
         schema = {spec.name: spec for spec in item.arguments}
         provided = {arg.name: arg for arg in proposal.arguments}
         if provided.keys() - schema.keys():
-            raise ValueError("unknown argument")
+            raise ArgumentSchemaError("unknown argument", item)
         if any(spec.required and name not in provided for name, spec in schema.items()):
-            raise ValueError("missing required argument")
+            raise ArgumentSchemaError("missing required argument", item)
         if any(not schema[name].accepts(arg) for name, arg in provided.items()):
-            raise ValueError("argument type mismatch")
+            raise ArgumentSchemaError("argument type mismatch", item)
         return item
