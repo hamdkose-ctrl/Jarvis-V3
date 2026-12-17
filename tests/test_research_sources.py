@@ -216,3 +216,43 @@ class ResearchSourcesTests(unittest.TestCase):
                     self.assertIn("kesin \u00e7eli\u015fki", proof)
                     self.assertIn("67.4", proof)
                     self.assertIn("73.04", proof)
+
+    def test_estimates_keep_separate_literal_abstract_context(self):
+        from jarvis.research_sources import collect_sources, render_sources
+        import json
+        urls = ("https://example.com/paper-a", "https://example.org/paper-b")
+        now = datetime(2026, 12, 17, tzinfo=timezone.utc)
+        intro_a = "We measured the red sensor using optical observations."
+        intro_b = "We measured the red sensor using thermal observations."
+        boilerplate = "Our sample excluded the earlier records and we retained full data for separate validation. "
+        texts = (
+            "Abstract:" + intro_a + " " + boilerplate + "Result: growth rate R0=7+-1 percent.",
+            "Abstract: " + intro_b + " " + boilerplate + "Result: growth rate R0=9+-1 percent.",
+        )
+        def read(url):
+            return PageObservation(url, url, now, texts[urls.index(url)])
+        rows = collect_sources(urls, "growth rate", read)
+        self.assertEqual(rows[0]["comparison"], "different_estimates")
+        self.assertEqual([r.get("abstract_context") for r in rows], [intro_a, intro_b])
+        report = render_sources(json.dumps(rows), urls)
+        self.assertIn(intro_a, report)
+        self.assertIn(intro_b, report)
+        self.assertIn("Y\u00f6ntem ve belirsizlik", report)
+        rows[1]["abstract_context"] = "a" * 321
+        with self.assertRaises(ValueError):
+            render_sources(json.dumps(rows), urls)
+
+    def test_unlabeled_or_multiline_introduction_is_not_abstract_context(self):
+        from jarvis.research_sources import collect_sources
+        urls = ("https://example.com/paper-a", "https://example.org/paper-b")
+        now = datetime(2026, 12, 17, tzinfo=timezone.utc)
+        texts = (
+            "Advertisement. Abstract: We say nothing about the instruments. Result: growth rate R0=7+-1 percent.",
+            "Abstract: Intro title\nNew subsection. Result: growth rate R0=9+-1 percent.",
+        )
+        def read(url):
+            return PageObservation(url, url, now, texts[urls.index(url)])
+        rows = collect_sources(urls, "growth rate", read)
+        self.assertEqual(rows[0]["comparison"], "different_estimates")
+        self.assertNotIn("abstract_context", rows[0])
+        self.assertNotIn("abstract_context", rows[1])

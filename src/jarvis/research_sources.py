@@ -44,6 +44,10 @@ def collect_sources(urls, topic, read):
         rows[0]["comparison"] = "different_values"
     elif len(observations) == 2 and _different_estimates(*rows):
         rows[0]["comparison"] = "different_estimates"
+        for row, observation in zip(rows, observations, strict=True):
+            context = _abstract_context(observation, row["quote"])
+            if context is not None:
+                row["abstract_context"] = context
     if len(observations) == 2 and (relation := _source_relation(*observations)):
         rows[0]["relation"] = relation
     return rows
@@ -118,6 +122,27 @@ def _different_estimates(first, second):
         return False
     a, b = (_reported_estimate(row["quote"]) for row in (first, second))
     return a is not None and b is not None and a[0] == b[0] and a[1] != b[1]
+
+
+def _valid_abstract_context(text):
+    return (type(text) is str and 0 < len(text) <= _MAX_QUOTE and 0 < len(text.split()) <= 24
+            and text.isprintable() and not contains_secret(text))
+
+
+def _abstract_context(observation, quote):
+    # A bounded, literal lead sentence, not an inferred method or cause.
+    prefix = re.match(r"[ \t]*Abstract:[ \t]*", observation.text)
+    if prefix is None:
+        return None
+    start = prefix.end()
+    fragment = observation.text[start:start + _MAX_QUOTE + 1]
+    boundary = re.match(r"[^\r\n]{1,319}?[.!?](?=\s|$)", fragment)
+    if not boundary:
+        return None
+    text = boundary[0]
+    if not _valid_abstract_context(text) or text in quote or quote in text:
+        return None
+    return bind_excerpt(observation, start, start + len(text), text).extract(observation)
 
 
 def _rfc_identity(observation):
@@ -264,6 +289,11 @@ def decode_sources(value, expected_urls):
             if index != 0 or row["comparison"] not in ("different_values", "different_estimates"):
                 raise ValueError("invalid source comparison")
             expected.add("comparison")
+        if "abstract_context" in row:
+            if (rows[0].get("comparison") != "different_estimates"
+                    or not _valid_abstract_context(row["abstract_context"])):
+                raise ValueError("invalid abstract context")
+            expected.add("abstract_context")
         status = row.get("status")
         if type(status) is not str or status not in _STATUSES:
             raise ValueError("invalid source status")
@@ -315,6 +345,8 @@ def render_sources(value, expected_urls):
         lines.append("Kaynak: " + row["url"])
         if row["status"] == "observed":
             lines.append("Alıntı: " + json.dumps(row["quote"], ensure_ascii=False))
+            if "abstract_context" in row:
+                lines.append("Özetin başlangıcı: " + json.dumps(row["abstract_context"], ensure_ascii=False))
             if not row["dates"]:
                 lines.append("Yayın veya olay tarihi doğrulanamadı.")
             for role, value in row["dates"]:
