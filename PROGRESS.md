@@ -33,7 +33,13 @@
 - Yerel kimlik kabulü: resmi IFrame API ornegi M7lc1UVf-VE normal yazili Jarvis yolunda tek gercek YouTube istegiyle dogrulandi (kontrollu Brain). Farkli video, sahte alan, birden cok iframe ve modelin degistirdigi URL reddedildi; oynatici ve video sesi baslatilmadi. 182 ilgili Windows testi PASS.
 - Oynatici penceresi: tam resmi YouTube adresi Core izniyle ayri, gorunur Chrome baglaminda. Pencere gercek serviste tek izinle dogrulandi ve kapatildi (637bd6b). Kisisel profil yok.
 - Toplu yerel aday: ayni video ve ayni yuklu sayfa dogrulanarak YouTube'un kendi gorunur oynatma/duraklatma dugmesi ve [5 saniyelik ileri tusu](https://support.google.com/youtube/answer/7631406) kullaniliyor. Reklam, degisen hedef, gizli oynatici veya belirsiz sonuc otomatik tekrar edilmez. Ayrica acik istekteki tam sorguyla yerel YouTube sonuc ekrani acilir; video secilmez.
-- Gercek pilot: IFrame dokumanindaki ornek videoda oynatma ilerledi, durakladi ve 0.178557 sn -> 5.178557 sn oldu. Ornek arama ekrani acildi. Normal Jarvis yazili akisiyla 5/5 Core izni ve dogrulanmis sonuc, kontrollu Brain. 190 ilgili yerel Windows testi ve zorunlu kabul kayitlari. Temiz aday SHA'si toplu Windows ve cihaz kontroluyla ayrica dogrulanacak; GitHub ve canli model kabulunden ayri.
+- Toplu yerel kapanis: a078e64, 5/5 gercek YouTube akisi (kontrollu Brain), temiz Windows 8/8, 628 basarili, 1 beklenen atlama; iki cikis kodu 0. GitHub CI degil.
+
+## 14.3 - Etkin kaynak arastirmasi (yerel)
+
+- Yazili istekteki iki acik kaynak adresi ve tam tirnakli konu kullaniliyor. HTML icin mevcut yalitilmis okuyucu; acik TXT icin ayni HTTPS guvenlik siniri. Iki kaynakta ayri tam alinti ve kaynak URL'si. Eksik veya okunamayan kaynak acik; dis veri modele, kalici gecmise ya da yeni arama istegine donusmez.
+- Gercek kabul dilimi: example.com icin [IANA](https://www.iana.org/help/example-domains) ve [RFC 2606](https://www.rfc-editor.org/rfc/rfc2606.txt) normal yazili yoldan okundu. 2/2 kanit; IANA guncelleme 2026-09-27, RFC yayin Haziran 1999. Kontrollu Brain, canli HTTPS ve gercek izole Chrome; 193 ilgili yerel Windows testi. GitHub ve canli model kabulu yok.
+- Bu iki yayin ayni standarda dayanabildiginden bagimsiz teyit sayilmaz. Sirada anlamsal destek/celiski ve kaynak guveni; yalniz mevcut model ve izin zinciri, birebir alinti, eksik/tarih ayrimi. 14.3 acik.
 
 ## 13 — kapanış kabulü
 

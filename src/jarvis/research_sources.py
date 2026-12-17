@@ -1,0 +1,154 @@
+"""Bounded local evidence comparison, without model output or source authority."""
+
+from datetime import date, datetime
+from itertools import islice
+import json
+import re
+from urllib.parse import urlsplit
+
+from .datapolicy import contains_secret
+from .web_evidence import PageObservation, bind_excerpt
+
+
+_MAX_QUOTE = 320
+_STATUSES = frozenset(("observed", "no_match", "unreadable"))
+_ROLES = {"publication": "Yayın", "updated": "Güncelleme", "event": "Olay"}
+
+
+def collect_sources(urls, topic, read):
+    if (type(urls) is not tuple or len(urls) != 2 or len(set(urls)) != 2
+            or type(topic) is not str or not 0 < len(topic.strip()) <= 100 or contains_secret(topic)):
+        raise ValueError("two explicit sources and a bounded topic required")
+    rows = []
+    for url in urls:
+        try:
+            observation = read(url)
+            if not isinstance(observation, PageObservation) or observation.url != url:
+                raise ValueError("source identity mismatch")
+        except (OSError, ValueError):
+            rows.append({"url": url, "status": "unreadable"})
+            continue
+        excerpt = _topic_excerpt(observation, topic)
+        if excerpt is None:
+            rows.append({"url": url, "status": "no_match"})
+        else:
+            rows.append({"url": url, "status": "observed", "quote": excerpt,
+                         "dates": _source_dates(observation)})
+    return rows
+
+
+def _topic_excerpt(observation, topic):
+    text = observation.text
+    pattern = r"(?<!\w)" + r"\s+".join(re.escape(word) for word in topic.split()) + r"(?!\w)"
+    for match in islice(re.finditer(pattern, text, re.IGNORECASE), 32):
+        window_start = max(0, match.start() - _MAX_QUOTE)
+        prior = list(re.finditer(r"\S+", text[window_start:match.start()]))
+        if prior and window_start and not text[window_start - 1].isspace():
+            prior = prior[1:]
+        start = (window_start + prior[-min(6, len(prior))].start()) if prior else match.start()
+        following = list(islice(re.finditer(r"\S+", text[match.end():match.end() + _MAX_QUOTE]), 10))
+        ends = [match.end()]
+        ends += [match.end() + word.end() for word in following
+                 if match.end() + word.end() == len(text) or text[match.end() + word.end()].isspace()]
+        for end in reversed(ends):
+            quote = text[start:end]
+            if (len(quote) <= _MAX_QUOTE and len(quote.split()) <= 20 and not contains_secret(quote)
+                    and all(char.isprintable() or char in "\r\n\t" for char in quote)):
+                return bind_excerpt(observation, start, end, quote).extract(observation)
+    return None
+
+
+def _source_dates(observation):
+    text = observation.text
+    found = []
+    labels = (("publication", r"Published|Publication date|Yayın tarihi"),
+              ("updated", r"Last revised|Last updated|Güncelleme tarihi"),
+              ("event", r"Event date|Olay tarihi"))
+    for role, expression in labels:
+        for raw in re.findall(r"(?im)^[ \t]*(?:" + expression + r")[ \t]*:?[ \t]*(\d{4}-\d{2}-\d{2})\b", text):
+            try:
+                date.fromisoformat(raw)
+            except ValueError:
+                continue
+            item = [role, raw]
+            if item not in found:
+                found.append(item)
+            if len(found) >= 6:
+                return found
+    parsed = urlsplit(observation.url)
+    rfc = re.fullmatch(r"/rfc/rfc([0-9]+)\.txt", parsed.path)
+    if parsed.hostname == "www.rfc-editor.org" and rfc:
+        header = "\n".join(text.splitlines()[:8])
+        month = re.search(r"(?m) {4,}([A-Z][a-z]+ [0-9]{4})[ \t]*$", header)
+        identity = re.search(r"(?m)^Request for Comments:[ \t]*([0-9]+)\b", header)
+        if month and identity and identity[1] == rfc[1] and _valid_date("publication", month.group(1)):
+            stamp = ["publication", month.group(1)]
+            if stamp not in found:
+                found.append(stamp)
+    return found
+
+
+def _valid_date(role, value):
+    if type(role) is not str or role not in _ROLES or type(value) is not str or len(value) > 30:
+        return False
+    try:
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+            date.fromisoformat(value)
+            return True
+        if role == "publication":
+            datetime.strptime(value, "%B %Y")
+            return True
+    except ValueError:
+        pass
+    return False
+
+
+def decode_sources(value, expected_urls):
+    if type(value) is not str or len(value) > 3500:
+        raise ValueError("invalid source summary")
+    try:
+        rows = json.loads(value)
+    except RecursionError as error:
+        raise ValueError("source summary too deeply nested") from error
+    if type(rows) is not list or len(rows) != 2 or any(type(row) is not dict for row in rows):
+        raise ValueError("invalid source summary")
+    if tuple(row.get("url") for row in rows) != expected_urls:
+        raise ValueError("source receipt does not match requested URLs")
+    for row in rows:
+        status = row.get("status")
+        if type(status) is not str or status not in _STATUSES:
+            raise ValueError("invalid source status")
+        if status != "observed":
+            if row.keys() != {"url", "status"}:
+                raise ValueError("unavailable source cannot carry evidence")
+            continue
+        quote, dates = row.get("quote"), row.get("dates")
+        if (row.keys() != {"url", "status", "quote", "dates"} or type(quote) is not str
+                or not 0 < len(quote) <= _MAX_QUOTE or not 0 < len(quote.split()) <= 20
+                or contains_secret(quote) or not all(c.isprintable() or c in "\r\n\t" for c in quote)
+                or type(dates) is not list or len(dates) > 6
+                or any(type(item) is not list or len(item) != 2 or not _valid_date(*item) for item in dates)):
+            raise ValueError("unverified source evidence")
+    return rows
+
+
+def render_sources(value, expected_urls):
+    rows = decode_sources(value, expected_urls)
+    count = sum(row["status"] == "observed" for row in rows)
+    lines = [f"Kaynak incelemesi: {count}/2 kaynaktan alıntı.",
+             "Bu, bağımsızlık veya kaynakların aynı sonuca vardığı anlamına gelmez."]
+    for row in rows:
+        lines.append("Kaynak: " + row["url"])
+        if row["status"] == "observed":
+            lines.append("Alıntı: " + json.dumps(row["quote"], ensure_ascii=False))
+            if not row["dates"]:
+                lines.append("Yayın veya olay tarihi doğrulanamadı.")
+            for role, value in row["dates"]:
+                lines.append(_ROLES[role] + " tarihi (kaynakta): " + value)
+        elif row["status"] == "no_match":
+            lines.append("Sayfa okundu; konuya birebir alıntı bulunamadı.")
+        else:
+            lines.append("Kaynak okunamadı.")
+    if count < 2:
+        lines.append("Karşılaştırma eksik.")
+    return "\n".join(lines)

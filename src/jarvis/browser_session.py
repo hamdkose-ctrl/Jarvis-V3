@@ -8,6 +8,7 @@ public snapshot is rendered offline; Chrome itself never connects to the site.
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing, contextmanager
+from datetime import datetime, timezone
 from hashlib import sha256
 from http.client import HTTPException, HTTPSConnection
 import ipaddress
@@ -29,8 +30,9 @@ from .core import Instruction, effect_target
 from .datapolicy import contains_secret
 from .decision import ActionProposal
 from .request import ContextReference, RequestSource
+from .research_sources import collect_sources, decode_sources
 from .runtime import EffectState, ResultStatus, RuntimeProblem, WorkerResult
-from .web_evidence import bind_excerpt
+from .web_evidence import PageObservation, bind_excerpt
 from .youtube import (
     MEDIA_OPERATIONS, YOUTUBE_SITE, OwnedYouTubeWindow, read_video_identity,
     valid_query as _valid_youtube_query, valid_title as _valid_video_title, video_id,
@@ -114,12 +116,15 @@ class _OwnedPage:
 
         return fill_form_field(self._cdp, expected=document, selected=selected, text=text, admit=admit)
 
-    def public_excerpt(self):
+    def public_observation(self):
         document = self._public_document()
         try:
-            observation = observe_public_region(self._cdp, expected=document, region="article", max_chars=16_384)
+            return observe_public_region(self._cdp, expected=document, region="article", max_chars=16_384)
         except ValueError:
-            observation = observe_public_region(self._cdp, expected=document, region="main", max_chars=16_384)
+            return observe_public_region(self._cdp, expected=document, region="main", max_chars=16_384)
+
+    def public_excerpt(self):
+        observation = self.public_observation()
         start = len(observation.text) - len(observation.text.lstrip())
         words = tuple(re.finditer(r"\S+", observation.text[start:start + _MAX_QUOTE]))[:20]
         if not words:
@@ -314,11 +319,18 @@ YOUTUBE_SEARCH = Capability(
     Support.SUPPORTED, (ArgumentSpec("url", ValueKind.TEXT), ArgumentSpec("query", ValueKind.TEXT)),
     ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE,
 )
+BROWSER_RESEARCH_SOURCES = Capability(
+    "web.compare_public_sources", "web", "web",
+    "Read two exact, distinct public HTTPS source URLs written by the user and show exact evidence "
+    "for one double-quoted topic. Do not invent missing sources, dates or agreement.",
+    Support.SUPPORTED, tuple(ArgumentSpec(name, ValueKind.TEXT) for name in ("first", "second", "topic")),
+    ValueKind.TEXT, EffectKind.READ_ONLY,
+)
 _YOUTUBE_GUARDED = (YOUTUBE_OPEN, YOUTUBE_MEDIA, YOUTUBE_SEARCH)
 _BROWSER_GUARDED = (BROWSER_FORM_DRAFT, *_YOUTUBE_GUARDED)
 _BROWSER_CAPABILITIES = (
     BROWSER_CHECK, BROWSER_READ, BROWSER_LINK, BROWSER_READ_LINK, BROWSER_SEARCH, BROWSER_SEARCH_RESULT,
-    BROWSER_TAB_READ, YOUTUBE_IDENTIFY, *_BROWSER_GUARDED,
+    BROWSER_TAB_READ, BROWSER_RESEARCH_SOURCES, YOUTUBE_IDENTIFY, *_BROWSER_GUARDED,
 )
 BROWSER_GUARDED_IDS = tuple(cap.capability_id for cap in _BROWSER_GUARDED)
 BROWSER_CAPABILITY_IDS = tuple(capability.capability_id for capability in _BROWSER_CAPABILITIES)
@@ -415,6 +427,18 @@ def _allowed_proposal(request, proposal):
         except ValueError:
             return False
         return url in _explicit_urls(request.text) or _quoted_literal(request.text, url, 100)
+    if proposal.capability_id == BROWSER_RESEARCH_SOURCES.capability_id:
+        args = {arg.name: arg.value for arg in proposal.arguments}
+        if len(proposal.arguments) != 3 or args.keys() != {"first", "second", "topic"}:
+            return False
+        first, second = args["first"], args["second"]
+        try:
+            _public_url_parts(first)
+            _public_url_parts(second)
+        except ValueError:
+            return False
+        return (first != second and {first, second} <= _explicit_urls(request.text)
+                and _quoted_literal(request.text, args["topic"], 100))
     if proposal.capability_id == BROWSER_TAB_READ.capability_id:
         return _tab_request(request, proposal)
     if proposal.capability_id == BROWSER_SEARCH_RESULT.capability_id:
@@ -496,6 +520,16 @@ def _open_public_snapshot(url):
     body = _fetch_public_body(host, path, media="text/html")
     with open_isolated_browser(snapshot=body, source_url=url) as browser:
         yield browser
+
+
+def _read_research_observation(url):
+    host, path = _public_url_parts(url)
+    if path.endswith(".txt"):
+        body = _fetch_public_body(host, path, media="text/plain")
+        text = body.decode("utf-8")
+        return PageObservation(url, sha256(body).hexdigest(), datetime.now(timezone.utc), text)
+    with _open_public_snapshot(url) as browser:
+        return browser.public_observation()
 
 
 def _valid_public_query(query):
@@ -750,6 +784,10 @@ class BrowserWorker:
                     value = browser.public_link(args["label"])
             elif authorization.capability == YOUTUBE_IDENTIFY:
                 value = _read_youtube_identity(proposal.arguments[0].value)
+            elif authorization.capability == BROWSER_RESEARCH_SOURCES:
+                args = {arg.name: arg.value for arg in proposal.arguments}
+                rows = collect_sources((args["first"], args["second"]), args["topic"], _read_research_observation)
+                value = json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
             elif authorization.capability == BROWSER_TAB_READ:
                 args = {arg.name: arg.value for arg in proposal.arguments}
                 value = _read_public_tab(args["first"], args["second"], args["selected"])
@@ -791,6 +829,13 @@ class BrowserWorker:
             value_ok = _valid_excerpt(result.value)
         elif authorization.capability == BROWSER_LINK:
             value_ok = _valid_link(result.value)
+        elif authorization.capability == BROWSER_RESEARCH_SOURCES:
+            args = {arg.name: arg.value for arg in authorization.proposal.arguments}
+            try:
+                decode_sources(result.value, (args["first"], args["second"]))
+            except ValueError:
+                return False
+            value_ok = True
         elif authorization.capability == BROWSER_SEARCH:
             try:
                 _decode_search_rows(result.value)

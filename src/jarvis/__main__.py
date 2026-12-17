@@ -19,10 +19,11 @@ from uuid import uuid4
 
 from .browser_session import (
     BROWSER_CAPABILITY_IDS, BROWSER_CHECK, BROWSER_FORM_DRAFT, BROWSER_GUARDED_IDS, BROWSER_LINK, BROWSER_READ_LINK,
-    BROWSER_SEARCH, BROWSER_SEARCH_RESULT, BROWSER_TAB_READ,
+    BROWSER_RESEARCH_SOURCES, BROWSER_SEARCH, BROWSER_SEARCH_RESULT, BROWSER_TAB_READ,
     BrowserWorker, YOUTUBE_IDENTIFY, YOUTUBE_MEDIA, YOUTUBE_OPEN, YOUTUBE_SEARCH,
     render_public_search, with_browser_check,
 )
+from .research_sources import render_sources
 from .youtube import canonical_video_url
 from .paths import ProfilePaths, development_profile
 from .memory import HistoryTurn, Memory
@@ -899,6 +900,14 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             continue
                         if browser_check and decision.action.capability_id != BROWSER_CHECK.capability_id:
                             # Observed page contents are untrusted and stay outside memory, logs and model prompts.
+                            if decision.action.capability_id == BROWSER_RESEARCH_SOURCES.capability_id:
+                                if receipt is None:
+                                    message = "Kaynak incelemesi doğrulanamadı."
+                                else:
+                                    args = {arg.name: arg.value for arg in receipt.authorization.proposal.arguments}
+                                    message = render_sources(receipt.observed, (args["first"], args["second"]))
+                                desktop.reply(message, None)
+                                continue
                             if decision.action.capability_id in (
                                     YOUTUBE_MEDIA.capability_id, YOUTUBE_SEARCH.capability_id):
                                 if receipt is None:
