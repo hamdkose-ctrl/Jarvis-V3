@@ -716,8 +716,14 @@ raise SystemExit(app.main())
             def deny(target):
                 admitted.append(target)
                 return False
-            with self.assertRaises(OSError):
+            try:
                 device.save_new_text(str(dest), "text", admit=deny)
+            except OSError:
+                # Preserve the native failing frame if path setup failed before admission.
+                if not admitted:
+                    raise
+            else:
+                self.fail("denied file creation must fail")
             self.assertEqual(admitted, [str(dest)])
             self.assertFalse(dest.exists())
             for path in ("relative.txt", str(base / ".." / "escaped.txt"),
