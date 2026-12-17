@@ -40,7 +40,7 @@
 
 - Yazili istekteki iki acik kaynak adresi ve tam tirnakli konu kullaniliyor. HTML icin mevcut yalitilmis okuyucu; acik TXT icin ayni HTTPS guvenlik siniri. Iki kaynakta ayri tam alinti ve kaynak URL'si. Eksik veya okunamayan kaynak acik; dis veri modele, kalici gecmise ya da yeni arama istegine donusmez.
 - Gercek kabul dilimi: example.com icin [IANA](https://www.iana.org/help/example-domains) ve [RFC 2606](https://www.rfc-editor.org/rfc/rfc2606.txt) normal yazili yoldan okundu. 2/2 kanit; IANA guncelleme 2026-09-27, RFC yayin Haziran 1999. Kontrollu Brain, canli HTTPS ve gercek izole Chrome; 193 ilgili yerel Windows testi. GitHub ve canli model kabulu yok.
-- Gerçek Windows tarayıcısında IANA sayfasının RFC 2606 atfı doğrulandı. Atıf bağlantısı açılmadan iki belge okundu; yayın ve güncelleme tarihleri ayrı, ikinci bağımsız teyit yok. 164 ilgili yerel test başarılı. Anlamsal destek/çelişki ve kaynak güveni açık.
+- Gerçek Windows tarayıcısında IANA sayfasının RFC 2606 atfı doğrulandı. Atıf bağlantısı açılmadan iki belge okundu; yayın ve güncelleme tarihleri ayrı, ikinci bağımsız teyit yok. 162 ilgili yerel test başarılı. Anlamsal destek/çelişki ve kaynak güveni açık.
 
 ## 13 — kapanış kabulü
 
