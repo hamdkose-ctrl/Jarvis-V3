@@ -191,6 +191,70 @@ class DesktopSessionTests(unittest.TestCase):
                                 "short_lived_binding", "second_binding", "Private synthetic window"):
                     self.assertNotIn(private, repr(turn) + out.getvalue())
 
+    def test_written_browser_check_verifies_only_an_isolated_blank_page(self):
+        from contextlib import contextmanager
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        key = "web.check_isolated_browser"
+        route = ModelRoute("fixture", "local-test", ModelAccess.LOCAL)
+        question = "Jarvis'in yalıtılmış çevrimdışı Chrome oturumunu denetle."
+        for mode in ("ready", "unavailable", "unexpected_page", "report"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as root, redirect_stdout(io.StringIO()) as out:
+                profile = ProfilePaths(Path(root) / "fixture")
+                desktop = DesktopSession(Mock())
+                desktop.view = Mock()
+                calls, leases = [], []
+
+                class Model:
+                    async def generate(self, route, call, *, credential):
+                        calls.append("\n".join(part.text for part in call.messages))
+                        decision = dict(kind="task", intent=question, relation="new", task_shape="direct",
+                                        domain_id="web", expert_id="web", references=[], missing_fields=[], memory_question=False,
+                                        reply="Model iddiası", action=dict(capability_id=key, arguments=[]))
+                        if mode == "report":
+                            decision.update(kind="explanation", task_shape=None, domain_id=None,
+                                            expert_id=None, action=None)
+                        return ModelReply(route.model_id, json.dumps(dict(
+                            schema_version=1, kind="brain_decision", payload=decision)))
+
+                @contextmanager
+                def browser():
+                    leases.append("opened")
+                    if mode == "unavailable":
+                        raise OSError("synthetic internal path")
+                    try:
+                        yield SimpleNamespace(document=lambda: SimpleNamespace(
+                            url="https://private.invalid" if mode == "unexpected_page" else "about:blank",
+                            ready_state="complete"))
+                    finally:
+                        leases.append("closed")
+
+                def configure(text_origin, *_):
+                    desktop._text_origin = text_origin
+
+                def requests():
+                    self.assertTrue(desktop._submit(question))
+                    item = desktop._requests.get_nowait()
+                    yield item
+                    yield item
+
+                desktop.configure = configure
+                desktop.requests = requests
+                hub = ProviderHub((ProviderBinding(route, Model(), (ModelClass.BRAIN,)),))
+                with patch("jarvis.browser_session.open_isolated_browser", new=browser):
+                    self.assertEqual(text_session(profile, perf_counter(), hub=hub,
+                                                  desktop=desktop, route=route), 0)
+                self.assertEqual(len(calls), 1)
+                self.assertIn(key, calls[0])
+                self.assertEqual(leases, [] if mode == "report" else ["opened"] if mode == "unavailable"
+                                 else ["opened", "closed"])
+                self.assertEqual("Çevrimdışı Chrome oturumu doğrulandı ve kapatıldı." in out.getvalue(),
+                                 mode == "ready")
+                self.assertNotIn("private.invalid", out.getvalue())
+                self.assertNotIn("synthetic internal path", out.getvalue())
+
+
     def test_written_menu_and_form_wait_for_verified_local_target_and_confirmation(self):
         from types import SimpleNamespace
         from unittest.mock import Mock

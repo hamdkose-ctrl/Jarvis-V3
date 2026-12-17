@@ -4,10 +4,17 @@ The caller never receives a CDP transport or a mutable Playwright page. No
 personal profile, existing debug port, external navigation or page effect.
 """
 
+import asyncio
 from contextlib import ExitStack, contextmanager
 from threading import Lock, current_thread
 
 from .browser_observation import observe_document
+from .capability import Capability, CapabilityHub, EffectKind, Support, ValueKind
+from .catalog import Catalog, CatalogEntry
+from .core import Instruction
+from .decision import ActionProposal
+from .request import ContextReference, RequestSource
+from .runtime import EffectState, ResultStatus, RuntimeProblem, WorkerResult
 
 
 _BROWSER_OWNER = Lock()
@@ -63,3 +70,60 @@ def open_isolated_browser():
         owned = _OwnedPage(page, cdp)
         resources.callback(owned._invalidate)
         yield owned
+
+
+BROWSER_CHECK = Capability(
+    "web.check_isolated_browser", "web", "web",
+    "Test the isolated offline Chrome session only when requested; does not open a website",
+    Support.SUPPORTED, (), ValueKind.BOOLEAN, EffectKind.READ_ONLY,
+)
+
+
+def with_browser_check(catalog):
+    """Add a desktop-only proposal to the existing catalog, not the plan catalog."""
+    summary = CatalogEntry(BROWSER_CHECK.capability_id, "Çevrimdışı tarayıcı denetimi", BROWSER_CHECK.summary)
+    def bind_input(request, proposal):
+        if request.source is RequestSource.TEXT and proposal == ActionProposal(BROWSER_CHECK.capability_id, ()):
+            return Instruction(request, proposal)
+        return catalog.bind_input(request, proposal) if catalog.bind_input is not None else None
+
+    return Catalog(CapabilityHub(catalog.hub.capabilities + (BROWSER_CHECK,)), catalog.entries + (summary,),
+                   bind_input=bind_input)
+
+
+def _evidence(correlation):
+    return (ContextReference("browser_observation", correlation.attempt_id),)
+
+
+class BrowserWorker:
+    """Use Core's shared dispatch to verify one offline-owned blank document."""
+
+    async def run(self, authorization, *, correlation):
+        return await asyncio.to_thread(self._check, authorization, correlation)
+
+    @staticmethod
+    def _check(authorization, correlation):
+        proposal = authorization.proposal
+        def failure():
+            return WorkerResult(correlation, proposal.capability_id, ResultStatus.FAILED, EffectState.NONE,
+                                problem=RuntimeProblem("browser_offline_session_unverified"),
+                                arguments=proposal.arguments)
+        if (authorization.correlation is not None or authorization.request.source is not RequestSource.TEXT
+                or authorization.capability != BROWSER_CHECK
+                or proposal != ActionProposal(BROWSER_CHECK.capability_id, ())):
+            return failure()
+        try:
+            with open_isolated_browser() as browser:
+                document = browser.document()
+                verified = document.url == "about:blank" and document.ready_state == "complete"
+        except (OSError, ValueError):
+            return failure()
+        if not verified:
+            return failure()
+        return WorkerResult(correlation, proposal.capability_id, ResultStatus.SUCCEEDED, EffectState.NONE,
+                            value=True, evidence=_evidence(correlation))
+
+    @staticmethod
+    def verify(authorization, result):
+        return (authorization.capability == BROWSER_CHECK and result.value is True
+                and result.effect is EffectState.NONE and result.evidence == _evidence(result.correlation))

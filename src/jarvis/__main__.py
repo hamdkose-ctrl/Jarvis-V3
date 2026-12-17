@@ -17,6 +17,7 @@ from pathlib import Path
 from time import perf_counter
 from uuid import uuid4
 
+from .browser_session import BROWSER_CHECK, BrowserWorker, with_browser_check
 from .paths import ProfilePaths, development_profile
 from .memory import HistoryTurn, Memory
 from .brain import BrainContractError, decide as brain_decide, recall_allowed, task_preview
@@ -318,10 +319,14 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
     origin = voice_origin if source is RequestSource.VOICE else text_origin
     scope = TrustedScope(origin.profile_id, origin.session_id, origin.owner_id)
     worker = WindowsWorker(WindowsDevice())
-    desktop_brain_catalog = worker.desktop_brain_catalog if desktop is not None and catalog is None else None
+    desktop_brain_catalog = (with_browser_check(worker.desktop_brain_catalog)
+                             if desktop is not None and catalog is None else None)
     catalog = worker.catalog if catalog is None else catalog
     registered_workers = worker.registry if workers is None else workers
     registered_verifiers = (worker.verifiers if workers is None else {}) if verifiers is None else verifiers
+    if desktop_brain_catalog is not None and workers is None and verifiers is None:
+        registered_workers = {**registered_workers, BROWSER_CHECK.capability_id: BrowserWorker()}
+        registered_verifiers = {**registered_verifiers, BROWSER_CHECK.capability_id: BrowserWorker.verify}
     interactive = desktop is None and source is RequestSource.TEXT and sys.stdin is not None and sys.stdin.isatty()
     output = None
     if speech_model_dir is not None:
@@ -851,7 +856,14 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                          and decision.relation is GoalRelation.NEW
                                          and decision.task_shape is TaskShape.DIRECT
                                          and not decision.references and not request.context)
-                        action_catalog = brain_catalog if local_display else catalog
+                        browser_check = (brain_catalog is desktop_brain_catalog
+                                         and decision.action is not None
+                                         and decision.action.capability_id == BROWSER_CHECK.capability_id
+                                         and decision.relation is GoalRelation.NEW
+                                         and decision.task_shape is TaskShape.DIRECT
+                                         and not decision.references and not request.context
+                                         and decision.local_effect is None)
+                        action_catalog = brain_catalog if local_display or browser_check else catalog
                         instruction = (action_catalog.bind_input(request, decision.action)
                                        if action_catalog.bind_input is not None else None)
                         if instruction is None and (turn.provider_id, turn.model_id) == _WINDOWS_DIRECT_ENGINE:
@@ -860,7 +872,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             log, decision, action_catalog, scoped, received,
                             workers=registered_workers, verifiers=registered_verifiers,
                             instruction=instruction, on_working=on_working,
-                            direct=None if local_display else (goal_core, conversation_id, goal_origin),
+                            direct=None if local_display or browser_check else (goal_core, conversation_id, goal_origin),
                         )
                         if local_display:
                             # This display is session-local, never a persisted or model-visible result.
@@ -869,6 +881,9 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             else:
                                 desktop.calculator_result(None if receipt is None else receipt.observed)
                             continue
+                        if browser_check:
+                            response = ("Çevrimdışı Chrome oturumu doğrulandı ve kapatıldı." if receipt is not None
+                                        else "Çevrimdışı Chrome oturumu doğrulanamadı.")
                         if recorded is not None:
                             record(log, session_id, "goal.receipt", "ok" if receipt else "error",
                                    received, request=request, goal=recorded,
