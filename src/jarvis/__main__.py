@@ -17,6 +17,7 @@ from pathlib import Path
 from time import perf_counter
 from uuid import uuid4
 
+from .analysis_worker import WEIGHTED_ANALYSIS, AnalysisWorker, with_weighted_analysis
 from .browser_session import (
     BROWSER_CAPABILITY_IDS, BROWSER_CHECK, BROWSER_FORM_DRAFT, BROWSER_GUARDED_IDS, BROWSER_LINK, BROWSER_READ_LINK,
     BROWSER_RESEARCH_SOURCES, BROWSER_SEARCH, BROWSER_SEARCH_RESULT, BROWSER_TAB_READ,
@@ -327,7 +328,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
     origin = voice_origin if source is RequestSource.VOICE else text_origin
     scope = TrustedScope(origin.profile_id, origin.session_id, origin.owner_id)
     worker = WindowsWorker(WindowsDevice())
-    desktop_brain_catalog = (with_browser_check(worker.desktop_brain_catalog)
+    desktop_brain_catalog = (with_weighted_analysis(with_browser_check(worker.desktop_brain_catalog))
                              if desktop is not None and catalog is None else None)
     catalog = worker.catalog if catalog is None else catalog
     registered_workers = worker.registry if workers is None else workers
@@ -335,8 +336,11 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
     browser_worker = None
     if desktop_brain_catalog is not None and workers is None and verifiers is None:
         browser_worker = BrowserWorker()
-        registered_workers = {**registered_workers, **dict.fromkeys(BROWSER_CAPABILITY_IDS, browser_worker)}
-        registered_verifiers = {**registered_verifiers, **dict.fromkeys(BROWSER_CAPABILITY_IDS, browser_worker.verify)}
+        analysis_worker = AnalysisWorker()
+        registered_workers = {**registered_workers, **dict.fromkeys(BROWSER_CAPABILITY_IDS, browser_worker),
+                              WEIGHTED_ANALYSIS.capability_id: analysis_worker}
+        registered_verifiers = {**registered_verifiers, **dict.fromkeys(BROWSER_CAPABILITY_IDS, browser_worker.verify),
+                                WEIGHTED_ANALYSIS.capability_id: analysis_worker.verify}
     interactive = desktop is None and source is RequestSource.TEXT and sys.stdin is not None and sys.stdin.isatty()
     output = None
     if speech_model_dir is not None:
@@ -878,7 +882,14 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             browser_worker.clear_search_results()
                         browser_effect = (browser_check
                                           and decision.action.capability_id in BROWSER_GUARDED_IDS)
-                        action_catalog = brain_catalog if local_display or browser_check else catalog
+                        analysis_display = (brain_catalog is desktop_brain_catalog
+                                            and decision.action is not None
+                                            and decision.action.capability_id == WEIGHTED_ANALYSIS.capability_id
+                                            and decision.relation is GoalRelation.NEW
+                                            and decision.task_shape is TaskShape.DIRECT
+                                            and not decision.references and not request.context
+                                            and decision.local_effect is None)
+                        action_catalog = brain_catalog if local_display or browser_check or analysis_display else catalog
                         instruction = (action_catalog.bind_input(request, decision.action)
                                        if action_catalog.bind_input is not None else None)
                         if instruction is None and (turn.provider_id, turn.model_id) == _WINDOWS_DIRECT_ENGINE:
@@ -887,11 +898,15 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             log, decision, action_catalog, scoped, received,
                             workers=registered_workers, verifiers=registered_verifiers,
                             instruction=instruction, on_working=on_working,
-                            direct=(None if local_display or (browser_check and not browser_effect)
+                            direct=(None if local_display or analysis_display or (browser_check and not browser_effect)
                                     else (goal_core, conversation_id, goal_origin)),
                             can_apply=desktop.local_effect_allowed if browser_effect else None,
                             request_only=browser_effect,
                         )
+                        if analysis_display:
+                            desktop.reply("Hesap için tüm ölçütleri, ağırlıkları ve her seçeneğin puanlarını yaz."
+                                          if receipt is None else receipt.observed, None)
+                            continue
                         if local_display:
                             # This display is session-local, never a persisted or model-visible result.
                             if calculator_document:

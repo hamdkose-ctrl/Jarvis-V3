@@ -836,6 +836,64 @@ class DesktopSessionTests(unittest.TestCase):
                                      + "".join(message.text for message in calls[0].messages))
 
 
+
+    def test_written_weighted_analysis_uses_only_user_table(self):
+        from unittest.mock import Mock
+
+        capability = "analysis.weighted_compare"
+        route = ModelRoute("fixture", "local-test", ModelAccess.LOCAL)
+        table = {
+            "criteria": [{"name": "cost", "basis": "lower is better", "weight": 3},
+                         {"name": "runtime", "basis": "longer is better", "weight": 2}],
+            "alternatives": [{"name": "A", "scores": {"cost": 0.7, "runtime": 0.4}},
+                             {"name": "B", "scores": {"cost": 0.4, "runtime": 0.9}}],
+        }
+        for mode in ("valid", "missing", "injected"):
+            with (self.subTest(mode=mode), tempfile.TemporaryDirectory() as root,
+                  redirect_stdout(io.StringIO()) as stdout):
+                profile = ProfilePaths(Path(root) / "fixture")
+                desktop = DesktopSession(Mock())
+                desktop.view = Mock()
+                memory = Memory(profile)
+                conv = memory.create_conversation(datetime.now(timezone.utc))
+                payload = json.dumps(table)
+                if mode == "missing":
+                    payload = payload.replace(', "runtime": 0.9', "")
+                text = "A ve B'yi bu agirliklarla karsilastir: " + payload
+                calls = []
+
+                class BrainModel:
+                    async def generate(self, route, call, *, credential):
+                        calls.append(call)
+                        arguments = [] if mode != "injected" else [dict(name="score", value="99")]
+                        proposal = dict(kind="task", intent="A ve B", relation="new", task_shape="direct",
+                                        domain_id="analysis", expert_id="analysis", references=[], missing_fields=[],
+                                        memory_question=False, reply="Model guessed 99",
+                                        action=dict(capability_id=capability, arguments=arguments))
+                        return ModelReply(route.model_id, json.dumps(dict(
+                            schema_version=1, kind="brain_decision", payload=proposal)))
+
+                def configure(origin, *_):
+                    desktop._text_origin = origin
+
+                def requests():
+                    self.assertTrue(desktop._submit(text))
+                    yield desktop._requests.get_nowait()
+
+                desktop.configure, desktop.requests = configure, requests
+                hub = ProviderHub((ProviderBinding(route, BrainModel(), (ModelClass.BRAIN,)),))
+                self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop,
+                                              route=route, conversation_id=conv), 0)
+                replies = []
+                while not desktop._events.empty():
+                    kind, value = desktop._events.get_nowait()
+                    if kind == "reply":
+                        replies.append(value)
+                self.assertEqual(any("29/50" in reply and "3/5" in reply for reply in replies), mode == "valid")
+                self.assertEqual(len(calls), 2 if mode == "injected" else 1)
+                self.assertNotIn("29/50", repr(memory.history(conv)) + stdout.getvalue())
+                self.assertNotIn("Model guessed 99", "\n".join(replies))
+
     def test_written_browser_check_verifies_only_an_isolated_blank_page(self):
         from contextlib import contextmanager
         from types import SimpleNamespace
