@@ -150,46 +150,69 @@ class SearchResultBindingTests(unittest.TestCase):
 
 class VisibleTextTests(unittest.TestCase):
     def test_visible_text_prefers_structured_label_and_limits_fallback(self):
+        from jarvis.screen_ocr import _WINDOW_MATCH
+
+        initial = _WINDOW_MATCH.index("$initial = InspectVisibleText")
+        engine = _WINDOW_MATCH.index("::TryCreateFromLanguage")
+        current = _WINDOW_MATCH.index("$current = InspectVisibleText")
+        capture = _WINDOW_MATCH.index("$pixels = [JarvisWindowPixels]::Read")
+        self.assertLess(initial, engine)
+        self.assertIn("@{method='uia'}", _WINDOW_MATCH[initial:engine])
+        self.assertIn("$type -ceq 'ControlType.Text'", _WINDOW_MATCH[:initial])
+        self.assertIn("$c.IsPassword", _WINDOW_MATCH[:initial])
+        self.assertLess(engine, current)
+        self.assertLess(current, capture)
+        self.assertIn("[void](InspectVisibleText)", _WINDOW_MATCH[capture:])
+
+    def test_visible_text_cancels_and_reaps_local_helper(self):
         from pathlib import Path
         from threading import Event
-        from jarvis.windows_device import ControlObservation, ControlTree, Window, WindowObservation
-        device = windows_device.WindowsDevice()
+        import subprocess
+        from unittest.mock import MagicMock
+        from jarvis.screen_ocr import find_visible_line
+        from jarvis.windows_device import Window
+
+        cancelled = Event()
+        child = MagicMock()
+        child.__enter__.return_value = child
+        child.poll.return_value = None
+
+        def interrupted(*args, **kwargs):
+            cancelled.set()
+            raise subprocess.TimeoutExpired("local screen helper", 0.05)
+
+        child.communicate.side_effect = interrupted
         window = Window(Path("C:/Windows/notepad.exe"), 21, 42, 99, 8)
-        row = WindowObservation(window, "TestWindow", "Synthetic")
-        root = ControlObservation((1,), "", "", "ControlType.Window", True, False, False, ())
-        label = ControlObservation((2,), "", "Test metni", "ControlType.Button", True, False, False, ("invoke",))
-        secret = ControlObservation((3,), "", "", "ControlType.Edit", True, False, True, ())
-        for controls, expected, calls in (((root, label), "uia", 0), ((root,), "ocr", 1),
-                                           ((root, secret), None, 0)):
-            with self.subTest(expected=expected), patch.object(windows_device, "_inspect_window", return_value=row), \
-                    patch.object(windows_device, "_foreground_handle", return_value=42), \
-                    patch.object(device, "observe_controls", return_value=ControlTree(window, controls, True)), \
-                    patch("jarvis.screen_ocr.find_visible_line", return_value=True) as ocr:
-                if expected is None:
-                    with self.assertRaises(OSError):
-                        device.find_visible_text(window, "Test metni", cancelled=Event())
-                else:
-                    self.assertEqual(device.find_visible_text(window, "Test metni", cancelled=Event()), expected)
-                self.assertEqual(ocr.call_count, calls)
+        with (
+            patch("jarvis.windows_device._system_powershell", return_value=Path("powershell.exe")),
+            patch("jarvis.screen_ocr.subprocess.Popen", return_value=child),
+        ):
+            with self.assertRaises(OSError):
+                find_visible_line(window, "Test metni", cancelled=cancelled)
+        child.kill.assert_called_once_with()
+        child.wait.assert_called_once_with()
 
     def test_visible_text_discards_result_after_focus_change_or_cancellation(self):
         from pathlib import Path
         from threading import Event
-        from jarvis.windows_device import ControlObservation, ControlTree, Window, WindowObservation
+        from jarvis.windows_device import Window, WindowObservation
+
         device = windows_device.WindowsDevice()
         window = Window(Path("C:/Windows/notepad.exe"), 21, 42, 99, 8)
         row = WindowObservation(window, "TestWindow", "Synthetic")
-        root = ControlObservation((1,), "", "", "ControlType.Window", True, False, False, ())
         cancelled = Event()
         foreground = 42
-        def read(*args):
+
+        def read(*args, **kwargs):
             nonlocal foreground
             foreground = 56
-            return True
-        with patch.object(windows_device, "_inspect_window", return_value=row), \
-                patch.object(windows_device, "_foreground_handle", side_effect=lambda: foreground), \
-                patch.object(device, "observe_controls", return_value=ControlTree(window, (root,), True)), \
-                patch("jarvis.screen_ocr.find_visible_line", side_effect=read) as ocr:
+            return "ocr"
+
+        with (
+            patch.object(windows_device, "_inspect_window", return_value=row),
+            patch.object(windows_device, "_foreground_handle", side_effect=lambda: foreground),
+            patch("jarvis.screen_ocr.find_visible_line", side_effect=read) as ocr,
+        ):
             with self.assertRaises(OSError):
                 device.find_visible_text(window, "Test metni", cancelled=cancelled)
             cancelled.set()

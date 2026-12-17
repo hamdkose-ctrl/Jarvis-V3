@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+from time import monotonic
 
 
 _SETUP = r"""
@@ -49,8 +50,67 @@ try { foreach ($line in (ReadLines $stream)) { [Console]::WriteLine($line) } }
 finally { $stream.Dispose() }
 """
 
-_WINDOW_MATCH = _SETUP + r"""
-
+_WINDOW_MATCH = r"""
+$ErrorActionPreference = 'Stop'
+[Console]::InputEncoding = [Text.Encoding]::UTF8
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$r=[Console]::ReadLine() | ConvertFrom-Json
+$ownerProcess=[Diagnostics.Process]::GetProcessById([int]$r.pid)
+$rootId = $null
+function InspectVisibleText {
+    if ($ownerProcess.HasExited -or $ownerProcess.StartTime.ToFileTimeUtc() -ne [long]$r.started) { throw 'Wrong process lifetime' }
+    $root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr][long]$r.handle)
+    if ($null -eq $root -or $root.Current.ProcessId -ne $r.pid -or $root.Current.IsOffscreen) {
+        throw 'Wrong window'
+    }
+    $identity = $root.GetRuntimeId() -join ','
+    if (-not $identity -or ($null -ne $rootId -and $identity -cne $rootId)) { throw 'Changed window' }
+    $walker = [Windows.Automation.TreeWalker]::RawViewWalker
+    $queue = [Collections.Generic.Queue[Windows.Automation.AutomationElement]]::new()
+    $queue.Enqueue($root)
+    $visited = 0
+    $found = $false
+    while ($queue.Count -gt 0) {
+        $element = $queue.Dequeue()
+        $visited++
+        $c = $element.Current
+        if ($c.ProcessId -ne $r.pid -or $c.IsPassword) { throw 'Unsafe window contents' }
+        $type = $c.ControlType.ProgrammaticName
+        if (-not $found -and $visited -gt 1 -and -not $c.IsOffscreen -and $type -and
+            @('ControlType.Pane','ControlType.Custom','ControlType.Edit','ControlType.Document') -cnotcontains $type) {
+            $pattern = $null
+            if (-not $element.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$pattern)) {
+                $readable = $type -ceq 'ControlType.Text'
+                foreach ($kind in @([Windows.Automation.InvokePattern]::Pattern,
+                                    [Windows.Automation.SelectionItemPattern]::Pattern,
+                                    [Windows.Automation.ExpandCollapsePattern]::Pattern,
+                                    [Windows.Automation.TogglePattern]::Pattern)) {
+                    if ($readable -or $element.TryGetCurrentPattern($kind,[ref]$pattern)) { $readable = $true; break }
+                }
+                if ($readable) {
+                    $name = ([regex]::Replace(([string]$c.Name).Normalize(), '\s+', ' ')).Trim()
+                    $found = [string]::Equals($name,[string]$r.text,[StringComparison]::Ordinal)
+                }
+            }
+        }
+        $child = $walker.GetFirstChild($element)
+        while ($null -ne $child) {
+            if ($visited + $queue.Count -ge 256) { throw 'Incomplete window observation' }
+            $queue.Enqueue($child)
+            $child = $walker.GetNextSibling($child)
+        }
+    }
+    return @{root=$identity;found=$found}
+}
+try {
+    $initial = InspectVisibleText
+    $rootId = $initial.root
+    if ($initial.found) {
+        @{method='uia'} | ConvertTo-Json -Compress
+        return
+    }
+""" + _SETUP + r"""
 Add-Type -AssemblyName System.Drawing
 Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @"
 using System;
@@ -99,15 +159,18 @@ public static class JarvisWindowPixels {
 "@
 [Windows.Storage.Streams.InMemoryRandomAccessStream,Windows.Storage.Streams,ContentType=WindowsRuntime] > $null
 [Windows.Storage.Streams.DataWriter,Windows.Storage.Streams,ContentType=WindowsRuntime] > $null
-$r=[Console]::ReadLine() | ConvertFrom-Json
-$p=[Diagnostics.Process]::GetProcessById([int]$r.pid)
-try {
-    if ($p.HasExited -or $p.StartTime.ToFileTimeUtc() -ne [long]$r.started) { throw 'Wrong process lifetime' }
+    $current = InspectVisibleText
+    if ($current.found) {
+        @{method='uia'} | ConvertTo-Json -Compress
+        return
+    }
+    $pixels = [JarvisWindowPixels]::Read([long]$r.handle,[uint32]$r.pid)
+    [void](InspectVisibleText)
     $stream=[Windows.Storage.Streams.InMemoryRandomAccessStream]::new()
     try {
         $writer=[Windows.Storage.Streams.DataWriter]::new($stream)
         try {
-            $writer.WriteBytes([JarvisWindowPixels]::Read([long]$r.handle,[uint32]$r.pid))
+            $writer.WriteBytes($pixels)
             [void](Await ($writer.StoreAsync()) ([uint32]))
             [void]$writer.DetachStream()
         } finally { $writer.Dispose() }
@@ -117,26 +180,48 @@ try {
             $name=([regex]::Replace($line.Normalize(), '\s+', ' ')).Trim()
             if ([string]::Equals($name,[string]$r.text,[StringComparison]::Ordinal)) { $found=$true; break }
         }
-        @{found=$found} | ConvertTo-Json -Compress
+        [void](InspectVisibleText)
+        @{method=$(if ($found) { 'ocr' } else { $null })} | ConvertTo-Json -Compress
     } finally { $stream.Dispose() }
-} finally { $p.Dispose() }
+} finally { $ownerProcess.Dispose() }
 """
 
 
-def find_visible_line(window, text):
+def find_visible_line(window, text, *, cancelled):
     from .windows_device import _system_powershell
 
+    deadline = monotonic() + 12
+    payload = json.dumps({"handle": window.handle, "pid": window.pid,
+                          "started": window.process_started, "text": text}) + "\n"
     try:
-        output = subprocess.run(
+        if cancelled.is_set():
+            raise OSError("cancelled")
+        with subprocess.Popen(
             [str(_system_powershell()), "-NoProfile", "-NonInteractive", "-Command", _WINDOW_MATCH],
-            input=json.dumps({"handle": window.handle, "pid": window.pid,
-                              "started": window.process_started, "text": text}) + "\n",
-            text=True, encoding="utf-8", capture_output=True, check=True, timeout=10,
-            creationflags=subprocess.CREATE_NO_WINDOW,
-        )
-        result = json.loads(output.stdout.lstrip("\ufeff"))
-        if type(result) is not dict or set(result) != {"found"} or type(result["found"]) is not bool:
-            raise ValueError("invalid local OCR proof")
-        return result["found"]
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            encoding="utf-8", creationflags=subprocess.CREATE_NO_WINDOW,
+        ) as child:
+            try:
+                while not cancelled.is_set():
+                    remaining = deadline - monotonic()
+                    if remaining <= 0:
+                        break
+                    try:
+                        output, _ = child.communicate(payload, timeout=min(remaining, 0.05))
+                        break
+                    except subprocess.TimeoutExpired:
+                        payload = None
+                else:
+                    raise OSError("cancelled")
+                if remaining <= 0 or cancelled.is_set() or child.returncode != 0:
+                    raise OSError("local screen read did not complete")
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait()
+        result = json.loads(output.lstrip("\ufeff"))
+        if type(result) is not dict or set(result) != {"method"} or result["method"] not in ("uia", "ocr", None):
+            raise ValueError("invalid local proof")
+        return result["method"]
     except (OSError, ValueError, subprocess.SubprocessError):
-        raise OSError("Local OCR unavailable for this window") from None
+        raise OSError("Local screen read unavailable for this window") from None

@@ -130,6 +130,7 @@ REQUIRED_TESTS = frozenset({
     "test_text_session.DesktopSessionTests.test_explicit_notepad_return_uses_current_desktop_session_once",
     "test_text_session.DesktopSessionTests.test_visible_text_surfaces_only_local_match_after_same_window_confirmation",
     "test_windows_device.VisibleTextTests.test_visible_text_prefers_structured_label_and_limits_fallback",
+    "test_windows_device.VisibleTextTests.test_visible_text_cancels_and_reaps_local_helper",
     "test_windows_device.VisibleTextTests.test_visible_text_discards_result_after_focus_change_or_cancellation",
     "test_text_session.DesktopSessionTests.test_new_text_saved_locally_in_one_desktop_session_without_replay",
     "test_text_session.DesktopSessionTests.test_desktop_close_during_save_admission_leaves_no_file",

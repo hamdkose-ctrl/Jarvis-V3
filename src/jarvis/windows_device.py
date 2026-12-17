@@ -1620,17 +1620,9 @@ class WindowsDevice:
                 raise OSError("visible text window changed")
 
         verify()
-        tree = self.observe_controls(window)
+        method = find_visible_line(window, requested, cancelled=cancelled)
         verify()
-        if (tree.window != window or not tree.complete or not tree.controls
-                or any(c.password for c in tree.controls)):
-            raise OSError("screen cannot be read safely")
-        if any(not c.offscreen and " ".join(normalize("NFC", c.name).split()) == requested
-               for c in tree.controls[1:]):
-            return "uia"
-        found = find_visible_line(window, requested)
-        verify()
-        return "ocr" if found else None
+        return method
 
     def observe_foreground_controls(self):
         """Read only the verified foreground window, without reading its title."""
