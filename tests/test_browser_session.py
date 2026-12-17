@@ -16,6 +16,29 @@ class OwnedBrowserTests(unittest.TestCase):
         self.page.is_closed.return_value = False
         self.cdp = self.context.new_cdp_session.return_value
 
+    def test_public_transport_pins_the_checked_address_and_keeps_tls_hostname(self):
+        from jarvis import browser_session as reader
+
+        with patch.object(reader.socket, "getaddrinfo") as dns, \
+                patch.object(reader.socket, "create_connection") as connect, \
+                patch.object(reader.ssl, "create_default_context") as tls:
+            row = lambda address: (reader.socket.AF_INET, reader.socket.SOCK_STREAM,
+                                   reader.socket.IPPROTO_TCP, "", (address, 443))
+            dns.return_value = [row("93.184.216.34"), row("192.168.0.1")]
+            with self.assertRaises(OSError):
+                reader._PublicHTTPS("www.w3.org", timeout=8).connect()
+            connect.assert_not_called()
+            tls.assert_not_called()
+            dns.reset_mock()
+            dns.return_value = [row("93.184.216.34")]
+            connection = reader._PublicHTTPS("www.w3.org", timeout=8)
+            connection.connect()
+            dns.assert_called_once()
+            connect.assert_called_once_with(("93.184.216.34", 443), timeout=8)
+            tls.return_value.wrap_socket.assert_called_once_with(connect.return_value, server_hostname="www.w3.org")
+            self.assertIs(connection.sock, tls.return_value.wrap_socket.return_value)
+
+
     def test_public_read_never_follows_redirects_or_renders_oversize_data(self):
         from jarvis import browser_session as reader
 
@@ -26,7 +49,7 @@ class OwnedBrowserTests(unittest.TestCase):
             (200, "text/html", "identity", b"x" * (reader._MAX_BYTES + 1)),
         ):
             with self.subTest(status=status, media=media, encoding=encoding, size=len(body)):
-                with patch.object(reader, "HTTPSConnection") as open_http, \
+                with patch.object(reader, "_PublicHTTPS") as open_http, \
                         patch.object(reader, "open_isolated_browser") as chrome:
                     conn = open_http.return_value
                     response = conn.getresponse.return_value.__enter__.return_value
@@ -35,7 +58,7 @@ class OwnedBrowserTests(unittest.TestCase):
                     response.headers.get.return_value = encoding
                     response.read.return_value = body
                     with self.assertRaises(OSError):
-                        reader._read_public_excerpt(reader._PUBLIC_URL)
+                        reader._read_public_excerpt("https://www.iana.org/help/example-domains")
                     open_http.assert_called_once_with("www.iana.org", timeout=8)
                     conn.request.assert_called_once_with("GET", "/help/example-domains",
                                                          headers={"Accept": "text/html", "Accept-Encoding": "identity"})

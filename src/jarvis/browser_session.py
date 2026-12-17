@@ -9,24 +9,25 @@ import asyncio
 from contextlib import ExitStack, closing, contextmanager
 from hashlib import sha256
 from http.client import HTTPException, HTTPSConnection
+import ipaddress
 import re
+import socket
+import ssl
 from threading import Lock, current_thread
+from urllib.parse import urlsplit
 
 from .browser_observation import observe_document, observe_public_region
 from .capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
 from .catalog import Catalog, CatalogEntry
 from .core import Instruction
 from .datapolicy import contains_secret
-from .decision import ActionProposal, Argument
+from .decision import ActionProposal
 from .request import ContextReference, RequestSource
 from .runtime import EffectState, ResultStatus, RuntimeProblem, WorkerResult
 from .web_evidence import bind_excerpt
 
 
 _BROWSER_OWNER = Lock()
-_PUBLIC_HOST = 'www.iana.org'
-_PUBLIC_PATH = '/help/example-domains'
-_PUBLIC_URL = 'https://' + _PUBLIC_HOST + _PUBLIC_PATH
 _MAX_BYTES = 64 * 1024
 _MAX_QUOTE = 320
 
@@ -41,7 +42,8 @@ def _playwright():
 
 
 class _OwnedPage:
-    def __init__(self, page, cdp):
+    def __init__(self, page, cdp, source_url):
+        self._source_url = source_url
         self._page = page
         self._cdp = cdp
         self._owner = current_thread()
@@ -57,9 +59,12 @@ class _OwnedPage:
 
     def public_excerpt(self):
         document = self.document()
-        if document.url != _PUBLIC_URL or document.ready_state != "complete":
+        if self._source_url is None or document.url != self._source_url or document.ready_state != "complete":
             raise ValueError("public document identity unverified")
-        observation = observe_public_region(self._cdp, expected=document, region="article", max_chars=16_384)
+        try:
+            observation = observe_public_region(self._cdp, expected=document, region="article", max_chars=16_384)
+        except ValueError:
+            observation = observe_public_region(self._cdp, expected=document, region="main", max_chars=16_384)
         start = len(observation.text) - len(observation.text.lstrip())
         words = tuple(re.finditer(r"\S+", observation.text[start:start + _MAX_QUOTE]))[:20]
         if not words:
@@ -79,9 +84,15 @@ class _OwnedPage:
             raise OSError("Browser observation is outside its owning scope")
         if self._page.is_closed():
             raise OSError("Browser page is closed")
+
+
 @contextmanager
-def open_isolated_browser(*, snapshot=None):
-    """Own offline Chrome for one blank page or the fixed public snapshot."""
+def open_isolated_browser(*, snapshot=None, source_url=None):
+    """Own offline Chrome for one blank page or one given public snapshot."""
+    if (snapshot is None) != (source_url is None):
+        raise ValueError("snapshot and source must be supplied together")
+    if source_url is not None:
+        _public_url_parts(source_url)
     if snapshot is not None and (type(snapshot) is not bytes or not 0 < len(snapshot) <= _MAX_BYTES):
         raise ValueError("invalid public snapshot")
     with ExitStack() as resources:
@@ -99,7 +110,7 @@ def open_isolated_browser(*, snapshot=None):
         page = context.new_page()
 
         def route_snapshot(route):
-            if (snapshot is None or route.request.method != "GET" or route.request.url != _PUBLIC_URL
+            if (snapshot is None or route.request.method != "GET" or route.request.url != source_url
                     or not route.request.is_navigation_request() or route.request.frame != page.main_frame):
                 route.abort()
                 return
@@ -110,10 +121,10 @@ def open_isolated_browser(*, snapshot=None):
 
         context.route("**/*", route_snapshot)
         if snapshot is not None:
-            page.goto(_PUBLIC_URL, wait_until="load", timeout=5_000)
+            page.goto(source_url, wait_until="load", timeout=5_000)
         cdp = context.new_cdp_session(page)
         resources.callback(cdp.detach)
-        owned = _OwnedPage(page, cdp)
+        owned = _OwnedPage(page, cdp, source_url)
         resources.callback(owned._invalidate)
         yield owned
 
@@ -127,10 +138,48 @@ BROWSER_CHECK = Capability(
 
 BROWSER_READ = Capability(
     "web.read_public_page", "web", "web",
-    "Read this one public IANA page only if its exact URL was supplied: " + _PUBLIC_URL,
+    "Read public HTTPS HTML for one exact URL explicitly typed in the current request.",
     Support.SUPPORTED, (ArgumentSpec("url", ValueKind.TEXT),), ValueKind.TEXT, EffectKind.READ_ONLY,
 )
 _BROWSER_CAPABILITIES = (BROWSER_CHECK, BROWSER_READ)
+
+
+def _public_url_parts(url):
+    # Deliberately narrow: an explicit canonical HTTPS DNS name and path only.
+    if type(url) is not str or len(url) > 512 or not url.isascii() or contains_secret(url):
+        raise ValueError("unsupported public URL")
+    parsed = urlsplit(url)
+    host = parsed.hostname
+    if (not url.startswith("https://") or not host or parsed.netloc != host
+            or not re.fullmatch(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", host)
+            or host.endswith((".local", ".localhost", ".internal", ".test", ".invalid", ".example", ".onion"))
+            or not re.fullmatch(r"/[a-zA-Z0-9_./~-]*", parsed.path)
+            or "//" in parsed.path or {".", ".."}.intersection(parsed.path.split("/"))
+            or "?" in url or "#" in url):
+        raise ValueError("unsupported public URL")
+    return host, parsed.path
+
+
+def _public_ipv4(host):
+    # Resolve once and fail closed if any returned IPv4 address is not public.
+    addresses = tuple(dict.fromkeys(ipaddress.IPv4Address(row[4][0]) for row in socket.getaddrinfo(
+        host, 443, socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP)))
+    if (not addresses or any(not address.is_global or address.is_multicast or address.is_reserved
+                             for address in addresses)):
+        raise OSError("public destination unavailable")
+    return str(addresses[0])
+
+
+class _PublicHTTPS(HTTPSConnection):
+    def connect(self):
+        address = _public_ipv4(self.host)
+        transport = socket.create_connection((address, 443), timeout=self.timeout)
+        try:
+            # Keep the original hostname for SNI and certificate validation.
+            self.sock = ssl.create_default_context().wrap_socket(transport, server_hostname=self.host)
+        except BaseException:
+            transport.close()
+            raise
 
 
 def _allowed_proposal(request, proposal):
@@ -138,9 +187,16 @@ def _allowed_proposal(request, proposal):
         return False
     if proposal == ActionProposal(BROWSER_CHECK.capability_id, ()):
         return True
-    return (proposal == ActionProposal(BROWSER_READ.capability_id, (Argument("url", _PUBLIC_URL),))
-            and request.text is not None
-            and _PUBLIC_URL in (token.strip('<>()"\'') for token in request.text.split()))
+    if proposal is None or proposal.capability_id != BROWSER_READ.capability_id or not request.text:
+        return False
+    if len(proposal.arguments) != 1 or proposal.arguments[0].name != "url":
+        return False
+    url = proposal.arguments[0].value
+    try:
+        _public_url_parts(url)
+    except ValueError:
+        return False
+    return url in (token.strip('<>()"\'') for token in request.text.split())
 
 
 def with_browser_check(catalog):
@@ -157,12 +213,11 @@ def with_browser_check(catalog):
 
 
 def _read_public_excerpt(url):
-    """A single fixed HTTPS GET without redirects, user data, cookies or browser egress."""
-    if url != _PUBLIC_URL:
-        raise ValueError("URL not supported")
+    """One authorized public HTTPS GET, then render without browser egress."""
+    host, path = _public_url_parts(url)
     try:
-        with closing(HTTPSConnection(_PUBLIC_HOST, timeout=8)) as connection:
-            connection.request("GET", _PUBLIC_PATH, headers={"Accept": "text/html",
+        with closing(_PublicHTTPS(host, timeout=8)) as connection:
+            connection.request("GET", path, headers={"Accept": "text/html",
                                                               "Accept-Encoding": "identity"})
             with connection.getresponse() as response:
                 if (response.status != 200 or response.headers.get_content_type() != "text/html"
@@ -173,7 +228,7 @@ def _read_public_excerpt(url):
                     raise OSError("public response size unverified")
     except HTTPException as error:
         raise OSError("public response unavailable") from error
-    with open_isolated_browser(snapshot=body) as browser:
+    with open_isolated_browser(snapshot=body, source_url=url) as browser:
         return browser.public_excerpt()
 
 

@@ -200,6 +200,9 @@ class DesktopSessionTests(unittest.TestCase):
         route = ModelRoute("fixture", "local-test", ModelAccess.LOCAL)
         cases = (
             ("Sayfayı oku: " + url, url, quote, True),
+            ("Sayfayı oku: https://www.w3.org/Consortium/", "https://www.w3.org/Consortium/", quote, True),
+            ("Sayfayı oku: https://127.0.0.1/read", "https://127.0.0.1/read", quote, False),
+            ("Sayfayı oku: https://router.local/read", "https://router.local/read", quote, False),
             ("Bu sayfayı oku.", url, quote, False),
             ("Sayfayı oku: " + url + "?token=fixture", url, quote, False),
             ("Sayfayı oku: " + url, "https://other.invalid/", quote, False),
@@ -243,14 +246,14 @@ class DesktopSessionTests(unittest.TestCase):
                                                   route=route, conversation_id=conversation), 0)
                 self.assertEqual(read.call_count, int(called))
                 if called:
-                    read.assert_called_once_with(url)
+                    read.assert_called_once_with(proposed_url)
                 self.assertEqual(len(calls), 1)
                 observed = []
                 while not desktop._events.empty():
                     kind, value = desktop._events.get_nowait()
                     if kind == "reply":
                         observed.append(value)
-                self.assertEqual(any(quote in value and url in value for value in observed),
+                self.assertEqual(any(quote in value and proposed_url in value for value in observed),
                                  called and response == quote)
                 self.assertNotIn(quote, repr(memory.history(conversation)) + out.getvalue() + calls[0])
 
