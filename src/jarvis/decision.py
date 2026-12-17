@@ -53,6 +53,15 @@ class TaskShape(StrEnum):
 
 REPLY_LIMIT = 4000
 
+
+def require_missing_fields(fields: tuple[str, ...]) -> None:
+    if type(fields) is not tuple:
+        raise ValueError("invalid missing fields")
+    for name in fields:
+        require_text(name, "missing field")
+    if len(set(fields)) != len(fields):
+        raise ValueError("duplicate missing fields")
+
 type ContractValue = str | int | float | bool | None | ContextReference
 
 
@@ -182,12 +191,7 @@ class BrainDecision:
                 self.relation is None or self.task_shape is None):
             raise ValueError("resolved task requires relation and shape")
         require_references(self.references)
-        if type(self.missing_fields) is not tuple:
-            raise ValueError("invalid missing fields")
-        for name in self.missing_fields:
-            require_text(name, "missing field")
-        if len(set(self.missing_fields)) != len(self.missing_fields):
-            raise ValueError("duplicate missing fields")
+        require_missing_fields(self.missing_fields)
         if self.reply is not None:
             require_text(self.reply, "reply")
             if len(self.reply) > REPLY_LIMIT:
@@ -218,6 +222,9 @@ class BrainDecision:
         if self.local_effect is not None and (
                 not isinstance(self.local_effect, LocalEffect) or self.kind is not DecisionKind.TASK):
             raise ValueError("local effect requires a task")
+        if self.local_effect is not None and (self.missing_fields or self.relation in (
+                GoalRelation.PAUSE, GoalRelation.RESUME, GoalRelation.CANCEL)):
+            raise ValueError("local effect requires a resolved operation")
 
 
 @dataclass(frozen=True, slots=True)

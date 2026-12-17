@@ -281,6 +281,7 @@ CONTRACT_REJECTION_CODES = {
     "non-task communication cannot carry a task shape": "communication_shape_conflict",
     "action requires a resolved direct task": "action_conflict",
     "local effect requires a task": "local_effect_conflict",
+    "local effect requires a resolved operation": "unresolved_local_effect",
     "local_effect set requires screen/audio and integer value 0-100": "invalid_level_effect",
     "invalid read app effect": "invalid_app_effect",
     "unknown read operation": "unknown_local_operation",
@@ -386,6 +387,10 @@ async def run_case(hub, profile, route, case, now, *, catalog=None, catalog_retr
     expected = case.get("expect_action")
     action = decision.action
     result["proposed_action"] = action is not None
+    # A proposed gap is not a successful clarification or a completed task.
+    result["missing_field_count"] = len(decision.missing_fields)
+    result["clarification_proposed"] = bool(decision.kind.is_task and decision.missing_fields
+        and action is None and decision.local_effect is None and turn.reply_text)
     result["action_ok"] = (action is None if expected is None else
                            action is not None and action.capability_id == expected["id"]
                            and len(action.arguments) == len(expected["arguments"])

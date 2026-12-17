@@ -106,7 +106,8 @@ def core_reason(verdict) -> str:
     return "core.pending_confirmation"
 
 
-async def run_windows_step(verdict, workers, verifiers, scope, *, direct=None, request_only=False):
+async def run_windows_step(verdict, workers, verifiers, scope, *, direct=None, request_only=False,
+                           pending_goal=None):
     # This timer only presents progress. It neither retries nor changes the effect.
     timer = asyncio.get_running_loop().call_later(
         _WINDOWS_WAIT_NOTICE_SECONDS,
@@ -119,7 +120,8 @@ async def run_windows_step(verdict, workers, verifiers, scope, *, direct=None, r
             step = await execute(verdict, workers, scope, verifiers=verifiers)
             return step, started, perf_counter(), None
         core, conversation_id, origin = direct
-        bound = core.begin_direct(verdict, conversation_id, origin=origin, request_only=request_only)
+        bound = core.begin_direct(verdict, conversation_id, origin=origin, request_only=request_only,
+                                  pending_goal=pending_goal)
         step = await execute(bound, workers, scope, verifiers=verifiers,
                              revalidate_plan=lambda auth: core.direct_current(auth, conversation_id),
                              admit_local=lambda target: core.admit_direct(bound, conversation_id, target))
@@ -130,7 +132,7 @@ async def run_windows_step(verdict, workers, verifiers, scope, *, direct=None, r
 
 
 def report_core_verdict(log, decision, catalog, scope, received, *, workers, verifiers, instruction=None,
-                        on_working=None, direct=None):
+                        on_working=None, direct=None, pending_goal=None):
     verdict = permission_apply(decision, catalog, scope, instruction=instruction)
     record(log, decision.request.session_id, "core.verdict", "ok", received,
            request=decision.request, error_code=core_reason(verdict))
@@ -143,7 +145,14 @@ def report_core_verdict(log, decision, catalog, scope, received, *, workers, ver
             if on_working is not None:
                 on_working(True)
             step, started, finished, state = asyncio.run(run_windows_step(
-                verdict, workers, verifiers, scope, direct=direct, request_only=isinstance(decision, Instruction)))
+                verdict, workers, verifiers, scope, direct=direct, request_only=isinstance(decision, Instruction),
+                pending_goal=pending_goal))
+        except GoalConflict as error:
+            if str(error) != "stale_clarification":
+                raise
+            record(log, decision.request.session_id, "goal.clarification_stale", "waiting",
+                   waiting_started, request=decision.request, error_code="goal.stale_clarification")
+            return "Hedef bu sırada değişti; işlem başlatılmadı.", None, None
         except KeyboardInterrupt:
             record(log, decision.request.session_id, "worker.cancelled", "cancelled",
                    waiting_started, request=decision.request)
@@ -625,10 +634,12 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                    request=request)
                         response = "Hangi önceki yanıtı kastediyorsun?"
                     elif decision.kind.is_task:
+                        continuation = goal_resolution.direct_goal
                         scoped = TrustedScope(
                             profile.root.name, session_id, request_id=request.request_id,
                             available_references=tuple(dict.fromkeys(
-                                context.selected_references + context.available_references)),
+                                context.selected_references + context.available_references +
+                                ((continuation.reference,) if continuation is not None else ()))),
                         )
                         instruction = (catalog.bind_input(request, decision.action)
                                        if catalog.bind_input is not None else None)
@@ -639,6 +650,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             workers=registered_workers, verifiers=registered_verifiers,
                             instruction=instruction, on_working=on_working,
                             direct=(goal_core, conversation_id, goal_origin),
+                            pending_goal=continuation,
                         )
                         if recorded is not None:
                             record(log, session_id, "goal.receipt", "ok" if receipt else "error",

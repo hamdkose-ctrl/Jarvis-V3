@@ -85,6 +85,14 @@ class DecisionTests(unittest.TestCase):
             self.direct(request=typed)
         self.assertIs(ExpertProposal(typed, "files", self.action).request, typed)
 
+    def test_unresolved_task_cannot_carry_local_effect(self):
+        from jarvis.decision import LocalEffect
+        valid = self.direct(action=None, local_effect=LocalEffect("audio", "set", 30))
+        for changes in ({"missing_fields": ("target",)}, {"relation": GoalRelation.CANCEL},
+                        {"relation": GoalRelation.PAUSE}, {"relation": GoalRelation.RESUME}):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "resolved operation"):
+                replace(valid, **changes)
+
     def test_communication_kind_cannot_become_immediate_effect_or_goal_control(self):
         for kind in (DecisionKind.REPORT, DecisionKind.PROHIBITION, DecisionKind.METHOD, DecisionKind.EXAMPLE):
             for changes in ({"task_shape": TaskShape.DIRECT},

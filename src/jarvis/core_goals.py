@@ -16,8 +16,8 @@ from uuid import uuid4
 from .capability import Capability, EffectKind
 from .core import (ArtifactEvidence, Authorization, Receipt, Refusal, Refused, Risk, TrustedScope,
                    authorize, effect_target)
-from .decision import (ActionProposal, BrainDecision, ContractValue, ExpertProposal, GoalRelation,
-                       TaskShape, require_value)
+from .decision import (ActionProposal, BrainDecision, ContractValue, DecisionKind, ExpertProposal,
+                       GoalRelation, TaskShape, require_missing_fields, require_value)
 from .paths import ProfilePaths
 from .planning import PlanProposal, describe_plan, reusable_step_candidates, validate_catalog
 from .retrieval import terms as literal_terms
@@ -254,6 +254,8 @@ class GoalState:
     source_references: tuple[ContextReference, ...] = field(default=(), repr=False)
     plan: PlanProposal | None = field(default=None, repr=False)
     last_request_id: str | None = field(default=None, repr=False)
+    # Missing input keeps the canonical goal waiting, with no runnable plan or permit.
+    missing_fields: tuple[str, ...] = field(default=(), repr=False)
 
     def __post_init__(self):
         if not isinstance(self.identity, GoalIdentity):
@@ -269,6 +271,11 @@ class GoalState:
             raise ValueError("invalid goal version")
         if self.plan_version > self.version:
             raise ValueError("invalid plan version")
+        require_missing_fields(self.missing_fields)
+        if self.missing_fields and (self.lifecycle is not GoalLifecycle.WAITING
+                or self.task_shape not in (TaskShape.DIRECT, TaskShape.BATCH, TaskShape.LONG)
+                or self.steps or self.plan is not None):
+            raise ValueError("unresolved goal cannot have a plan or running steps")
         if type(self.steps) is not tuple or not all(isinstance(s, GoalStep) for s in self.steps):
             raise ValueError("invalid goal steps")
         if len({s.step_id for s in self.steps}) != len(self.steps):
@@ -314,7 +321,8 @@ class GoalState:
     @property
     def card(self) -> "GoalCard":
         return GoalCard(self.identity, self.conversation_id, self.intent,
-                        self.lifecycle, self.version, self.plan_version)
+                        self.lifecycle, self.version, self.plan_version,
+                        self.task_shape if self.missing_fields else None, self.missing_fields)
 
 
 @dataclass(frozen=True, slots=True)
@@ -326,6 +334,8 @@ class GoalCard:
     lifecycle: GoalLifecycle
     version: int
     plan_version: int
+    pending_shape: TaskShape | None = None
+    missing_fields: tuple[str, ...] = field(default=(), repr=False)
 
     def __post_init__(self):
         if not isinstance(self.identity, GoalIdentity):
@@ -335,6 +345,13 @@ class GoalCard:
         if not isinstance(self.lifecycle, GoalLifecycle) or any(
                 type(v) is not int or v < 1 for v in (self.version, self.plan_version)):
             raise ValueError("invalid card state")
+        require_missing_fields(self.missing_fields)
+        if self.missing_fields:
+            if (self.lifecycle is not GoalLifecycle.WAITING or self.pending_shape not in (
+                    TaskShape.DIRECT, TaskShape.BATCH, TaskShape.LONG)):
+                raise ValueError("invalid pending goal card")
+        elif self.pending_shape is not None:
+            raise ValueError("pending shape requires missing input")
 
     @property
     def reference(self) -> ContextReference:
@@ -351,10 +368,9 @@ class BrainFeedback:
     def __post_init__(self):
         require_identifier(self.request_id, "request id")
         require_text(self.reason, "reason")
-        if type(self.missing_fields) is not tuple or not self.missing_fields:
+        require_missing_fields(self.missing_fields)
+        if not self.missing_fields:
             raise ValueError("missing clarification fields")
-        for name in self.missing_fields:
-            require_text(name, "missing field")
 
 
 @dataclass(frozen=True, slots=True)
@@ -406,12 +422,18 @@ class GoalResolution:
     feedback: BrainFeedback | None = None
     source_answered_by: str | None = None
     resumed: bool = False
+    # A direct answer remains waiting until a fresh Core authorization is admitted.
+    direct_goal: GoalCard | None = None
 
     def __post_init__(self):
         if type(self.resumed) is not bool or (self.resumed and self.state is None):
             raise ValueError("resume requires a committed goal state")
         if self.state is not None and self.feedback is not None:
             raise ValueError("conflicting goal resolution")
+        if self.direct_goal is not None and (not isinstance(self.direct_goal, GoalCard)
+                or self.direct_goal.pending_shape is not TaskShape.DIRECT
+                or self.state is not None or self.feedback is not None):
+            raise ValueError("invalid direct clarification continuation")
         if self.source_answered_by is not None:
             require_identifier(self.source_answered_by, "source answer request")
             if self.state is None:
@@ -442,8 +464,15 @@ def _decode(raw):
         data = json.loads(raw, object_pairs_hook=unique, parse_constant=invalid_constant)
         from dataclasses import fields
         expected = {f.name for f in fields(GoalState)}
-        if type(data) is not dict or set(data) not in (expected, expected - {"plan", "last_request_id"}):
+        old_expected = expected - {"missing_fields"}
+        if type(data) is not dict or set(data) not in (
+                expected, old_expected, old_expected - {"plan", "last_request_id"},
+                expected - {"plan", "last_request_id"}):
             raise ValueError("invalid state schema")
+        gaps = data.get("missing_fields", [])
+        if type(gaps) is not list:
+            raise ValueError("invalid stored missing fields")
+        data["missing_fields"] = tuple(gaps)
         data["plan"] = None if data.get("plan") is None else decode_plan_record(data["plan"])
         data.setdefault("last_request_id", None)
         data["identity"] = GoalIdentity(**data["identity"])
@@ -493,6 +522,11 @@ def _reduce(state: GoalState, relation: GoalRelation, intent: str, sources=()) -
     """Pure lifecycle reducer. A plan revision invalidates every older proposal."""
     if problem := _lifecycle_problem(state.lifecycle, relation):
         raise GoalConflict(problem)
+    if state.missing_fields:
+        if relation is not GoalRelation.CANCEL:
+            raise GoalConflict("clarification_required")
+        return replace(state, lifecycle=GoalLifecycle.CANCELLED, missing_fields=(),
+                       version=state.version + 1)
     next_state = state.lifecycle
     plan_version = state.plan_version
     new_intent = state.intent
@@ -698,7 +732,8 @@ class GoalCore:
         state = self._read(db, trace.goal.goal_id)
         if (state.identity != trace.goal or state.plan_version != trace.plan_version
                 or state.lifecycle not in RUNNABLE
-                or (state.task_shape is TaskShape.DIRECT and state.original_request_id != trace.request_id)
+                or (state.task_shape is TaskShape.DIRECT and
+                    (state.last_request_id or state.original_request_id) != trace.request_id)
                 or (state.task_shape is not TaskShape.DIRECT and (
                     state.current_plan is None or state.current_plan.request_id != trace.request_id))
                 or not any(s.step_id == trace.step_id and s.attempt_id == trace.attempt_id
@@ -912,16 +947,17 @@ class GoalCore:
         # The same metadata scan supplies ranking and the pre-Brain version fence.
         # Fetch full states only for the final, bounded set of cards.
         metadata = {
-            goal_id: (version, lifecycle, intent, plan_version)
-            for goal_id, version, lifecycle, intent, plan_version in db.execute(
+            goal_id: (version, lifecycle, intent, plan_version, shape, gaps)
+            for goal_id, version, lifecycle, intent, plan_version, shape, gaps in db.execute(
                 "SELECT id, version, json_extract(state, '$.lifecycle'), "
-                "json_extract(state, '$.intent'), json_extract(state, '$.plan_version') "
+                "json_extract(state, '$.intent'), json_extract(state, '$.plan_version'), "
+                "json_extract(state, '$.task_shape'), json_extract(state, '$.missing_fields') "
                 "FROM goals WHERE request_only=0 AND conversation=? ORDER BY id",
                 (conversation_id,))
         }
         terminal = {item.value for item in TERMINAL}
         open_ids, terminal_ids = [], []
-        for goal_id, (_, lifecycle, _, _) in metadata.items():
+        for goal_id, (_, lifecycle, _, _, _, _) in metadata.items():
             (terminal_ids if lifecycle in terminal else open_ids).append(goal_id)
         visible = (open_ids + terminal_ids)[:MAX_CARDS]
         more = len(metadata) > MAX_CARDS
@@ -941,7 +977,7 @@ class GoalCore:
             # Literal retrieval only. Brain remains responsible for selecting a target.
             frequencies = Counter()
             matches = []
-            for goal_id, (_, lifecycle, intent, _) in metadata.items():
+            for goal_id, (_, lifecycle, intent, _, _, _) in metadata.items():
                 shared = terms & literal_terms(intent, minimum_length=1) if isinstance(intent, str) else frozenset()
                 exact_id = goal_id in terms
                 if exact_id or shared:
@@ -967,13 +1003,17 @@ class GoalCore:
         if not more:
             return cards, more, tuple((card.reference, card.lifecycle) for card in cards), ()
         versions, candidates = [], []
-        for goal_id, (version, lifecycle, intent, plan_version) in metadata.items():
+        for goal_id, (version, lifecycle, intent, plan_version, shape, raw_gaps) in metadata.items():
             try:
                 lifecycle = GoalLifecycle(lifecycle)
                 require_identifier(goal_id, "candidate goal id")
                 if include_candidates:
+                    gaps = [] if raw_gaps is None else json.loads(raw_gaps)
+                    if type(gaps) is not list:
+                        raise ValueError("invalid candidate gaps")
                     candidates.append(GoalCard(GoalIdentity(goal_id, self._owner_id, self._profile_id),
-                                               conversation_id, intent, lifecycle, version, plan_version))
+                                               conversation_id, intent, lifecycle, version, plan_version,
+                                               TaskShape(shape) if gaps else None, tuple(gaps)))
             except ValueError:
                 raise GoalStorageError("invalid goal candidate") from None
             versions.append((ContextReference(GOAL_REFERENCE, f"{goal_id}:{version}"), lifecycle))
@@ -1123,6 +1163,20 @@ class GoalCore:
             return GoalResolution()  # 03 owns observed source clarification.
         if (not refs and not question_refs and (relation is GoalRelation.NEW or
                           (relation is GoalRelation.CONTINUE and sources and source_selection_valid))):
+            if (relation is GoalRelation.NEW and decision.kind is DecisionKind.TASK
+                    and decision.missing_fields and decision.task_shape in (
+                        TaskShape.DIRECT, TaskShape.BATCH, TaskShape.LONG)
+                    and not {"goal", "reference"} & set(decision.missing_fields)):
+                state = GoalState(GoalIdentity(uuid4().hex, self._owner_id, self._profile_id),
+                                  conversation_id, request.request_id, decision.intent, decision.task_shape,
+                                  lifecycle=GoalLifecycle.WAITING, source_references=sources,
+                                  missing_fields=decision.missing_fields)
+                try:
+                    with self._transaction(write=True) as db:
+                        self._insert(db, state, request.request_id)
+                except GoalConflict as error:
+                    return self._feedback(request, str(error))
+                return GoalResolution(state=state)
             if decision.task_shape is TaskShape.DIRECT or decision.task_shape is None:
                 return GoalResolution()
             if decision.missing_fields:
@@ -1163,15 +1217,48 @@ class GoalCore:
                                         sources, cards, versions)
             except GoalConflict as error:
                 return self._feedback(request, str(error))
-        if decision.missing_fields:
-            return self._feedback(request, "missing_data", decision.missing_fields)
         if len(refs) != 1 or len(question_refs) > 1:
+            if decision.missing_fields:
+                return self._feedback(request, "missing_data", decision.missing_fields)
             return self._feedback(request, "goal_selection_required")
         card = next((item for item in cards if item.reference == refs[0]), None)
         if card is None:
             return self._feedback(request, "unobserved_goal")
+        if (card.missing_fields and not question_refs and source_selection_valid
+                and relation in (GoalRelation.CONTINUE, GoalRelation.CHANGE)):
+            return self._clarify_goal(decision, card, sources)
+        if decision.missing_fields:
+            return self._feedback(request, "missing_data", decision.missing_fields)
         return self._apply_card(request, card, relation, decision.intent, sources=sources,
                                 question_id=question_refs[0].reference_id if question_refs else None)
+
+    def _clarify_goal(self, decision, card, sources):
+        """Only a selected current waiting goal can be revised by a new request."""
+        request = decision.request
+        if (decision.kind is not DecisionKind.TASK or decision.task_shape is not card.pending_shape):
+            return self._feedback(request, "clarification_scope_changed", card.missing_fields)
+        if {"goal", "reference"} & set(decision.missing_fields):
+            return self._feedback(request, "missing_data", decision.missing_fields)
+        try:
+            with self._transaction(write=True) as db:
+                old = self._read(db, card.identity.goal_id)
+                if old.card != card:
+                    raise GoalConflict("stale_goal")
+                if old.task_shape is TaskShape.DIRECT and not decision.missing_fields:
+                    if decision.action is None:
+                        return self._feedback(request, "missing_action", ("action",))
+                    # The waiting goal changes only when fresh permission reaches begin_direct.
+                    return GoalResolution(direct_goal=card)
+                updated = replace(old, intent=decision.intent,
+                                  missing_fields=decision.missing_fields,
+                                  lifecycle=(GoalLifecycle.WAITING if decision.missing_fields
+                                             else GoalLifecycle.CREATED),
+                                  source_references=tuple(dict.fromkeys(old.source_references + sources)),
+                                  last_request_id=request.request_id, version=old.version + 1)
+                self._cas(db, old, updated, request.request_id)
+        except GoalConflict as error:
+            return self._feedback(request, str(error))
+        return GoalResolution(state=updated)
 
     def _apply_card(self, request, card, relation, intent, *, sources=(), question_id=None):
         try:
@@ -1647,7 +1734,7 @@ class GoalCore:
                           if s.step_id == step.step_id else s for s in old.steps)
             return self._commit_steps(db, old, steps)
 
-    def begin_direct(self, auth, conversation_id, *, origin, request_only=False):
+    def begin_direct(self, auth, conversation_id, *, origin, request_only=False, pending_goal=None):
         """Bind a short call to its Request before dispatch, without creating a plan."""
         if (not isinstance(auth, Authorization) or auth.correlation is not None
                 or not auth.scope.matches(auth.request) or auth.risk not in (Risk.READ, Risk.LOCAL_CHANGE)
@@ -1659,18 +1746,42 @@ class GoalCore:
         self._scope(request, origin)
         require_identifier(conversation_id, "conversation id")
         # Typed/reflex mutations need recovery evidence but must never become Brain cards.
-        identity = GoalIdentity(request.request_id if request_only else uuid4().hex,
-                                self._owner_id, self._profile_id)
-        trace = Correlation.from_request(request, goal=identity, plan_version=1,
-                                         step_id=uuid4().hex, attempt_id=uuid4().hex)
-        step = GoalStep(trace.step_id, GoalLifecycle.RUNNING, attempt_id=trace.attempt_id,
-                        local_effect=auth.risk is Risk.LOCAL_CHANGE)
-        state = GoalState(identity, conversation_id, request.request_id, auth.capability.capability_id,
-                          TaskShape.DIRECT, lifecycle=GoalLifecycle.RUNNING, steps=(step,),
-                          source_references=tuple(ref for ref in request.context
-                                                  if ref.kind not in CONTROL_REFERENCES))
         with self._transaction(write=True) as db:
-            self._insert(db, state, request.request_id, request_only=request_only)
+            old = None
+            if pending_goal is not None:
+                if (request_only or not isinstance(pending_goal, GoalCard)
+                        or pending_goal.pending_shape is not TaskShape.DIRECT
+                        or pending_goal.conversation_id != conversation_id
+                        or pending_goal.reference not in origin.available_references
+                        or pending_goal.reference not in auth.scope.available_references):
+                    raise GoalConflict("stale_clarification")
+                try:
+                    old = self._read(db, pending_goal.identity.goal_id)
+                    if old.card != pending_goal:
+                        raise GoalConflict("stale_clarification")
+                    self._no_duplicate(db, request.request_id)
+                except GoalConflict:
+                    raise GoalConflict("stale_clarification") from None
+            identity = (old.identity if old is not None else
+                        GoalIdentity(request.request_id if request_only else uuid4().hex,
+                                     self._owner_id, self._profile_id))
+            trace = Correlation.from_request(request, goal=identity,
+                                             plan_version=old.plan_version if old else 1,
+                                             step_id=uuid4().hex, attempt_id=uuid4().hex)
+            step = GoalStep(trace.step_id, GoalLifecycle.RUNNING, attempt_id=trace.attempt_id,
+                            local_effect=auth.risk is Risk.LOCAL_CHANGE)
+            sources = tuple(ref for ref in request.context if ref.kind not in CONTROL_REFERENCES)
+            if old is None:
+                state = GoalState(identity, conversation_id, request.request_id, auth.capability.capability_id,
+                                  TaskShape.DIRECT, lifecycle=GoalLifecycle.RUNNING, steps=(step,),
+                                  source_references=sources)
+                self._insert(db, state, request.request_id, request_only=request_only)
+            else:
+                state = replace(old, intent=auth.capability.capability_id,
+                                lifecycle=GoalLifecycle.RUNNING, steps=(step,), missing_fields=(),
+                                source_references=tuple(dict.fromkeys(old.source_references + sources)),
+                                last_request_id=request.request_id, version=old.version + 1)
+                self._cas(db, old, state, request.request_id)
             self._start_record(db, trace, auth.capability.capability_id,
                                direct_binding=effect_target(auth.proposal, trace.session_id).reference_id)
         return replace(auth, correlation=trace)
@@ -1687,7 +1798,8 @@ class GoalCore:
                 or binding != (effect_target(auth.proposal, trace.session_id).reference_id,)
                 or old.task_shape is not TaskShape.DIRECT or old.lifecycle is not GoalLifecycle.RUNNING
                 or old.identity != trace.goal or old.conversation_id != conversation_id
-                or old.original_request_id != trace.request_id or old.plan_version != trace.plan_version
+                or (old.last_request_id or old.original_request_id) != trace.request_id
+                or old.plan_version != trace.plan_version
                 or old.intent != auth.capability.capability_id or old.steps[0].step_id != trace.step_id
                 or old.steps[0].attempt_id != trace.attempt_id):
             raise GoalConflict("stale_direct_attempt")
@@ -1863,6 +1975,9 @@ def describe_resolution(resolution: GoalResolution) -> str:
             "question_candidate_changed": "Bu hedef önceki sorunun güncel adayı değil; yeni talimat ver.",
             "invalid_source_answer": "Kaynak yanıtı doğrulanmadı; işlem yapılmadı.",
             "goal_store_unavailable": "Hedef kayıtlarına erişilemiyor; hiçbir görev değiştirilmedi.",
+            "clarification_required": "Hedef eksik bilgi bekliyor; işlem yapılmadı.",
+            "clarification_scope_changed": "Yanıt bekleyen görevin kapsamıyla uyuşmadı; hedef değiştirilmedi.",
+            "missing_action": "Eksik bilgi giderilmiş olabilir ancak geçerli araç önerisi yok; işlem yapılmadı.",
         }
         if feedback.reason == "missing_data":
             return "İşlem yapılmadı. Eksik bilgi: " + ", ".join(feedback.missing_fields)
@@ -1883,6 +1998,8 @@ def describe_resolution(resolution: GoalResolution) -> str:
         GoalLifecycle.UNKNOWN: "sonuç bilinmiyor",
     }
     summary = f"Hedef {state.identity.goal_id}: {labels[state.lifecycle]} (sürüm {state.version})."
+    if state.missing_fields:
+        return summary + " İşlem yapılmadı. Eksik bilgi: " + ", ".join(state.missing_fields) + ". Netleştirir misin?"
     if state.steps:
         values = [step.observed for step in state.steps if step.lifecycle is GoalLifecycle.SUCCEEDED
                   and step.observed is not None and not isinstance(step.observed, ContextReference)]

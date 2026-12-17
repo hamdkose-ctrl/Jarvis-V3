@@ -64,6 +64,107 @@ class GoalTests(unittest.TestCase):
                                  shape=TaskShape.DIRECT)
         return self.core.resolve(decision, self.conv, origin=origin, cards=(card,))
 
+    def test_pending_task_input_reuses_goal_and_rejects_stale_or_cancelled_answers(self):
+        initial = self.request("Araştırma için konu eksik")
+        result = self.core.resolve(self.decision(initial, missing=("konu",), shape=TaskShape.LONG),
+                                    self.conv, origin=self.origin, cards=())
+        waiting = result.state
+        self.assertIs(waiting.lifecycle, GoalLifecycle.WAITING)
+        self.assertEqual(waiting.missing_fields, ("konu",))
+        self.assertIsNone(waiting.current_plan)
+        self.assertFalse(waiting.steps)
+        self.assertIn("Netleştirir misin?", describe_resolution(result))
+        self.core = GoalCore(self.profile)
+        origin = replace(self.origin, available_references=(waiting.card.reference,))
+        unrelated = self.request("Selam", origin=origin)
+        self.assertFalse(self.core.resolve(BrainDecision(unrelated, DecisionKind.CHAT, "Sohbet",
+            reply="Selam"), self.conv, origin=origin, cards=(waiting.card,)).handled)
+        self.assertEqual(self.core.cards(self.conv, unrelated, origin=origin), (waiting.card,))
+        answer = self.request("Konu enerji, dönem de eksik", origin=origin)
+        partial = self.core.resolve(self.decision(answer, GoalRelation.CONTINUE,
+            intent="Enerji araştırması", refs=(waiting.card.reference,), missing=("dönem",)),
+            self.conv, origin=origin, cards=(waiting.card,)).state
+        self.assertEqual(partial.identity, waiting.identity)
+        self.assertEqual(partial.original_request_id, initial.request_id)
+        self.assertEqual(partial.missing_fields, ("dönem",))
+        stale = self.request("Geçen yıl", origin=origin)
+        self.assertEqual(self.core.resolve(self.decision(stale, GoalRelation.CONTINUE,
+            refs=(waiting.card.reference,)), self.conv, origin=origin, cards=(waiting.card,)).feedback.reason,
+            "stale_goal")
+        origin = replace(self.origin, available_references=(partial.card.reference,))
+        answer = self.request("2025", origin=origin)
+        complete = self.core.resolve(self.decision(answer, GoalRelation.CONTINUE,
+            intent="2025 enerji araştırması", refs=(partial.card.reference,)),
+            self.conv, origin=origin, cards=(partial.card,)).state
+        self.assertEqual(complete.identity, waiting.identity)
+        self.assertEqual(complete.original_request_id, initial.request_id)
+        self.assertEqual(complete.last_request_id, answer.request_id)
+        self.assertIs(complete.lifecycle, GoalLifecycle.CREATED)
+        self.assertEqual(complete.missing_fields, ())
+        self.assertIsNone(complete.current_plan)
+        self.assertEqual(len(self.core.cards(self.conv, self.request(), origin=self.origin)), 1)
+        pending = self.core.resolve(self.decision(self.request(), missing=("konu",)),
+            self.conv, origin=self.origin, cards=()).state
+        cancelled = self.propose(pending.card, GoalRelation.CANCEL).state
+        self.assertIs(cancelled.lifecycle, GoalLifecycle.CANCELLED)
+        self.assertFalse(cancelled.missing_fields)
+        origin = replace(self.origin, available_references=(pending.card.reference,))
+        late = self.request("Enerji", origin=origin)
+        self.assertEqual(self.core.resolve(self.decision(late, GoalRelation.CONTINUE,
+            refs=(pending.card.reference,)), self.conv, origin=origin, cards=(pending.card,)).feedback.reason,
+            "stale_goal")
+
+    def test_direct_clarification_requires_fresh_authorization_and_one_claim(self):
+        capability = Capability("record.read", "records", "records", "Read", Support.SUPPORTED,
+                                (ArgumentSpec("number", ValueKind.INTEGER),), ValueKind.TEXT, EffectKind.READ_ONLY)
+        catalog = Catalog(CapabilityHub((capability,)),
+                          (CatalogEntry("record.read", "Record", "Read a local test record"),))
+        initial = self.request("Kaydı oku, numara eksik")
+        waiting = self.core.resolve(self.decision(initial, shape=TaskShape.DIRECT, missing=("number",)),
+                                    self.conv, origin=self.origin, cards=()).state
+        origin = replace(self.origin, available_references=(waiting.card.reference,))
+        answer = self.request("2", origin=origin)
+        decision = replace(self.decision(answer, GoalRelation.CONTINUE, shape=TaskShape.DIRECT,
+                           refs=(waiting.card.reference,)),
+                           action=ActionProposal("record.read", (Argument("number", 2),)))
+        self.core = GoalCore(self.profile)
+        resolution = self.core.resolve(decision, self.conv, origin=origin, cards=(waiting.card,))
+        self.assertFalse(resolution.handled)
+        self.assertEqual(resolution.direct_goal, waiting.card)
+        scope = TrustedScope(answer.profile_id, answer.session_id, request_id=answer.request_id,
+                             available_references=(waiting.card.reference,))
+        from jarvis.core import Refused
+        self.assertIsInstance(apply(decision, catalog, scope), Refused)
+        self.assertEqual(self.core.read(waiting.identity.goal_id, self.conv, answer, origin=origin), waiting)
+        auth = apply(decision, catalog, scope, instruction=Instruction(answer, decision.action))
+        bound = self.core.begin_direct(auth, self.conv, origin=origin, pending_goal=resolution.direct_goal)
+        self.assertEqual(bound.correlation.goal, waiting.identity)
+        self.assertEqual(bound.correlation.request_id, answer.request_id)
+        running = self.core.read(waiting.identity.goal_id, self.conv, answer, origin=origin)
+        self.assertEqual(running.original_request_id, initial.request_id)
+        self.assertEqual(running.last_request_id, answer.request_id)
+        self.assertIs(running.lifecycle, GoalLifecycle.RUNNING)
+        self.assertFalse(running.missing_fields)
+        self.assertTrue(self.core.direct_current(bound, self.conv))
+        with self.assertRaisesRegex(GoalConflict, "stale_clarification"):
+            self.core.begin_direct(auth, self.conv, origin=origin, pending_goal=waiting.card)
+        self.assertEqual(len(self.core.execution_records(waiting.identity.goal_id, self.conv,
+                                                         answer, origin=origin)), 1)
+        class Reader:
+            async def run(self, auth, *, correlation):
+                return WorkerResult(correlation, auth.capability.capability_id, ResultStatus.SUCCEEDED,
+                    EffectState.NONE, "Kayıt iki", evidence=(ContextReference("test_read", correlation.attempt_id),),
+                    arguments=auth.proposal.arguments)
+        receipt = asyncio.run(execute(bound, {"record.read": Reader()}, scope,
+            revalidate_plan=lambda auth: self.core.direct_current(auth, self.conv),
+            verifiers={"record.read": lambda _auth, result: result.value == "Kayıt iki"}))
+        self.assertIsInstance(receipt, Receipt)
+        finished = self.core.finish_direct(receipt.authorization, self.conv, receipt)
+        self.assertEqual(finished.identity, waiting.identity)
+        self.assertIs(finished.lifecycle, GoalLifecycle.SUCCEEDED)
+        self.assertEqual(finished.result_value, "Kayıt iki")
+        self.assertEqual(len(self.core.cards(self.conv, self.request(), origin=self.origin)), 1)
+
     def test_two_goals_reopen_and_independent_control(self):
         first = self.create("Piyasa özeti")
         second = self.create("Dosya inceleme")

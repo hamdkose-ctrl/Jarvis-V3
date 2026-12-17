@@ -199,10 +199,22 @@ def system_prompt(catalog: Catalog, context: ConversationContext, *, include_exa
                      'Hedef belirsizse goal referansı verme ve hangi hedefi sor. '
                      "Goal referansı bekleyen kaynak sorusunu yanıtlamaz. "
                      "Görev kontrolünde action=null ve local_effect=null.")
+        if any(card.missing_fields for card in context.goal_cards):
+            lines.append("Eksik bilgi bekleyen hedeflerde pending_shape ve missing_fields gösterilir. "
+                         "Yalnız kullanıcı gerçekten o görevin eksik bilgisine yanıt veriyorsa "
+                         "aynı goal referansıyla relation=continue; düzeltme ise change. "
+                         "Önceki işin bütün niyetini ve pending_shape değerini koru, "
+                         "yeni verilen bilgiyi intent içinde birleştir. Eksik kalan alanları sor. "
+                         "İlgisiz yeni isteği bu hedefe bağlama; iptal edileni canlandırma. "
+                         "Doğrudan işte bütün gerekli bilgi varsa geçerli action öner; eski izin varsayma.")
         for card in context.goal_cards:
             reference = json.dumps(asdict(card.reference), ensure_ascii=False)
-            description = json.dumps({"intent": _clip(card.intent), "state": card.lifecycle.value,
-                                      "plan_version": card.plan_version}, ensure_ascii=False)
+            detail = {"intent": _clip(card.intent), "state": card.lifecycle.value,
+                      "plan_version": card.plan_version}
+            if card.missing_fields:
+                detail.update(pending_shape=card.pending_shape.value,
+                              missing_fields=[_clip(name) for name in card.missing_fields])
+            description = json.dumps(detail, ensure_ascii=False)
             lines.append(f"- {reference} | {description}")
     if context.more_goal_cards:
         lines.append("Başka hedefler de var; görünmeyen hedefi tahmin etme. "
