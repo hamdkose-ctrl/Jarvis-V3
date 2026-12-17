@@ -298,6 +298,19 @@ def _packaged_window_identity(observation):
                        item.handle, item.process_started, item.thread_id], separators=(",", ":"))
 
 
+def valid_calculator_display(value):
+    return (type(value) is str and 1 <= len(value) <= 128 and value.isprintable()
+            and any(ch in "0123456789" for ch in value))
+
+
+def _calculator_proof_ids(result):
+    ids = (result.get("root_id"), result.get("runtime_id"))
+    if any(not isinstance(item, list) or not 1 <= len(item) <= 32
+           or any(type(part) is not int for part in item) for item in ids):
+        raise OSError("Calculator display identity unavailable")
+    return tuple(tuple(item) for item in ids)
+
+
 def parse_window_token(token):
     parts = token.split(".") if type(token) is str else ()
     if (len(parts) != 3 or any(not x.isascii() or not x.isdecimal() or len(x) > limit
@@ -477,7 +490,7 @@ try {
     }
     $root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr][long]$request.handle)
     if ($null -eq $root -or $root.Current.ProcessId -ne $request.pid) { throw 'wrong root' }
-    $calculator = $null -ne $request.calculator_label
+    $calculator = $null -ne $request.calculator_label -or $request.calculator_display -eq $true
     $calculatorMatches = 0
     $calculatorResult = $null
     $buttonMatches = 0
@@ -580,6 +593,7 @@ try {
         $rootId = @($root.GetRuntimeId())
         $verified = $false
         $resultId = @()
+        $display = $null
         if ($complete -and $calculatorMatches -eq 1 -and $null -ne $calculatorResult) {
             $result = $calculatorResult.Current
             if ($result.ProcessId -eq $request.pid -and -not $result.IsPassword -and -not $result.IsOffscreen -and
@@ -588,6 +602,9 @@ try {
                 $resultId = @($calculatorResult.GetRuntimeId())
                 $verified = [string]::Equals($result.Name, [string]$request.calculator_label,
                                              [StringComparison]::Ordinal)
+                if ($request.calculator_display -eq $true -and ([string]$result.Name).Length -le 128) {
+                    $display = [string]$result.Name
+                }
             }
         }
         $currentRoot = [Windows.Automation.AutomationElement]::FromHandle([IntPtr][long]$request.handle)
@@ -598,7 +615,7 @@ try {
             $buttonId = @($calculatorButton.GetRuntimeId())
         }
         @{complete=$complete; matches=$calculatorMatches; matched=$verified; root_id=$rootId; runtime_id=$resultId;
-          button_matches=$buttonMatches; button_id=$buttonId} |
+          button_matches=$buttonMatches; button_id=$buttonId; display=$display} |
             ConvertTo-Json -Depth 4 -Compress
         return
     }
@@ -809,7 +826,7 @@ try {
 """
 
 
-def _uia_read(window, *, calculator_label=None, calculator_digit=None):
+def _uia_read(window, *, calculator_label=None, calculator_digit=None, calculator_display=False):
     _require_window_identity(window)
     request = {"handle": window.handle, "pid": window.pid,
                "process_started": window.process_started}
@@ -817,6 +834,8 @@ def _uia_read(window, *, calculator_label=None, calculator_digit=None):
         request["calculator_label"] = calculator_label
     if calculator_digit is not None:
         request["calculator_digit"] = calculator_digit
+    if calculator_display:
+        request["calculator_display"] = True
     try:
         result = subprocess.run(
             [str(_system_powershell()), "-NoProfile", "-NonInteractive",
@@ -1069,11 +1088,7 @@ class WindowsDevice:
                     or type(result.get("matches")) is not int or result["matches"] != 1
                     or result.get("matched") is not True):
                 raise OSError("Calculator display did not match")
-            ids = (result.get("root_id"), result.get("runtime_id"))
-            if any(not isinstance(item, list) or not 1 <= len(item) <= 32
-                   or any(type(part) is not int for part in item) for item in ids):
-                raise OSError("Calculator display identity unavailable")
-            return tuple(tuple(item) for item in ids)
+            return _calculator_proof_ids(result)
 
         binding = self._packaged_foreground("calculator", observe_hosted=True)
         first = read(binding[1])
@@ -1083,6 +1098,26 @@ class WindowsDevice:
         if (self._packaged_foreground("calculator", observe_hosted=True) != binding or first != second):
             raise OSError("Calculator window or result control changed during observation")
         return True
+
+    def read_calculator_result(self):
+        """Read only the verified result control without changing foreground or clipboard."""
+        frame, child = self._unique_packaged_window("calculator")
+
+        def read():
+            result = _uia_read(child, calculator_display=True)
+            if (not isinstance(result, dict) or result.get("complete") is not True
+                    or type(result.get("matches")) is not int or result["matches"] != 1
+                    or not valid_calculator_display(result.get("display"))):
+                raise OSError("Calculator display unavailable")
+            return _calculator_proof_ids(result), result["display"]
+
+        first = read()
+        if self._packaged_target("calculator", frame.identity.handle, observe_hosted=True) != (frame, child):
+            raise OSError("Calculator changed during reading")
+        second = read()
+        if second != first or self._unique_packaged_window("calculator") != (frame, child):
+            raise OSError("Calculator window or result changed during reading")
+        return second[1]
 
     def invoke_calculator_digit(self, binding, expected, *, admit):
         digit, sep, token = binding.partition("|")
@@ -1149,20 +1184,25 @@ class WindowsDevice:
             raise OSError("Jarvis window is no longer foreground")
         return window.identity
 
-    def notepad_return_binding(self, source):
-        initial = self._own_foreground(source)
-        found = []
+    def _unique_packaged_window(self, app):
+        found = None
         for handle in _enumerate_handles():
             try:
-                target = self._packaged_target("notepad", handle, observe_hosted=False)
+                target = self._packaged_target(app, handle, observe_hosted=True)
             except OSError:
                 continue
-            found.append(target)
-            if len(found) > 1:
-                raise OSError("ambiguous Notepad windows")
-        if not found or self._own_foreground(source) != initial:
-            raise OSError("Notepad target or source unavailable")
-        frame, child = found[0]
+            if found is not None:
+                raise OSError("ambiguous application windows")
+            found = target
+        if found is None:
+            raise OSError("application window unavailable")
+        return found
+
+    def notepad_return_binding(self, source):
+        initial = self._own_foreground(source)
+        frame, child = self._unique_packaged_window("notepad")
+        if self._own_foreground(source) != initial:
+            raise OSError("source window unavailable")
         issued = int(time())
         digest = self._switch_window_digest(issued, frame, child)
         return f"notepad|{issued}.{frame.identity.handle}.{digest}|{source}"

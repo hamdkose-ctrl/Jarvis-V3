@@ -262,6 +262,25 @@ class DesktopObservationTests(unittest.TestCase):
                     self.assertFalse(guard("proof"))
 
 
+    def test_calculator_result_requires_same_window_control_and_value(self):
+        from dataclasses import replace
+        frame = replace(observation(), application_model_id=desktop.PACKAGED_APPLICATIONS["calculator"])
+        device = desktop.WindowsDevice()
+        proof = dict(complete=True, matches=1, root_id=[1, 4], runtime_id=[1, 9],
+                     display="Display is 12")
+        with (patch.object(desktop, "_enumerate_handles", return_value=(101,)),
+              patch.object(desktop, "_inspect_window", return_value=frame),
+              patch.object(desktop, "_uia_read", side_effect=(proof, proof))):
+            self.assertEqual(device.read_calculator_result(), "Display is 12")
+        for different in (dict(proof, display="Display is 13"),
+                          dict(proof, runtime_id=[1, 8]), dict(proof, matches=2),
+                          dict(proof, display="Cannot divide by zero")):
+            with (patch.object(desktop, "_enumerate_handles", return_value=(101,)),
+                  patch.object(desktop, "_inspect_window", return_value=frame),
+                  patch.object(desktop, "_uia_read", side_effect=(proof, different)),
+                  self.assertRaises(OSError)):
+                device.read_calculator_result()
+
     def test_activate_window_needs_stable_source_and_observed_foreground_result(self):
         from dataclasses import replace
         target = replace(observation(), application_model_id=desktop.PACKAGED_APPLICATIONS["notepad"])

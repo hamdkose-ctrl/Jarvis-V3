@@ -132,7 +132,8 @@ class ConversationView:
     def __init__(self, parent, *, profile_id: str, session_id: str,
                  submit: Callable[[str], bool], control: Callable[[Control], None],
                  return_to_notepad: Callable[[], bool] | None = None,
-                 save_new_text: Callable[[str, str], bool] | None = None):
+                 save_new_text: Callable[[str, str], bool] | None = None,
+                 read_calculator_result: Callable[[], bool] | None = None):
         import tkinter as tk
         from tkinter import ttk
         self.binding = ViewBinding(profile_id, session_id)
@@ -179,6 +180,18 @@ class ConversationView:
             self.save_text = ttk.Button(compose, text='Yeni dosyaya kaydet', command=self._save_entry)
             self.save_text.grid(row=0, column=2, padx=(6, 0))
             self.save_text.state(['disabled'])
+        self.calculator = None
+        self._local_result = None
+        if read_calculator_result is not None:
+            self.calculator = ttk.Button(controls, text='Hesap sonucunu al', command=read_calculator_result)
+            self.calculator.pack(side='left', padx=(0, 6))
+            self.calculator.state(['disabled'])
+            self.calculator_save = ttk.Button(
+                controls, text='Sonucu kaydet', command=lambda: self._save_entry(self._local_result))
+            self.calculator_save.pack(side='left', padx=(0, 6))
+            self.calculator_save.state(['disabled'])
+            self.calculator_preview = ttk.Label(self.frame)
+            self.calculator_preview.grid(row=5, column=0, sticky='w')
         self.entry.state(['disabled'])
         self.send.state(['disabled'])
 
@@ -190,11 +203,12 @@ class ConversationView:
             self.entry.delete(0, 'end')
         return 'break'
 
-    def _save_entry(self):
+    def _save_entry(self, text=None):
         from tkinter import filedialog
 
         snapshot = self.binding.snapshot
-        text = self.entry.get()
+        if text is None:
+            text = self.entry.get()
         if snapshot is None or not request_available(snapshot) or not text.strip() or len(text) > 512:
             return
         target = filedialog.asksaveasfilename(
@@ -203,6 +217,11 @@ class ConversationView:
         )
         if target:
             self._save_new_text(target, text)
+
+    def offer_calculator_result(self, text):
+        # Keep independently acquired local data out of the conversational input.
+        self._local_result = text
+        self.calculator_preview.configure(text="" if text is None else text)
 
     def _dispatch(self, control: Control):
         snap = self.binding.snapshot
@@ -239,6 +258,9 @@ class ConversationView:
             self.save_text.state(availability)
         if self.notepad is not None:
             self.notepad.state(availability)
+        if self.calculator is not None:
+            self.calculator.state(availability)
+            self.calculator_save.state(availability if self._local_result is not None else ['disabled'])
         self.capture.configure(text='Konuşmayı bitir' if snapshot.capture_open else 'Konuş')
         self.mute.configure(text='Sesi aç' if snapshot.muted else 'Sesi kapat')
         for button, control in (

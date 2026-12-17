@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from .conversation_view import Activity, Control, ConversationView, Message, Snapshot, Speaker
 from .request import Request, RequestSource, UIInput
-from .windows_worker import SAVE_NEW_TEXT, WINDOW_ACTIVATE
+from .windows_worker import READ_CALCULATOR_RESULT, SAVE_NEW_TEXT, WINDOW_ACTIVATE
 from .voice_input import VoiceInputError, capture, open_microphone
 
 
@@ -25,6 +25,11 @@ class DesktopNewText:
     request: Request
     path: str = field(repr=False)
     text: str = field(repr=False)
+
+
+@dataclass(frozen=True)
+class DesktopCalculatorRead:
+    request: Request
 
 
 class DesktopSession:
@@ -120,6 +125,12 @@ class DesktopSession:
     def _return_to_notepad(self):
         return self._submit_control(WINDOW_ACTIVATE, lambda request: DesktopWindowReturn(
             request, int(self.root.wm_frame(), 0)))
+
+    def _read_calculator_result(self):
+        return self._submit_control(READ_CALCULATOR_RESULT, DesktopCalculatorRead)
+
+    def calculator_result(self, result):
+        self._events.put(("calculator_result", result))
 
     def _save_new_text(self, path, text):
         if not path or not text.strip() or len(text) > 512 or not text.isprintable():
@@ -218,7 +229,7 @@ class DesktopSession:
             self.view = ConversationView(
                 self.root, profile_id=self._text_origin.profile_id, session_id=self._text_origin.session_id,
                 submit=self._submit, control=self._control, return_to_notepad=self._return_to_notepad,
-                save_new_text=self._save_new_text,
+                save_new_text=self._save_new_text, read_calculator_result=self._read_calculator_result,
             )
             self.view.frame.pack(fill="both", expand=True)
             for turn in history:
@@ -226,6 +237,12 @@ class DesktopSession:
                     self._messages.append(Message(Speaker.USER, turn.request.text))
                 if turn.reply:
                     self._messages.append(Message(Speaker.JARVIS, turn.reply))
+        elif code == "calculator_result":
+            self._busy = False
+            if not self._closed.is_set() and self.view is not None:
+                self.view.offer_calculator_result(value)
+                self._status = ("Hesap Makinesi sonucu do\u011frulanamad\u0131." if value is None
+                                else "Hesap sonucu al\u0131nd\u0131. Hen\u00fcz kaydedilmedi.")
         elif code == "result":
             self._messages.append(Message(Speaker.JARVIS, value))
         elif code == "after_render":

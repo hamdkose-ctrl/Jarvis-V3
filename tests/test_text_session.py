@@ -185,6 +185,58 @@ class DesktopSessionTests(unittest.TestCase):
             self.assertEqual(len(responses), 1)
             self.assertNotIn("kaydedildi", responses[0])
 
+    def test_calculator_result_cannot_enter_standalone_control_history(self):
+        with (patch("jarvis.__main__.sys.argv", ["jarvis", "--control", "pc.read_calculator_result", "calculator"]),
+              patch("jarvis.__main__.development_profile") as profile, patch("sys.stderr", io.StringIO()),
+              self.assertRaises(SystemExit) as error):
+            main()
+        self.assertEqual(error.exception.code, 2)
+        profile.assert_not_called()
+
+    def test_calculator_result_saved_after_explicit_choice_without_model_or_history_leak(self):
+        from unittest.mock import Mock
+        from jarvis.windows_device import WindowsDevice
+
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as out:
+            target = Path(tmp) / "calculation.txt"
+            expected = "Synthetic display: 481529"
+            profile = ProfilePaths(Path(tmp) / "fixture")
+            memory = Memory(profile)
+            conversation = memory.create_conversation(datetime.now(timezone.utc))
+            desktop = DesktopSession(Mock())
+            desktop.view = Mock()
+            original_result_handler = desktop.calculator_result
+
+            def configure(text_origin, voice_origin, *_):
+                desktop._text_origin = text_origin
+                self.assertTrue(desktop._read_calculator_result())
+
+            def choose_save(value):
+                self.assertEqual(value, expected)
+                original_result_handler(value)
+                desktop._consume(*desktop._events.get_nowait())  # Begin working.
+                desktop._consume(*desktop._events.get_nowait())  # End working.
+                desktop._consume(*desktop._events.get_nowait())  # Show local result.
+                desktop.view.offer_calculator_result.assert_called_once_with(expected)
+                self.assertFalse(target.exists(), "observation must never write a file")
+                self.assertTrue(desktop._save_new_text(str(target), value))
+                desktop._requests.put(None)
+
+            desktop.configure = configure
+            desktop.calculator_result = choose_save
+            with (patch.object(WindowsDevice, "read_calculator_result", return_value=expected),
+                  patch("jarvis.__main__.brain_decide") as brain):
+                self.assertEqual(text_session(profile, perf_counter(), hub=None, desktop=desktop,
+                                              conversation_id=conversation), 0)
+            brain.assert_not_called()
+            self.assertEqual(target.read_text(encoding="utf-8"), expected)
+            turns = memory.history(conversation)
+            self.assertEqual([turn.request.source for turn in turns], [RequestSource.UI] * 2)
+            self.assertEqual({turn.request.session_id for turn in turns}, {desktop._text_origin.session_id})
+            self.assertNotIn(expected, repr(turns))
+            self.assertNotIn(expected, out.getvalue())
+            self.assertNotIn(expected, (profile.log_dir / "events.jsonl").read_text(encoding="utf-8"))
+
     def test_delivery_ack_follows_visible_message_even_with_full_history(self):
         from unittest.mock import Mock
         ui = DesktopSession(Mock())

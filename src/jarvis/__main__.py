@@ -32,10 +32,10 @@ from .decision import ActionProposal, Argument, BrainDecision, DecisionKind, Goa
 from .plan_model import PlanUnavailable, propose_plan
 from .resource_probe import WindowsResourceProbe
 from .scheduler import SchedulerSession
-from .desktop_session import DesktopNewText, DesktopWindowReturn
+from .desktop_session import DesktopCalculatorRead, DesktopNewText, DesktopWindowReturn
 from .windows_device import WindowsDevice
 from .windows_worker import (FOREGROUND_FORM, FOREGROUND_INVOKE, FOREGROUND_WRITE,
-                             INVOKE_CALCULATOR_DIGIT, SAVE_NEW_TEXT, SWITCH_FOCUS_REQUIRED,
+                             INVOKE_CALCULATOR_DIGIT, READ_CALCULATOR_RESULT, SAVE_NEW_TEXT, SWITCH_FOCUS_REQUIRED,
                              VERIFY_CALCULATOR_DISPLAY, VERIFY_TEXT_FILE, WINDOW_ACTIVATE, WindowsWorker)
 from .worker import describe as step_describe, execute
 from .permission import apply as permission_apply
@@ -436,7 +436,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
             for item in requests:
                 received = perf_counter()
                 captured = type(item) is FinalSpeech and voice_model_dir is not None
-                desktop_control = desktop is not None and type(item) in (DesktopNewText, DesktopWindowReturn)
+                desktop_control = desktop is not None and type(item) in (
+                    DesktopCalculatorRead, DesktopNewText, DesktopWindowReturn)
                 request = (item.request if desktop_control else
                            request_from_final(item, voice_origin) if captured else item)
                 request_origin = (ui_origin if desktop_control else
@@ -450,6 +451,13 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     continue
                 if desktop_control:
                     record(log, session_id, "request.received", "ok", received, request=request)
+                    if type(item) is DesktopCalculatorRead:
+                        proposal = control_proposal(READ_CALCULATOR_RESULT, "calculator")
+                        _, receipt, _ = report_core_verdict(
+                            log, Instruction(request, proposal), worker.typed_catalog, scope, received,
+                            workers=worker.registry, verifiers=worker.verifiers, on_working=on_working)
+                        desktop.calculator_result(None if receipt is None else receipt.observed)
+                        continue
                     if type(item) is DesktopNewText:
                         proposal = ActionProposal(
                             SAVE_NEW_TEXT, (Argument("path", item.path), Argument("text", item.text)))
@@ -795,6 +803,8 @@ def main() -> int:
     args = parser.parse_args()
     control = None
     if args.control is not None:
+        if args.control[0] == READ_CALCULATOR_RESULT:
+            parser.error("Hesap sonucu yaln\u0131z yerel masa\u00fcst\u00fc ekran\u0131ndan al\u0131nabilir.")
         if any(value is not None for value in (args.provider, args.model, args.task_class,
                                                args.resume_conversation, args.configure_free)
                ) or args.allow_free_alternative:

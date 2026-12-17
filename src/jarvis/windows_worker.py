@@ -15,7 +15,7 @@ from .request import ContextReference
 from .runtime import Correlation, EffectState, ResultStatus, RuntimeProblem, WorkerResult
 from .windows_device import (APPLICATIONS, PACKAGED_APPLICATIONS, ForegroundSwitchDeclined,
                              Level, Window, WindowsDevice,
-                             desktop_effect_reservation, installation_paths, parse_window_token)
+                             desktop_effect_reservation, installation_paths, parse_window_token, valid_calculator_display)
 
 WINDOW_WAIT = 5.0
 _FOREGROUND_READ = "pc.read_foreground_controls"
@@ -31,6 +31,7 @@ SAVE_NEW_TEXT = "pc.save_new_text"
 _RENAME_TEXT_FILE = "pc.rename_text_file"
 VERIFY_TEXT_FILE = "pc.verify_text_file"
 VERIFY_CALCULATOR_DISPLAY = "pc.verify_calculator_display"
+READ_CALCULATOR_RESULT = "pc.read_calculator_result"
 INVOKE_CALCULATOR_DIGIT = "pc.invoke_calculator_digit"
 _VERIFY_PACKAGED_FOREGROUND = "pc.verify_foreground_app"
 _WINDOW_IDENTIFY = "pc.identify_foreground_window"
@@ -46,10 +47,12 @@ _BOX_CHECK = "pc.check_foreground_box"
 _TYPED_OBSERVATIONS = frozenset((_FOREGROUND_IDENTIFY, _FIELD_IDENTIFY, _MENU_IDENTIFY, _BOX_IDENTIFY, _BUTTON_IDENTIFY))
 _TYPED_EFFECTS = frozenset((_FOREGROUND_SELECT, FOREGROUND_WRITE, FOREGROUND_FORM, _FIELD_COPY, _MENU_EXPAND, _BOX_CHECK, FOREGROUND_INVOKE, INVOKE_CALCULATOR_DIGIT, SAVE_NEW_TEXT, _WINDOW_MINIMIZE, _WINDOW_RESTORE, WINDOW_ACTIVATE, _RENAME_TEXT_FILE))
 _TYPED_ONLY = _TYPED_OBSERVATIONS | _TYPED_EFFECTS | {VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY,
-                                                      _VERIFY_PACKAGED_FOREGROUND, _WINDOW_IDENTIFY, _WINDOW_SWITCH_IDENTIFY}
-_DESKTOP_EFFECTS = _TYPED_EFFECTS | {"pc.open_app", "pc.close_app"}
+                                                      _VERIFY_PACKAGED_FOREGROUND, _WINDOW_IDENTIFY, _WINDOW_SWITCH_IDENTIFY,
+                                                      READ_CALCULATOR_RESULT}
+_DESKTOP_OPERATIONS = _TYPED_EFFECTS | {"pc.open_app", "pc.close_app", READ_CALCULATOR_RESULT}
 _READ_ONLY = _TYPED_OBSERVATIONS | {"clock.read", "date.read", _FOREGROUND_READ,
-                                    VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY, _VERIFY_PACKAGED_FOREGROUND, _WINDOW_IDENTIFY, _WINDOW_SWITCH_IDENTIFY}
+                                    VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY, _VERIFY_PACKAGED_FOREGROUND, _WINDOW_IDENTIFY,
+                                    _WINDOW_SWITCH_IDENTIFY, READ_CALCULATOR_RESULT}
 
 
 def read_instruction(request, proposal):
@@ -80,6 +83,8 @@ def _verify(authorization, result):
         return expected == "foreground" and type(result.value) is int and 0 <= result.value <= 255
     if key in _TYPED_EFFECTS:
         return bound_effect and result.value is True
+    if key == READ_CALCULATOR_RESULT:
+        return expected == 'calculator' and valid_calculator_display(result.value)
     if key in (VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY, _VERIFY_PACKAGED_FOREGROUND):
         return result.value is True
     if key in (_WINDOW_IDENTIFY, _WINDOW_SWITCH_IDENTIFY):
@@ -166,6 +171,9 @@ _CAPABILITIES = (
     Capability(VERIFY_CALCULATOR_DISPLAY, "pc", "pc", "Verify only the exact local Calculator display",
                Support.SUPPORTED, (ArgumentSpec("scope", ValueKind.TEXT, literal_ids=("foreground",)),
                                    ArgumentSpec("text", ValueKind.TEXT)), ValueKind.BOOLEAN, EffectKind.READ_ONLY),
+    _capability(READ_CALCULATOR_RESULT, "Read only the verified Windows Calculator result",
+                ArgumentSpec("scope", ValueKind.TEXT, literal_ids=("calculator",)),
+                ValueKind.TEXT, EffectKind.READ_ONLY),
     _capability(_VERIFY_PACKAGED_FOREGROUND, "Verify the actual Windows foreground application",
                 _PACKAGED_APP, ValueKind.BOOLEAN, EffectKind.READ_ONLY),
     _capability(_WINDOW_IDENTIFY, "Identify a specific foreground packaged window",
@@ -245,7 +253,7 @@ class WindowsWorker:
 
         def perform():
             key = authorization.proposal.capability_id
-            if key in _DESKTOP_EFFECTS:
+            if key in _DESKTOP_OPERATIONS:
                 with desktop_effect_reservation() as acquired:
                     if not acquired or cancelled.is_set():
                         return WorkerResult(correlation, key, ResultStatus.FAILED, EffectState.NONE,
@@ -306,6 +314,14 @@ class WindowsWorker:
                 if verified is not True or cancelled.is_set():
                     return failure("windows_foreground_app_unverified")
                 return success(True)
+            if key == READ_CALCULATOR_RESULT:
+                ui = authorization.request.ui
+                if ui is None or ui.action_id != key or value != "calculator" or cancelled.is_set():
+                    return failure("windows_typed_control_required")
+                display = self.device.read_calculator_result()
+                if cancelled.is_set() or not valid_calculator_display(display) or contains_secret(display):
+                    return failure("windows_calculator_display_unverified")
+                return success(display)
             if key in (VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY):
                 ui = authorization.request.ui
                 text = action.arguments[1].value

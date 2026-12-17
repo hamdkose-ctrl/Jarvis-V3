@@ -122,6 +122,8 @@ REQUIRED_TESTS = frozenset({
     "test_text_session.DesktopSessionTests.test_explicit_notepad_return_uses_current_desktop_session_once",
     "test_text_session.DesktopSessionTests.test_new_text_saved_locally_in_one_desktop_session_without_replay",
     "test_text_session.DesktopSessionTests.test_desktop_close_during_save_admission_leaves_no_file",
+    "test_desktop_observation.DesktopObservationTests.test_calculator_result_requires_same_window_control_and_value",
+    "test_text_session.DesktopSessionTests.test_calculator_result_saved_after_explicit_choice_without_model_or_history_leak",
     "test_desktop_observation.DesktopObservationTests.test_notepad_return_rejects_ambiguity_and_lost_gui_foreground",
     "test_text_session.TextSessionTests.test_resume_renders_pending_reply_once_without_replaying_the_effect",
     "test_application.ApplicationTests.test_direct_unadmitted_claim_never_reports_success",
