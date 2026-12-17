@@ -211,9 +211,10 @@ class ConversationView:
             search.grid(row=6, column=0, sticky="ew", pady=(6, 0))
             self.target = ttk.Button(search, text="Arama sonucu seç", command=self._search_name)
             self.target_menu = ttk.Button(search, text="Menüyü aç", command=self._menu_name)
+            self.target_form = ttk.Button(search, text="İki alan doldur", command=self._form_fields)
             self.target_confirm = ttk.Button(search, text="Onayla", command=confirm_target)
             self.target_cancel = ttk.Button(search, text="İptal", command=cancel_target)
-            for button in (self.target, self.target_menu, self.target_confirm, self.target_cancel):
+            for button in (self.target, self.target_menu, self.target_form, self.target_confirm, self.target_cancel):
                 button.pack(side="left", padx=(0, 6))
                 button.state(["disabled"])
             self.target_preview = ttk.Label(self.frame, wraplength=540)
@@ -245,6 +246,38 @@ class ConversationView:
         label = simpledialog.askstring(title, prompt, parent=self.frame)
         if label:
             self._inspect_target(operation, label)
+
+    def _form_fields(self):
+        from tkinter import simpledialog, ttk
+        from .windows_worker import FOREGROUND_FORM
+
+        class Fields(simpledialog.Dialog):
+            def body(self, parent):
+                self.entries = []
+                for row, label in enumerate(("İlk alanın etiketi", "Yazılacak metin",
+                                             "İkinci alanın etiketi", "Yazılacak metin")):
+                    ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", padx=6, pady=4)
+                    entry = ttk.Entry(parent, width=32)
+                    entry.grid(row=row, column=1, padx=6, pady=4)
+                    self.entries.append(entry)
+                self.error = ttk.Label(parent, text="")
+                self.error.grid(row=4, column=0, columnspan=2, sticky="w", padx=6)
+                return self.entries[0]
+
+            def validate(self):
+                first, first_text, second, second_text = (entry.get() for entry in self.entries)
+                if (first == second or any(not name.strip() or len(name) > 256 or not name.isprintable()
+                                          for name in (first, second))
+                        or any(not value or len(value) > 512 or not value.isprintable()
+                               for value in (first_text, second_text))):
+                    self.error.configure(text="İki farklı etiket ve her alan için bir satır metin gir.")
+                    return False
+                self.result = ((first, second), (first_text, second_text))
+                return True
+
+        dialog = Fields(self.frame, title="İki alan doldur")
+        if dialog.result is not None:
+            self._inspect_target(FOREGROUND_FORM, *dialog.result)
 
     def offer_target(self, preview, *, cancellable):
         self._target_pending = bool(preview)
@@ -315,6 +348,7 @@ class ConversationView:
         if self.target is not None:
             self.target.state(availability)
             self.target_menu.state(availability)
+            self.target_form.state(availability)
             self.target_confirm.state(availability if self._target_pending else ["disabled"])
         if self.save_text is not None:
             self.save_text.state(availability)

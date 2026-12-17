@@ -22,7 +22,7 @@ from jarvis.paths import ProfilePaths
 from jarvis.provider import (ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding,
                              ProviderError, ProviderHub, ProviderProblem)
 from jarvis.request import RequestOrigin, RequestSource
-from jarvis.windows_worker import FOREGROUND_SELECT, MENU_EXPAND
+from jarvis.windows_worker import FOREGROUND_FORM, FOREGROUND_SELECT, MENU_EXPAND
 
 
 class PersonalLaunchTests(unittest.TestCase):
@@ -62,18 +62,20 @@ class PersonalLaunchTests(unittest.TestCase):
 
 
 class DesktopSessionTests(unittest.TestCase):
-    def test_screen_search_uses_one_typed_effect_and_does_not_persist_preview(self):
+    def test_screen_target_uses_one_typed_effect_and_keeps_private_values_local(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
 
-        cases = ((operation, scenario) for operation in (FOREGROUND_SELECT, MENU_EXPAND)
+        cases = ((operation, scenario) for operation in (FOREGROUND_SELECT, MENU_EXPAND, FOREGROUND_FORM)
                  for scenario in ("confirmed", "cancelled_in_admission", "wrong_window"))
         for operation, scenario in cases:
             with self.subTest(operation=operation, scenario=scenario), tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as out:
                 desktop = DesktopSession(Mock())
                 desktop.root.wm_frame.return_value = "0x40"
                 desktop.view = Mock()
-                label = "Synthetic private list label"
+                form = operation == FOREGROUND_FORM
+                label = ("Synthetic Address", "Synthetic City") if form else "Synthetic private list label"
+                private_values = ("Synthetic private address", "Synthetic private city") if form else ()
                 profile = ProfilePaths(Path(tmp) / "fixture")
                 memory = Memory(profile)
                 conversation = memory.create_conversation(datetime.now(timezone.utc))
@@ -83,7 +85,7 @@ class DesktopSessionTests(unittest.TestCase):
                     desktop._text_origin = text_origin
 
                 def requests():
-                    self.assertTrue(desktop._inspect_target(operation, label))
+                    self.assertTrue(desktop._inspect_target(operation, label, private_values))
                     yield desktop._requests.get_nowait()
                     self.assertFalse(native_effects)
                     desktop._consume(*desktop._events.get_nowait())
@@ -100,15 +102,18 @@ class DesktopSessionTests(unittest.TestCase):
                       patch("jarvis.__main__.brain_decide") as brain):
                     native = device.return_value
                     target = SimpleNamespace(handle=87)
-                    observe = (native.observe_search_result if operation == FOREGROUND_SELECT
-                               else native.observe_named_menu)
-                    observe.return_value = "short_lived_binding"
+                    observe = {FOREGROUND_SELECT: native.observe_search_result,
+                               MENU_EXPAND: native.observe_named_menu,
+                               FOREGROUND_FORM: native.observe_named_form}[operation]
+                    observe.return_value = ("short_lived_binding", "second_binding") if form else "short_lived_binding"
                     other_window = OSError("different") if scenario == "wrong_window" else None
                     native.wait_for_desktop_handoff.side_effect = (
                         SimpleNamespace(identity=target, title="Private synthetic window"), other_window)
 
-                    def select(binding, *, admit):
-                        self.assertEqual(binding, "short_lived_binding")
+                    def select(binding, *values, admit):
+                        self.assertEqual(binding, ("short_lived_binding", "second_binding") if form
+                                         else "short_lived_binding")
+                        self.assertEqual(values, (private_values,) if form else ())
                         if scenario == "cancelled_in_admission":
                             desktop._target_stop.set()
                         if admit("native target"):
@@ -116,8 +121,9 @@ class DesktopSessionTests(unittest.TestCase):
                             return "native target"
                         return False
 
-                    effect = (native.select_foreground_item if operation == FOREGROUND_SELECT
-                              else native.expand_foreground_menu)
+                    effect = {FOREGROUND_SELECT: native.select_foreground_item,
+                              MENU_EXPAND: native.expand_foreground_menu,
+                              FOREGROUND_FORM: native.write_foreground_form}[operation]
                     effect.side_effect = select
                     self.assertEqual(text_session(profile, perf_counter(), hub=None, desktop=desktop,
                                                   conversation_id=conversation), 0)
@@ -128,9 +134,9 @@ class DesktopSessionTests(unittest.TestCase):
                 self.assertEqual(len(native_effects), int(scenario == "confirmed"))
                 (turn,) = memory.history(conversation)
                 self.assertIs(turn.request.source, RequestSource.UI)
-                self.assertNotIn(label, repr(turn) + out.getvalue())
-                self.assertNotIn("short_lived_binding", repr(turn) + out.getvalue())
-                self.assertNotIn("Private synthetic window", repr(turn) + out.getvalue())
+                for private in (*(label if form else (label,)), *private_values,
+                                "short_lived_binding", "second_binding", "Private synthetic window"):
+                    self.assertNotIn(private, repr(turn) + out.getvalue())
 
     def test_explicit_notepad_return_uses_current_desktop_session_once(self):
         from unittest.mock import Mock

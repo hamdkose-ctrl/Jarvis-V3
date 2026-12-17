@@ -443,17 +443,22 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     DesktopTargetControl, DesktopWindowReturn)
                 if desktop_control and type(item) is DesktopTargetControl and item.target is None:
                     try:
-                        selecting = item.request.ui.action_id == FOREGROUND_SELECT
+                        operation = item.request.ui.action_id
+                        selecting = operation == FOREGROUND_SELECT
                         observed = worker.device.wait_for_desktop_handoff(
                             item.source_window, item.stop, explorer_only=selecting)
-                        bind = worker.device.observe_search_result if selecting else worker.device.observe_named_menu
-                        binding = bind(observed.identity, item.label)
+                        if operation == FOREGROUND_FORM:
+                            binding = "|".join(worker.device.observe_named_form(observed.identity, item.labels))
+                        else:
+                            bind = worker.device.observe_search_result if selecting else worker.device.observe_named_menu
+                            binding = bind(observed.identity, item.labels[0])
                     except (OSError, ValueError):
                         desktop.target_observed(item.stop)
                     else:
                         title = " ".join(observed.title.split())[:140] or observed.identity.path.name
-                        choice = (item.request.ui.action_id, observed.identity, binding)
-                        desktop.target_observed(item.stop, choice, f"{title} · {item.label}")
+                        choice = (item.request.ui.action_id, observed.identity, binding, item.texts)
+                        preview = " / ".join(item.labels)
+                        desktop.target_observed(item.stop, choice, f"{title} · {preview}")
                     continue
                 request = (item.request if desktop_control else
                            request_from_final(item, voice_origin) if captured else item)
@@ -478,15 +483,23 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     if type(item) is DesktopTargetControl:
                         try:
                             worker.device.wait_for_desktop_handoff(item.source_window, item.stop, expected=item.target)
-                            proposal = control_proposal(request.ui.action_id, item.binding)
+                            operation = request.ui.action_id
+                            if operation == FOREGROUND_FORM:
+                                first_text, second_text = item.texts
+                                proposal = ActionProposal(operation, (Argument(
+                                    worker.typed_catalog.hub.get(operation).arguments[0].name, item.binding),
+                                    Argument("text", first_text), Argument("second_text", second_text)))
+                            else:
+                                proposal = control_proposal(operation, item.binding)
                         except (OSError, ValueError):
                             desktop.request_status("Aynı pencere doğrulanamadı. İşlem yapılmadı.")
                         else:
                             publish_direct(
                                 log, request, proposal, worker.typed_catalog, ui_origin, received, speak=False,
                                 can_apply=lambda: not item.stop.is_set() and desktop.local_effect_allowed(),
-                                success=("Menü açıldı ve doğrulandı." if request.ui.action_id == MENU_EXPAND
-                                         else "Arama sonucu seçildi ve doğrulandı."))
+                                success={MENU_EXPAND: "Menü açıldı ve doğrulandı.",
+                                         FOREGROUND_SELECT: "Arama sonucu seçildi ve doğrulandı.",
+                                         FOREGROUND_FORM: "İki alan dolduruldu ve doğrulandı."}[operation])
                         finally:
                             desktop.target_finished(item.stop)
                         continue

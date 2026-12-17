@@ -11,7 +11,7 @@ from uuid import uuid4
 from .conversation_view import Activity, Control, ConversationView, Message, Snapshot, Speaker
 from .request import Request, RequestSource, UIInput
 from .windows_device import Window
-from .windows_worker import (FOREGROUND_SELECT, MENU_EXPAND, OPEN_SAVED_NOTEPAD, READ_CALCULATOR_RESULT,
+from .windows_worker import (FOREGROUND_FORM, FOREGROUND_SELECT, MENU_EXPAND, OPEN_SAVED_NOTEPAD, READ_CALCULATOR_RESULT,
                              SAVE_NEW_TEXT, WINDOW_ACTIVATE)
 from .voice_input import VoiceInputError, capture, open_microphone
 
@@ -46,7 +46,8 @@ class DesktopTargetControl:
     request: Request
     source_window: int
     stop: Event = field(repr=False)
-    label: str = field(default="", repr=False)
+    labels: tuple[str, ...] = field(default=(), repr=False)
+    texts: tuple[str, ...] = field(default=(), repr=False)
     target: Window | None = None
     binding: str = field(default="", repr=False)
 
@@ -176,29 +177,40 @@ class DesktopSession:
         path, text = self._saved_text
         return self._submit_control(OPEN_SAVED_NOTEPAD, lambda request: DesktopSavedNotepad(request, path, text))
 
-    def _inspect_target(self, operation, label):
-        if operation not in (FOREGROUND_SELECT, MENU_EXPAND) or not label or len(label) > 256 or not label.isprintable():
+    def _inspect_target(self, operation, label, texts=()):
+        if operation not in (FOREGROUND_SELECT, MENU_EXPAND, FOREGROUND_FORM):
+            return False
+        form = operation == FOREGROUND_FORM
+        labels = label if form else (label,)
+        if (type(labels) is not tuple or len(labels) != (2 if form else 1)
+                or any(type(name) is not str or not name.strip() or len(name) > 256 or not name.isprintable()
+                       for name in labels)
+                or type(texts) is not tuple or len(texts) != (2 if form else 0)
+                or any(type(value) is not str or not 1 <= len(value) <= 512 or not value.isprintable() for value in texts)
+                or form and labels[0] == labels[1]):
             return False
         stop = Event()
         source = int(self.root.wm_frame(), 0)
         if not self._submit_control(operation, lambda request:
-                                    DesktopTargetControl(request, source, stop, label)):
+                                    DesktopTargetControl(request, source, stop, labels=labels, texts=texts)):
             return False
         self._cancel_target()
         self._target_stop = stop
         self.view.offer_target("", cancellable=True)
         self._status = ("8 saniye içinde arama sonuçlarının bulunduğu Dosya Gezgini penceresine geç."
-                        if operation == FOREGROUND_SELECT else "8 saniye içinde menünün bulunduğu pencereye geç.")
+                        if operation == FOREGROUND_SELECT else
+                        "8 saniye içinde menünün bulunduğu pencereye geç." if operation == MENU_EXPAND else
+                        "8 saniye içinde formun bulunduğu pencereye geç.")
         return True
 
     def _confirm_target(self):
         if self._target_choice is None or self._target_stop is None:
             return False
-        operation, target, binding = self._target_choice
+        operation, target, binding, texts = self._target_choice
         stop = self._target_stop
         source = int(self.root.wm_frame(), 0)
         if not self._submit_control(operation, lambda request:
-                                    DesktopTargetControl(request, source, stop, target=target, binding=binding)):
+                                    DesktopTargetControl(request, source, stop, texts=texts, target=target, binding=binding)):
             return False
         self._target_choice = None
         self.view.offer_target("", cancellable=True)

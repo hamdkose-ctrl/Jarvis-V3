@@ -114,3 +114,35 @@ class SearchResultBindingTests(unittest.TestCase):
         tree = replace(tree, controls=tree.controls + (duplicate,))
         with patch.object(device, "observe_foreground_controls", return_value=tree), self.assertRaises(OSError):
             device.observe_named_menu(self.window, "Preview only")
+
+
+    def test_form_uses_only_distinct_bound_read_only_labels(self):
+        from dataclasses import replace
+        from hashlib import sha256
+        from jarvis.windows_device import ControlTree, WindowsDevice
+        from unittest.mock import patch
+
+        def form_field(index, label_index, label):
+            data = f"42:99:2,{index}|3,{label_index}:{label}".encode()
+            return replace(self.item(index, ""), control_type="ControlType.Edit", patterns=("value",),
+                           selection_label_digest=sha256(data).hexdigest(),
+                           field_label_runtime_id=(3, label_index))
+
+        left = form_field(3, 4, "Address")
+        right = form_field(5, 6, "City")
+        unrelated = replace(self.item(8, "City"), control_type="ControlType.Edit", patterns=("value",))
+        device = WindowsDevice()
+        def observe(*items, labels=("Address", "City")):
+            with patch.object(device, "observe_foreground_controls",
+                              return_value=ControlTree(self.window, (self.root, *items), True)):
+                return device.observe_named_form(self.window, labels)
+
+        self.assertEqual(tuple(item.rsplit(":", 1)[1] for item in observe(left, right, unrelated)), ("3", "5"))
+        with self.assertRaises(OSError):
+            observe(left, unrelated)
+        with self.assertRaises(OSError):
+            observe(left, right, form_field(9, 10, "City"))
+        with self.assertRaises(OSError):
+            observe(left, replace(right, field_label_runtime_id=(3, 40)))
+        with self.assertRaises(ValueError):
+            observe(left, right, labels=("Address", "Address"))

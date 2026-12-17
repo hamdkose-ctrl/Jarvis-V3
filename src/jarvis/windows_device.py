@@ -410,6 +410,7 @@ class ControlObservation:
     password: bool
     patterns: tuple[str, ...]
     selection_label_digest: str = field(default="", repr=False)
+    field_label_runtime_id: tuple[int, ...] = field(default=(), repr=False)
 
 
 @dataclass(frozen=True)
@@ -435,7 +436,8 @@ class ControlTarget:
 def _control_identity(item):
     # RuntimeId alone is not durable. Include observed semantic identity, not
     # an arbitrary title lookup or a coordinate from a model.
-    return (item.runtime_id, item.automation_id, item.name, item.control_type, item.selection_label_digest)
+    return (item.runtime_id, item.automation_id, item.name, item.control_type,
+            item.selection_label_digest, item.field_label_runtime_id)
 
 
 def _resolve_control(tree, target):
@@ -493,9 +495,14 @@ def _bind_named_target(tree, label, control_type, pattern):
         raise ValueError("exact result name required")
 
     def name_matches(item):
-        if item.name:
+        if pattern == "value":
+            if not item.field_label_runtime_id:
+                return False
+        elif item.name:
             return item.name == label
         parts = ",".join(map(str, item.runtime_id))
+        if item.field_label_runtime_id:
+            parts += "|" + ",".join(map(str, item.field_label_runtime_id))
         data = f"{tree.window.handle}:{tree.window.process_started}:{parts}:{label}".encode()
         return bool(item.selection_label_digest and sha256(data).hexdigest() == item.selection_label_digest)
 
@@ -532,6 +539,32 @@ try {
         $hasher = [Security.Cryptography.SHA256]::Create()
         try { return [BitConverter]::ToString($hasher.ComputeHash($data)).Replace('-', '').ToLowerInvariant() }
         finally { $hasher.Dispose() }
+    }
+    function ReadFieldLabel($info, [string]$runtime) {
+        # LabeledBy is a separate UIA element, never the Edit's Name or Value.
+        $label = $info.LabeledBy
+        if ($null -eq $label) { return }
+        $labelInfo = $label.Current
+        $editable = $null
+        if ($labelInfo.ProcessId -ne $request.pid -or $labelInfo.IsPassword -or $labelInfo.IsOffscreen -or
+            $labelInfo.ControlType -ne [Windows.Automation.ControlType]::Text -or
+            $label.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$editable) -or
+            $label.TryGetCurrentPattern([Windows.Automation.TextPattern]::Pattern, [ref]$editable)) { return }
+        $labelId = @($label.GetRuntimeId())
+        $rootId = $root.GetRuntimeId() -join ','
+        $walker = [Windows.Automation.TreeWalker]::RawViewWalker
+        $parent = $label
+        for ($i = 0; $i -lt 32; $i++) {
+            $parent = $walker.GetParent($parent)
+            if ($null -eq $parent) { return }
+            if (($parent.GetRuntimeId() -join ',') -ceq $rootId) {
+                $name = [string]$label.Current.Name
+                if ($name.Length -gt 256) { return }
+                $digest = SelectionLabelDigest $name "$runtime|$($labelId -join ',')"
+                if ($digest) { return @{ digest=$digest; id=$labelId } }
+                return
+            }
+        }
     }
     if ($null -ne $request.notepad_path) {
         Add-Type -Name TooltipPointer -Namespace JarvisInterop -MemberDefinition '
@@ -683,11 +716,19 @@ try {
                 $patterns = @()
             }
             $labelDigest = ''
+            $fieldLabelId = @()
             if (-not $password -and -not $nameAllowed -and $controlType -ceq 'ControlType.ListItem' -and
                 $patterns -ccontains 'select') {
                 # File-list proxies expose a usable label and also ValuePattern.
                 # Bind the exact label locally without emitting the readable name.
                 $labelDigest = SelectionLabelDigest ([string]$current.Name) ($runtimeId -join ',')
+            } elseif (-not $password -and $controlType -ceq 'ControlType.Edit' -and
+                      $patterns -ccontains 'value') {
+                $fieldLabel = ReadFieldLabel $current ($runtimeId -join ',')
+                if ($null -ne $fieldLabel) {
+                    $labelDigest = $fieldLabel.digest
+                    $fieldLabelId = @($fieldLabel.id)
+                }
             }
             if (-not $calculatorApply) { $controls.Add(@{
                 runtime_id = $runtimeId
@@ -695,6 +736,7 @@ try {
                 name = $(if ($nameAllowed) { [string]$current.Name } else { '' })
                 control_type = $controlType
                 selection_label_digest = $labelDigest
+                field_label_runtime_id = $fieldLabelId
                 enabled = [bool]$current.IsEnabled
                 offscreen = [bool]$current.IsOffscreen
                 password = $password
@@ -776,6 +818,10 @@ try {
             $labelMatches = ($calculatorApply -or $binding.pattern -ceq 'value' -or $info.Name -ceq $binding.name)
             if ($binding.pattern -ceq 'select' -and $binding.selection_label_digest) {
                 $labelMatches = (SelectionLabelDigest ([string]$info.Name) $runtime) -ceq $binding.selection_label_digest
+            } elseif ($binding.pattern -ceq 'value' -and $binding.field_label_runtime_id.Count -gt 0) {
+                $fieldLabel = ReadFieldLabel $info $runtime
+                $labelMatches = ($null -ne $fieldLabel -and $fieldLabel.digest -ceq $binding.selection_label_digest -and
+                    ($fieldLabel.id -join ',') -ceq ($binding.field_label_runtime_id -join ','))
             }
             return ($info.ProcessId -eq $request.pid -and
                 $runtime -ceq ($binding.runtime_id -join ',') -and
@@ -1037,7 +1083,8 @@ def _control_target_identity(target):
     window, item = target.window, target.control
     return json.dumps([str(window.path), window.pid, window.handle, window.process_started,
                        window.thread_id, target.root_runtime_id, item.runtime_id,
-                       item.automation_id, item.control_type, item.name, item.selection_label_digest, target.pattern],
+                       item.automation_id, item.control_type, item.name, item.selection_label_digest,
+                       item.field_label_runtime_id, target.pattern],
                       separators=(",", ":"))
 
 
@@ -1051,7 +1098,8 @@ def _field_payload(target, text):
     return {"root_id": target.root_runtime_id, "runtime_id": item.runtime_id,
             "automation_id": item.automation_id, "control_type": item.control_type,
             "name": item.name, "pattern": target.pattern, "text": text,
-            "selection_label_digest": item.selection_label_digest}
+            "selection_label_digest": item.selection_label_digest,
+            "field_label_runtime_id": item.field_label_runtime_id}
 
 
 def _uia_apply(target, admit, *, expires_at, text=None, peer=None, peer_text=None,
@@ -1135,10 +1183,15 @@ def _parse_controls(window, payload):
                 or any(type(row.get(key)) is not bool for key in (
                     "enabled", "offscreen", "password"))):
             raise OSError("invalid control observation")
-        if type(digest) is not str or digest and (
+        field_label = row.get("field_label_runtime_id", [])
+        if (type(field_label) is not list or len(field_label) > 64 or
+                any(type(part) is not int or not -(2**31) <= part < 2**31 for part in field_label)):
+            raise OSError("invalid field label identity")
+        label_type, label_pattern = ("ControlType.Edit", "value") if field_label else ("ControlType.ListItem", "select")
+        if type(digest) is not str or field_label and not digest or digest and (
                 len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest)
-                or row["password"] or row["control_type"] != "ControlType.ListItem"
-                or "select" not in patterns or row["name"]):
+                or row["password"] or row["control_type"] != label_type
+                or label_pattern not in patterns or row["name"]):
             raise OSError("invalid private selection identity")
         identity = tuple(runtime_id)
         if identity in ids:
@@ -1158,7 +1211,7 @@ def _parse_controls(window, payload):
             control_type = "ControlType.Unknown"
         controls.append(ControlObservation(identity, row["automation_id"], name,
                         control_type, row["enabled"], row["offscreen"],
-                        row["password"], tuple(patterns), digest))
+                        row["password"], tuple(patterns), digest, tuple(field_label)))
     return ControlTree(window, tuple(controls), payload["complete"])
 
 
@@ -1524,11 +1577,25 @@ class WindowsDevice:
         return self._observe_named_target(
             window, label, lambda tree, name: _bind_named_target(tree, name, "ControlType.MenuItem", "expand"))
 
-    def _observe_named_target(self, window, label, bind):
+    def observe_named_form(self, window, labels):
+        if len(labels) != 2 or labels[0] == labels[1]:
+            raise ValueError("two distinct field labels required")
+        tree = self._observe_target_tree(window)
+        first, second = (_bind_named_target(tree, label, "ControlType.Edit", "value") for label in labels)
+        if (first.control.runtime_id == second.control.runtime_id or
+                first.control.field_label_runtime_id == second.control.field_label_runtime_id):
+            raise OSError("form fields must be distinct")
+        issued = int(time())
+        return tuple(f"{_selection_token(target, issued)}:{target.control.automation_id}" for target in (first, second))
+
+    def _observe_target_tree(self, window):
         tree = self.observe_foreground_controls()
         if tree.window != window:
             raise OSError("foreground window changed")
-        target = bind(tree, label)
+        return tree
+
+    def _observe_named_target(self, window, label, bind):
+        target = bind(self._observe_target_tree(window), label)
         return f"{_selection_token(target, int(time()))}:{target.control.automation_id}"
 
     def observe_foreground_controls(self):
