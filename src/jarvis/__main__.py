@@ -480,6 +480,17 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         item.stop.set()
                         desktop.target_finished(item.stop)
                     continue
+                if type(item) is DesktopSavedNotepad and item.verify_stop is not None:
+                    desktop.notice("Not Defteri’ndeki açık sekmenin üstünde imleci tut.")
+                    try:
+                        worker.device.verify_open_saved_notepad(item.path, item.text, cancelled=item.verify_stop)
+                    except (OSError, ValueError):
+                        status = "Açık sekmenin tam yolu doğrulanamadı. Dosya tekrar açılmadı."
+                    else:
+                        status = "Açık sekmenin tam yolu doğrulandı. Dosya tekrar açılmadı."
+                    if not item.verify_stop.is_set():
+                        desktop.request_status(status)
+                    continue
                 request = (item.request if desktop_control else
                            request_from_final(item, voice_origin) if captured else item)
                 request_origin = (ui_origin if desktop_control else

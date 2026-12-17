@@ -303,6 +303,11 @@ class DesktopSessionTests(unittest.TestCase):
                         desktop._consume(*desktop._events.get_nowait())
                     self.assertTrue(desktop._open_saved_notepad())
                     yield desktop._requests.get_nowait()
+                    if not proved:
+                        while not desktop._events.empty():
+                            desktop._consume(*desktop._events.get_nowait())
+                        self.assertTrue(desktop._open_saved_notepad())
+                        yield desktop._requests.get_nowait()
 
                 def configure(origin, *_):
                     desktop._text_origin = origin
@@ -326,9 +331,20 @@ class DesktopSessionTests(unittest.TestCase):
                 desktop.reply = capture
                 with (patch.object(WindowsDevice, "open_saved_notepad", create=True,
                                    side_effect=open_native) as native,
+                      patch.object(WindowsDevice, "verify_open_saved_notepad", create=True,
+                                   return_value=True) as recheck,
                       patch("jarvis.__main__.brain_decide") as brain):
                     self.assertEqual(text_session(profile, perf_counter(), hub=None, desktop=desktop), 0)
                 native.assert_called_once()
+                if proved:
+                    recheck.assert_not_called()
+                else:
+                    recheck.assert_called_once_with(str(path), source, cancelled=desktop._closed)
+                    events = []
+                    while not desktop._events.empty():
+                        events.append(desktop._events.get_nowait())
+                    self.assertTrue(any(code == "request_status" and "tekrar" in value
+                                        for code, value in events))
                 brain.assert_not_called()
                 self.assertEqual(path.read_text(encoding="utf-8"), source)
                 self.assertEqual("Not Defteri" in replies[-1] and "do\u011fruland\u0131" in replies[-1], proved)

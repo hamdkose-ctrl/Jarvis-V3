@@ -310,10 +310,11 @@ class ConversationView:
         if target:
             self._save_new_text(target, text)
 
-    def offer_saved_text(self, available: bool):
+    def offer_saved_text(self, available: bool, *, verify_only=False):
         self._saved_text_available = available
         snap = self.binding.snapshot
         if self.saved_notepad is not None:
+            self.saved_notepad.configure(text="Açılanı doğrula" if verify_only else "Kaydedileni aç")
             enabled = available and snap is not None and request_available(snap)
             self.saved_notepad.state(['!disabled'] if enabled else ['disabled'])
 

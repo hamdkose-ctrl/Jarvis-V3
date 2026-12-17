@@ -38,6 +38,7 @@ class DesktopSavedNotepad:
     request: Request
     path: str = field(repr=False)
     text: str = field(repr=False)
+    verify_stop: Event | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -76,6 +77,7 @@ class DesktopSession:
         self._revision = 0
         self._previous = None
         self._saved_text = None
+        self._saved_open_requested = False
         self._target_stop = self._target_choice = None
         self._voice_origin = self._text_origin = None
         self._microphone = self._output = None
@@ -172,6 +174,7 @@ class DesktopSession:
 
     def _offer_saved_text(self, saved):
         self._saved_text = saved
+        self._saved_open_requested = False
         if self.view is not None:
             self.view.offer_saved_text(saved is not None)
 
@@ -179,7 +182,14 @@ class DesktopSession:
         if self._saved_text is None:
             return False
         path, text = self._saved_text
-        return self._submit_control(OPEN_SAVED_NOTEPAD, lambda request: DesktopSavedNotepad(request, path, text))
+        recheck = self._saved_open_requested
+        if not self._submit_control(OPEN_SAVED_NOTEPAD, lambda request: DesktopSavedNotepad(
+                request, path, text, self._closed if recheck else None)):
+            return False
+        self._saved_open_requested = True
+        if not recheck and self.view is not None:
+            self.view.offer_saved_text(True, verify_only=True)
+        return True
 
     def _inspect_target(self, operation, label, texts=()):
         if operation not in (FOREGROUND_SELECT, MENU_EXPAND, FOREGROUND_FORM, FIND_VISIBLE_TEXT):

@@ -1876,17 +1876,29 @@ class WindowsDevice:
                 raise OSError("Notepad handoff not admitted")
             if not _handoff_notepad(path):
                 raise OSError("Windows did not accept Notepad handoff")
-            deadline = monotonic() + 15
-            while not cancelled.is_set() and monotonic() < deadline:
-                try:
-                    self._verify_notepad_path(path, opened)
-                except OSError:
-                    cancelled.wait(min(0.25, max(0, deadline - monotonic())))
-                else:
-                    if not cancelled.is_set() and monotonic() < deadline:
-                        return identity
-                    break
-            raise OSError("Notepad tab was not verified")
+            self._wait_for_notepad_path(path, opened, cancelled)
+            return identity
+
+    def verify_open_saved_notepad(self, value, expected, *, cancelled):
+        """Recheck the current tab and saved bytes without another file handoff."""
+        if cancelled.is_set():
+            raise OSError("Notepad verification cancelled")
+        with self._checked_text_file(value, expected) as (path, opened):
+            return self._wait_for_notepad_path(path, opened, cancelled)
+
+    def _wait_for_notepad_path(self, path, opened, cancelled):
+        deadline = monotonic() + 15
+        while not cancelled.is_set() and monotonic() < deadline:
+            try:
+                self._verify_notepad_path(path, opened)
+            except OSError:
+                cancelled.wait(min(0.25, max(0, deadline - monotonic())))
+            else:
+                if not cancelled.is_set() and monotonic() < deadline:
+                    return True
+                break
+        raise OSError("Notepad tab was not verified")
+
 
     @contextmanager
     def _checked_text_file(self, value, expected):
