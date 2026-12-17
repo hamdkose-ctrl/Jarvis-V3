@@ -10,9 +10,15 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from hashlib import sha256
 import json
+import re
 from urllib.parse import urlsplit
 
 from .request import require_text, require_utc
+
+
+def is_archive_abstract_url(url):
+    return type(url) is str and re.fullmatch(
+        r"https://arxiv\.org/abs/[0-9]{4}\.[0-9]{4,5}(?:v[1-9][0-9]*)?", url) is not None
 
 
 def require_web_url(value: str) -> None:
@@ -41,6 +47,7 @@ class PageObservation:
     observed_at: datetime
     text: str = field(repr=False)
     links: tuple[str, ...] = field(default=(), repr=False)
+    dateline: str | None = field(default=None, repr=False)
     fingerprint: str = field(init=False, repr=False)
 
     def __post_init__(self):
@@ -56,8 +63,11 @@ class PageObservation:
             require_web_url(link)
             if len(link) > 4096:
                 raise ValueError("observed link exceeds bounds")
+        if self.dateline is not None and (
+                type(self.dateline) is not str or not 0 < len(self.dateline) <= 256 or not self.dateline.isprintable()):
+            raise ValueError("invalid archive dateline")
         payload = json.dumps((self.url, self.document_id, self.observed_at.isoformat(),
-                              self.text, self.links), ensure_ascii=True, separators=(",", ":"))
+                              self.text, self.links, self.dateline), ensure_ascii=True, separators=(",", ":"))
         object.__setattr__(self, "fingerprint", sha256(payload.encode("ascii")).hexdigest())
 
 

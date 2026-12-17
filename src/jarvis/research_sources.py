@@ -8,14 +8,15 @@ import re
 from urllib.parse import urlsplit
 
 from .datapolicy import contains_secret
-from .web_evidence import PageObservation, bind_excerpt
+from .web_evidence import PageObservation, bind_excerpt, is_archive_abstract_url
 
 
 _MAX_QUOTE = 320
 _STATUSES = frozenset(("observed", "no_match", "unreadable"))
 _RELATIONS = frozenset(("reference", "updates", "same_host", "same_text"))
 _RFC_TEXT = re.compile(r"https://www\.rfc-editor\.org/rfc/rfc([0-9]+)\.txt")
-_ROLES = {"publication": "Yayın", "updated": "Güncelleme", "event": "Olay"}
+_ROLES = {"publication": "Yayın", "updated": "Güncelleme", "event": "Olay",
+          "submitted": "Arşive yükleme", "archive_revision": "Arşiv sürümü"}
 
 
 def collect_sources(urls, topic, read):
@@ -224,9 +225,32 @@ def _excerpt_at(observation, matches):
     return None
 
 
+_ARCHIVE_DATE = r"([0-9]{1,2} [A-Za-z]{3} [0-9]{4})"
+_ARCHIVE_DATELINE = re.compile(
+    r"\[?Submitted on " + _ARCHIVE_DATE
+    + r"(?: \(v1\))?(?:, last revised " + _ARCHIVE_DATE + r"(?: \(this version, v[1-9][0-9]*\))?)?\]?"
+)
+
+
+def _observed_archive_dates(observation):
+    if not is_archive_abstract_url(observation.url) or observation.dateline is None:
+        return []
+    match = _ARCHIVE_DATELINE.fullmatch(observation.dateline)
+    if match is None:
+        return []
+    try:
+        dates = [datetime.strptime(value, "%d %b %Y").date().isoformat() if value else None
+                 for value in match.groups()]
+    except ValueError:
+        return []
+    if dates[1] is not None and dates[1] < dates[0]:
+        return []
+    return [[role, value] for role, value in zip(("submitted", "archive_revision"), dates) if value]
+
+
 def _source_dates(observation):
     text = observation.text
-    found = []
+    found = _observed_archive_dates(observation)
     labels = (("publication", r"Published|Publication date|Yayın tarihi"),
               ("updated", r"Last revised|Last updated|Güncelleme tarihi"),
               ("event", r"Event date|Olay tarihi"))
@@ -308,6 +332,9 @@ def decode_sources(value, expected_urls):
                 or type(dates) is not list or len(dates) > 6
                 or any(type(item) is not list or len(item) != 2 or not _valid_date(*item) for item in dates)):
             raise ValueError("unverified source evidence")
+        if (not is_archive_abstract_url(row["url"])
+                and any(role in ("submitted", "archive_revision") for role, _ in dates)):
+            raise ValueError("archive date outside an observed archive source")
     comparison = rows[0].get("comparison")
     if comparison is not None:
         if rows[1]["status"] != "observed":
@@ -322,7 +349,8 @@ def decode_sources(value, expected_urls):
 def render_sources(value, expected_urls):
     rows = decode_sources(value, expected_urls)
     count = sum(row["status"] == "observed" for row in rows)
-    lines = [f"Kaynak incelemesi: {count}/2 kaynaktan alıntı."]
+    lines = [f"Kaynak incelemesi: {count}/2 kaynaktan alıntı.",
+             "Kaynak iddialarının doğruluğu ayrıca doğrulanmadı."]
     relation = rows[0].get("relation")
     if relation == "reference":
         lines.append("Bir kaynak diğerine atıf yapıyor; bağımsız teyit olarak sayılmadı.")
@@ -344,10 +372,12 @@ def render_sources(value, expected_urls):
     for row in rows:
         lines.append("Kaynak: " + row["url"])
         if row["status"] == "observed":
+            if is_archive_abstract_url(row["url"]):
+                lines.append("Akademik arşiv özeti. Hakem incelemesi ve dergi yayını buradan doğrulanmadı.")
             lines.append("Alıntı: " + json.dumps(row["quote"], ensure_ascii=False))
             if "abstract_context" in row:
                 lines.append("Özetin başlangıcı: " + json.dumps(row["abstract_context"], ensure_ascii=False))
-            if not row["dates"]:
+            if not any(role in ("publication", "event") for role, _ in row["dates"]):
                 lines.append("Yayın veya olay tarihi doğrulanamadı.")
             for role, value in row["dates"]:
                 lines.append(_ROLES[role] + " tarihi (kaynakta): " + value)

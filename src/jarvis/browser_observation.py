@@ -173,7 +173,7 @@ def observe_public_region(cdp, *, expected: DocumentState, region: str,
     if not isinstance(expected, DocumentState):
         raise ValueError("expected document observation required")
     require_web_url(expected.url)
-    if type(region) is not str or region not in ("main", "article", "blockquote.abstract"):
+    if type(region) is not str or region not in ("main", "article", "blockquote.abstract", "div.dateline"):
         raise ValueError("unsupported source region")
     if type(max_chars) is not int or not 1 <= max_chars <= 100_000:
         raise ValueError("invalid source text limit")

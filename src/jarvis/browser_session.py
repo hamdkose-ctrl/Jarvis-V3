@@ -33,7 +33,7 @@ from .decision import ActionProposal
 from .request import ContextReference, RequestSource
 from .research_sources import collect_sources, decode_sources
 from .runtime import EffectState, ResultStatus, RuntimeProblem, WorkerResult
-from .web_evidence import PageObservation, bind_excerpt
+from .web_evidence import PageObservation, bind_excerpt, is_archive_abstract_url
 from .youtube import (
     MEDIA_OPERATIONS, YOUTUBE_SITE, OwnedYouTubeWindow, read_video_identity,
     valid_query as _valid_youtube_query, valid_title as _valid_video_title, video_id,
@@ -136,7 +136,12 @@ class _OwnedPage:
 
     def public_abstract(self):
         document = self._public_document()
-        return observe_public_region(self._cdp, expected=document, region="blockquote.abstract", max_chars=4096)
+        observation = observe_public_region(self._cdp, expected=document, region="blockquote.abstract", max_chars=4096)
+        try:
+            header = observe_public_region(self._cdp, expected=document, region="div.dateline", max_chars=256)
+            return replace(observation, dateline=" ".join(header.text.split()))
+        except ValueError:
+            return observation
 
     def public_excerpt(self):
         observation = self.public_observation()
@@ -543,7 +548,7 @@ def _read_research_observation(url):
         body = _fetch_public_body(host, path, media="text/plain")
         text = body.decode("utf-8")
         return PageObservation(url, sha256(body).hexdigest(), datetime.now(timezone.utc), text)
-    if host == "arxiv.org" and re.fullmatch(r"/abs/[0-9]{4}\.[0-9]{4,5}(?:v[1-9][0-9]*)?", path):
+    if is_archive_abstract_url(url):
         snapshot = _fetch_public_body(host, path, media="text/html", max_bytes=_MAX_RESEARCH_ARCHIVE_BYTES)
         if type(snapshot) is not bytes or not 0 < len(snapshot) <= _MAX_RESEARCH_ARCHIVE_BYTES:
             raise ValueError("invalid archive snapshot")

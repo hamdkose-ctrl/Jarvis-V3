@@ -256,3 +256,23 @@ class ResearchSourcesTests(unittest.TestCase):
         self.assertEqual(rows[0]["comparison"], "different_estimates")
         self.assertNotIn("abstract_context", rows[0])
         self.assertNotIn("abstract_context", rows[1])
+
+    def test_archive_submission_is_not_publication_or_truth(self):
+        from jarvis.research_sources import collect_sources, decode_sources, render_sources
+        import json
+        archive = "https://arxiv.org/abs/1807.06209"
+        other = "https://example.org/abs/2112.04510"
+        now = datetime(2026, 12, 17, tzinfo=timezone.utc)
+        metadata = "[Submitted on 17 Jul 2018 (v1), last revised 9 Aug 2021 (this version, v4)]"
+        def read(url):
+            return PageObservation(url, url, now, "Hubble constant appears in the abstract.", dateline=metadata)
+        rows = collect_sources((archive, other), "Hubble constant", read)
+        self.assertEqual(rows[0]["dates"], [["submitted", "2018-07-17"], ["archive_revision", "2021-08-09"]])
+        self.assertEqual(rows[1]["dates"], [])
+        report = render_sources(json.dumps(rows), (archive, other))
+        self.assertIn("Hakem incelemesi", report)
+        self.assertNotIn("Yay\u0131n tarihi (kaynakta): 2018-07-17", report)
+        self.assertIn("Kaynak iddialar\u0131n\u0131n do\u011frulu\u011fu ayr\u0131ca do\u011frulanmad\u0131.", report)
+        rows[1]["dates"] = [["submitted", "2018-07-17"]]
+        with self.assertRaises(ValueError):
+            decode_sources(json.dumps(rows), (archive, other))
