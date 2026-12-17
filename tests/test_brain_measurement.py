@@ -38,6 +38,25 @@ class BrainMeasurementTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     measurement.comparison_hub(hub, other, "budget")
 
+    def test_gemini_schema_comparison_changes_only_explicit_route(self):
+        hub = measurement.provider_hub()
+        route = hub.route_for(measurement.ModelClass.BRAIN, provider_id="gemini",
+                              model_id="gemini-3.5-flash-lite")
+        candidate, report = measurement.comparison_hub(hub, route, None, gemini_schema=True)
+        self.assertEqual(report, {"mode": "gemini_schema", "max_output_tokens": 2048,
+                                  "response_format": "json_schema"})
+        self.assertEqual(candidate.routes(), hub.routes())
+        self.assertEqual(candidate.alternatives, hub.alternatives)
+        for original, updated in zip(hub.bindings, candidate.bindings):
+            if original.route == route:
+                self.assertIsNot(original.adapter, updated.adapter)
+                self.assertIsInstance(updated.adapter, measurement.GeminiAdapter)
+            else:
+                self.assertIs(original, updated)
+        self.assertEqual(measurement.comparison_hub(hub, route, None), (hub, None))
+        with self.assertRaises(ValueError):
+            measurement.comparison_hub(hub, route, "strict", gemini_schema=True)
+
     def test_large_catalog_exposes_all_200_cards_in_each_order(self):
         positions = {"first": 0, "middle": 99, "last": 198}
         self.assertEqual(len(measurement.sample_catalog().cards()), 2)
