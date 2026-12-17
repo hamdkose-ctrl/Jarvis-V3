@@ -110,7 +110,7 @@ class LocalEffect:
     def __post_init__(self) -> None:
         if self.operation == "set":
             if self.target not in ("screen", "audio") or type(self.value) is not int or not 0 <= self.value <= 100:
-                raise ValueError("invalid read level effect")
+                raise ValueError("local_effect set requires screen/audio and integer value 0-100")
         elif self.operation == "open":
             if self.target not in ("chrome", "edge") or self.value is not None:
                 raise ValueError("invalid read app effect")
@@ -170,7 +170,7 @@ class BrainDecision:
             raise ValueError("record target requires a memory question")
         if type(self.recall_context) is not bool or (self.recall_context and (
                 self.kind not in (DecisionKind.CHAT, DecisionKind.EXPLANATION))):
-            raise ValueError("personalization requires a conversational reply")
+            raise ValueError("recall_context must be boolean; true only for chat/explanation")
         if self.relation is not None and not isinstance(self.relation, GoalRelation):
             raise ValueError("invalid goal relation")
         if self.task_shape is not None and not isinstance(self.task_shape, TaskShape):

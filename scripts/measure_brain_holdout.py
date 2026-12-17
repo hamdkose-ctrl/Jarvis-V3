@@ -85,10 +85,10 @@ _ENGLISH_RULES = (
     "Decision order: meaning and communicative purpose → task relation and scope → required record/reference and target → explicit action if any → reply. Fill fields in this order: " + brain_module.JSON_SHAPE,
     "1. intent: summarize the entire final user sentence, preserving the main predicate and addressee. Do not treat a quotation as the user's instruction. Exclude actions that are negated or requested to remain unchanged.",
     "2. kind: one label for the purpose. chat conversation/creative reply; report mere relay or status report; prohibition a request not to perform an operation (explicitly stopping/cancelling an existing task is task); method learning how to do something; example hypothetical demonstration; explanation other explanations; audit review of past operation/results. task request for an operation/external information or existing task control; requests/questions may also be task; absence of tools or records does not turn task intent into chat. For types other than task/conditional_task, task_shape/action/local_effect=null. When execution is requested alongside a report, or positive work alongside a negative constraint, the positive goal is task. conditional_task only genuine future work dependent on an unmet condition; relation=new, task_shape=scheduled, action/local_effect=null, no existing goal control. A hypothetical conditional question is not a task. If the past only describes a new goal, classify as task.",
-    '3. relation: independent request new; continuation continue, addition add, modification change, pause pause, resumption resume, cancellation cancel. For pause/resume/cancel, action=null and local_effect=null. Preserve relation even if the target is not visible: pause/resume/cancel require task_shape=direct and exactly one goal reference or references=[], missing_fields=["goal"]. For a contradictory independent request (changing the same setting in opposing directions), relation=new, action/local_effect=null; identify the missing decision and ask.',
-    "task_shape only for task/conditional_task: direct one simple operation/control; batch independent jobs; long steps dependent on previous results (collect, select, analyze, produce); scheduled future work. Determine shape from intent even when a tool is missing. A setting to preserve is not a second job; count only targets requested to change. One result does not make a long job direct.",
+    '3. relation: independent turn (including chat and explanation) new; continuation continue, addition add, modification change, pause pause, resumption resume, cancellation cancel. For pause/resume/cancel, action=null and local_effect=null. Preserve relation even if the target is not visible: pause/resume/cancel require task_shape=direct and exactly one goal reference or references=[], missing_fields=["goal"]. For a contradictory independent request (changing the same setting in opposing directions), relation=new, action/local_effect=null; identify the missing decision and ask.',
+    "task_shape only for task/conditional_task: direct one simple operation/control; batch independent jobs; long steps dependent on previous results (collect, select, analyze, produce); scheduled future work. Determine shape from intent even when a tool is missing. Count only requested jobs; reported speech and preserved settings are not separate jobs. One result does not make a long job direct.",
     "4. Personal record: if the user asks for their own prior statement, preference or stored information, even if the record is invisible/forgotten, kind=chat, relation=new, memory_question=true; task_shape, domain_id, expert_id, action, local_effect null, references=[]. Do not guess the value; the local record will provide it. Copy exactly the complete distinguishing phrase including suffixes from the question; memory_target.label and mention are identical. Do not retrieve a negated, compared or different record; if unclear, memory_target=null. No shortening, correction or renaming.",
-    "Otherwise memory_question=false, memory_target=null. Do not invent personal values in greetings, fiction, predictions, general knowledge or operation audits. recall_context is true only for chat/explanation when older context is genuinely needed for personalization; false for greetings, fiction, general knowledge, direct record questions and other communication types.",
+    "Otherwise memory_question=false, memory_target=null. Do not invent personal values in greetings, fiction, predictions, general knowledge or operation audits. recall_context is true only to personalize a chat/explanation reply with earlier sessions, not to understand the current conversation; false for greetings, fiction, general knowledge, record questions and other types.",
     "5. Target and action: use only displayed catalog and reference identifiers. If intent, target or required value is unclear, action/local_effect=null; use missing_fields and reply to ask for the needed decision, do not guess. If no suitable tool exists, action=null; that alone does not change intent.",
     "6. reply: a short Turkish reply. If the user wants conversation/explanation, provide the answer, not merely say you could. Do not claim completion.",
     "No direct device capability: local_effect=null. Still determine the request intent and task shape.",
@@ -116,7 +116,7 @@ def english_instructions(call):
     if has_examples:
         translated.insert(5, examples.replace("Kısa ayrım örnekleri:", "Short contrast examples:", 1))
     # The comparison is deliberately limited to the empty-catalog intent corpus.
-    tail = tail.replace("\nSon konuşma:", "\nRecent conversation:").replace(
+    tail = tail.replace("Eylem kartı yok: domain_id, expert_id, action=null.", "No action card: domain_id, expert_id, action=null.").replace("\nSon konuşma:", "\nRecent conversation:").replace(
         "\n- kullanıcı:", "\n- user:").replace(
         'Hedef görünmese de iptal isteği relation=cancel; duraklatma pause, sürdürme resume. Bunlar yeni iş değildir. Hedef görünmediğinde action=null, references=[] ve missing_fields=["goal"] ver. Yalnız bağımsız yeni isteğin kendi içindeki çelişki için relation=new.',
         'Even if the target is not visible, cancellation is relation=cancel, pausing pause, resuming resume. These are not new tasks. When no target is visible, return action=null, references=[] and missing_fields=["goal"]. Use relation=new only for a contradiction within an independent new request.')
@@ -284,13 +284,13 @@ CONTRACT_REJECTION_CODES = {
     "non-task decision requires a reply": "non_task_reply_missing",
     "memory question requires plain chat without actions or references": "memory_question_conflict",
     "record target requires a memory question": "memory_target_conflict",
-    "personalization requires a conversational reply": "recall_context_conflict",
+    "recall_context must be boolean; true only for chat/explanation": "recall_context_conflict",
     "communication kind cannot control an existing goal": "communication_goal_conflict",
     "conditional task requires a new deferred goal": "conditional_task_conflict",
     "non-task communication cannot carry a task shape": "communication_shape_conflict",
     "action requires a resolved direct task": "action_conflict",
     "local effect requires a task": "local_effect_conflict",
-    "invalid read level effect": "invalid_level_effect",
+    "local_effect set requires screen/audio and integer value 0-100": "invalid_level_effect",
     "invalid read app effect": "invalid_app_effect",
     "unknown read operation": "unknown_local_operation",
     "unknown context reference": "unknown_reference",

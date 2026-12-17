@@ -120,6 +120,11 @@ class BrainPromptTests(BrainCase):
         self.assertIn("Niyet, hedef veya gereken değer belirsizse action/local_effect=null", prompt)
         self.assertIn("memory_target.label=mention=adresimi", prompt)
         self.assertIn("memory_target.label=mention=Eşimin doğum günü", prompt)
+        self.assertIn("bağımsız tur (sohbet ve açıklama dahil) new", prompt)
+        self.assertIn("son konuşmayı anlamak için değil", prompt)
+        self.assertIn("aktarma ve korunacak ayar ayrı iş değildir", prompt)
+        self.assertIn("Eylem kartı yok: domain_id, expert_id, action=null.", prompt)
+        self.assertNotIn("Eylem kartı yok:", system_prompt(self.catalog, context))
         # Developer-only budget for the static, empty-catalog/no-history prompt.
         self.assertLessEqual(len(prompt), 5000)
 

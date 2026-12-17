@@ -75,7 +75,7 @@ def system_prompt(catalog: Catalog, context: ConversationContext, *, include_exa
         "olumlu iş isteniyorsa olumlu hedef task. conditional_task yalnız gerçekleşmemiş koşula bağlı "
         "gerçek gelecek işi; relation=new, task_shape=scheduled, action/local_effect=null, mevcut goal kontrolü yok. "
         "Varsayımsal koşul sorusu görev değildir. Geçmiş yalnız yeni hedefi tarif ediyorsa task.",
-        "3. relation: bağımsız istek new; önceki işe devam continue, ekleme add, değişiklik change, "
+        "3. relation: bağımsız tur (sohbet ve açıklama dahil) new; önceki işe devam continue, ekleme add, değişiklik change, "
         "duraklatma pause, sürdürme resume, iptal cancel. pause/resume/cancel için action=null ve local_effect=null. "
         'Hedef görünmese de ilişkiyi koru: pause/resume/cancel için task_shape=direct ve tek goal '
         'referansı veya references=[], missing_fields=["goal"]. '
@@ -84,7 +84,7 @@ def system_prompt(catalog: Catalog, context: ConversationContext, *, include_exa
         "task_shape yalnız task/conditional_task için: direct tek basit işlem/kontrol; batch bağımsız işler; "
         "long önceki sonucuna bağlı adımlar (bilgi topla, seç, analiz et, çıktı üret); "
         "scheduled ileri zamana bağlı iş. Araç eksikse de şekli niyetten belirle. "
-        "Korunacak ayar ikinci iş değildir; yalnız değişmesi istenen hedefi say. Tek sonuç uzun işi direct yapmaz.",
+        "Yalnız istenen işleri say; aktarma ve korunacak ayar ayrı iş değildir. Tek sonuç uzun işi direct yapmaz.",
         "4. Kişisel kayıt: kullanıcı kendi eski beyanını, tercihini veya kayıtlı bilgisini geri istiyorsa, "
         "kayıt görünmese/unutturulmuş olsa bile kind=chat, relation=new, memory_question=true; "
         "task_shape, domain_id, expert_id, action, local_effect null, references=[]. "
@@ -93,9 +93,9 @@ def system_prompt(catalog: Catalog, context: ConversationContext, *, include_exa
         "Olumsuzlanan, karşılaştırılan veya başka kaydı alma; hedef belirsizse memory_target=null. "
         "Kısaltma, düzeltme, yeniden adlandırma yok.",
         "Diğer turlarda memory_question=false, memory_target=null. Selam, kurgu, tahmin, genel bilgi "
-        "ve işlem denetiminde kişisel değer uydurma. recall_context yalnız chat/explanation için eski "
-        "bağlam kişiselleştirmeye gerçekten gerekliyse true; selam, kurgu, genel bilgi ve doğrudan "
-        "kayıt sorusunda ve diğer iletişim türlerinde false.",
+        "ve işlem denetiminde kişisel değer uydurma. recall_context yalnız eski oturumlarla chat/explanation "
+        "yanıtını kişiselleştirmek için true; son konuşmayı anlamak için değil. Selam, kurgu, genel bilgi, "
+        "kayıt sorusu ve diğer türlerde false.",
         "5. Hedef ve eylem: yalnız gösterilen katalog ve referans kimliklerini kullan. "
         "Niyet, hedef veya gereken değer belirsizse action/local_effect=null; "
         "missing_fields ve reply ile gerekli kararı sor, tahmin etme. "
@@ -147,11 +147,13 @@ def system_prompt(catalog: Catalog, context: ConversationContext, *, include_exa
             "tam sayıyı intent içinde rakamla belirt ve aynı değeri aktar. ? isteğe bağlı alan. "
             "Kartlar references listesine girmez.",
         ))
+    if not any(cap.support is Support.SUPPORTED for cap in capabilities.values()):
+        lines.append("Eylem kartı yok: domain_id, expert_id, action=null.")
     if context.selected_references or context.available_references:
         lines.append('references yalnız kind ve reference_id alanlı JSON nesnelerinin dizisidir. '
                      'Düz metin veya tek başına kimlik geçersizdir. İstek bir kaynağa işaret ediyorsa '
                      'ilgili nesneyi aynen kopyala. Bağımsız istekler için seçim gerekmez. '
-                     'Kaynak bir yetenek değildir. Katalog boşsa domain_id, expert_id ve action null.')
+                     'Kaynak bir yetenek değildir.')
         if len(context.available_references) > 1:
             lines.append('Birden çok eşit adayda references=[], missing_fields=["reference"], '
                          'action=null ve tek seçim sorusu.')
