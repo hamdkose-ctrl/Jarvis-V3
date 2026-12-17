@@ -135,9 +135,9 @@ class ConversationView:
                  save_new_text: Callable[[str, str], bool] | None = None,
                  read_calculator_result: Callable[[], bool] | None = None,
                  open_saved_notepad: Callable[[], bool] | None = None,
-                 inspect_search: Callable[[str], bool] | None = None,
-                 confirm_search: Callable[[], bool] | None = None,
-                 cancel_search: Callable[[], None] | None = None):
+                 inspect_target: Callable[[str], bool] | None = None,
+                 confirm_target: Callable[[], bool] | None = None,
+                 cancel_target: Callable[[], None] | None = None):
         import tkinter as tk
         from tkinter import ttk
         self.binding = ViewBinding(profile_id, session_id)
@@ -203,20 +203,21 @@ class ConversationView:
             self.calculator_save.state(['disabled'])
             self.calculator_preview = ttk.Label(self.frame)
             self.calculator_preview.grid(row=5, column=0, sticky='w')
-        self.search = None
-        self._search_pending = False
-        if inspect_search is not None:
-            self._inspect_search = inspect_search
+        self.target = None
+        self._target_pending = False
+        if inspect_target is not None:
+            self._inspect_target = inspect_target
             search = ttk.Frame(self.frame)
             search.grid(row=6, column=0, sticky="ew", pady=(6, 0))
-            self.search = ttk.Button(search, text="Arama sonucu seç", command=self._search_name)
-            self.search_confirm = ttk.Button(search, text="Onayla", command=confirm_search)
-            self.search_cancel = ttk.Button(search, text="İptal", command=cancel_search)
-            for button in (self.search, self.search_confirm, self.search_cancel):
+            self.target = ttk.Button(search, text="Arama sonucu seç", command=self._search_name)
+            self.target_menu = ttk.Button(search, text="Menüyü aç", command=self._menu_name)
+            self.target_confirm = ttk.Button(search, text="Onayla", command=confirm_target)
+            self.target_cancel = ttk.Button(search, text="İptal", command=cancel_target)
+            for button in (self.target, self.target_menu, self.target_confirm, self.target_cancel):
                 button.pack(side="left", padx=(0, 6))
                 button.state(["disabled"])
-            self.search_preview = ttk.Label(self.frame, wraplength=540)
-            self.search_preview.grid(row=7, column=0, sticky="w")
+            self.target_preview = ttk.Label(self.frame, wraplength=540)
+            self.target_preview.grid(row=7, column=0, sticky="w")
         self.entry.state(['disabled'])
         self.send.state(['disabled'])
 
@@ -229,20 +230,29 @@ class ConversationView:
         return 'break'
 
     def _search_name(self):
+        from .windows_worker import FOREGROUND_SELECT
+
+        self._target_name(FOREGROUND_SELECT, "Dosya Gezgini", "Arama sonucunda görünen adı tam olarak gir:")
+
+    def _menu_name(self):
+        from .windows_worker import MENU_EXPAND
+
+        self._target_name(MENU_EXPAND, "Menüyü aç", "Açılacak menünün görünen adını tam olarak gir:")
+
+    def _target_name(self, operation, title, prompt):
         from tkinter import simpledialog
 
-        label = simpledialog.askstring(
-            "Dosya Gezgini", "Arama sonucunda görünen adı tam olarak gir:", parent=self.frame)
+        label = simpledialog.askstring(title, prompt, parent=self.frame)
         if label:
-            self._inspect_search(label)
+            self._inspect_target(operation, label)
 
-    def offer_search(self, preview, *, cancellable):
-        self._search_pending = bool(preview)
-        self.search_preview.configure(text=preview)
+    def offer_target(self, preview, *, cancellable):
+        self._target_pending = bool(preview)
+        self.target_preview.configure(text=preview)
         snap = self.binding.snapshot
-        confirmable = self._search_pending and snap is not None and request_available(snap)
-        self.search_confirm.state(["!disabled"] if confirmable else ["disabled"])
-        self.search_cancel.state(["!disabled"] if cancellable else ["disabled"])
+        confirmable = self._target_pending and snap is not None and request_available(snap)
+        self.target_confirm.state(["!disabled"] if confirmable else ["disabled"])
+        self.target_cancel.state(["!disabled"] if cancellable else ["disabled"])
 
     def _save_entry(self, text=None):
         from tkinter import filedialog
@@ -302,9 +312,10 @@ class ConversationView:
         self.entry.state(['!disabled'])
         availability = ['!disabled'] if request_available(snapshot) else ['disabled']
         self.send.state(availability)
-        if self.search is not None:
-            self.search.state(availability)
-            self.search_confirm.state(availability if self._search_pending else ["disabled"])
+        if self.target is not None:
+            self.target.state(availability)
+            self.target_menu.state(availability)
+            self.target_confirm.state(availability if self._target_pending else ["disabled"])
         if self.save_text is not None:
             self.save_text.state(availability)
         if self.notepad is not None:

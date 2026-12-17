@@ -482,7 +482,11 @@ def _valid_selection_control_id(control_id):
 
 
 def bind_search_result(tree, label):
-    """Only an exact, unique visible list item can be selected."""
+    return _bind_named_target(tree, label, "ControlType.ListItem", "select")
+
+
+def _bind_named_target(tree, label, control_type, pattern):
+    """Only an exact, unique visible control can be bound."""
     if not tree.complete or not tree.controls:
         raise OSError("incomplete control observation")
     if type(label) is not str or not 1 <= len(label) <= 256 or not label.isprintable():
@@ -496,14 +500,14 @@ def bind_search_result(tree, label):
         return bool(item.selection_label_digest and sha256(data).hexdigest() == item.selection_label_digest)
 
     matches = [item for item in tree.controls[1:]
-               if item.control_type == "ControlType.ListItem" and name_matches(item)]
+               if item.control_type == control_type and name_matches(item)]
     if len(matches) != 1:
         raise OSError("search result absent or ambiguous")
     item = matches[0]
     if (not _valid_selection_control_id(item.automation_id)
             or sum(candidate.automation_id == item.automation_id for candidate in tree.controls[1:]) != 1):
         raise OSError("selection control id absent or ambiguous")
-    return select_control(tree, item.runtime_id, pattern="select")
+    return select_control(tree, item.runtime_id, pattern=pattern)
 
 
 # UIA starts read-only. An explicit typed selection uses the same observed root
@@ -1492,7 +1496,7 @@ class WindowsDevice:
         """Observe the controls of an already identified local window."""
         return _observe_controls(window)
 
-    def wait_for_desktop_handoff(self, source, stop, *, expected=None):
+    def wait_for_desktop_handoff(self, source, stop, *, expected=None, explorer_only=True):
         """Wait only for this explicit local action; do not force Windows focus."""
         deadline = monotonic() + 8
         while not stop.is_set() and monotonic() < deadline:
@@ -1504,8 +1508,8 @@ class WindowsDevice:
                 if expected is not None:
                     if window.identity != expected:
                         raise OSError("different window received focus")
-                elif (window.identity.path != Path(os.environ.get("SystemRoot", "")) / "explorer.exe"
-                      or window.class_name not in ("CabinetWClass", "ExploreWClass")):
+                elif explorer_only and (window.identity.path != Path(os.environ.get("SystemRoot", "")) / "explorer.exe"
+                                        or window.class_name not in ("CabinetWClass", "ExploreWClass")):
                     raise OSError("File Explorer did not receive focus")
                 if stop.is_set():
                     break
@@ -1514,10 +1518,17 @@ class WindowsDevice:
         raise OSError("desktop handoff cancelled or timed out")
 
     def observe_search_result(self, window, label):
+        return self._observe_named_target(window, label, bind_search_result)
+
+    def observe_named_menu(self, window, label):
+        return self._observe_named_target(
+            window, label, lambda tree, name: _bind_named_target(tree, name, "ControlType.MenuItem", "expand"))
+
+    def _observe_named_target(self, window, label, bind):
         tree = self.observe_foreground_controls()
         if tree.window != window:
-            raise OSError("foreground search window changed")
-        target = bind_search_result(tree, label)
+            raise OSError("foreground window changed")
+        target = bind(tree, label)
         return f"{_selection_token(target, int(time()))}:{target.control.automation_id}"
 
     def observe_foreground_controls(self):

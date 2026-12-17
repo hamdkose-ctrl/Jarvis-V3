@@ -94,3 +94,23 @@ class SearchResultBindingTests(unittest.TestCase):
         ):
             with self.subTest(query=query, complete=complete), self.assertRaises(OSError):
                 self.bind(query, *items, complete=complete)
+
+
+    def test_menu_binds_unique_expandable_item_not_button_even_if_names_match(self):
+        from dataclasses import replace
+        from jarvis.windows_device import ControlTree, WindowsDevice
+        from unittest.mock import patch
+        button = replace(self.item(7, "Preview only"), control_type="ControlType.Button", patterns=("invoke",))
+        menu = replace(self.item(8, "Preview only"), control_type="ControlType.MenuItem", patterns=("expand",))
+        device = WindowsDevice()
+        tree = ControlTree(self.window, (self.root, button, menu), True)
+        with patch.object(device, "observe_foreground_controls", return_value=tree):
+            self.assertTrue(device.observe_named_menu(self.window, "Preview only").endswith(":8"))
+            with self.assertRaises(OSError):
+                device.observe_named_menu(replace(self.window, handle=44), "Preview only")
+            with self.assertRaises(OSError):
+                device.observe_named_menu(self.window, "Preview")
+        duplicate = replace(menu, runtime_id=(2, 9), automation_id="9")
+        tree = replace(tree, controls=tree.controls + (duplicate,))
+        with patch.object(device, "observe_foreground_controls", return_value=tree), self.assertRaises(OSError):
+            device.observe_named_menu(self.window, "Preview only")

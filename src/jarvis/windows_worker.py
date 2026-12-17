@@ -43,11 +43,11 @@ SWITCH_FOCUS_REQUIRED = "windows_switch_focus_required"
 _WINDOW_MINIMIZE = "pc.minimize_window"
 _WINDOW_RESTORE = "pc.restore_window"
 _MENU_IDENTIFY = "pc.identify_foreground_menu"
-_MENU_EXPAND = "pc.expand_foreground_menu"
+MENU_EXPAND = "pc.expand_foreground_menu"
 _BOX_IDENTIFY = "pc.identify_foreground_box"
 _BOX_CHECK = "pc.check_foreground_box"
 _TYPED_OBSERVATIONS = frozenset((_FOREGROUND_IDENTIFY, _FIELD_IDENTIFY, _MENU_IDENTIFY, _BOX_IDENTIFY, _BUTTON_IDENTIFY))
-_TYPED_EFFECTS = frozenset((FOREGROUND_SELECT, FOREGROUND_WRITE, FOREGROUND_FORM, _FIELD_COPY, _MENU_EXPAND, _BOX_CHECK, FOREGROUND_INVOKE, INVOKE_CALCULATOR_DIGIT, SAVE_NEW_TEXT, OPEN_SAVED_NOTEPAD, _WINDOW_MINIMIZE, _WINDOW_RESTORE, WINDOW_ACTIVATE, _RENAME_TEXT_FILE))
+_TYPED_EFFECTS = frozenset((FOREGROUND_SELECT, FOREGROUND_WRITE, FOREGROUND_FORM, _FIELD_COPY, MENU_EXPAND, _BOX_CHECK, FOREGROUND_INVOKE, INVOKE_CALCULATOR_DIGIT, SAVE_NEW_TEXT, OPEN_SAVED_NOTEPAD, _WINDOW_MINIMIZE, _WINDOW_RESTORE, WINDOW_ACTIVATE, _RENAME_TEXT_FILE))
 _TYPED_ONLY = _TYPED_OBSERVATIONS | _TYPED_EFFECTS | {VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY,
                                                       _VERIFY_PACKAGED_FOREGROUND, _WINDOW_IDENTIFY, _WINDOW_SWITCH_IDENTIFY,
                                                       READ_CALCULATOR_RESULT, VERIFY_NOTEPAD_TAB_PATH}
@@ -145,7 +145,7 @@ _CAPABILITIES = (
                 _CONTROL_ID, ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
     _capability(_MENU_IDENTIFY, "Typed local identification of an expandable foreground menu",
                 _CONTROL_ID, ValueKind.TEXT, EffectKind.READ_ONLY),
-    _capability(_MENU_EXPAND, "Expand a local menu and verify its resulting state",
+    _capability(MENU_EXPAND, "Expand a local menu and verify its resulting state",
                 _CONTROL_ID, ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
     _capability(_FIELD_IDENTIFY, "Typed local identification of one editable foreground field",
                 _CONTROL_ID, ValueKind.TEXT, EffectKind.READ_ONLY),
@@ -420,7 +420,7 @@ class WindowsWorker:
                         selected = self.device.write_foreground_form(bindings, texts, admit=authorize_selection)
                 elif key == _BOX_CHECK:
                     selected = self.device.check_foreground_box(value, admit=authorize_selection)
-                elif key == _MENU_EXPAND:
+                elif key == MENU_EXPAND:
                     selected = self.device.expand_foreground_menu(value, admit=authorize_selection)
                 else:
                     selected = self.device.select_foreground_item(value, admit=authorize_selection)

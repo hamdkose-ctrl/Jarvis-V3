@@ -22,6 +22,7 @@ from jarvis.paths import ProfilePaths
 from jarvis.provider import (ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding,
                              ProviderError, ProviderHub, ProviderProblem)
 from jarvis.request import RequestOrigin, RequestSource
+from jarvis.windows_worker import FOREGROUND_SELECT, MENU_EXPAND
 
 
 class PersonalLaunchTests(unittest.TestCase):
@@ -65,8 +66,10 @@ class DesktopSessionTests(unittest.TestCase):
         from types import SimpleNamespace
         from unittest.mock import Mock
 
-        for scenario in ("confirmed", "cancelled_in_admission", "wrong_window"):
-            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as out:
+        cases = ((operation, scenario) for operation in (FOREGROUND_SELECT, MENU_EXPAND)
+                 for scenario in ("confirmed", "cancelled_in_admission", "wrong_window"))
+        for operation, scenario in cases:
+            with self.subTest(operation=operation, scenario=scenario), tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as out:
                 desktop = DesktopSession(Mock())
                 desktop.root.wm_frame.return_value = "0x40"
                 desktop.view = Mock()
@@ -80,12 +83,12 @@ class DesktopSessionTests(unittest.TestCase):
                     desktop._text_origin = text_origin
 
                 def requests():
-                    self.assertTrue(desktop._inspect_search(label))
+                    self.assertTrue(desktop._inspect_target(operation, label))
                     yield desktop._requests.get_nowait()
                     self.assertFalse(native_effects)
                     desktop._consume(*desktop._events.get_nowait())
-                    self.assertTrue(desktop._confirm_search())
-                    self.assertFalse(desktop._confirm_search())
+                    self.assertTrue(desktop._confirm_target())
+                    self.assertFalse(desktop._confirm_target())
                     item = desktop._requests.get_nowait()
                     yield item
                     yield item
@@ -97,7 +100,9 @@ class DesktopSessionTests(unittest.TestCase):
                       patch("jarvis.__main__.brain_decide") as brain):
                     native = device.return_value
                     target = SimpleNamespace(handle=87)
-                    native.observe_search_result.return_value = "short_lived_binding"
+                    observe = (native.observe_search_result if operation == FOREGROUND_SELECT
+                               else native.observe_named_menu)
+                    observe.return_value = "short_lived_binding"
                     other_window = OSError("different") if scenario == "wrong_window" else None
                     native.wait_for_desktop_handoff.side_effect = (
                         SimpleNamespace(identity=target, title="Private synthetic window"), other_window)
@@ -105,17 +110,21 @@ class DesktopSessionTests(unittest.TestCase):
                     def select(binding, *, admit):
                         self.assertEqual(binding, "short_lived_binding")
                         if scenario == "cancelled_in_admission":
-                            desktop._search_stop.set()
+                            desktop._target_stop.set()
                         if admit("native target"):
                             native_effects.append(binding)
                             return "native target"
                         return False
 
-                    native.select_foreground_item.side_effect = select
+                    effect = (native.select_foreground_item if operation == FOREGROUND_SELECT
+                              else native.expand_foreground_menu)
+                    effect.side_effect = select
                     self.assertEqual(text_session(profile, perf_counter(), hub=None, desktop=desktop,
                                                   conversation_id=conversation), 0)
                     brain.assert_not_called()
-                    native.observe_search_result.assert_called_once_with(target, label)
+                    observe.assert_called_once_with(target, label)
+                    self.assertEqual(native.wait_for_desktop_handoff.call_args_list[0].kwargs,
+                                     {"explorer_only": operation == FOREGROUND_SELECT})
                 self.assertEqual(len(native_effects), int(scenario == "confirmed"))
                 (turn,) = memory.history(conversation)
                 self.assertIs(turn.request.source, RequestSource.UI)
