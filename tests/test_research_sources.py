@@ -52,3 +52,49 @@ class ResearchSourcesTests(unittest.TestCase):
         rows[1]["quote"] = "Fabricated corroboration"
         with self.assertRaises(ValueError):
             decode_sources(json.dumps(rows), (first, second))
+
+    def test_observed_reference_does_not_count_as_independent_corroboration(self):
+        from jarvis.research_sources import collect_sources, render_sources
+        import json
+        first = "https://www.iana.org/help/example-domains"
+        second = "https://www.rfc-editor.org/rfc/rfc2606.txt"
+        now = datetime(2026, 12, 17, tzinfo=timezone.utc)
+        article = "For documentation use example.com."
+        rfc = "\n" * 6 + "Network Working Group\nRequest for Comments: 2606\nBCP: 32    June 1999\nThe domain example.com is reserved."
+        for backref, expected in (
+            ("https://www.iana.org/go/rfc2606", "reference"),
+            (second, "reference"),
+            ("https://www.iana.org/go/rfc6761", None),
+            (second + "?redirect=1", None),
+        ):
+            with self.subTest(backref=backref):
+                docs = {
+                    first: PageObservation(first, "a", now, article, links=(backref,)),
+                    second: PageObservation(second, "b", now, rfc),
+                }
+                rows = collect_sources((first, second), "example.com", docs.__getitem__)
+                self.assertEqual(rows[0].get("relation"), expected)
+                self.assertEqual(rows[1]["dates"], [["publication", "June 1999"]])
+                if expected:
+                    self.assertIn("olarak say", render_sources(json.dumps(rows), (first, second)))
+        wrong = PageObservation(second, "c", now, rfc.replace("Comments: 2606", "Comments: 6761"))
+        docs[first] = PageObservation(first, "a", now, article, links=("https://www.iana.org/go/rfc2606",))
+        docs[second] = wrong
+        self.assertNotIn("relation", collect_sources((first, second), "example.com", docs.__getitem__)[0])
+
+    def test_same_host_and_republished_text_are_not_independent_proof(self):
+        from jarvis.research_sources import collect_sources
+        first = "https://p.example/a"
+        now = datetime(2026, 12, 17, tzinfo=timezone.utc)
+        for second, other, expected in (
+            ("https://p.example/b", "Report says 24.", "same_host"),
+            ("https://q.example/b", "Report says  20.", "same_text"),
+            ("https://q.example/b", "Report says 24.", None),
+        ):
+            with self.subTest(second=second, other=other):
+                docs = {
+                    first: PageObservation(first, "a", now, "Report says 20."),
+                    second: PageObservation(second, "b", now, other),
+                }
+                rows = collect_sources((first, second), "report", docs.__getitem__)
+                self.assertEqual(rows[0].get("relation"), expected)

@@ -40,6 +40,7 @@ class PageObservation:
     document_id: str = field(repr=False)
     observed_at: datetime
     text: str = field(repr=False)
+    links: tuple[str, ...] = field(default=(), repr=False)
     fingerprint: str = field(init=False, repr=False)
 
     def __post_init__(self):
@@ -49,8 +50,14 @@ class PageObservation:
         require_text(self.text, "observed text")
         # Exact text, URL, document, and observation time all participate.
         # Do not normalize away differences or use URL as content identity.
+        if type(self.links) is not tuple or len(self.links) > 100:
+            raise ValueError("invalid observed links")
+        for link in self.links:
+            require_web_url(link)
+            if len(link) > 4096:
+                raise ValueError("observed link exceeds bounds")
         payload = json.dumps((self.url, self.document_id, self.observed_at.isoformat(),
-                              self.text), ensure_ascii=True, separators=(",", ":"))
+                              self.text, self.links), ensure_ascii=True, separators=(",", ":"))
         object.__setattr__(self, "fingerprint", sha256(payload.encode("ascii")).hexdigest())
 
 

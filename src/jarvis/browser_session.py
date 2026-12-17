@@ -7,6 +7,7 @@ public snapshot is rendered offline; Chrome itself never connects to the site.
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from contextlib import ExitStack, closing, contextmanager
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -116,12 +117,21 @@ class _OwnedPage:
 
         return fill_form_field(self._cdp, expected=document, selected=selected, text=text, admit=admit)
 
-    def public_observation(self):
+    def public_observation(self, *, include_links=False):
         document = self._public_document()
+        region = "article"
         try:
-            return observe_public_region(self._cdp, expected=document, region="article", max_chars=16_384)
+            observation = observe_public_region(self._cdp, expected=document, region=region, max_chars=16_384)
         except ValueError:
-            return observe_public_region(self._cdp, expected=document, region="main", max_chars=16_384)
+            region = "main"
+            observation = observe_public_region(self._cdp, expected=document, region=region, max_chars=16_384)
+        if include_links:
+            try:
+                candidates = observe_public_links(self._cdp, expected=document, region=region, max_links=100)
+            except ValueError:
+                return observation
+            observation = replace(observation, links=tuple(link.url for link in candidates.links))
+        return observation
 
     def public_excerpt(self):
         observation = self.public_observation()
@@ -529,7 +539,7 @@ def _read_research_observation(url):
         text = body.decode("utf-8")
         return PageObservation(url, sha256(body).hexdigest(), datetime.now(timezone.utc), text)
     with _open_public_snapshot(url) as browser:
-        return browser.public_observation()
+        return browser.public_observation(include_links=True)
 
 
 def _valid_public_query(query):

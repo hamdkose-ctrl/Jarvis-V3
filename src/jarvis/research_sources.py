@@ -12,6 +12,8 @@ from .web_evidence import PageObservation, bind_excerpt
 
 _MAX_QUOTE = 320
 _STATUSES = frozenset(("observed", "no_match", "unreadable"))
+_RELATIONS = frozenset(("reference", "same_host", "same_text"))
+_RFC_TEXT = re.compile(r"https://www\.rfc-editor\.org/rfc/rfc([0-9]+)\.txt")
 _ROLES = {"publication": "Yayın", "updated": "Güncelleme", "event": "Olay"}
 
 
@@ -19,7 +21,7 @@ def collect_sources(urls, topic, read):
     if (type(urls) is not tuple or len(urls) != 2 or len(set(urls)) != 2
             or type(topic) is not str or not 0 < len(topic.strip()) <= 100 or contains_secret(topic)):
         raise ValueError("two explicit sources and a bounded topic required")
-    rows = []
+    rows, observations = [], []
     for url in urls:
         try:
             observation = read(url)
@@ -34,7 +36,37 @@ def collect_sources(urls, topic, read):
         else:
             rows.append({"url": url, "status": "observed", "quote": excerpt,
                          "dates": _source_dates(observation)})
+            observations.append(observation)
+    if len(observations) == 2 and (relation := _source_relation(*observations)):
+        rows[0]["relation"] = relation
     return rows
+
+
+def _rfc_identity(observation):
+    match = _RFC_TEXT.fullmatch(observation.url)
+    if match:
+        header = "\n".join(observation.text.lstrip("\r\n").splitlines()[:8])
+        identity = re.search(r"(?m)^Request for Comments:[ \t]*([0-9]+)\b", header)
+        if identity and identity[1] == match[1]:
+            return identity[1], header
+    return None, ""
+
+
+def _references(source, target):
+    if target.url in source.links:
+        return True
+    number, _ = _rfc_identity(target)
+    return number is not None and f"https://www.iana.org/go/rfc{number}" in source.links
+
+
+def _source_relation(first, second):
+    if _references(first, second) or _references(second, first):
+        return "reference"
+    if urlsplit(first.url).hostname == urlsplit(second.url).hostname:
+        return "same_host"
+    if first.text.split() == second.text.split():
+        return "same_text"
+    return None
 
 
 def _topic_excerpt(observation, topic):
@@ -75,13 +107,10 @@ def _source_dates(observation):
                 found.append(item)
             if len(found) >= 6:
                 return found
-    parsed = urlsplit(observation.url)
-    rfc = re.fullmatch(r"/rfc/rfc([0-9]+)\.txt", parsed.path)
-    if parsed.hostname == "www.rfc-editor.org" and rfc:
-        header = "\n".join(text.splitlines()[:8])
+    _, header = _rfc_identity(observation)
+    if header:
         month = re.search(r"(?m) {4,}([A-Z][a-z]+ [0-9]{4})[ \t]*$", header)
-        identity = re.search(r"(?m)^Request for Comments:[ \t]*([0-9]+)\b", header)
-        if month and identity and identity[1] == rfc[1] and _valid_date("publication", month.group(1)):
+        if month and _valid_date("publication", month.group(1)):
             stamp = ["publication", month.group(1)]
             if stamp not in found:
                 found.append(stamp)
@@ -114,7 +143,14 @@ def decode_sources(value, expected_urls):
         raise ValueError("invalid source summary")
     if tuple(row.get("url") for row in rows) != expected_urls:
         raise ValueError("source receipt does not match requested URLs")
-    for row in rows:
+    for index, row in enumerate(rows):
+        expected = {"url", "status", "quote", "dates"}
+        if "relation" in row:
+            relation = row["relation"]
+            if (index != 0 or rows[1].get("status") != "observed"
+                    or type(relation) is not str or relation not in _RELATIONS):
+                raise ValueError("invalid source relation")
+            expected.add("relation")
         status = row.get("status")
         if type(status) is not str or status not in _STATUSES:
             raise ValueError("invalid source status")
@@ -123,7 +159,7 @@ def decode_sources(value, expected_urls):
                 raise ValueError("unavailable source cannot carry evidence")
             continue
         quote, dates = row.get("quote"), row.get("dates")
-        if (row.keys() != {"url", "status", "quote", "dates"} or type(quote) is not str
+        if (row.keys() != expected or type(quote) is not str
                 or not 0 < len(quote) <= _MAX_QUOTE or not 0 < len(quote.split()) <= 20
                 or contains_secret(quote) or not all(c.isprintable() or c in "\r\n\t" for c in quote)
                 or type(dates) is not list or len(dates) > 6
@@ -135,8 +171,17 @@ def decode_sources(value, expected_urls):
 def render_sources(value, expected_urls):
     rows = decode_sources(value, expected_urls)
     count = sum(row["status"] == "observed" for row in rows)
-    lines = [f"Kaynak incelemesi: {count}/2 kaynaktan alıntı.",
-             "Bu, bağımsızlık veya kaynakların aynı sonuca vardığı anlamına gelmez."]
+    lines = [f"Kaynak incelemesi: {count}/2 kaynaktan alıntı."]
+    relation = rows[0].get("relation")
+    if relation == "reference":
+        lines.append("Bir kaynak diğerine atıf yapıyor; bağımsız teyit olarak sayılmadı.")
+    elif relation == "same_host":
+        lines.append("Kaynaklar aynı sitede; bağımsız teyit olarak sayılmadı.")
+    elif relation == "same_text":
+        lines.append("Gözlenen metin aynı; ikinci bir teyit olarak sayılmadı.")
+    else:
+        lines.append("Kaynakların bağımsızlığı doğrulanmadı.")
+    lines.append("İddiaların uyumu veya çelişkisi doğrulanmadı.")
     for row in rows:
         lines.append("Kaynak: " + row["url"])
         if row["status"] == "observed":
