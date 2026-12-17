@@ -10,12 +10,16 @@ from time import perf_counter
 import warnings
 
 from jarvis.decision import DecisionKind, GoalRelation, TaskShape
-from jarvis.provider import ProviderError, ProviderProblem
+from jarvis.provider import ProviderError
 from jarvis.provider_http import post_json, valid_bearer
 from measure_brain_holdout import CASES, checkout_identity, exact_source, load, accuracy
 
-MODEL = "nvidia/nemotron-3.5-decision-8b:free"
-URL = "https://openrouter.ai/api/v1/decisions"
+ROUTES = {
+    "nvidia": ("https://integrate.api.nvidia.com/v1/systemone",
+               "nvidia/nemotron-3.5-decision-8b"),
+    "openrouter": ("https://openrouter.ai/api/v1/decisions",
+                   "nvidia/nemotron-3.5-decision-8b:free"),
+}
 CORPUS_SHA = "03fff0079d67b2442db82357664734c3c9e8ab1d2489f9fc8a64c22de8dc1093"
 
 # The option keys come from the shared enums. Definitions describe the task
@@ -63,25 +67,38 @@ def questions():
     }
 
 
-def payload(case):
+def payload(case, provider):
     # Never send expected answers, case IDs, user memory or device state.
-    return {"model": MODEL,
-            "state": {"previous_user_utterances": case.get("history", []),
-                      "latest_user_utterance": case["text"]},
-            "questions": questions(), "provider": {"allow_fallbacks": False}}
+    state = {"previous_user_utterances": case.get("history", []),
+             "latest_user_utterance": case["text"]}
+    result = {"model": ROUTES[provider][1], "state": state, "questions": questions()}
+    if provider == "nvidia":
+        # The hosted NVIDIA API specifically requires a text state.
+        result["state"] = json.dumps(state, ensure_ascii=False)
+    else:
+        result["provider"] = {"allow_fallbacks": False}
+    return result
 
 
 def probability(value):
     return type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 1
 
 
-def decode(response):
-    if type(response) is not dict or response.get("model") != MODEL:
+def decode(response, provider):
+    if type(response) is not dict or response.get("model") != ROUTES[provider][1]:
         raise ValueError("unexpected model")
     usage = response.get("usage")
-    if (type(usage) is not dict or not probability(usage.get("cost"))
-            or usage["cost"] != 0):
-        raise ValueError("free route cost not confirmed")
+    if type(usage) is not dict:
+        raise ValueError("missing usage")
+    if provider == "openrouter":
+        if not probability(usage.get("cost")) or usage["cost"] != 0:
+            raise ValueError("free route cost not confirmed")
+    elif any(type(usage.get(field)) is not int or usage[field] < 0
+             for field in ("input_tokens", "output_tokens")):
+        # NVIDIA preview reports token usage, not a monetary cost.
+        raise ValueError("invalid token usage")
+    if "cost" in usage and (not probability(usage["cost"]) or usage["cost"] != 0):
+        raise ValueError("unexpected cost")
     answers = response.get("answers")
     expected = questions()
     if type(answers) is not dict or set(answers) != set(expected):
@@ -131,11 +148,16 @@ def correct(row):
             and row["shape_ok"] is not False and row["consistent"] and not row["forbidden_hit"])
 
 
-async def measure(case, key):
+async def measure(case, key, provider):
     started = perf_counter()
     try:
-        response = await post_json(URL, payload(case), timeout=60, credential=key)
-        row = score(case, decode(response))
+        response = await post_json(ROUTES[provider][0], payload(case, provider),
+                                   timeout=60, credential=key)
+        row = score(case, decode(response, provider))
+        row["usage"] = {field: response["usage"][field]
+                        for field in ("input_tokens", "output_tokens", "cost")
+                        if type(response["usage"].get(field)) in (int, float)
+                        and math.isfinite(response["usage"][field])}
     except ProviderError as error:
         row = {"id": case["id"], "category": case["category"], "outcome": "error",
                "reason": error.problem.value, "retry_after": error.retry_after}
@@ -147,6 +169,7 @@ async def measure(case, key):
 
 async def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--provider", choices=tuple(ROUTES), default="nvidia")
     parser.add_argument("--delay", type=float, default=30)
     parser.add_argument("--case-id", action="append")
     args = parser.parse_args(argv)
@@ -166,14 +189,14 @@ async def main(argv=None):
     selected_cases = [case for case in cases if case["id"] in selected]
     with warnings.catch_warnings():
         warnings.simplefilter("error", GetPassWarning)
-        key = getpass("OpenRouter API key (synthetic experiment only): ")
+        key = getpass(f"{args.provider} API key (synthetic trial only): ")
     if not valid_bearer(key):
         parser.error("invalid API key format")
     rows = []
     for index, case in enumerate(selected_cases):
         if index:
             await asyncio.sleep(args.delay)
-        row = await measure(case, key)
+        row = await measure(case, key, args.provider)
         rows.append(row)
         print(json.dumps(row, ensure_ascii=False), flush=True)
         # No resampling semantic errors. Stop on API, quota, or protocol failure.
@@ -185,7 +208,8 @@ async def main(argv=None):
     complete = len(ok) == len(cases) and exact
     passed = (complete and sum(map(correct, ok)) / len(cases) >= .95
               and not any(row["forbidden_hit"] or not row["consistent"] for row in ok))
-    report = {"model": MODEL, "scope": "classification_only", "corpus_sha256": digest,
+    report = {"provider": args.provider, "model": ROUTES[args.provider][1],
+              "scope": "classification_only", "corpus_sha256": digest,
               "source_sha": before[0], "end_sha": after[0], "exact_source": exact,
               "cases": len(rows), "parsed": len(ok), "corpus_cases": len(cases),
               "fully_correct_classification": sum(map(correct, ok)),

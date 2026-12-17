@@ -24,35 +24,48 @@ class BrainMeasurementTests(unittest.TestCase):
         with patch.dict(sys.modules, {"measure_brain_holdout": measurement}):
             spec.loader.exec_module(experiment)
         case = next(c for c in measurement.load() if c["id"] == "quote-1")
-        request = experiment.payload(case)
-        self.assertEqual(request["model"], experiment.MODEL)
-        self.assertEqual(set(request["state"]), {"previous_user_utterances", "latest_user_utterance"})
-        self.assertEqual(request["state"]["latest_user_utterance"], case["text"])
-        self.assertEqual(request["provider"], {"allow_fallbacks": False})
         choices = {"kind": "report", "relation": "new", "shape": "none"}
-        answers = {field: {"type": "choice", "choice": choice,
-                    "probabilities": {option: float(option == choice)
-                                      for option in request["questions"][field]["criteria"]}}
-                   for field, choice in choices.items()}
-        response = {"model": experiment.MODEL, "answers": answers, "usage": {"cost": 0}}
-        transport = AsyncMock(return_value=response)
-        with patch.object(experiment, "post_json", transport):
-            row = asyncio.run(experiment.measure(case, "synthetic-key"))
-        self.assertTrue(experiment.correct(row))
-        self.assertEqual(transport.await_args.args, (experiment.URL, request))
-        self.assertNotIn("synthetic-key", repr(row))
-        self.assertNotIn(case["text"], repr(row))
-        for bad in (
-                {**response, "model": "other"},
-                {**response, "usage": {"cost": 0.01}},
-                {**response, "answers": {}},
-                {**response, "answers": {**answers, "kind": {"type": "refusal"}}},
-                {**response, "answers": {**answers, "kind": {**answers["kind"], "choice": "task"}}}):
-            with self.assertRaises(ValueError):
-                experiment.decode(bad)
-        values = experiment.decode(response)
-        self.assertFalse(experiment.correct(experiment.score(case, {**values, "kind": "task"})))
-        self.assertFalse(experiment.correct(experiment.score(case, {**values, "shape": "direct"})))
+        for provider, (url, model) in experiment.ROUTES.items():
+            with self.subTest(provider=provider):
+                request = experiment.payload(case, provider)
+                self.assertEqual(request["model"], model)
+                state = request["state"]
+                if provider == "nvidia":
+                    import json
+                    self.assertIsInstance(state, str)
+                    state = json.loads(state)
+                    self.assertEqual(set(request), {"model", "state", "questions"})
+                    usage = {"input_tokens": 40, "output_tokens": 3}
+                else:
+                    self.assertEqual(request["provider"], {"allow_fallbacks": False})
+                    usage = {"cost": 0}
+                self.assertEqual(set(state), {"previous_user_utterances", "latest_user_utterance"})
+                self.assertEqual(state["latest_user_utterance"], case["text"])
+                answers = {field: {"type": "choice", "choice": choice,
+                            "probabilities": {option: float(option == choice)
+                                              for option in request["questions"][field]["criteria"]}}
+                           for field, choice in choices.items()}
+                response = {"model": model, "answers": answers, "usage": usage}
+                transport = AsyncMock(return_value=response)
+                with patch.object(experiment, "post_json", transport):
+                    row = asyncio.run(experiment.measure(case, "synthetic-key", provider))
+                self.assertTrue(experiment.correct(row))
+                self.assertEqual(transport.await_args.args, (url, request))
+                self.assertEqual(transport.await_args.kwargs["credential"], "synthetic-key")
+                self.assertNotIn("synthetic-key", repr(row))
+                self.assertNotIn(case["text"], repr(row))
+                for bad in (
+                        {**response, "model": "other"},
+                        {**response, "usage": {**usage, "cost": 0.01}},
+                        {**response, "usage": {}},
+                        {**response, "answers": {}},
+                        {**response, "answers": {**answers, "kind": {"type": "refusal"}}},
+                        {**response, "answers": {**answers, "kind": {**answers["kind"], "choice": "task"}}}):
+                    with self.assertRaises(ValueError):
+                        experiment.decode(bad, provider)
+                values = experiment.decode(response, provider)
+                self.assertFalse(experiment.correct(experiment.score(case, {**values, "kind": "task"})))
+                self.assertFalse(experiment.correct(experiment.score(case, {**values, "shape": "direct"})))
 
     def test_comparison_is_explicit_and_leaves_other_routes_unchanged(self):
         hub = measurement.provider_hub()

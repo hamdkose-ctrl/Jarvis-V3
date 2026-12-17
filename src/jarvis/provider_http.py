@@ -92,6 +92,7 @@ async def _request_json(url, payload, *, timeout, credential=None):
             or (url not in (
                 "https://api.groq.com/openai/v1/chat/completions",
                 "https://openrouter.ai/api/v1/decisions",
+                "https://integrate.api.nvidia.com/v1/systemone",
                 "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
             ) and re.fullmatch(
                 r"https://api\.cloudflare\.com/client/v4/accounts/[0-9a-f]{32}/ai/v1/chat/completions",
