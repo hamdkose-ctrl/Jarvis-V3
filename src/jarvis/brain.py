@@ -116,6 +116,8 @@ def system_prompt(catalog: Catalog, context: ConversationContext, *, include_exa
             "pause/resume/cancel dışında, eksiksiz tek açık işlemde değer ver; diğerlerinde null. "
             "Korunacak hedefi seçme. Etki ve action aynı hedef/işlem değilse action=null."
         )
+    else:
+        lines.append("Doğrudan cihaz yeteneği yok: local_effect=null. İsteğin niyetini ve görev şeklini yine belirle.")
     lines.append("Katalog:")
     # Catalog visibility is independent of registration order. The entire
     # supported catalog must fit; never quietly hide later capabilities.
