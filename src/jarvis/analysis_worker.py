@@ -7,6 +7,7 @@ import json
 from .analysis_math import decode_table, evaluate_table_rows, render_evaluation
 from .browser_session import read_public_research, require_research_urls
 from .datapolicy import contains_secret
+from .research_meaning import analysis_note, propose_meaning
 from .research_sources import decode_sources, render_sources
 from .capability import Capability, CapabilityHub, EffectKind, Support, ValueKind
 from .catalog import Catalog, CatalogEntry
@@ -20,7 +21,7 @@ WEIGHTED_ANALYSIS = Capability(
     "analysis.weighted_compare", "analysis", "analysis",
     "Recompute a weighted comparison from one user-written JSON table in the current request. "
     "Use zero tool arguments. The table needs criteria (name, basis, weight) and alternatives "
-    "(name and scores by criterion). Optional research: two explicit public urls and a topic. "
+    "(name and scores by criterion). Optional research: two explicit public urls and a topic; explain is optional and only local. "
     "Sources add context only; never supply missing values.",
     Support.SUPPORTED, (), ValueKind.TEXT, EffectKind.READ_ONLY,
 )
@@ -54,6 +55,17 @@ def with_weighted_analysis(catalog):
                    catalog.entries + (entry,), bind_input)
 
 
+def _research_plan(research):
+    if (type(research) is not dict or research.keys() - {"urls", "topic", "explain"}
+            or type(research.get("urls")) is not list or type(research.get("topic")) is not str
+            or type(research.get("explain", False)) is not bool
+            or not 0 < len(research["topic"].strip()) <= 100 or contains_secret(research["topic"])):
+        raise ValueError("invalid analysis research request")
+    urls = tuple(research["urls"])
+    require_research_urls(urls)
+    return urls, research["topic"], research.get("explain", False)
+
+
 def _calculate(authorization):
     if (authorization.capability != WEIGHTED_ANALYSIS or authorization.proposal != _PROPOSAL
             or authorization.correlation is not None):
@@ -61,14 +73,7 @@ def _calculate(authorization):
     table = decode_table(_current_table(authorization.request))
     plan = None
     if "research" in table:
-        research = table.pop("research")
-        if (type(research) is not dict or research.keys() != {"urls", "topic"}
-                or type(research["urls"]) is not list or type(research["topic"]) is not str
-                or not 0 < len(research["topic"].strip()) <= 100 or contains_secret(research["topic"])):
-            raise ValueError("invalid analysis research request")
-        urls = tuple(research["urls"])
-        require_research_urls(urls)
-        plan = (urls, research["topic"])
+        plan = _research_plan(table.pop("research"))
     return render_evaluation(evaluate_table_rows(table)), plan
 
 
@@ -85,13 +90,17 @@ def _decode_result(value):
     return decoded
 
 
-def render_analysis(authorization, value):
+async def render_analysis(authorization, value, *, hub, profile, route):
     result = _decode_result(value)
     if result["sources"] is None:
         return result["report"]
     table = decode_table(_current_table(authorization.request))
-    urls = tuple(table["research"]["urls"])
+    urls, topic, explain = _research_plan(table["research"])
     sources = render_sources(result["sources"], urls)
+    if explain:
+        focus = await propose_meaning(hub, profile, authorization.request, route=route, topic=topic,
+                                      observed=result["sources"], urls=urls, analysis=True)
+        sources += "\n\n" + (analysis_note(focus) or "Yerel model yorumu doğrulanamadı.")
     return result["report"] + "\n\nKaynaklar bağlam içindir; puanları değiştirmez.\n" + sources
 
 
@@ -106,7 +115,7 @@ class AnalysisWorker:
             report, plan = _calculate(authorization)
             sources = None
             if plan is not None:
-                rows = await asyncio.to_thread(read_public_research, *plan)
+                rows = await asyncio.to_thread(read_public_research, *plan[:2])
                 sources = json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
             value = json.dumps({"report": report, "sources": sources}, ensure_ascii=False, separators=(",", ":"))
         except (ValueError, OSError):

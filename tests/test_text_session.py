@@ -850,7 +850,10 @@ class DesktopSessionTests(unittest.TestCase):
                              {"name": "B", "scores": {"cost": 0.4, "runtime": 0.9}}],
         }
         urls = ("https://example.com/a", "https://example.org/b")
-        for mode in ("valid", "missing", "injected", "sources", "bad_source", "missing_source"):
+        evidence = ("Quoted battery evidence 7000.", "Battery testing used room temperature.")
+        annotated = ("explain", "forged", "remote", "one_source")
+        fetched = ("sources", "missing_source", *annotated)
+        for mode in ("valid", "missing", "injected", "bad_source", *fetched):
             with (self.subTest(mode=mode), tempfile.TemporaryDirectory() as root,
                   redirect_stdout(io.StringIO()) as stdout):
                 profile = ProfilePaths(Path(root) / "fixture")
@@ -859,18 +862,31 @@ class DesktopSessionTests(unittest.TestCase):
                 memory = Memory(profile)
                 conv = memory.create_conversation(datetime.now(timezone.utc))
                 body = dict(table)
-                if mode in ("sources", "bad_source", "missing_source"):
+                if mode in (*fetched, "bad_source"):
                     body["research"] = dict(topic="battery", urls=list(urls if mode != "bad_source"
                                                                       else (urls[0], "https://localhost/")))
+                if mode in annotated:
+                    body["research"]["explain"] = True
                 payload = json.dumps(body)
                 if mode == "missing":
                     payload = payload.replace(', "runtime": 0.9', "")
                 text = "A ve B'yi bu agirliklarla karsilastir: " + payload
                 calls = []
 
+                case = self
+
                 class BrainModel:
                     async def generate(self, route, call, *, credential):
                         calls.append(call)
+                        if call.task_class is ModelClass.RESEARCH:
+                            data = json.loads(call.messages[-1].text)
+                            case.assertEqual(data["sources"], list(evidence))
+                            case.assertNotIn("lower is better", call.messages[-1].text)
+                            case.assertNotIn("29/50", call.messages[-1].text)
+                            first = "Made up 99." if mode == "forged" else evidence[0]
+                            return ModelReply(route.model_id, json.dumps({
+                                "focus": "different_scope", "quotes": [first, evidence[1]],
+                            }))
                         arguments = [] if mode != "injected" else [dict(name="score", value="99")]
                         proposal = dict(kind="task", intent="A ve B", relation="new", task_shape="direct",
                                         domain_id="analysis", expert_id="analysis", references=[], missing_fields=[],
@@ -887,16 +903,20 @@ class DesktopSessionTests(unittest.TestCase):
                     yield desktop._requests.get_nowait()
 
                 desktop.configure, desktop.requests = configure, requests
-                hub = ProviderHub((ProviderBinding(route, BrainModel(), (ModelClass.BRAIN,)),))
+                selected = (ModelRoute(route.provider_id, route.model_id, ModelAccess.FREE_REMOTE)
+                            if mode == "remote" else route)
+                if mode == "remote":
+                    ProfileSecrets(profile).write(selected.provider_id, "synthetic")
+                hub = ProviderHub((ProviderBinding(selected, BrainModel(), (ModelClass.BRAIN, ModelClass.RESEARCH)),))
                 def read(url):
-                    if url == urls[1] and mode == "missing_source":
+                    if url == urls[1] and mode in ("missing_source", "one_source"):
                         raise OSError("offline")
-                    return PageObservation(url, url, datetime.now(timezone.utc), "Quoted battery evidence 7000.")
+                    return PageObservation(url, url, datetime.now(timezone.utc), evidence[urls.index(url)])
                 with patch("jarvis.browser_session._read_research_observation", side_effect=read) as fetch:
                     self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop,
-                                                  route=route, conversation_id=conv), 0)
+                                                  route=selected, conversation_id=conv), 0)
                 self.assertEqual([call.args[0] for call in fetch.call_args_list],
-                                 list(urls) if mode in ("sources", "missing_source") else [])
+                                 list(urls) if mode in fetched else [])
                 replies = []
                 while not desktop._events.empty():
                     kind, value = desktop._events.get_nowait()
@@ -904,13 +924,17 @@ class DesktopSessionTests(unittest.TestCase):
                         replies.append(value)
                 output = "\n".join(replies)
                 self.assertEqual("29/50" in output and "3/5" in output,
-                                 mode in ("valid", "sources", "missing_source"))
-                if mode in ("sources", "missing_source"):
+                                 mode in ("valid", *fetched))
+                if mode in fetched:
                     self.assertIn("Quoted battery evidence 7000.", output)
                     self.assertIn("varsay", output.lower())
-                    self.assertIn("1/2" if mode == "missing_source" else "2/2", output)
+                    self.assertIn("1/2" if mode in ("missing_source", "one_source") else "2/2", output)
                 self.assertNotIn("Quoted battery evidence 7000.", repr(memory.history(conv)) + stdout.getvalue())
-                self.assertEqual(len(calls), 2 if mode == "injected" else 1)
+                self.assertEqual("Yerel model yorumu (kesin" in output, mode == "explain")
+                self.assertEqual("Yerel model yorumu do\u011frulanamad\u0131." in output,
+                                 mode in ("forged", "remote", "one_source"))
+                self.assertNotIn("Made up 99.", output)
+                self.assertEqual(len(calls), 2 if mode in ("injected", "explain", "forged") else 1)
                 self.assertNotIn("29/50", repr(memory.history(conv)) + stdout.getvalue())
                 self.assertNotIn("Model guessed 99", "\n".join(replies))
 

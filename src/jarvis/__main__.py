@@ -904,8 +904,11 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             request_only=browser_effect,
                         )
                         if analysis_display:
-                            desktop.reply("Hesap için tüm ölçütleri, ağırlıkları ve her seçeneğin puanlarını yaz."
-                                          if receipt is None else render_analysis(receipt.authorization, receipt.observed), None)
+                            message = "Hesap için tüm ölçütleri, ağırlıkları ve her seçeneğin puanlarını yaz."
+                            if receipt is not None:
+                                message = asyncio.run(render_analysis(receipt.authorization, receipt.observed,
+                                                                      hub=hub, profile=profile, route=route))
+                            desktop.reply(message, None)
                             continue
                         if local_display:
                             # This display is session-local, never a persisted or model-visible result.
