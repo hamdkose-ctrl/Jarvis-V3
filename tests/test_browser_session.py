@@ -141,6 +141,36 @@ class OwnedBrowserTests(unittest.TestCase):
                     self.assertEqual(closed, [source])
 
 
+    def test_turkish_public_search_uses_fixed_endpoint_and_never_opens_results(self):
+        from jarvis import browser_session as reader
+        from urllib.parse import parse_qs, urlsplit
+
+        with (patch.object(reader, "_PublicHTTPS") as connect,
+              patch.object(reader, "open_isolated_browser") as chrome):
+            conn = connect.return_value
+            response = conn.getresponse.return_value.__enter__.return_value
+            response.status = 200
+            response.headers.get_content_type.return_value = "application/json"
+            response.headers.get.return_value = "identity"
+            response.read.return_value = (
+                b'{"pages":[{"title":"Ankara","key":"Ankara","excerpt":"do not show me",'
+                b'"url":"https://not-used.invalid/"}]}')
+            search = reader._search_turkish_wikipedia
+            self.assertEqual(search("Ankara merkez"), '[["Ankara","Ankara"]]')
+            connect.assert_called_once_with("tr.wikipedia.org", timeout=8)
+            method, path = conn.request.call_args.args
+            self.assertEqual(method, "GET")
+            self.assertEqual(urlsplit(path).path, "/w/rest.php/v1/search/page")
+            self.assertEqual(parse_qs(urlsplit(path).query), {"q": ["Ankara merkez"], "limit": ["5"]})
+            self.assertNotIn("Cookie", conn.request.call_args.kwargs["headers"])
+            response.read.assert_called_once_with(reader._MAX_BYTES + 1)
+            for bad in ("Ankara&limit=50", "someone@example.org", " Ankara", "a\nb"):
+                with self.assertRaises(ValueError):
+                    search(bad)
+            self.assertEqual(conn.request.call_count, 1)
+            chrome.assert_not_called()
+
+
     def test_single_owned_profile_and_exact_cleanup(self):
         state = DocumentState("frame", "loader", "about:blank", "complete")
         with (patch("jarvis.browser_session._playwright", return_value=self.manager),

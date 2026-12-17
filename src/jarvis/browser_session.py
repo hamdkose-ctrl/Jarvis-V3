@@ -10,11 +10,12 @@ from contextlib import ExitStack, closing, contextmanager
 from hashlib import sha256
 from http.client import HTTPException, HTTPSConnection
 import ipaddress
+import json
 import re
 import socket
 import ssl
 from threading import Lock, current_thread
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 from .browser_observation import observe_document, observe_public_links, observe_public_region
 from .capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
@@ -30,6 +31,9 @@ from .web_evidence import bind_excerpt
 _BROWSER_OWNER = Lock()
 _MAX_BYTES = 64 * 1024
 _MAX_QUOTE = 320
+_SEARCH_HOST = "tr.wikipedia.org"
+_SEARCH_SITE = f"https://{_SEARCH_HOST}/"
+_SEARCH_LIMIT = 5
 
 
 def _playwright():
@@ -171,7 +175,14 @@ BROWSER_READ_LINK = Capability(
     "with the exact double-quoted label and source HTTPS URL in the request.",
     Support.SUPPORTED, BROWSER_LINK.arguments, ValueKind.TEXT, EffectKind.READ_ONLY,
 )
-_BROWSER_CAPABILITIES = (BROWSER_CHECK, BROWSER_READ, BROWSER_LINK, BROWSER_READ_LINK)
+BROWSER_SEARCH = Capability(
+    "web.search_turkish_wikipedia", "web", "web",
+    "Search only when the written request explicitly contains https://tr.wikipedia.org/ "
+    "and the exact public search query in double quotes; list results without opening them.",
+    Support.SUPPORTED, (ArgumentSpec("url", ValueKind.TEXT), ArgumentSpec("query", ValueKind.TEXT)),
+    ValueKind.TEXT, EffectKind.READ_ONLY,
+)
+_BROWSER_CAPABILITIES = (BROWSER_CHECK, BROWSER_READ, BROWSER_LINK, BROWSER_READ_LINK, BROWSER_SEARCH)
 BROWSER_CAPABILITY_IDS = tuple(capability.capability_id for capability in _BROWSER_CAPABILITIES)
 
 
@@ -224,6 +235,8 @@ def _allowed_proposal(request, proposal):
         names = {"url"}
     elif proposal.capability_id in (BROWSER_LINK.capability_id, BROWSER_READ_LINK.capability_id):
         names = {"url", "label"}
+    elif proposal.capability_id == BROWSER_SEARCH.capability_id:
+        names = {"url", "query"}
     else:
         return False
     args = {argument.name: argument.value for argument in proposal.arguments}
@@ -236,6 +249,9 @@ def _allowed_proposal(request, proposal):
                 or ('"' + label + '"') not in request.text):
             return False
     url = args["url"]
+    if "query" in args and (url != _SEARCH_SITE or not _valid_public_query(args["query"])
+                            or ('"' + args["query"] + '"') not in request.text):
+        return False
     try:
         _public_url_parts(url)
     except ValueError:
@@ -256,16 +272,15 @@ def with_browser_check(catalog):
                    bind_input=bind_input)
 
 
-@contextmanager
-def _open_public_snapshot(url):
-    """One authorized public HTTPS GET, then render without browser egress."""
-    host, path = _public_url_parts(url)
+def _fetch_public_body(host, path, *, media, user_agent=None):
+    headers = {"Accept": media, "Accept-Encoding": "identity"}
+    if user_agent is not None:
+        headers["User-Agent"] = user_agent
     try:
         with closing(_PublicHTTPS(host, timeout=8)) as connection:
-            connection.request("GET", path, headers={"Accept": "text/html",
-                                                              "Accept-Encoding": "identity"})
+            connection.request("GET", path, headers=headers)
             with connection.getresponse() as response:
-                if (response.status != 200 or response.headers.get_content_type() != "text/html"
+                if (response.status != 200 or response.headers.get_content_type() != media
                         or response.headers.get("Content-Encoding", "identity").lower() != "identity"):
                     raise OSError("unsupported public response")
                 body = response.read(_MAX_BYTES + 1)
@@ -273,8 +288,76 @@ def _open_public_snapshot(url):
                     raise OSError("public response size unverified")
     except HTTPException as error:
         raise OSError("public response unavailable") from error
+    return body
+
+
+@contextmanager
+def _open_public_snapshot(url):
+    """One authorized public HTTPS GET, then render without browser egress."""
+    host, path = _public_url_parts(url)
+    body = _fetch_public_body(host, path, media="text/html")
     with open_isolated_browser(snapshot=body, source_url=url) as browser:
         yield browser
+
+
+def _valid_public_query(query):
+    return (type(query) is str and 0 < len(query) <= 100
+            and "  " not in query
+            and query.strip() == query and any(ch.isalnum() for ch in query)
+            and all(ch.isalnum() or ch in " -" for ch in query)
+            and not contains_secret(query))
+
+
+def _search_rows(rows):
+    if type(rows) is not list or len(rows) > _SEARCH_LIMIT:
+        raise ValueError("invalid search result list")
+    seen = set()
+    for row in rows:
+        if type(row) is not list or len(row) != 2:
+            raise ValueError("invalid search row")
+        title, key = row
+        if (type(title) is not str or not 0 < len(title) <= 180 or not title.isprintable()
+                or title != title.strip() or any(ch in title for ch in "<>") or contains_secret(title)
+                or type(key) is not str or not 0 < len(key) <= 180 or not key.isprintable()
+                or key in (".", "..") or any(ch in key for ch in "/\\:%?#<>")
+                or key != key.strip() or contains_secret(key) or key in seen):
+            raise ValueError("unverified search row")
+        seen.add(key)
+    return rows
+
+
+def _search_turkish_wikipedia(query):
+    if not _valid_public_query(query):
+        raise ValueError("unsupported public search query")
+    path = "/w/rest.php/v1/search/page?" + urlencode({"q": query, "limit": _SEARCH_LIMIT})
+    body = _fetch_public_body(_SEARCH_HOST, path, media="application/json",
+                              user_agent="JarvisV3/0.1 (desktop public search)")
+    try:
+        payload = json.loads(body)
+    except RecursionError as error:
+        raise ValueError("invalid search response") from error
+    if type(payload) is not dict or type(payload.get("pages")) is not list:
+        raise ValueError("search results unavailable")
+    pages = payload["pages"]
+    if len(pages) > _SEARCH_LIMIT or any(type(page) is not dict for page in pages):
+        raise ValueError("invalid search response")
+    rows = _search_rows([[page.get("title"), page.get("key")] for page in pages])
+    # Excerpts, arbitrary URLs and other untrusted response data never leave this adapter.
+    return json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
+
+
+def _decode_search_rows(value):
+    if type(value) is not str or len(value) > 4_000:
+        raise ValueError("unverified search result")
+    try:
+        return _search_rows(json.loads(value))
+    except RecursionError as error:
+        raise ValueError("invalid search result encoding") from error
+
+
+def render_public_search(value):
+    rows = _decode_search_rows(value)
+    return tuple(f"{title} - {_SEARCH_SITE}wiki/{quote(key, safe='')}" for title, key in rows)
 
 
 def _read_public_excerpt(url):
@@ -353,6 +436,9 @@ class BrowserWorker:
                 args = {argument.name: argument.value for argument in proposal.arguments}
                 with _open_public_snapshot(args["url"]) as browser:
                     value = browser.public_link(args["label"])
+            elif authorization.capability == BROWSER_SEARCH:
+                args = {arg.name: arg.value for arg in proposal.arguments}
+                value = _search_turkish_wikipedia(args["query"])
             elif authorization.capability == BROWSER_READ_LINK:
                 args = {arg.name: arg.value for arg in proposal.arguments}
                 destination, excerpt = _read_linked_excerpt(args["url"], args["label"])
@@ -376,6 +462,12 @@ class BrowserWorker:
             value_ok = _valid_excerpt(result.value)
         elif authorization.capability == BROWSER_LINK:
             value_ok = _valid_link(result.value)
+        elif authorization.capability == BROWSER_SEARCH:
+            try:
+                _decode_search_rows(result.value)
+            except ValueError:
+                return False
+            value_ok = True
         elif authorization.capability == BROWSER_READ_LINK:
             args = {arg.name: arg.value for arg in authorization.proposal.arguments}
             value_ok = _valid_linked_excerpt(args.get("url"), result.value)

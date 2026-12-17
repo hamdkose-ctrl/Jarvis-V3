@@ -18,7 +18,8 @@ from time import perf_counter
 from uuid import uuid4
 
 from .browser_session import (
-    BROWSER_CAPABILITY_IDS, BROWSER_CHECK, BROWSER_LINK, BROWSER_READ_LINK, BrowserWorker, with_browser_check,
+    BROWSER_CAPABILITY_IDS, BROWSER_CHECK, BROWSER_LINK, BROWSER_READ_LINK, BROWSER_SEARCH,
+    BrowserWorker, render_public_search, with_browser_check,
 )
 from .paths import ProfilePaths, development_profile
 from .memory import HistoryTurn, Memory
@@ -886,6 +887,15 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             continue
                         if browser_check and decision.action.capability_id != BROWSER_CHECK.capability_id:
                             # Observed page contents are untrusted and stay outside memory, logs and model prompts.
+                            if decision.action.capability_id == BROWSER_SEARCH.capability_id:
+                                if receipt is None:
+                                    message = "Arama doğrulanamadı."
+                                else:
+                                    rows = render_public_search(receipt.observed)
+                                    message = ("Türkçe Vikipedi sonuçları (açılmadı):\n" + "\n".join(rows)
+                                               if rows else "Türkçe Vikipedi sonuç döndürmedi.")
+                                desktop.reply(message, None)
+                                continue
                             link = decision.action.capability_id == BROWSER_LINK.capability_id
                             follow = decision.action.capability_id == BROWSER_READ_LINK.capability_id
                             if receipt is not None:

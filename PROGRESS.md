@@ -15,7 +15,8 @@
 - Yeni dilim: yazili istekteki kaynak ve cift tirnak icindeki tam etiketle tek baglanti adresi gosteriliyor. Hedef acilmiyor. Ayni etiket birden fazla bulunursa, liste tam degilse veya adres desteklenmiyorsa sonuc dogrulanamadi. Mevcut Brain, Core ve Worker yolu kullaniliyor; hedef yalniz oturum ekraninda.
 - Kanit: 168 ilgili Windows testi; gercek yalitilmis Chrome, agsiz HTML ile 5/5 (tam eslesme, cakismanin reddi, desteklenmeyen adres, eksik hedef, sayfanin degismemesi). Yazili giris testi kontrollu model karariyla; canli model, GitHub CI ve kullanici kabulu degil.
 - Secilen baglantiyi okuma: yazili istekte tam etiketle secilen ayni site hedefi okunuyor; hedef URL ve alinti ekranda. Baska alan adi, ayni sayfaya donus, sorgu, belirsizlik ve yonlendirme reddediliyor. Gercek IANA kaynak ve hedefiyle normal yazili giristen PASS (kontrollu Brain, gercek ag ve yalitilmis Chrome). 169 ilgili Windows testi PASS. Canli model ve GitHub CI yapilmadi.
-- Sirada: arama sorgusunu ve sonuc sahipligini mevcut tarayici/Core yoluna bagla. Arama, form ve YouTube henuz acik.
+- Arama dilimi: yazili istekte acik Turkce Vikipedi adresi ve tam tirnakli sorgu bulunursa [belgelenmis MediaWiki REST aramasi](https://www.mediawiki.org/wiki/API:REST_API/Reference/en) tek HTTPS istegiyle en fazla bes baslik/adres getiriyor. Yalniz ekran; ham ozet, otomatik acma ve kalici kayit yok.
+- Kanit: normal yazili yoldan sentetik Ankara sorgusu gercek serviste 5 sonuc ve tam 1 GET (kontrollu Brain); 171 ilgili Windows testi PASS. Guncel CI/canli model kaniti yok. Sirada sonuc seciminin gozlenen listeye baglanmasi; form, genel web aramasi ve YouTube acik.
 
 ## 13 — kapanış kabulü
 
