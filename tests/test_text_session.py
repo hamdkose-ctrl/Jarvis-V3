@@ -62,6 +62,59 @@ class PersonalLaunchTests(unittest.TestCase):
 
 
 class DesktopSessionTests(unittest.TestCase):
+
+    def test_visible_text_surfaces_only_local_match_after_same_window_confirmation(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        for wrong_window in (False, True):
+            with self.subTest(wrong_window=wrong_window), tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as out:
+                desktop = DesktopSession(Mock())
+                desktop.root.wm_frame.return_value = "0x40"
+                desktop.view = Mock()
+                profile = ProfilePaths(Path(tmp) / "fixture")
+                memory = Memory(profile)
+                conversation = memory.create_conversation(datetime.now(timezone.utc))
+                query = "Synthetic line which must stay private"
+                target = SimpleNamespace(handle=87)
+
+                def configure(text_origin, voice_origin, *_):
+                    desktop._text_origin = text_origin
+
+                def requests():
+                    self.assertTrue(desktop._inspect_target("pc.find_visible_text", query))
+                    yield desktop._requests.get_nowait()
+                    native.find_visible_text.assert_not_called()
+                    desktop._consume(*desktop._events.get_nowait())
+                    self.assertTrue(desktop._confirm_target())
+                    item = desktop._requests.get_nowait()
+                    yield item
+                    yield item
+
+                desktop.configure = configure
+                desktop.requests = requests
+                with (patch("jarvis.__main__.WindowsDevice") as device,
+                      patch("jarvis.__main__.brain_decide") as brain):
+                    native = device.return_value
+                    native.wait_for_desktop_handoff.side_effect = (
+                        SimpleNamespace(identity=target, title="Owned fixture"),
+                        OSError("wrong target") if wrong_window else SimpleNamespace(identity=target))
+                    native.find_visible_text.return_value = "ocr"
+                    self.assertEqual(text_session(profile, perf_counter(), hub=None, desktop=desktop,
+                                                  conversation_id=conversation), 0)
+                    brain.assert_not_called()
+                    self.assertEqual(native.find_visible_text.call_count, int(not wrong_window))
+                    if not wrong_window:
+                        self.assertEqual(native.find_visible_text.call_args.args, (target, query))
+                self.assertFalse(memory.history(conversation))
+                self.assertNotIn(query, out.getvalue())
+                statuses = []
+                while not desktop._events.empty():
+                    kind, value = desktop._events.get_nowait()
+                    if kind == "request_status":
+                        statuses.append(value)
+                self.assertEqual(any("OCR" in status for status in statuses), not wrong_window)
+
     def test_screen_target_uses_one_typed_effect_and_keeps_private_values_local(self):
         from types import SimpleNamespace
         from unittest.mock import Mock

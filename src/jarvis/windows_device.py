@@ -13,7 +13,9 @@ from queue import Empty, Queue
 import subprocess
 from threading import Thread
 from time import monotonic, sleep, time
+from unicodedata import normalize
 
+from .datapolicy import contains_secret
 from .windows_audio import endpoint
 
 
@@ -1597,6 +1599,38 @@ class WindowsDevice:
     def _observe_named_target(self, window, label, bind):
         target = bind(self._observe_target_tree(window), label)
         return f"{_selection_token(target, int(time()))}:{target.control.automation_id}"
+
+    def find_visible_text(self, window, text, *, cancelled):
+        """Only confirm an exact requested line; never return screen content."""
+        from .screen_ocr import find_visible_line
+
+        _require_window_identity(window)
+        if type(text) is not str or not 1 <= len(text) <= 160 or not text.isprintable() or contains_secret(text):
+            raise ValueError("invalid visible text")
+        requested = " ".join(normalize("NFC", text).split())
+        if not requested:
+            raise ValueError("empty visible text")
+
+        def verify():
+            if cancelled.is_set() or _foreground_handle() != window.handle:
+                raise OSError("visible text request cancelled or foreground changed")
+            observed = _inspect_window(window.handle, details=False)
+            if (observed is None or observed.identity != window
+                    or _foreground_handle() != window.handle or cancelled.is_set()):
+                raise OSError("visible text window changed")
+
+        verify()
+        tree = self.observe_controls(window)
+        verify()
+        if (tree.window != window or not tree.complete or not tree.controls
+                or any(c.password for c in tree.controls)):
+            raise OSError("screen cannot be read safely")
+        if any(not c.offscreen and " ".join(normalize("NFC", c.name).split()) == requested
+               for c in tree.controls[1:]):
+            return "uia"
+        found = find_visible_line(window, requested)
+        verify()
+        return "ocr" if found else None
 
     def observe_foreground_controls(self):
         """Read only the verified foreground window, without reading its title."""

@@ -33,7 +33,7 @@ from .plan_model import PlanUnavailable, propose_plan
 from .resource_probe import WindowsResourceProbe
 from .scheduler import SchedulerSession
 from .desktop_session import (DesktopCalculatorRead, DesktopNewText, DesktopSavedNotepad,
-                              DesktopTargetControl, DesktopWindowReturn)
+                              DesktopTargetControl, DesktopWindowReturn, FIND_VISIBLE_TEXT)
 from .windows_device import WindowsDevice
 from .windows_worker import (FOREGROUND_FORM, FOREGROUND_INVOKE, FOREGROUND_SELECT, FOREGROUND_WRITE, MENU_EXPAND,
                              INVOKE_CALCULATOR_DIGIT, OPEN_SAVED_NOTEPAD, READ_CALCULATOR_RESULT, SAVE_NEW_TEXT, SWITCH_FOCUS_REQUIRED,
@@ -447,7 +447,9 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         selecting = operation == FOREGROUND_SELECT
                         observed = worker.device.wait_for_desktop_handoff(
                             item.source_window, item.stop, explorer_only=selecting)
-                        if operation == FOREGROUND_FORM:
+                        if operation == FIND_VISIBLE_TEXT:
+                            binding = item.labels[0]
+                        elif operation == FOREGROUND_FORM:
                             binding = "|".join(worker.device.observe_named_form(observed.identity, item.labels))
                         else:
                             bind = worker.device.observe_search_result if selecting else worker.device.observe_named_menu
@@ -457,8 +459,26 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     else:
                         title = " ".join(observed.title.split())[:140] or observed.identity.path.name
                         choice = (item.request.ui.action_id, observed.identity, binding, item.texts)
-                        preview = " / ".join(item.labels)
+                        preview = "Yerel ekran okuması" if operation == FIND_VISIBLE_TEXT else " / ".join(item.labels)
                         desktop.target_observed(item.stop, choice, f"{title} · {preview}")
+                    continue
+                if desktop_control and type(item) is DesktopTargetControl and item.request.ui.action_id == FIND_VISIBLE_TEXT:
+                    if item.stop.is_set():
+                        continue
+                    try:
+                        worker.device.wait_for_desktop_handoff(item.source_window, item.stop, expected=item.target)
+                        source = worker.device.find_visible_text(item.target, item.binding, cancelled=item.stop)
+                        status = {"uia": "Metin erişilebilirlik bilgisinde bulundu.",
+                                  "ocr": "Metin yerel OCR ile bulundu.",
+                                  None: "Aranan satır doğrulanamadı."}[source]
+                        if not item.stop.is_set():
+                            desktop.request_status(status)
+                    except (OSError, ValueError):
+                        if not item.stop.is_set():
+                            desktop.request_status("Ekran güvenli biçimde okunamadı.")
+                    finally:
+                        item.stop.set()
+                        desktop.target_finished(item.stop)
                     continue
                 request = (item.request if desktop_control else
                            request_from_final(item, voice_origin) if captured else item)

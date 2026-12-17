@@ -18,6 +18,7 @@ import tempfile
 from time import monotonic, perf_counter, sleep
 import unicodedata
 
+from jarvis.screen_ocr import FILE_MEASUREMENT_SCRIPT as _WINDOWS_OCR
 from jarvis.windows_device import (
     WindowsDevice, _inspect_window, _system_powershell,
 )
@@ -76,43 +77,7 @@ $timer.Start()
 [Windows.Threading.Dispatcher]::Run()
 """
 
-_WINDOWS_OCR = r"""
-$ErrorActionPreference = 'Stop'
-[Console]::InputEncoding = [Text.Encoding]::UTF8
-[Console]::OutputEncoding = [Text.Encoding]::UTF8
-Add-Type -AssemblyName System.Runtime.WindowsRuntime
-[Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime] > $null
-[Windows.Storage.Streams.IRandomAccessStream,Windows.Storage.Streams,ContentType=WindowsRuntime] > $null
-[Windows.Graphics.Imaging.BitmapDecoder,Windows.Graphics.Imaging,ContentType=WindowsRuntime] > $null
-[Windows.Graphics.Imaging.SoftwareBitmap,Windows.Graphics.Imaging,ContentType=WindowsRuntime] > $null
-[Windows.Globalization.Language,Windows.Globalization,ContentType=WindowsRuntime] > $null
-[Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime] > $null
-[Windows.Media.Ocr.OcrResult,Windows.Foundation,ContentType=WindowsRuntime] > $null
-$asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
-    $p = $_.GetParameters()
-    $_.Name -ceq 'AsTask' -and $_.IsGenericMethodDefinition -and $p.Length -eq 1 -and
-    $p[0].ParameterType.IsGenericType -and $p[0].ParameterType.GetGenericTypeDefinition().Name -ceq 'IAsyncOperation`1'
-}
-if (@($asTask).Count -ne 1) { throw 'WinRT binding unavailable' }
-function Await($op, [Type]$kind) {
-    $task = $asTask.MakeGenericMethod($kind).Invoke($null, @($op))
-    if (-not $task.Wait(4000)) { throw 'OCR operation timed out' }
-    return $task.Result
-}
-$path = [Console]::ReadLine() | ConvertFrom-Json
-$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage([Windows.Globalization.Language]::new('tr-TR'))
-if ($null -eq $engine) { throw 'Turkish OCR is unavailable' }
-$file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($path)) ([Windows.Storage.StorageFile])
-$stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
-try {
-    $decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
-    $bitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
-    try {
-        $observed = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
-        foreach ($line in $observed.Lines) { [Console]::WriteLine($line.Text) }
-    } finally { $bitmap.Dispose() }
-} finally { $stream.Dispose() }
-"""
+
 
 
 def _normalize(text):

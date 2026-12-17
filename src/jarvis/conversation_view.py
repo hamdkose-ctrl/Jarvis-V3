@@ -212,9 +212,11 @@ class ConversationView:
             self.target = ttk.Button(search, text="Arama sonucu seç", command=self._search_name)
             self.target_menu = ttk.Button(search, text="Menüyü aç", command=self._menu_name)
             self.target_form = ttk.Button(search, text="İki alan doldur", command=self._form_fields)
+            self.target_read = ttk.Button(search, text="Ekranda metin bul", command=self._visible_text)
             self.target_confirm = ttk.Button(search, text="Onayla", command=confirm_target)
             self.target_cancel = ttk.Button(search, text="İptal", command=cancel_target)
-            for button in (self.target, self.target_menu, self.target_form, self.target_confirm, self.target_cancel):
+            for button in (self.target, self.target_menu, self.target_form, self.target_read,
+                           self.target_confirm, self.target_cancel):
                 button.pack(side="left", padx=(0, 6))
                 button.state(["disabled"])
             self.target_preview = ttk.Label(self.frame, wraplength=540)
@@ -239,6 +241,12 @@ class ConversationView:
         from .windows_worker import MENU_EXPAND
 
         self._target_name(MENU_EXPAND, "Menüyü aç", "Açılacak menünün görünen adını tam olarak gir:")
+
+    def _visible_text(self):
+        from .desktop_session import FIND_VISIBLE_TEXT
+
+        self._target_name(FIND_VISIBLE_TEXT, "Ekranda metin bul",
+                          "Aranacak görünür satırı tam gir. Yalnızca seçtiğin pencere yerelde okunur.")
 
     def _target_name(self, operation, title, prompt):
         from tkinter import simpledialog
@@ -349,6 +357,7 @@ class ConversationView:
             self.target.state(availability)
             self.target_menu.state(availability)
             self.target_form.state(availability)
+            self.target_read.state(availability)
             self.target_confirm.state(availability if self._target_pending else ["disabled"])
         if self.save_text is not None:
             self.save_text.state(availability)

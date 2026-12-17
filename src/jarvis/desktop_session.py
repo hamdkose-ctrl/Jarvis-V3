@@ -10,10 +10,14 @@ from uuid import uuid4
 
 from .conversation_view import Activity, Control, ConversationView, Message, Snapshot, Speaker
 from .request import Request, RequestSource, UIInput
+from .datapolicy import contains_secret
 from .windows_device import Window
 from .windows_worker import (FOREGROUND_FORM, FOREGROUND_SELECT, MENU_EXPAND, OPEN_SAVED_NOTEPAD, READ_CALCULATOR_RESULT,
                              SAVE_NEW_TEXT, WINDOW_ACTIVATE)
 from .voice_input import VoiceInputError, capture, open_microphone
+
+
+FIND_VISIBLE_TEXT = "pc.find_visible_text"
 
 
 @dataclass(frozen=True)
@@ -178,7 +182,7 @@ class DesktopSession:
         return self._submit_control(OPEN_SAVED_NOTEPAD, lambda request: DesktopSavedNotepad(request, path, text))
 
     def _inspect_target(self, operation, label, texts=()):
-        if operation not in (FOREGROUND_SELECT, MENU_EXPAND, FOREGROUND_FORM):
+        if operation not in (FOREGROUND_SELECT, MENU_EXPAND, FOREGROUND_FORM, FIND_VISIBLE_TEXT):
             return False
         form = operation == FOREGROUND_FORM
         labels = label if form else (label,)
@@ -187,7 +191,8 @@ class DesktopSession:
                        for name in labels)
                 or type(texts) is not tuple or len(texts) != (2 if form else 0)
                 or any(type(value) is not str or not 1 <= len(value) <= 512 or not value.isprintable() for value in texts)
-                or form and labels[0] == labels[1]):
+                or form and labels[0] == labels[1]
+                or operation == FIND_VISIBLE_TEXT and (len(labels[0]) > 160 or contains_secret(labels[0]))):
             return False
         stop = Event()
         source = int(self.root.wm_frame(), 0)
@@ -200,6 +205,7 @@ class DesktopSession:
         self._status = ("8 saniye içinde arama sonuçlarının bulunduğu Dosya Gezgini penceresine geç."
                         if operation == FOREGROUND_SELECT else
                         "8 saniye içinde menünün bulunduğu pencereye geç." if operation == MENU_EXPAND else
+                        "8 saniye içinde okunacak pencereye geç." if operation == FIND_VISIBLE_TEXT else
                         "8 saniye içinde formun bulunduğu pencereye geç.")
         return True
 
