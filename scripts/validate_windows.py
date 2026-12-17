@@ -238,6 +238,7 @@ REQUIRED_TESTS = frozenset({
     "test_voice_probe.ProbeMetrics.test_numbers_not_erased",
     "test_voice_probe.ProbeMetrics.test_percentile",
     "test_voice_probe.ProbeMetrics.test_turkish",
+    "test_brain_measurement.BrainMeasurementTests.test_nemotron_decisions_only_uses_synthetic_choices_and_fails_closed",
     "test_brain_measurement.BrainMeasurementTests.test_comparison_is_explicit_and_leaves_other_routes_unchanged",
     "test_brain_measurement.BrainMeasurementTests.test_large_catalog_exposes_all_200_cards_in_each_order",
     "test_brain_measurement.BrainMeasurementTests.test_goal_measurement_distinguishes_visibility_from_wrong_selection",
