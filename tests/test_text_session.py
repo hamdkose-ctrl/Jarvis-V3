@@ -200,6 +200,7 @@ class DesktopSessionTests(unittest.TestCase):
         route = ModelRoute("fixture", "local-test", ModelAccess.LOCAL)
         label = "Reserved Domains"
         link_key = "web.find_public_link"
+        follow_key = "web.read_public_link"
         target = "https://www.iana.org/domains/reserved"
         request = f'Find link "{label}" on {url}'
         cases = (
@@ -216,6 +217,9 @@ class DesktopSessionTests(unittest.TestCase):
             (link_key, request.replace('"', ''), url, label, target, False),
             (link_key, request, "https://www.w3.org/about/", label, target, False),
             (link_key, request, url, label, ValueError("ambiguous"), True),
+            (follow_key, request.replace("Find", "Read"), url, label, (target, quote), True),
+            (follow_key, request, url, label, ("https://www.w3.org/about/", quote), True),
+            (follow_key, request, url, "Invented", (target, quote), False),
         )
         for capability, request_text, proposed_url, proposed_label, response, called in cases:
             secret_output = quote if proposed_label is None else target
@@ -259,7 +263,9 @@ class DesktopSessionTests(unittest.TestCase):
                     self.assertEqual(source, url)
                     yield type("Snapshot", (), {"public_link": read})()
 
-                if proposed_label is None:
+                if capability == follow_key:
+                    mock = patch.object(browser_session, "_read_linked_excerpt", new=read)
+                elif proposed_label is None:
                     mock = patch.object(browser_session, "_read_public_excerpt", new=read)
                 else:
                     mock = patch.object(browser_session, "_open_public_snapshot", side_effect=snapshot)
@@ -268,16 +274,26 @@ class DesktopSessionTests(unittest.TestCase):
                                                   route=route, conversation_id=conversation), 0)
                 self.assertEqual(read.call_count, int(called))
                 if called:
-                    read.assert_called_once_with(proposed_label if proposed_label is not None else proposed_url)
+                    if capability == follow_key:
+                        read.assert_called_once_with(proposed_url, proposed_label)
+                    else:
+                        read.assert_called_once_with(proposed_label if proposed_label is not None else proposed_url)
                 self.assertEqual(len(calls), 1)
                 observed = []
                 while not desktop._events.empty():
                     kind, value = desktop._events.get_nowait()
                     if kind == "reply":
                         observed.append(value)
-                self.assertEqual(any(secret_output in value and proposed_url in value for value in observed),
-                                 called and response == secret_output)
-                self.assertNotIn(secret_output, repr(memory.history(conversation)) + out.getvalue() + calls[0])
+                if capability == follow_key:
+                    self.assertEqual(any(quote in value and target in value and url not in value
+                                         for value in observed), called and response == (target, quote))
+                    self.assertFalse(any("https://www.w3.org/about/" in value for value in observed))
+                else:
+                    self.assertEqual(any(secret_output in value and proposed_url in value for value in observed),
+                                     called and response == secret_output)
+                private_context = repr(memory.history(conversation)) + out.getvalue() + calls[0]
+                self.assertNotIn(quote, private_context)
+                self.assertNotIn(target, private_context)
 
 
     def test_written_browser_check_verifies_only_an_isolated_blank_page(self):

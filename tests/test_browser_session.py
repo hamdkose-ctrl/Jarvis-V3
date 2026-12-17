@@ -104,6 +104,43 @@ class OwnedBrowserTests(unittest.TestCase):
                 self.page.goto.assert_not_called()
 
 
+    def test_read_link_uses_only_observed_same_origin_destination(self):
+        from contextlib import contextmanager
+        from jarvis import browser_session as reader
+
+        source = "https://www.iana.org/help/example-domains"
+        target = "https://www.iana.org/domains/reserved"
+        quote = "Verified excerpt from the selected destination."
+        label = "Reserved Domains"
+
+        for candidate in (target, source, "https://www.w3.org/about/",
+                          "https://www.iana.org/help/?q=fixture"):
+            with self.subTest(candidate=candidate):
+                opens = []
+                closed = []
+
+                @contextmanager
+                def snapshot(url):
+                    self.assertEqual(opens, closed)
+                    opens.append(url)
+                    try:
+                        yield MagicMock(public_link=MagicMock(return_value=candidate))
+                    finally:
+                        closed.append(url)
+
+                with (patch.object(reader, "_open_public_snapshot", side_effect=snapshot),
+                      patch.object(reader, "_read_public_excerpt", return_value=quote) as read):
+                    if candidate == target:
+                        self.assertEqual(reader._read_linked_excerpt(source, label), (target, quote))
+                        read.assert_called_once_with(target)
+                    else:
+                        with self.assertRaises(ValueError):
+                            reader._read_linked_excerpt(source, label)
+                        read.assert_not_called()
+                    self.assertEqual(opens, [source])
+                    self.assertEqual(closed, [source])
+
+
     def test_single_owned_profile_and_exact_cleanup(self):
         state = DocumentState("frame", "loader", "about:blank", "complete")
         with (patch("jarvis.browser_session._playwright", return_value=self.manager),

@@ -165,7 +165,13 @@ BROWSER_LINK = Capability(
     Support.SUPPORTED, (ArgumentSpec("url", ValueKind.TEXT), ArgumentSpec("label", ValueKind.TEXT)),
     ValueKind.TEXT, EffectKind.READ_ONLY,
 )
-_BROWSER_CAPABILITIES = (BROWSER_CHECK, BROWSER_READ, BROWSER_LINK)
+BROWSER_READ_LINK = Capability(
+    "web.read_public_link", "web", "web",
+    "Only when explicitly asked to open/read the link: read one observed same-site link "
+    "with the exact double-quoted label and source HTTPS URL in the request.",
+    Support.SUPPORTED, BROWSER_LINK.arguments, ValueKind.TEXT, EffectKind.READ_ONLY,
+)
+_BROWSER_CAPABILITIES = (BROWSER_CHECK, BROWSER_READ, BROWSER_LINK, BROWSER_READ_LINK)
 BROWSER_CAPABILITY_IDS = tuple(capability.capability_id for capability in _BROWSER_CAPABILITIES)
 
 
@@ -216,7 +222,7 @@ def _allowed_proposal(request, proposal):
         return False
     if proposal.capability_id == BROWSER_READ.capability_id:
         names = {"url"}
-    elif proposal.capability_id == BROWSER_LINK.capability_id:
+    elif proposal.capability_id in (BROWSER_LINK.capability_id, BROWSER_READ_LINK.capability_id):
         names = {"url", "label"}
     else:
         return False
@@ -276,6 +282,32 @@ def _read_public_excerpt(url):
         return browser.public_excerpt()
 
 
+def _same_public_site(source, destination):
+    return (source != destination
+            and _public_url_parts(source)[0] == _public_url_parts(destination)[0])
+
+
+def _read_linked_excerpt(source, label):
+    """Resolve only the selected link, then read its exact public destination."""
+    with _open_public_snapshot(source) as browser:
+        destination = browser.public_link(label)
+    if not _same_public_site(source, destination):
+        raise ValueError("same-site link required")
+    return destination, _read_public_excerpt(destination)
+
+
+def _valid_linked_excerpt(source, value):
+    if type(value) is not str:
+        return False
+    destination, separator, excerpt = value.partition("\n")
+    if not separator or not _valid_excerpt(excerpt):
+        return False
+    try:
+        return _same_public_site(source, destination)
+    except ValueError:
+        return False
+
+
 def _valid_link(value):
     try:
         _public_url_parts(value)
@@ -321,6 +353,12 @@ class BrowserWorker:
                 args = {argument.name: argument.value for argument in proposal.arguments}
                 with _open_public_snapshot(args["url"]) as browser:
                     value = browser.public_link(args["label"])
+            elif authorization.capability == BROWSER_READ_LINK:
+                args = {arg.name: arg.value for arg in proposal.arguments}
+                destination, excerpt = _read_linked_excerpt(args["url"], args["label"])
+                if not _valid_excerpt(excerpt):
+                    return failure()
+                value = destination + "\n" + excerpt
             else:
                 with open_isolated_browser() as browser:
                     document = browser.document()
@@ -338,6 +376,9 @@ class BrowserWorker:
             value_ok = _valid_excerpt(result.value)
         elif authorization.capability == BROWSER_LINK:
             value_ok = _valid_link(result.value)
+        elif authorization.capability == BROWSER_READ_LINK:
+            args = {arg.name: arg.value for arg in authorization.proposal.arguments}
+            value_ok = _valid_linked_excerpt(args.get("url"), result.value)
         else:
             value_ok = authorization.capability == BROWSER_CHECK and result.value is True
         return (value_ok and result.effect is EffectState.NONE

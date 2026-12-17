@@ -17,7 +17,9 @@ from pathlib import Path
 from time import perf_counter
 from uuid import uuid4
 
-from .browser_session import BROWSER_CAPABILITY_IDS, BROWSER_CHECK, BROWSER_LINK, BrowserWorker, with_browser_check
+from .browser_session import (
+    BROWSER_CAPABILITY_IDS, BROWSER_CHECK, BROWSER_LINK, BROWSER_READ_LINK, BrowserWorker, with_browser_check,
+)
 from .paths import ProfilePaths, development_profile
 from .memory import HistoryTurn, Memory
 from .brain import BrainContractError, decide as brain_decide, recall_allowed, task_preview
@@ -885,13 +887,18 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         if browser_check and decision.action.capability_id != BROWSER_CHECK.capability_id:
                             # Observed page contents are untrusted and stay outside memory, logs and model prompts.
                             link = decision.action.capability_id == BROWSER_LINK.capability_id
+                            follow = decision.action.capability_id == BROWSER_READ_LINK.capability_id
                             if receipt is not None:
                                 args = {arg.name: arg.value for arg in receipt.authorization.proposal.arguments}
                                 heading = ("Bağlantı adresi (açılmadı): " if link else "Sayfadan alıntı: ")
-                                message = heading + receipt.observed + "\nKaynak: " + args["url"]
+                                if follow:
+                                    destination, _, excerpt = receipt.observed.partition("\n")
+                                    message = heading + excerpt + "\nKaynak: " + destination
+                                else:
+                                    message = heading + receipt.observed + "\nKaynak: " + args["url"]
                             else:
                                 message = ("Bağlantı doğrulanamadı. Tam etiketi çift tırnakla ve kaynak adresini yaz."
-                                           if link else "Sayfa doğrulanamadı. Yalnız istekteki desteklenen açık adres okunabilir.")
+                                           if link or follow else "Sayfa doğrulanamadı. Yalnız istekteki desteklenen açık adres okunabilir.")
                             desktop.reply(message, None)
                             continue
                         if browser_check:

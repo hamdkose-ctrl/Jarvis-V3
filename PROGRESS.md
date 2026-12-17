@@ -14,7 +14,8 @@
 - Temel: #52 ana dalda. Yalitilmis Chrome, kullanicinin acik HTTPS adresini salt okunur gosteriyor; hazirlik #49 zorlanmadi.
 - Yeni dilim: yazili istekteki kaynak ve cift tirnak icindeki tam etiketle tek baglanti adresi gosteriliyor. Hedef acilmiyor. Ayni etiket birden fazla bulunursa, liste tam degilse veya adres desteklenmiyorsa sonuc dogrulanamadi. Mevcut Brain, Core ve Worker yolu kullaniliyor; hedef yalniz oturum ekraninda.
 - Kanit: 168 ilgili Windows testi; gercek yalitilmis Chrome, agsiz HTML ile 5/5 (tam eslesme, cakismanin reddi, desteklenmeyen adres, eksik hedef, sayfanin degismemesi). Yazili giris testi kontrollu model karariyla; canli model, GitHub CI ve kullanici kabulu degil.
-- Siradaki adim: gozlenen arama sonucunu ayri kullanici secimiyle mevcut Core yolunda dogrulamak. Arama, hedefi acma, form ve YouTube henuz acik. Yeni veri aktarimi icin mevcut ag ve yetki sinirlari korunacak.
+- Secilen baglantiyi okuma: yazili istekte tam etiketle secilen ayni site hedefi okunuyor; hedef URL ve alinti ekranda. Baska alan adi, ayni sayfaya donus, sorgu, belirsizlik ve yonlendirme reddediliyor. Gercek IANA kaynak ve hedefiyle normal yazili giristen PASS (kontrollu Brain, gercek ag ve yalitilmis Chrome). 169 ilgili Windows testi PASS. Canli model ve GitHub CI yapilmadi.
+- Sirada: arama sorgusunu ve sonuc sahipligini mevcut tarayici/Core yoluna bagla. Arama, form ve YouTube henuz acik.
 
 ## 13 — kapanış kabulü
 
