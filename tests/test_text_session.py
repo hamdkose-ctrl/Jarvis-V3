@@ -61,6 +61,68 @@ class PersonalLaunchTests(unittest.TestCase):
 
 
 class DesktopSessionTests(unittest.TestCase):
+    def test_screen_search_uses_one_typed_effect_and_does_not_persist_preview(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        for scenario in ("confirmed", "cancelled_in_admission", "wrong_window"):
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as out:
+                desktop = DesktopSession(Mock())
+                desktop.root.wm_frame.return_value = "0x40"
+                desktop.view = Mock()
+                label = "Synthetic private list label"
+                profile = ProfilePaths(Path(tmp) / "fixture")
+                memory = Memory(profile)
+                conversation = memory.create_conversation(datetime.now(timezone.utc))
+                native_effects = []
+
+                def configure(text_origin, voice_origin, *_):
+                    desktop._text_origin = text_origin
+
+                def requests():
+                    self.assertTrue(desktop._inspect_search(label))
+                    yield desktop._requests.get_nowait()
+                    self.assertFalse(native_effects)
+                    desktop._consume(*desktop._events.get_nowait())
+                    self.assertTrue(desktop._confirm_search())
+                    self.assertFalse(desktop._confirm_search())
+                    item = desktop._requests.get_nowait()
+                    yield item
+                    yield item
+
+                desktop.configure = configure
+                desktop.requests = requests
+                desktop.after_render = lambda callback: callback()
+                with (patch("jarvis.__main__.WindowsDevice") as device,
+                      patch("jarvis.__main__.brain_decide") as brain):
+                    native = device.return_value
+                    target = SimpleNamespace(handle=87)
+                    native.observe_search_result.return_value = "short_lived_binding"
+                    other_window = OSError("different") if scenario == "wrong_window" else None
+                    native.wait_for_desktop_handoff.side_effect = (
+                        SimpleNamespace(identity=target, title="Private synthetic window"), other_window)
+
+                    def select(binding, *, admit):
+                        self.assertEqual(binding, "short_lived_binding")
+                        if scenario == "cancelled_in_admission":
+                            desktop._search_stop.set()
+                        if admit("native target"):
+                            native_effects.append(binding)
+                            return "native target"
+                        return False
+
+                    native.select_foreground_item.side_effect = select
+                    self.assertEqual(text_session(profile, perf_counter(), hub=None, desktop=desktop,
+                                                  conversation_id=conversation), 0)
+                    brain.assert_not_called()
+                    native.observe_search_result.assert_called_once_with(target, label)
+                self.assertEqual(len(native_effects), int(scenario == "confirmed"))
+                (turn,) = memory.history(conversation)
+                self.assertIs(turn.request.source, RequestSource.UI)
+                self.assertNotIn(label, repr(turn) + out.getvalue())
+                self.assertNotIn("short_lived_binding", repr(turn) + out.getvalue())
+                self.assertNotIn("Private synthetic window", repr(turn) + out.getvalue())
+
     def test_explicit_notepad_return_uses_current_desktop_session_once(self):
         from unittest.mock import Mock
 

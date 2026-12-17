@@ -32,9 +32,10 @@ from .decision import ActionProposal, Argument, BrainDecision, DecisionKind, Goa
 from .plan_model import PlanUnavailable, propose_plan
 from .resource_probe import WindowsResourceProbe
 from .scheduler import SchedulerSession
-from .desktop_session import DesktopCalculatorRead, DesktopNewText, DesktopSavedNotepad, DesktopWindowReturn
+from .desktop_session import (DesktopCalculatorRead, DesktopNewText, DesktopSavedNotepad,
+                              DesktopSearchSelection, DesktopWindowReturn)
 from .windows_device import WindowsDevice
-from .windows_worker import (FOREGROUND_FORM, FOREGROUND_INVOKE, FOREGROUND_WRITE,
+from .windows_worker import (FOREGROUND_FORM, FOREGROUND_INVOKE, FOREGROUND_SELECT, FOREGROUND_WRITE,
                              INVOKE_CALCULATOR_DIGIT, OPEN_SAVED_NOTEPAD, READ_CALCULATOR_RESULT, SAVE_NEW_TEXT, SWITCH_FOCUS_REQUIRED,
                              VERIFY_CALCULATOR_DISPLAY, VERIFY_TEXT_FILE, WINDOW_ACTIVATE, WindowsWorker)
 from .worker import describe as step_describe, execute
@@ -438,7 +439,18 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 received = perf_counter()
                 captured = type(item) is FinalSpeech and voice_model_dir is not None
                 desktop_control = desktop is not None and type(item) in (
-                    DesktopCalculatorRead, DesktopNewText, DesktopSavedNotepad, DesktopWindowReturn)
+                    DesktopCalculatorRead, DesktopNewText, DesktopSavedNotepad,
+                    DesktopSearchSelection, DesktopWindowReturn)
+                if desktop_control and type(item) is DesktopSearchSelection and item.target is None:
+                    try:
+                        observed = worker.device.wait_for_desktop_handoff(item.source_window, item.stop)
+                        binding = worker.device.observe_search_result(observed.identity, item.label)
+                    except (OSError, ValueError):
+                        desktop.search_observed(item.stop)
+                    else:
+                        title = " ".join(observed.title.split())[:140] or "Dosya Gezgini"
+                        desktop.search_observed(item.stop, (observed.identity, binding), f"{title} · {item.label}")
+                    continue
                 request = (item.request if desktop_control else
                            request_from_final(item, voice_origin) if captured else item)
                 request_origin = (ui_origin if desktop_control else
@@ -458,6 +470,20 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             log, Instruction(request, proposal), worker.typed_catalog, scope, received,
                             workers=worker.registry, verifiers=worker.verifiers, on_working=on_working)
                         desktop.calculator_result(None if receipt is None else receipt.observed)
+                        continue
+                    if type(item) is DesktopSearchSelection:
+                        try:
+                            worker.device.wait_for_desktop_handoff(item.source_window, item.stop, expected=item.target)
+                            proposal = control_proposal(FOREGROUND_SELECT, item.binding)
+                        except (OSError, ValueError):
+                            desktop.request_status("Aynı pencere doğrulanamadı. Seçim yapılmadı.")
+                        else:
+                            publish_direct(
+                                log, request, proposal, worker.typed_catalog, ui_origin, received, speak=False,
+                                can_apply=lambda: not item.stop.is_set() and desktop.local_effect_allowed(),
+                                success="Arama sonucu seçildi ve doğrulandı.")
+                        finally:
+                            desktop.search_finished(item.stop)
                         continue
                     if type(item) is DesktopNewText:
                         proposal = ActionProposal(

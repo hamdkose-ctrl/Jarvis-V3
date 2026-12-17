@@ -476,6 +476,36 @@ def select_control(tree, runtime_id, *, pattern):
     return target
 
 
+def _valid_selection_control_id(control_id):
+    return (type(control_id) is str and 1 <= len(control_id) <= 128 and control_id.isascii()
+            and all(ch.isalnum() or ch in "-_.:" for ch in control_id))
+
+
+def bind_search_result(tree, label):
+    """Only an exact, unique visible list item can be selected."""
+    if not tree.complete or not tree.controls:
+        raise OSError("incomplete control observation")
+    if type(label) is not str or not 1 <= len(label) <= 256 or not label.isprintable():
+        raise ValueError("exact result name required")
+
+    def name_matches(item):
+        if item.name:
+            return item.name == label
+        parts = ",".join(map(str, item.runtime_id))
+        data = f"{tree.window.handle}:{tree.window.process_started}:{parts}:{label}".encode()
+        return bool(item.selection_label_digest and sha256(data).hexdigest() == item.selection_label_digest)
+
+    matches = [item for item in tree.controls[1:]
+               if item.control_type == "ControlType.ListItem" and name_matches(item)]
+    if len(matches) != 1:
+        raise OSError("search result absent or ambiguous")
+    item = matches[0]
+    if (not _valid_selection_control_id(item.automation_id)
+            or sum(candidate.automation_id == item.automation_id for candidate in tree.controls[1:]) != 1):
+        raise OSError("selection control id absent or ambiguous")
+    return select_control(tree, item.runtime_id, pattern="select")
+
+
 # UIA starts read-only. An explicit typed selection uses the same observed root
 # and awaits the existing Core effect gate. The model never supplies an HWND. Discovery
 # never reads control values. Traversal and subprocess duration are bounded.
@@ -1462,6 +1492,34 @@ class WindowsDevice:
         """Observe the controls of an already identified local window."""
         return _observe_controls(window)
 
+    def wait_for_desktop_handoff(self, source, stop, *, expected=None):
+        """Wait only for this explicit local action; do not force Windows focus."""
+        deadline = monotonic() + 8
+        while not stop.is_set() and monotonic() < deadline:
+            handle = _foreground_handle()
+            if handle and handle != source:
+                window = _inspect_window(handle, details=expected is None)
+                if window is None or _foreground_handle() != handle:
+                    raise OSError("foreground changed during handoff")
+                if expected is not None:
+                    if window.identity != expected:
+                        raise OSError("different window received focus")
+                elif (window.identity.path != Path(os.environ.get("SystemRoot", "")) / "explorer.exe"
+                      or window.class_name not in ("CabinetWClass", "ExploreWClass")):
+                    raise OSError("File Explorer did not receive focus")
+                if stop.is_set():
+                    break
+                return window
+            stop.wait(.05)
+        raise OSError("desktop handoff cancelled or timed out")
+
+    def observe_search_result(self, window, label):
+        tree = self.observe_foreground_controls()
+        if tree.window != window:
+            raise OSError("foreground search window changed")
+        target = bind_search_result(tree, label)
+        return f"{_selection_token(target, int(time()))}:{target.control.automation_id}"
+
     def observe_foreground_controls(self):
         """Read only the verified foreground window, without reading its title."""
         handle = _foreground_handle()
@@ -1480,10 +1538,7 @@ class WindowsDevice:
         return target
 
     def _foreground_items(self, control_ids, *, pattern):
-        if any(type(control_id) is not str or not 1 <= len(control_id) <= 128
-               or not control_id.isascii()
-               or any(not ch.isalnum() and ch not in "-_.:" for ch in control_id)
-               for control_id in control_ids):
+        if any(not _valid_selection_control_id(control_id) for control_id in control_ids):
             raise ValueError("invalid selection control id")
         if len(set(control_ids)) != len(control_ids):
             raise OSError("repeated form control")

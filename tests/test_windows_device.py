@@ -59,3 +59,38 @@ class PanelAdapterTests(unittest.TestCase):
             with self.subTest(target=target, level=level):
                 with self.assertRaises(OSError):
                     self.write("[pscustomobject]@{ReturnValue=[uint32]0}", target=target, level=level)
+
+
+class SearchResultBindingTests(unittest.TestCase):
+    def setUp(self):
+        from jarvis.windows_device import ControlObservation, Window
+        from pathlib import Path
+        self.window = Window(Path("C:/Windows/explorer.exe"), 21, 42, 99, 8)
+        self.root = ControlObservation((1,), "", "", "ControlType.Window", True, False, False, ())
+
+    def item(self, number, label, *, masked=False):
+        from hashlib import sha256
+        from jarvis.windows_device import ControlObservation
+        runtime = (2, number)
+        digest = sha256(f"42:99:2,{number}:{label}".encode()).hexdigest() if masked else ""
+        return ControlObservation(runtime, str(number), "" if masked else label,
+                                  "ControlType.ListItem", True, False, False, ("select",), digest)
+
+    def bind(self, label, *items, complete=True):
+        from jarvis.windows_device import ControlTree, bind_search_result
+        return bind_search_result(ControlTree(self.window, (self.root, *items), complete), label)
+
+    def test_exact_masked_search_result_can_be_bound_without_unmasking(self):
+        target = self.bind("Lale 712", self.item(3, "Lale 712", masked=True), self.item(4, "Lale 713"))
+        self.assertEqual(target.control.automation_id, "3")
+        self.assertEqual(target.control.name, "")
+
+    def test_rejects_ambiguous_partial_and_incomplete_results(self):
+        item = self.item(3, "Lale 712")
+        for query, items, complete in (
+            ("Lale", (item,), True),
+            ("Lale 712", (item, self.item(4, "Lale 712", masked=True)), True),
+            ("Lale 712", (item,), False),
+        ):
+            with self.subTest(query=query, complete=complete), self.assertRaises(OSError):
+                self.bind(query, *items, complete=complete)

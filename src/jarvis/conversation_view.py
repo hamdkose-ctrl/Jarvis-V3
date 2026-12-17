@@ -134,7 +134,10 @@ class ConversationView:
                  return_to_notepad: Callable[[], bool] | None = None,
                  save_new_text: Callable[[str, str], bool] | None = None,
                  read_calculator_result: Callable[[], bool] | None = None,
-                 open_saved_notepad: Callable[[], bool] | None = None):
+                 open_saved_notepad: Callable[[], bool] | None = None,
+                 inspect_search: Callable[[str], bool] | None = None,
+                 confirm_search: Callable[[], bool] | None = None,
+                 cancel_search: Callable[[], None] | None = None):
         import tkinter as tk
         from tkinter import ttk
         self.binding = ViewBinding(profile_id, session_id)
@@ -200,6 +203,20 @@ class ConversationView:
             self.calculator_save.state(['disabled'])
             self.calculator_preview = ttk.Label(self.frame)
             self.calculator_preview.grid(row=5, column=0, sticky='w')
+        self.search = None
+        self._search_pending = False
+        if inspect_search is not None:
+            self._inspect_search = inspect_search
+            search = ttk.Frame(self.frame)
+            search.grid(row=6, column=0, sticky="ew", pady=(6, 0))
+            self.search = ttk.Button(search, text="Arama sonucu seç", command=self._search_name)
+            self.search_confirm = ttk.Button(search, text="Onayla", command=confirm_search)
+            self.search_cancel = ttk.Button(search, text="İptal", command=cancel_search)
+            for button in (self.search, self.search_confirm, self.search_cancel):
+                button.pack(side="left", padx=(0, 6))
+                button.state(["disabled"])
+            self.search_preview = ttk.Label(self.frame, wraplength=540)
+            self.search_preview.grid(row=7, column=0, sticky="w")
         self.entry.state(['disabled'])
         self.send.state(['disabled'])
 
@@ -210,6 +227,22 @@ class ConversationView:
         if text.strip() and self._submit(text) is True:
             self.entry.delete(0, 'end')
         return 'break'
+
+    def _search_name(self):
+        from tkinter import simpledialog
+
+        label = simpledialog.askstring(
+            "Dosya Gezgini", "Arama sonucunda görünen adı tam olarak gir:", parent=self.frame)
+        if label:
+            self._inspect_search(label)
+
+    def offer_search(self, preview, *, cancellable):
+        self._search_pending = bool(preview)
+        self.search_preview.configure(text=preview)
+        snap = self.binding.snapshot
+        confirmable = self._search_pending and snap is not None and request_available(snap)
+        self.search_confirm.state(["!disabled"] if confirmable else ["disabled"])
+        self.search_cancel.state(["!disabled"] if cancellable else ["disabled"])
 
     def _save_entry(self, text=None):
         from tkinter import filedialog
@@ -269,6 +302,9 @@ class ConversationView:
         self.entry.state(['!disabled'])
         availability = ['!disabled'] if request_available(snapshot) else ['disabled']
         self.send.state(availability)
+        if self.search is not None:
+            self.search.state(availability)
+            self.search_confirm.state(availability if self._search_pending else ["disabled"])
         if self.save_text is not None:
             self.save_text.state(availability)
         if self.notepad is not None:

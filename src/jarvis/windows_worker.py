@@ -19,7 +19,7 @@ from .windows_device import (APPLICATIONS, PACKAGED_APPLICATIONS, ForegroundSwit
 
 WINDOW_WAIT = 5.0
 _FOREGROUND_READ = "pc.read_foreground_controls"
-_FOREGROUND_SELECT = "pc.select_foreground_item"
+FOREGROUND_SELECT = "pc.select_foreground_item"
 _FOREGROUND_IDENTIFY = "pc.identify_foreground_item"
 _FIELD_IDENTIFY = "pc.identify_foreground_field"
 FOREGROUND_WRITE = "pc.write_foreground_field"
@@ -47,7 +47,7 @@ _MENU_EXPAND = "pc.expand_foreground_menu"
 _BOX_IDENTIFY = "pc.identify_foreground_box"
 _BOX_CHECK = "pc.check_foreground_box"
 _TYPED_OBSERVATIONS = frozenset((_FOREGROUND_IDENTIFY, _FIELD_IDENTIFY, _MENU_IDENTIFY, _BOX_IDENTIFY, _BUTTON_IDENTIFY))
-_TYPED_EFFECTS = frozenset((_FOREGROUND_SELECT, FOREGROUND_WRITE, FOREGROUND_FORM, _FIELD_COPY, _MENU_EXPAND, _BOX_CHECK, FOREGROUND_INVOKE, INVOKE_CALCULATOR_DIGIT, SAVE_NEW_TEXT, OPEN_SAVED_NOTEPAD, _WINDOW_MINIMIZE, _WINDOW_RESTORE, WINDOW_ACTIVATE, _RENAME_TEXT_FILE))
+_TYPED_EFFECTS = frozenset((FOREGROUND_SELECT, FOREGROUND_WRITE, FOREGROUND_FORM, _FIELD_COPY, _MENU_EXPAND, _BOX_CHECK, FOREGROUND_INVOKE, INVOKE_CALCULATOR_DIGIT, SAVE_NEW_TEXT, OPEN_SAVED_NOTEPAD, _WINDOW_MINIMIZE, _WINDOW_RESTORE, WINDOW_ACTIVATE, _RENAME_TEXT_FILE))
 _TYPED_ONLY = _TYPED_OBSERVATIONS | _TYPED_EFFECTS | {VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY,
                                                       _VERIFY_PACKAGED_FOREGROUND, _WINDOW_IDENTIFY, _WINDOW_SWITCH_IDENTIFY,
                                                       READ_CALCULATOR_RESULT, VERIFY_NOTEPAD_TAB_PATH}
@@ -137,7 +137,7 @@ _CAPABILITIES = (
                 _FOREGROUND, ValueKind.INTEGER, EffectKind.READ_ONLY),
     _capability(_FOREGROUND_IDENTIFY, "Typed local identification of one foreground control",
                 _CONTROL_ID, ValueKind.TEXT, EffectKind.READ_ONLY),
-    _capability(_FOREGROUND_SELECT, "Explicit local control selection",
+    _capability(FOREGROUND_SELECT, "Explicit local control selection",
                 _CONTROL_ID, ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
     _capability(_BOX_IDENTIFY, "Identify one foreground checkbox",
                 _CONTROL_ID, ValueKind.TEXT, EffectKind.READ_ONLY),

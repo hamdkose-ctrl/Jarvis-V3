@@ -10,7 +10,9 @@ from uuid import uuid4
 
 from .conversation_view import Activity, Control, ConversationView, Message, Snapshot, Speaker
 from .request import Request, RequestSource, UIInput
-from .windows_worker import OPEN_SAVED_NOTEPAD, READ_CALCULATOR_RESULT, SAVE_NEW_TEXT, WINDOW_ACTIVATE
+from .windows_device import Window
+from .windows_worker import (FOREGROUND_SELECT, OPEN_SAVED_NOTEPAD, READ_CALCULATOR_RESULT,
+                             SAVE_NEW_TEXT, WINDOW_ACTIVATE)
 from .voice_input import VoiceInputError, capture, open_microphone
 
 
@@ -39,6 +41,16 @@ class DesktopCalculatorRead:
     request: Request
 
 
+@dataclass(frozen=True)
+class DesktopSearchSelection:
+    request: Request
+    source_window: int
+    stop: Event = field(repr=False)
+    label: str = field(default="", repr=False)
+    target: Window | None = None
+    binding: str = field(default="", repr=False)
+
+
 class DesktopSession:
     def __init__(self, root):
         self.root = root
@@ -59,6 +71,7 @@ class DesktopSession:
         self._revision = 0
         self._previous = None
         self._saved_text = None
+        self._search_stop = self._search_choice = None
         self._voice_origin = self._text_origin = None
         self._microphone = self._output = None
         self.view = None
@@ -113,6 +126,7 @@ class DesktopSession:
         if self._closed.is_set() or self._busy or self._capture_stop is not None:
             return False
         request = self._text_origin.create(uuid4().hex, datetime.now(timezone.utc), text=text)
+        self._cancel_search()
         self._messages.append(Message(Speaker.USER, text))
         self._status = ""
         self._busy = True
@@ -162,6 +176,48 @@ class DesktopSession:
         path, text = self._saved_text
         return self._submit_control(OPEN_SAVED_NOTEPAD, lambda request: DesktopSavedNotepad(request, path, text))
 
+    def _inspect_search(self, label):
+        if not label or len(label) > 256 or not label.isprintable():
+            return False
+        stop = Event()
+        source = int(self.root.wm_frame(), 0)
+        if not self._submit_control(FOREGROUND_SELECT, lambda request:
+                                    DesktopSearchSelection(request, source, stop, label)):
+            return False
+        self._cancel_search()
+        self._search_stop = stop
+        self.view.offer_search("", cancellable=True)
+        self._status = "8 saniye içinde arama sonuçlarının bulunduğu Dosya Gezgini penceresine geç."
+        return True
+
+    def _confirm_search(self):
+        if self._search_choice is None or self._search_stop is None:
+            return False
+        target, binding = self._search_choice
+        stop = self._search_stop
+        source = int(self.root.wm_frame(), 0)
+        if not self._submit_control(FOREGROUND_SELECT, lambda request:
+                                    DesktopSearchSelection(request, source, stop, target=target, binding=binding)):
+            return False
+        self._search_choice = None
+        self.view.offer_search("", cancellable=True)
+        self._status = "8 saniye içinde aynı Dosya Gezgini penceresine dön."
+        return True
+
+    def _cancel_search(self):
+        if self._search_stop is not None:
+            self._search_stop.set()
+            self._search_stop = self._search_choice = None
+            if self.view is not None:
+                self.view.offer_search("", cancellable=False)
+            self._status = "Arama seçimi iptal edildi."
+
+    def search_observed(self, stop, choice=None, preview=""):
+        self._events.put(("search_observed", (stop, choice, preview)))
+
+    def search_finished(self, stop):
+        self._events.put(("search_finished", stop))
+
     def local_effect_allowed(self):
         return not self._closed.is_set()
 
@@ -189,6 +245,7 @@ class DesktopSession:
         if control is Control.BEGIN_CAPTURE:
             if self._microphone is None or self._busy or self._capture_stop is not None:
                 return
+            self._cancel_search()
             self._capture_stop, self._capture_ready = Event(), Event()
             self._capture_thread = Thread(target=self._capture, daemon=True,
                                           args=(self._capture_stop, self._capture_ready))
@@ -234,6 +291,8 @@ class DesktopSession:
 
     def close(self):
         self._closed.set()
+        if self._search_stop is not None:
+            self._search_stop.set()
         with self._confirmation_lock:
             decision = self._confirmation
         if decision is not None:
@@ -256,6 +315,8 @@ class DesktopSession:
                 submit=self._submit, control=self._control, return_to_notepad=self._return_to_notepad,
                 save_new_text=self._save_new_text, read_calculator_result=self._read_calculator_result,
                 open_saved_notepad=self._open_saved_notepad,
+                inspect_search=self._inspect_search, confirm_search=self._confirm_search,
+                cancel_search=self._cancel_search,
             )
             self.view.frame.pack(fill="both", expand=True)
             for turn in history:
@@ -266,6 +327,20 @@ class DesktopSession:
         elif code == "saved_text":
             if not self._closed.is_set():
                 self._offer_saved_text(value)
+        elif code == "search_observed":
+            self._busy = False
+            stop, choice, preview = value
+            if stop is self._search_stop and not self._closed.is_set():
+                self._search_choice = choice
+                if choice is None:
+                    self._search_stop = None
+                self.view.offer_search(preview, cancellable=choice is not None)
+                self._status = ("Jarvis’e dön ve doğru pencereyse seçimi onayla." if choice is not None
+                                else "Tek bir arama sonucu doğrulanamadı. Seçim yapılmadı.")
+        elif code == "search_finished":
+            if value is self._search_stop and not self._closed.is_set():
+                self._search_stop = self._search_choice = None
+                self.view.offer_search("", cancellable=False)
         elif code == "calculator_result":
             self._busy = False
             if not self._closed.is_set() and self.view is not None:
