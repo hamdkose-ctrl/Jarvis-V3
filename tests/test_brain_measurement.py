@@ -280,6 +280,39 @@ class BrainMeasurementTests(unittest.TestCase):
                 self.assertEqual(row["outcome"], "error")
                 self.assertEqual(len(row["model_events"]), retries + 1)
 
+    def test_targeted_case_selection_never_accepts_partial_corpus(self):
+        import contextlib
+        import io
+        import json
+        class Hub:
+            def route_for(self, *args, **kwargs):
+                return None
+
+        with TemporaryDirectory() as root, patch.object(
+                measurement, "development_profile", return_value=measurement.ProfilePaths(Path(root) / "default")), patch.object(
+                measurement, "provider_hub", return_value=Hub()), patch.object(
+                measurement, "measure_case", new=AsyncMock(side_effect=lambda *args, **kwargs: {
+                    "id": args[3]["id"], "outcome": "ok", "kind_ok": True,
+                    "relation_ok": True, "shape_ok": True, "action_ok": True,
+                    "local_effect_ok": True, "communication_ok": None, "goal_ok": None,
+                    "forbidden_hit": False, "latency_ms": 100, "model_events": [],
+                    "case_attempts": [{"contract_rejections": []}]})) as measure, contextlib.redirect_stdout(
+                io.StringIO()) as stdout, contextlib.redirect_stderr(io.StringIO()):
+            status = asyncio.run(measurement.main([
+                "--provider", "gemini", "--model", "gemini-3.5-flash-lite",
+                "--case-id", "neg-2", "--case-id", "fresh-audit-1",
+                "--delay", "0", "--require-acceptance"]))
+        report = json.loads(stdout.getvalue())
+        self.assertEqual(status, 1)
+        self.assertEqual(measure.await_count, 2)
+        self.assertEqual(report["selected_case_ids"], ["neg-2", "fresh-audit-1"])
+        self.assertEqual(report["cases"], 2)
+        self.assertEqual(report["corpus_cases"], 35)
+        self.assertEqual(len(report["not_attempted"]), 33)
+        self.assertNotIn("neg-2", report["not_attempted"])
+        self.assertFalse(report["measurement_complete"])
+        self.assertEqual(report["corpus_gate"], "unmeasured")
+
     def test_case_retry_stop_policy_and_35_case_acceptance(self):
         for reason in measurement.STOP_CASE_ERRORS:
             self.assertTrue(measurement.stop_measurement({"reason": reason}))
