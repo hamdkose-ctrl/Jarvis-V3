@@ -388,7 +388,7 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. 21.6 deney hedefleri: konuşma bit
 
 ### 13 — Windows masaüstü uzmanı
 
-**Durum:** DEVAM EDİYOR (yerel dal; gerçek uygulama kabulü açık)\
+**Durum:** DEVAM EDİYOR (#51 birleşti; serbest komutla Brain entegrasyonu ve kapanış kabulü açık)\
 **Bağımlılık:** 06,10–11  
 **Kazanım:** Gerçek bilgisayar kontrolü.
 
@@ -406,7 +406,7 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. 21.6 deney hedefleri: konuşma bit
 
 **Gerçek kabul:** Hesap Makinesi/Not Defteri ve en az bir çok uygulamalı gerçek akış; doğru pencere/sonuç alanı, form, dosya ve iptal; yanlış tıklama/yazma yok.
 
-**Kanıt / SHA:** Yalıtılmış yerel Windows doğrulaması: 9f5f44d, 493 başarılı ve 1 beklenen atlama. Gerçek uygulama, PR ve Windows Actions kabulü henüz yok.
+**Kanıt / SHA:** #51: aday 5fc0950, birleşme d86c629. Windows CI 534 başarılı, 1 beklenen atlama; tipli masaüstü akışına ait gerçek cihaz kabulü var. Brain ile normal sohbetten aynı akış henüz doğrulanmadı.
 
 ### 14 — Web, YouTube, araştırma ve analiz
 

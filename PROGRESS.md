@@ -1,13 +1,34 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
-**Güncelleme:** 16 Aralık 2026 · 13 yerel dalda sürüyor. #32 önceki hazırlık; gerçek uygulama ve Windows Actions kabulü açık.
+**Güncelleme:** 17 Aralık 2026 · #51 birleşti; Aşama 13 Brain bağlantısı ve kapanış kabulü açık. Aşama 14 beklemede.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
 | Alan | Değer |
 |---|---|
 | Son tamamlanan aşama | 12 — Hafıza ve kişisel uyum |
-| Sıradaki entegrasyon | 13 — gerçek Hesap Makinesi, Not Defteri ve iki uygulamalı akış |
+| Sıradaki entegrasyon | 13 — normal sohbetten Brain, Core ve Windows Worker kabulü |
+
+## 13 — kapanış için açık bağlantı
+
+- Aktif 13.3 kabul: 1669c9a gercek Gemini ve Hesap Makinesiyle dosyayi birebir kaydetti; Windows tek Not Defteri acma istegini kabul etti ama hedef on planda dogrulanmadi. Core UNKNOWN, tekrar yok. Yerel duzeltme secili sekme icin var olan Acilani dogrula secenegini yalniz guncel ve kaydi kanitli planin belirsiz sonucuna bagladi. Eski sonuclar guncel dosyayi ezmez; tiklama ikinci acma veya yeni islem makbuzu uretmez. 97 Windows oturum/Scheduler testi ve ek masaustu dugme testi gecti. Gercek secili sekme yolu ve kullanici kabulunun tamamlanmasi acik.
+
+- Aktif 13.3: canli Gemini istegi dogru olarak long tanidi; onceki direct baglanti bu karari calistirmiyordu. Yeni plan_seed yalniz yeni, eksiksiz, acik cok adimli karar icin; tek Brain cagrisi, dar masaustu baglantisi, mevcut Core ve Worker. Canli Gemini sentetik farkli ifade ile dogru long plan ipucunu secmisti; son istem de bagimsiz ikinci ifadede dogrulandi. Ilgili 147 Windows testi basarili. Onceki gercek Windows denemesinde gecici dosya birebir ve tek Not Defteri acma cagrisi, fakat yerel sekme/yol dogrulamasi tamamlanamadi; uygulamalar acik, dokunulmadi. Son gercek uctan uca kabul ve CI acik.
+
+- 13.3 yerel secici: normal oturum icin Tk'dan hedef alma, mevcut onay kanali ve kaydet dugmesinin dosya secicisiyle ortak. Iptal veya pencere kapanisi hedef uretmez; eszamanli ikinci onay engellenir; secici tek basina yazmaz. 115 Windows oturum/planlama/Scheduler testi basarili; dosya secici kontrolluydu. Sonraki adim: Brain niyeti ve opak oturuma bagli Hesap Makinesi sonucu ile secimi mevcut plana bagla. Canli kabul, CI ve merge acik.
+
+- Aktif 13.3: kaydet/ac onayi artik mevcut SchedulerSession girisinde. Yalniz onayli yol ve icerik, tam iki adim, kaydetme adiminin kimlik baglantisi ve guncel Core surumu; ayri yetki yok. Yerel Windows Scheduler/oturum: 95 test, 0 hata; gercek gecici disk ve kontrollu Not Defteri. Onaysiz, farkli yol/icerik ve literal dosya kimligi reddedildi. Normal sohbet ve yerel kaynak secici henuz bagli degil. Sonraki adim: Hesap Makinesi degerini modele veya kalici plan metnine katmadan mevcut yerel oturumdan secime ve onaya baglamak. Canli cihaz, CI ve kapanis acik.
+
+- Planli Windows dosya aktarimi: kaydetme adimi dogrulanmis opak dosya kimligini normal Core sonucu olarak dondurur. Sonraki Not Defteri adimi bu kimligi plan baglantisindan alir ve ayni dosyayi yeniden dogrular. Windows Worker/Core/Scheduler ayni; testte secilmis hedef icin mevcut adim yetkilendirmesi acik, diger hedefler icin kapali. Gercek gecici Windows dosyasi, kontrollu Not Defteri; normal sohbet secimi, Hesap Makinesi kaynak baglantisi ve canli kabul acik.
+- Windows aktarim duzeltmesi: kayit makbuzundaki dosya nesnesi kimligi ayni oturumdaki Not Defteri acma ve salt okunur tekrar dogrulama isteklerine baglandi. Ayni yol ve baytlarla degistirilen farkli dosya once yerel Windows regresyonunda hatali olarak aktarildi; duzeltmede Windows yerel acma cagrisi almadi. Yol ve icerik kontrolleri aynen korunuyor. Tek yazili komutla plan kurma ve canli kabul acik.
+- Tek komutlu zincirin Core adimi: mevcut PlanStep baglantisinda dogrulanmis bir artefakt referansi yalniz onu girdi olarak isteyen sonraki adimin guvenilir kapsamina eklenir. Modelin dogrudan uydurdugu referanslar ve makbuzsuz kaynak reddedilir; genel istek kapsami, Windows Worker yetkileri ve Scheduler sahipligi degismez. Kontrollu regresyon var. Gercek masaustu komut planina baglanti ve canli kabul acik.
+
+- Yerel sonraki dilim: normal yazili masaustu sohbeti mevcut Brain kataloğunun dar gorunumunden Hesap Makinesi okumasini onerebiliyor. Core ve ayni Windows Worker sonucu dogrulayinca deger yalniz yerel ekrana donuyor; model metni, sohbet hafizasi, kalici gorev ve log sonucu olarak tutulmuyor. Diger tipli eylemler ve plan katalogu degismedi. Kontrollu model yaniti ve cihazla dogru kapsam okundu, yanlis kapsam cihaza ulasmadi. Yerel Windows unittest: 536 kostu, 535 basarili, 1 beklenen atlama. GitHub CI calismadi. Canli model, gercek ekran ve normal sohbetten dosya/Not Defteri zinciri bu dilimde dogrulanmadi.
+
+- [#51](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/51), incelenen 5fc0950 adayından d86c629 olarak birleşti. Windows CI: 534 başarılı, 1 beklenen atlama; bağımsız izole sınama 27/27. Gerçek Hesap Makinesi → yeni geçici dosya → Not Defteri ve 96/144 DPI kanıtı tipli kontrol yoluna aittir; Brain kabulü değildir.
+- d86c629 kaynak denetimi: text_session tipli masaüstü kontrollerini Brain'den önce işliyor. Brain kataloğu ön plan kontrol sayımını görüyor; Hesap Makinesi sonucunu okuma, yeni metin kaydı ve kaydedileni Not Defteri'nde açma tipli kataloğa özel. Düğmeler için modelsiz doğrudan yol korunacak.
+- Kapanış: normal Jarvis sohbetindeki serbest isteği mevcut Brain ile anla; aynı Core ve Windows Worker yolunda doğrulanmış hedef ve sonucu kullan. Ham ekran/dosya verisini uzak modele gönderme. Geçici dosya ve iki uygulamayla doğru niyetli kontrollü test ile canlı model/Windows kabulünü ayır. Yanlış pencere, iptal, belirsizlik ve tekrar durumunda istenmeyen etki olmadığını sına. Yeni model, izin motoru veya kelime kuralı yok. Sonuç doğrulanmadan 13 kapanmaz; 14 üretim entegrasyonu bekler.
+
 
 - **00–11 doğrulanmış geriye dönük düzeltme (16 Aralık):** 05b3861’de üç kök sorun geçici SQLite/Windows ile yeniden üretildi. D03-01/D11-01: Core’daki teslim edilmiş sonuç geçmişte görünmüyor; Core’dan salt okunur görünüm, silinen sohbete ve başka konuşmaya taşınma yok. D08-01: yeni oturumda açık sürdürme talimatıyla yalnız okunabilir planı güncel istek ve sürüme bağla, eski yazma iznini geri getirme. D10-01: yürütücü/izin yoksa gerçeğe uygun açıklama, sahte başarı veya kör tekrar yok. Core/Scheduler/Memory sahipleri, makbuz ve tek etki korunur. Geçici SQLite/Windows karşıtları ve tam yerel paket doğrulandı: 447 koştu, 446 başarılı, 1 beklenen atlama, 0 hata. Okuma yeni sürüm ve istekle devam etti; yazma yeni onay olmadan başlamadı; geçmiş Core makbuzunun görünümü ve kaynağı olarak kaldı; doğrudan işlem kesinti regresyonu korundu. Canlı model veya kişisel veri kullanılmadı. Bu dal için güncel GitHub Windows CI ve inceleme bekleniyor; ana dala doğrudan yazma yok.
 

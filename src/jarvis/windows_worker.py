@@ -1,6 +1,7 @@
 """One typed Windows Worker. Only observed postconditions can become receipts."""
 
 import asyncio
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from threading import Event, Lock
@@ -11,7 +12,7 @@ from .catalog import Catalog, CatalogEntry
 from .core import Authorization, Instruction, effect_target
 from .decision import ActionProposal, Argument
 from .datapolicy import contains_secret
-from .request import ContextReference
+from .request import ContextReference, RequestSource
 from .runtime import Correlation, EffectState, ResultStatus, RuntimeProblem, WorkerResult
 from .windows_device import (APPLICATIONS, PACKAGED_APPLICATIONS, ForegroundSwitchDeclined,
                              Level, Window, WindowsDevice,
@@ -34,6 +35,7 @@ VERIFY_TEXT_FILE = "pc.verify_text_file"
 VERIFY_NOTEPAD_TAB_PATH = "pc.verify_notepad_tab_path"
 VERIFY_CALCULATOR_DISPLAY = "pc.verify_calculator_display"
 READ_CALCULATOR_RESULT = "pc.read_calculator_result"
+CALCULATOR_DOCUMENT_SCOPE = "calculator_document"
 INVOKE_CALCULATOR_DIGIT = "pc.invoke_calculator_digit"
 _VERIFY_PACKAGED_FOREGROUND = "pc.verify_foreground_app"
 _WINDOW_IDENTIFY = "pc.identify_foreground_window"
@@ -59,8 +61,9 @@ _READ_ONLY = _TYPED_OBSERVATIONS | {"clock.read", "date.read", _FOREGROUND_READ,
 
 def read_instruction(request, proposal):
     """Bind trusted local clock/date arguments; never grants a write."""
-    if proposal is not None and proposal.capability_id == _FOREGROUND_READ:
-        if proposal.arguments == (Argument("scope", "foreground"),):
+    scopes = {_FOREGROUND_READ: ("foreground",), READ_CALCULATOR_RESULT: ("calculator", CALCULATOR_DOCUMENT_SCOPE)}
+    if proposal is not None and proposal.capability_id in scopes:
+        if any(proposal.arguments == (Argument("scope", scope),) for scope in scopes[proposal.capability_id]):
             return Instruction(request, proposal)
         return None
     if proposal is not None and proposal.capability_id in ("clock.read", "date.read"):
@@ -70,6 +73,10 @@ def read_instruction(request, proposal):
 
 def _observation(correlation, capability_id):
     return ContextReference("windows_observation", correlation.attempt_id + "." + capability_id)
+
+
+def _valid_file_identity(value):
+    return type(value) is str and len(value) == 64 and all(ch in "0123456789abcdef" for ch in value)
 
 
 def _verify(authorization, result):
@@ -83,10 +90,12 @@ def _verify(authorization, result):
         return False
     if key == _FOREGROUND_READ:
         return expected == "foreground" and type(result.value) is int and 0 <= result.value <= 255
+    if key == SAVE_NEW_TEXT:
+        return bound_effect and _valid_file_identity(result.value)
     if key in _TYPED_EFFECTS:
         return bound_effect and result.value is True
     if key == READ_CALCULATOR_RESULT:
-        return expected == 'calculator' and valid_calculator_display(result.value)
+        return expected in ('calculator', CALCULATOR_DOCUMENT_SCOPE) and valid_calculator_display(result.value)
     if key in (VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY, _VERIFY_PACKAGED_FOREGROUND, VERIFY_NOTEPAD_TAB_PATH):
         return result.value is True
     if key in (_WINDOW_IDENTIFY, _WINDOW_SWITCH_IDENTIFY):
@@ -161,11 +170,12 @@ _CAPABILITIES = (
     Capability(FOREGROUND_INVOKE, "pc", "pc", "Invoke a scoped button which changes a separate result field",
                Support.SUPPORTED, (_CONTROL_ID, ArgumentSpec("text", ValueKind.TEXT)),
                ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
-    Capability(SAVE_NEW_TEXT, "pc", "pc", "Create a new explicit local text file without overwriting",
+    Capability(SAVE_NEW_TEXT, "pc", "pc", "Create a new local text file and return its verified identity",
                Support.SUPPORTED, (_DOCUMENT_PATH, ArgumentSpec("text", ValueKind.TEXT)),
-               ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
+               ValueKind.TEXT, EffectKind.LOCAL_CHANGE),
     Capability(OPEN_SAVED_NOTEPAD, "pc", "pc", "Open an explicitly saved text file in Notepad and verify its tab",
-               Support.SUPPORTED, (_DOCUMENT_PATH, ArgumentSpec("text", ValueKind.TEXT)),
+               Support.SUPPORTED, (_DOCUMENT_PATH, ArgumentSpec("text", ValueKind.TEXT),
+                                   ArgumentSpec("saved_identity", ValueKind.TEXT, required=False)),
                ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
     _capability(VERIFY_NOTEPAD_TAB_PATH, "Verify the exact path of the selected Notepad tab under its visible tooltip",
                 _DOCUMENT_PATH, ValueKind.BOOLEAN, EffectKind.READ_ONLY),
@@ -178,8 +188,9 @@ _CAPABILITIES = (
     Capability(VERIFY_CALCULATOR_DISPLAY, "pc", "pc", "Verify only the exact local Calculator display",
                Support.SUPPORTED, (ArgumentSpec("scope", ValueKind.TEXT, literal_ids=("foreground",)),
                                    ArgumentSpec("text", ValueKind.TEXT)), ValueKind.BOOLEAN, EffectKind.READ_ONLY),
-    _capability(READ_CALCULATOR_RESULT, "Read only the verified Windows Calculator result",
-                ArgumentSpec("scope", ValueKind.TEXT, literal_ids=("calculator",)),
+    _capability(READ_CALCULATOR_RESULT, "Read the Calculator display locally. scope=calculator for viewing only; "
+                "scope=calculator_document only when explicitly asked to save it in a new text file and open in Notepad",
+                _FOREGROUND,
                 ValueKind.TEXT, EffectKind.READ_ONLY),
     _capability(_VERIFY_PACKAGED_FOREGROUND, "Verify the actual Windows foreground application",
                 _PACKAGED_APP, ValueKind.BOOLEAN, EffectKind.READ_ONLY),
@@ -228,13 +239,41 @@ def _catalog(capabilities):
 
 class WindowsWorker:
     catalog = _catalog(tuple(c for c in _CAPABILITIES if c.capability_id not in _TYPED_ONLY))
+    desktop_brain_catalog = _catalog(tuple(
+        c for c in _CAPABILITIES if c.capability_id not in _TYPED_ONLY or c.capability_id == READ_CALCULATOR_RESULT))
+    desktop_plan_catalog = _catalog(tuple(
+        c for c in _CAPABILITIES if c.capability_id not in _TYPED_ONLY
+        or c.capability_id in (SAVE_NEW_TEXT, OPEN_SAVED_NOTEPAD)))
     typed_catalog = _catalog(_CAPABILITIES)
 
     def __init__(self, device: WindowsDevice):
         self.device = device
         self._volume_lock = Lock()
+        self._document_lock = Lock()
+        self._document_inputs = {}
         self.registry = {c.capability_id: self for c in self.typed_catalog.hub.capabilities}
         self.verifiers = dict.fromkeys(self.registry, _verify)
+
+    @contextmanager
+    def bind_document_input(self, request, goal, version, token, text):
+        """Carry local data only during the existing approved plan driver."""
+        key = (request, goal, version, token)
+        with self._document_lock:
+            if key in self._document_inputs:
+                raise ValueError("document input already active")
+            self._document_inputs[key] = text
+        try:
+            yield
+        finally:
+            with self._document_lock:
+                self._document_inputs.pop(key)
+
+    def _document_text(self, authorization):
+        token = authorization.proposal.arguments[1].value
+        trace = authorization.correlation
+        key = (authorization.request, trace.goal, trace.plan_version, token)
+        with self._document_lock:
+            return self._document_inputs.get(key)
 
     def observe_effect(self, operation, capability):
         """Current level on the same endpoint, never evidence of a historical write."""
@@ -329,8 +368,12 @@ class WindowsWorker:
                     return failure("windows_notepad_tab_unverified")
                 return success(True)
             if key == READ_CALCULATOR_RESULT:
-                ui = authorization.request.ui
-                if ui is None or ui.action_id != key or value != "calculator" or cancelled.is_set():
+                request = authorization.request
+                ui = request.ui
+                local_read = (request.source is RequestSource.TEXT and authorization.correlation is None)
+                if (not (local_read or (ui is not None and ui.action_id == key))
+                        or value not in (("calculator", CALCULATOR_DOCUMENT_SCOPE) if local_read else ("calculator",))
+                        or cancelled.is_set()):
                     return failure("windows_typed_control_required")
                 display = self.device.read_calculator_result()
                 if cancelled.is_set() or not valid_calculator_display(display) or contains_secret(display):
@@ -365,10 +408,16 @@ class WindowsWorker:
                     observe = self.device.foreground_item_token
                 return success(observe(value))
             if key in _TYPED_EFFECTS:
-                ui = authorization.request.ui
-                if admit is None or ui is None or ui.action_id != key:
+                request = authorization.request
+                ui = request.ui
+                planned_document = (key in (SAVE_NEW_TEXT, OPEN_SAVED_NOTEPAD)
+                                    and request.source is RequestSource.TEXT
+                                    and authorization.correlation is not None
+                                    and authorization.correlation.goal is not None)
+                if admit is None or not (planned_document or (ui is not None and ui.action_id == key)):
                     return failure("windows_effect_not_admitted")
                 admitted_target = None
+                observed = True
 
                 def authorize_selection(target):
                     nonlocal attempted, admitted_target
@@ -387,16 +436,24 @@ class WindowsWorker:
                 elif key == _RENAME_TEXT_FILE:
                     selected = self.device.rename_text_file(value, admit=authorize_selection)
                 elif key == OPEN_SAVED_NOTEPAD:
-                    text = action.arguments[1].value
+                    text = self._document_text(authorization) if planned_document else action.arguments[1].value
+                    if text is None:
+                        return failure("windows_document_input_unavailable")
                     if contains_secret(text):
                         return failure("windows_private_field_input")
+                    file_id = next((arg.value for arg in action.arguments if arg.name == "saved_identity"), None)
+                    if (planned_document or file_id is not None) and not _valid_file_identity(file_id):
+                        return failure("windows_saved_file_identity_required")
+                    identity = {} if file_id is None else {"saved_identity": file_id}
                     selected = self.device.open_saved_notepad(
-                        value, text, admit=authorize_selection, cancelled=cancelled)
+                        value, text, admit=authorize_selection, cancelled=cancelled, **identity)
                 elif key == SAVE_NEW_TEXT:
-                    text = action.arguments[1].value
+                    text = self._document_text(authorization) if planned_document else action.arguments[1].value
+                    if text is None:
+                        return failure("windows_document_input_unavailable")
                     if contains_secret(text):
                         return failure("windows_private_field_input")
-                    selected = self.device.save_new_text(value, text, admit=authorize_selection)
+                    selected, observed = self.device.save_new_text(value, text, admit=authorize_selection)
                 elif key == FOREGROUND_WRITE:
                     text = action.arguments[1].value
                     if contains_secret(text):
@@ -426,7 +483,7 @@ class WindowsWorker:
                     selected = self.device.select_foreground_item(value, admit=authorize_selection)
                 if not attempted or not selected or selected != admitted_target:
                     return failure("windows_selection_unverified", uncertain=attempted)
-                return success(True, selected)
+                return success(observed, selected)
             if key == _FOREGROUND_READ:
                 if value != "foreground":
                     return failure("windows_scope_unsupported")
