@@ -28,6 +28,7 @@ from jarvis.paths import ProfilePaths, development_profile
 from jarvis.provider import ModelClass, ProviderError, ProviderHub, ProviderProblem
 from jarvis.provider_catalog import provider_hub
 from jarvis.request import RequestOrigin, RequestSource
+from jarvis.wire import ContractFieldsError
 
 REPO = Path(__file__).resolve().parents[1]
 CASES = REPO / "tests" / "holdout" / "turkish_brain.jsonl"
@@ -261,6 +262,55 @@ def goal_case_context(profile, case, now, *, include_candidates=False):
     return context, expected, observation
 
 
+# Fixed labels only: never export raw model text, unexpected keys, values,
+# request IDs, or arbitrary exception strings.
+CONTRACT_REJECTION_CODES = {
+    "invalid JSON message": "invalid_json",
+    "wrong contract version or kind": "envelope_version_or_kind",
+    "contract payload object required": "payload_object_required",
+    "invalid enum": "invalid_enum",
+    "contract array required": "array_required",
+    "request correlation mismatch": "request_correlation",
+    "resolved task requires relation and shape": "task_relation_or_shape_missing",
+    "non-task decision requires a reply": "non_task_reply_missing",
+    "memory question requires plain chat without actions or references": "memory_question_conflict",
+    "record target requires a memory question": "memory_target_conflict",
+    "personalization requires a conversational reply": "recall_context_conflict",
+    "communication kind cannot control an existing goal": "communication_goal_conflict",
+    "conditional task requires a new deferred goal": "conditional_task_conflict",
+    "non-task communication cannot carry a task shape": "communication_shape_conflict",
+    "action requires a resolved direct task": "action_conflict",
+    "local effect requires a task": "local_effect_conflict",
+    "invalid read level effect": "invalid_level_effect",
+    "invalid read app effect": "invalid_app_effect",
+    "unknown read operation": "unknown_local_operation",
+    "unknown context reference": "unknown_reference",
+    'references: her öğe yalnız "kind" ve "reference_id" içermeli.': "reference_shape",
+    'Tek gözlenen goal referansı ya da missing_fields=["goal"] gerekli.': "goal_selection_conflict",
+    "unknown domain or expert": "unknown_domain_or_expert",
+    "unknown capability": "unknown_capability",
+    "unsupported capability": "unsupported_capability",
+    "unknown argument": "unknown_argument",
+    "missing required argument": "missing_argument",
+    "argument type mismatch": "argument_type",
+    "action domain or expert mismatch": "action_owner_conflict",
+    "invalid intent": "invalid_intent",
+    "invalid reply": "invalid_reply",
+    "invalid missing field": "invalid_missing_field",
+    "invalid missing fields": "invalid_missing_fields",
+    "duplicate missing fields": "duplicate_missing_fields",
+}
+
+
+def contract_rejection(attempt, error):
+    if isinstance(error, ContractFieldsError):
+        return {"attempt": attempt, "code": "contract_fields",
+                "missing_fields": list(error.missing),
+                "extra_field_count": error.extra_count,
+                "object_required": error.object_required}
+    return {"attempt": attempt, "code": CONTRACT_REJECTION_CODES.get(str(error), "other_contract_error")}
+
+
 async def run_case(hub, profile, route, case, now, *, catalog=None, catalog_retrieval=False, include_examples=True,
                    goal_retrieval=False):
     # Credentials stay with the selected profile. Never read or append its chat data.
@@ -271,7 +321,7 @@ async def run_case(hub, profile, route, case, now, *, catalog=None, catalog_retr
                 temporary, case, now, include_candidates=goal_retrieval)
         else:
             context, expected_goal, observation = case_context(temporary, case, now), None, None
-    result = {"id": case["id"], "category": case["category"]}
+    result = {"id": case["id"], "category": case["category"], "contract_rejections": []}
     for field in ("kind", "relation", "shape"):
         result[field + "_ok"] = False if case.get("expect_" + field) else None
     # Every current fixture has either an explicit typed expectation or no executable
@@ -307,7 +357,9 @@ async def run_case(hub, profile, route, case, now, *, catalog=None, catalog_retr
                 item.entry_id for item in decision_catalog.cards()}
         turn = await decide(hub, profile, context, decision_catalog, route=route,
                             on_event=lambda event: collect_model_event(events, event),
-                            include_examples=include_examples)
+                            include_examples=include_examples,
+                            on_contract_rejection=lambda attempt, error: result["contract_rejections"].append(
+                                contract_rejection(attempt, error)))
     except (BrainContractError, ProviderError) as error:
         reason = error.problem.value if isinstance(error, ProviderError) else str(error)
         return {**result, "outcome": "error", "error": type(error).__name__, "reason": reason,
@@ -388,7 +440,8 @@ async def measure_case(hub, profile, route, case, now, *, retries, delay, **opti
     return {**rows[-1],
             "case_attempts": [{key: item.get(key) for key in
                                ("outcome", "error", "reason", "retry_after", "latency_ms")}
-                              | {"model_event_count": len(item["model_events"])}
+                              | {"model_event_count": len(item["model_events"]),
+                                 "contract_rejections": item.get("contract_rejections", [])}
                               for item in rows],
             "case_retry_wait_ms": waited_ms,
             "final_attempt_latency_ms": rows[-1]["latency_ms"],
@@ -443,7 +496,9 @@ async def main(argv=None):
                         help="Compare same-route semantic candidate selection against full catalog.")
     parser.add_argument("--large-catalog-position", choices=("first", "middle", "last"),
                         help="With --catalog-check, test 200 cards and vary target position.")
-    parser.add_argument("--limit", type=int, default=0)
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--limit", type=int, default=0)
+    selection.add_argument("--case-id", action="append", help="Select specific corpus IDs for diagnosis only.")
     parser.add_argument("--delay", type=float, default=4.0)
     parser.add_argument("--case-retries", type=int, choices=(0, 1, 2), default=1,
                         help="Extra same-route attempts for infrastructure failures only (default: 1).")
@@ -481,7 +536,12 @@ async def main(argv=None):
     cases = load(corpus)
     if not cases:
         parser.error("empty corpus")
-    for index, case in enumerate(cases[:args.limit or None]):
+    if args.case_id and (len(set(args.case_id)) != len(args.case_id)
+                         or not set(args.case_id) <= {case["id"] for case in cases}):
+        parser.error("--case-id requires distinct IDs from the selected corpus")
+    selected = ([case for case in cases if case["id"] in args.case_id] if args.case_id
+                else cases[:args.limit or None])
+    for index, case in enumerate(selected):
         if index:
             previous = results[-1]
             cooldown = (previous.get("retry_after") or 0
@@ -512,8 +572,11 @@ async def main(argv=None):
         "model_attempts": sum(event["event"] == "model.attempt" for row in results
                               for event in row["model_events"]),
         "cases": total, "parsed": len(ok), "corpus_cases": len(cases),
-        "not_attempted": [case["id"] for case in cases[total:]],
+        "selected_case_ids": [case["id"] for case in selected],
+        "not_attempted": [case["id"] for case in cases if case["id"] not in {row["id"] for row in results}],
         "fully_correct": sum(fully_correct(item) for item in results),
+        "contract_rejection_count": sum(len(attempt["contract_rejections"])
+                                        for row in results for attempt in row["case_attempts"]),
         "incorrect_proposals": sum(item.get("proposed_action") is True
                                    and item["action_ok"] is False for item in ok),
         **{field + "_accuracy": accuracy(results, field)
@@ -527,7 +590,7 @@ async def main(argv=None):
         "goal_targets_visible_before_retrieval": sum(
             item.get("target_visible_before_retrieval") is True for item in results),
         "goal_targets_expected": sum(item.get("target_visible") is not None for item in results),
-        "tool_targets_expected": sum(case.get("expect_action") is not None for case in cases[:total]),
+        "tool_targets_expected": sum(case.get("expect_action") is not None for case in selected[:total]),
         "tool_targets_visible": sum(item.get("tool_visible") is True for item in results),
         "median_latency_ms": median(item["latency_ms"] for item in ok) if ok else None,
         "unmeasured": sorted(item["id"] for item in results if item["outcome"] == "error"),
