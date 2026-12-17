@@ -424,6 +424,7 @@ class GoalResolution:
     resumed: bool = False
     # A direct answer remains waiting until a fresh Core authorization is admitted.
     direct_goal: GoalCard | None = None
+    direct_origin_request_id: str | None = None
 
     def __post_init__(self):
         if type(self.resumed) is not bool or (self.resumed and self.state is None):
@@ -434,6 +435,10 @@ class GoalResolution:
                 or self.direct_goal.pending_shape is not TaskShape.DIRECT
                 or self.state is not None or self.feedback is not None):
             raise ValueError("invalid direct clarification continuation")
+        if self.direct_goal is not None:
+            require_identifier(self.direct_origin_request_id, "original clarification request")
+        elif self.direct_origin_request_id is not None:
+            raise ValueError("original clarification request requires a pending goal")
         if self.source_answered_by is not None:
             require_identifier(self.source_answered_by, "source answer request")
             if self.state is None:
@@ -1163,27 +1168,21 @@ class GoalCore:
             return GoalResolution()  # 03 owns observed source clarification.
         if (not refs and not question_refs and (relation is GoalRelation.NEW or
                           (relation is GoalRelation.CONTINUE and sources and source_selection_valid))):
-            if (relation is GoalRelation.NEW and decision.kind is DecisionKind.TASK
-                    and decision.missing_fields and decision.task_shape in (
-                        TaskShape.DIRECT, TaskShape.BATCH, TaskShape.LONG)
-                    and not {"goal", "reference"} & set(decision.missing_fields)):
-                state = GoalState(GoalIdentity(uuid4().hex, self._owner_id, self._profile_id),
-                                  conversation_id, request.request_id, decision.intent, decision.task_shape,
-                                  lifecycle=GoalLifecycle.WAITING, source_references=sources,
-                                  missing_fields=decision.missing_fields)
-                try:
-                    with self._transaction(write=True) as db:
-                        self._insert(db, state, request.request_id)
-                except GoalConflict as error:
-                    return self._feedback(request, str(error))
-                return GoalResolution(state=state)
-            if decision.task_shape is TaskShape.DIRECT or decision.task_shape is None:
-                return GoalResolution()
-            if decision.missing_fields:
-                return self._feedback(request, "missing_data", decision.missing_fields)
+            waiting = (decision.kind is DecisionKind.TASK and bool(decision.missing_fields)
+                       and decision.task_shape in (TaskShape.DIRECT, TaskShape.BATCH, TaskShape.LONG)
+                       and not {"goal", "reference"} & set(decision.missing_fields)
+                       and (relation is GoalRelation.NEW or source_question_id is not None))
+            if not waiting:
+                if decision.task_shape is TaskShape.DIRECT or decision.task_shape is None:
+                    return GoalResolution()
+                if decision.missing_fields:
+                    return self._feedback(request, "missing_data", decision.missing_fields)
+            # Source selection and subsequent missing data use the same durable handoff.
             state = GoalState(GoalIdentity(uuid4().hex, self._owner_id, self._profile_id),
                               conversation_id, request.request_id, decision.intent, decision.task_shape,
-                              source_references=sources)
+                              lifecycle=GoalLifecycle.WAITING if waiting else GoalLifecycle.CREATED,
+                              source_references=sources,
+                              missing_fields=decision.missing_fields if waiting else ())
             try:
                 with self._transaction(write=True) as db:
                     if source_question_id is not None:
@@ -1224,13 +1223,39 @@ class GoalCore:
         card = next((item for item in cards if item.reference == refs[0]), None)
         if card is None:
             return self._feedback(request, "unobserved_goal")
-        if (card.missing_fields and not question_refs and source_selection_valid
-                and relation in (GoalRelation.CONTINUE, GoalRelation.CHANGE)):
-            return self._clarify_goal(decision, card, sources)
+        if not question_refs and source_selection_valid:
+            if (card.missing_fields and relation in (GoalRelation.CONTINUE, GoalRelation.CHANGE)):
+                return self._clarify_goal(decision, card, sources)
+            if (decision.kind is DecisionKind.TASK and decision.missing_fields
+                    and not {"goal", "reference"} & set(decision.missing_fields)
+                    and relation in (GoalRelation.CONTINUE, GoalRelation.CHANGE, GoalRelation.ADD)):
+                return self._park_unstarted_goal(decision, card, sources)
         if decision.missing_fields:
             return self._feedback(request, "missing_data", decision.missing_fields)
         return self._apply_card(request, card, relation, decision.intent, sources=sources,
                                 question_id=question_refs[0].reference_id if question_refs else None)
+
+    def _park_unstarted_goal(self, decision, card, sources):
+        """Do not interrupt an installed plan or an effect just to ask a question."""
+        request = decision.request
+        try:
+            with self._transaction(write=True) as db:
+                old = self._read(db, card.identity.goal_id)
+                if old.card != card:
+                    raise GoalConflict("stale_goal")
+                if (old.lifecycle is not GoalLifecycle.CREATED or old.plan is not None or old.steps
+                        or old.task_shape not in (TaskShape.BATCH, TaskShape.LONG)):
+                    return self._feedback(request, "missing_data", decision.missing_fields)
+                # The Brain supplies the complete amended intent; the original goal identity stays.
+                revised = replace(old, intent=decision.intent, lifecycle=GoalLifecycle.WAITING,
+                                  missing_fields=decision.missing_fields,
+                                  source_references=tuple(dict.fromkeys(old.source_references + sources)),
+                                  last_request_id=request.request_id, version=old.version + 1,
+                                  plan_version=old.plan_version + 1)
+                self._cas(db, old, revised, request.request_id)
+        except GoalConflict as error:
+            return self._feedback(request, str(error))
+        return GoalResolution(state=revised)
 
     def _clarify_goal(self, decision, card, sources):
         """Only a selected current waiting goal can be revised by a new request."""
@@ -1248,7 +1273,7 @@ class GoalCore:
                     if decision.action is None:
                         return self._feedback(request, "missing_action", ("action",))
                     # The waiting goal changes only when fresh permission reaches begin_direct.
-                    return GoalResolution(direct_goal=card)
+                    return GoalResolution(direct_goal=card, direct_origin_request_id=old.original_request_id)
                 updated = replace(old, intent=decision.intent,
                                   missing_fields=decision.missing_fields,
                                   lifecycle=(GoalLifecycle.WAITING if decision.missing_fields
@@ -1355,7 +1380,8 @@ class GoalCore:
         return authorize(proposal, catalog, self._plan_scope(request, origin), instruction=instruction)
 
     def _check_install_snapshot(self, db, old, proposal, request, conversation_id):
-        if (old.conversation_id != conversation_id or proposal.shape is not old.task_shape
+        if (old.missing_fields or old.lifecycle not in RUNNABLE
+                or old.conversation_id != conversation_id or proposal.shape is not old.task_shape
                 or not proposal.matches_snapshot(old.identity, old.version, old.plan_version,
                                                  old.lifecycle, request)):
             raise GoalConflict("stale_or_wrong_plan")
@@ -1748,16 +1774,20 @@ class GoalCore:
         # Typed/reflex mutations need recovery evidence but must never become Brain cards.
         with self._transaction(write=True) as db:
             old = None
+            if pending_goal is None and auth.goal_reference is not None:
+                raise GoalConflict("stale_clarification")
             if pending_goal is not None:
                 if (request_only or not isinstance(pending_goal, GoalCard)
                         or pending_goal.pending_shape is not TaskShape.DIRECT
                         or pending_goal.conversation_id != conversation_id
                         or pending_goal.reference not in origin.available_references
-                        or pending_goal.reference not in auth.scope.available_references):
+                        or pending_goal.reference not in auth.scope.available_references
+                        or auth.goal_reference != pending_goal.reference):
                     raise GoalConflict("stale_clarification")
                 try:
                     old = self._read(db, pending_goal.identity.goal_id)
-                    if old.card != pending_goal:
+                    if (old.card != pending_goal or (auth.clarification_origin_id is not None
+                            and auth.clarification_origin_id != old.original_request_id)):
                         raise GoalConflict("stale_clarification")
                     self._no_duplicate(db, request.request_id)
                 except GoalConflict:

@@ -95,6 +95,28 @@ def requested_percent(text: str, *, for_device: str | None = None, capabilities=
     return value
 
 
+def clarified_percent(text: str, original_text: str, *, for_device: str, capabilities) -> int | None:
+    """Only a literal standalone answer and one explicit original device; no inferred target."""
+    answer = _normalized(text).strip()
+    # No surrounding prose, negation, alternatives, signs or relative values.
+    if re.fullmatch(r"%?\s*\d{1,3}", answer) is None:
+        marker = _PERCENT_WORD.match(answer)
+        if marker is None:
+            return None
+        tail = answer[marker.end():]
+        if re.fullmatch(r"\d{1,3}", tail) is None:
+            spelled = _spelled_percent(answer, marker.end())
+            if spelled is None or spelled[1] != len(answer):
+                return None
+    value = requested_percent(answer)
+    previous = _normalized(original_text)
+    if (value is None or _QUOTE.search(previous) or _DIGIT.search(previous)
+            or any(word[1] in _MORE_NUMBER_WORDS for word in _WORD.finditer(previous))
+            or not _matches_device(previous, 0, for_device, capabilities)):
+        return None
+    return value
+
+
 def _matches_device(normalized, value_start, proposal_id, capabilities) -> bool:
     """Check device labels as data, never to detect intent or choose a tool."""
     labels = {label: cap.capability_id for cap in capabilities for label in cap.local_level_labels}

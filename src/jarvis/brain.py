@@ -206,7 +206,7 @@ def system_prompt(catalog: Catalog, context: ConversationContext, *, include_exa
                          "Önceki işin bütün niyetini ve pending_shape değerini koru, "
                          "yeni verilen bilgiyi intent içinde birleştir. Eksik kalan alanları sor. "
                          "İlgisiz yeni isteği bu hedefe bağlama; iptal edileni canlandırma. "
-                         "Doğrudan işte bütün gerekli bilgi varsa geçerli action öner; eski izin varsayma.")
+                         "Doğrudan işte bütün gerekli bilgi varsa geçerli action ve gerekiyorsa local_effect öner; eski izin varsayma.")
         for card in context.goal_cards:
             reference = json.dumps(asdict(card.reference), ensure_ascii=False)
             detail = {"intent": _clip(card.intent), "state": card.lifecycle.value,

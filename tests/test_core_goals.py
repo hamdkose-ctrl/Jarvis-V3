@@ -137,6 +137,11 @@ class GoalTests(unittest.TestCase):
         self.assertIsInstance(apply(decision, catalog, scope), Refused)
         self.assertEqual(self.core.read(waiting.identity.goal_id, self.conv, answer, origin=origin), waiting)
         auth = apply(decision, catalog, scope, instruction=Instruction(answer, decision.action))
+        with self.assertRaisesRegex(GoalConflict, "stale_clarification"):
+            self.core.begin_direct(auth, self.conv, origin=origin)
+        with self.assertRaisesRegex(GoalConflict, "stale_clarification"):
+            self.core.begin_direct(replace(auth, goal_reference=None), self.conv, origin=origin,
+                                   pending_goal=resolution.direct_goal)
         bound = self.core.begin_direct(auth, self.conv, origin=origin, pending_goal=resolution.direct_goal)
         self.assertEqual(bound.correlation.goal, waiting.identity)
         self.assertEqual(bound.correlation.request_id, answer.request_id)
@@ -774,6 +779,48 @@ class GoalTests(unittest.TestCase):
                                refs=(question.reference, second.card.reference))
         self.assertEqual(self.core.resolve(answer, self.conv, origin=origin, cards=cards).state.lifecycle,
                          GoalLifecycle.CANCELLED)
+
+    def test_source_answer_with_remaining_input_is_committed_once(self):
+        source = ContextReference("last_output", uuid4().hex)
+        origin = replace(self.origin, available_references=(source,))
+        question = uuid4().hex
+        request = self.request("İlk yanıt", origin=origin)
+        decision = self.decision(request, GoalRelation.CONTINUE, refs=(source,),
+                                 missing=("dil",), shape=TaskShape.DIRECT)
+        first = self.core.resolve(decision, self.conv, origin=origin, cards=(), source_question_id=question)
+        self.assertIs(first.state.lifecycle, GoalLifecycle.WAITING)
+        self.assertEqual(first.state.missing_fields, ("dil",))
+        self.assertEqual(first.state.source_references, (source,))
+        self.assertEqual(first.source_answered_by, request.request_id)
+        core = GoalCore(self.profile)
+        retry = self.request("İlk yanıt", origin=origin)
+        second = core.resolve(replace(decision, request=retry), self.conv, origin=origin,
+                              cards=(), source_question_id=question)
+        self.assertEqual(second, first)
+        self.assertEqual(core.committed_source_answer(self.conv, question, retry, origin=origin), first)
+        self.assertEqual(len(core.cards(self.conv, retry, origin=origin)), 1)
+
+    def test_existing_unstarted_goal_parks_missing_input_without_second_goal(self):
+        old = self.create("Araştırma")
+        origin = replace(self.origin, available_references=(old.card.reference,))
+        req = self.request("Araştırmaya dönem ekle", origin=origin)
+        decision = self.decision(req, GoalRelation.CHANGE, intent="Dönemli araştırma",
+                                 refs=(old.card.reference,), missing=("dönem",))
+        waiting = self.core.resolve(decision, self.conv, origin=origin, cards=(old.card,)).state
+        self.assertEqual(waiting.identity, old.identity)
+        self.assertEqual(waiting.original_request_id, old.original_request_id)
+        self.assertIs(waiting.lifecycle, GoalLifecycle.WAITING)
+        self.assertEqual(waiting.missing_fields, ("dönem",))
+        self.assertGreater(waiting.plan_version, old.plan_version)
+        self.assertEqual(len(self.core.cards(self.conv, self.request(), origin=self.origin)), 1)
+        fresh_origin = replace(self.origin, available_references=(waiting.card.reference,))
+        answer = self.request("2025", origin=fresh_origin)
+        completed = self.core.resolve(self.decision(answer, GoalRelation.CONTINUE,
+            intent="2025 araştırması", refs=(waiting.card.reference,)), self.conv,
+            origin=fresh_origin, cards=(waiting.card,)).state
+        self.assertEqual(completed.identity, old.identity)
+        self.assertIs(completed.lifecycle, GoalLifecycle.CREATED)
+        self.assertFalse(completed.missing_fields)
 
     def test_source_question_commit_recovery_reuses_original_goal(self):
         source = ContextReference("last_output", uuid4().hex)

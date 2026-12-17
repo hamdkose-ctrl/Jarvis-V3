@@ -13,7 +13,7 @@ from enum import StrEnum
 from .capability import Capability, EffectKind
 from .datapolicy import DataSource, Payload, evaluate
 from .decision import ActionProposal, BrainDecision, DecisionKind, ExpertProposal, GoalRelation, TaskShape
-from .level_evidence import requested_percent
+from .level_evidence import clarified_percent, requested_percent
 from .request import (ContextReference, Request, RequestSource, check_references, require_identifier,
                       require_references, require_text)
 from .runtime import Correlation, EffectState, ResultStatus, WorkerResult
@@ -78,6 +78,7 @@ class Instruction:
     missing: tuple[str, ...] = ()
     argument_payloads: tuple[tuple[str, Payload], ...] = field(default=(), repr=False)
     local_direct: bool = False
+    clarification_origin: Request | None = field(default=None, repr=False)
 
     def __post_init__(self):
         if not isinstance(self.request, Request) or (
@@ -89,6 +90,12 @@ class Instruction:
                 self.request.source is not RequestSource.TEXT or self.request.owner_id != "local"
                 or self.action is not None or self.missing or self.argument_payloads)):
             raise ValueError("invalid direct local input attestation")
+        prior = self.clarification_origin
+        if prior is not None and (not self.local_direct or not isinstance(prior, Request)
+                or prior.source is not RequestSource.TEXT or prior.text is None or prior.context
+                or (prior.owner_id, prior.profile_id) != (self.request.owner_id, self.request.profile_id)
+                or prior.request_id == self.request.request_id or prior.created_at >= self.request.created_at):
+            raise ValueError("invalid clarification input evidence")
         for name in self.missing:
             require_text(name, "instruction gap")
         if len(set(self.missing)) != len(self.missing):
@@ -121,6 +128,8 @@ class Authorization:
     risk: Risk
     argument_payloads: tuple[tuple[str, Payload], ...] = field(default=(), repr=False)
     correlation: Correlation | None = field(default=None, repr=False)
+    goal_reference: ContextReference | None = field(default=None, repr=False)
+    clarification_origin_id: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -297,6 +306,17 @@ def authorize(decision: BrainDecision | ExpertProposal | Instruction, catalog, s
         return Refused(Refusal.UNVERIFIED_ACTION, "Bu işlem için yazılı giriş kullan.", proposal)
     if typed and capability.effect_kind is EffectKind.EXTERNAL_CHANGE:
         return Refused(Refusal.UNVERIFIED_ACTION, "Yerel kontrol harici bir eylem başlatamaz.", proposal)
+    goal_refs = tuple(ref for ref in decision.references if ref.kind == "goal") if isinstance(decision, BrainDecision) else ()
+    continuation = (isinstance(decision, BrainDecision)
+                    and decision.relation in (GoalRelation.CONTINUE, GoalRelation.CHANGE)
+                    and decision.task_shape is TaskShape.DIRECT
+                    and len(goal_refs) == 1 and goal_refs[0] in scope.available_references
+                    and scope.request_id == request.request_id)
+    if goal_refs and not continuation:
+        return Refused(Refusal.INVALID_REFERENCE, "Doğrudan görev devamı tek güncel hedefe bağlı olmalı.", proposal)
+    prior = None if instruction is None else instruction.clarification_origin
+    if prior is not None and not continuation:
+        return Refused(Refusal.SCOPE_MISMATCH, "Netleştirme girdisi bu hedefe bağlı değil.", proposal)
     values = {argument.name: argument.value for argument in proposal.arguments}
     for spec in capability.arguments:
         if spec.requires_request_percent and spec.name in values:
@@ -307,6 +327,9 @@ def authorize(decision: BrainDecision | ExpertProposal | Instruction, catalog, s
             elif request.text is not None:
                 level = requested_percent(request.text, for_device=device,
                                           capabilities=catalog.hub.capabilities)
+                if level is None and prior is not None and device is not None:
+                    level = clarified_percent(request.text, prior.text, for_device=device,
+                                              capabilities=catalog.hub.capabilities)
             else:
                 level = None
             if level is None or not 0 <= level <= 100 or level != value:
@@ -341,8 +364,9 @@ def authorize(decision: BrainDecision | ExpertProposal | Instruction, catalog, s
         and capability.allow_direct_local_text and isinstance(decision, BrainDecision)
         and instruction is not None and instruction.local_direct
         and scope.request_id == request.request_id
-        and decision.task_shape is TaskShape.DIRECT and decision.relation is GoalRelation.NEW
-        and not references
+        and decision.task_shape is TaskShape.DIRECT
+        and ((decision.relation is GoalRelation.NEW and not references)
+             or (continuation and set(references) == set(goal_refs)))
     )
     if direct:
         spec = capability.arguments[0]
@@ -364,7 +388,9 @@ def authorize(decision: BrainDecision | ExpertProposal | Instruction, catalog, s
         return Refused(Refusal.DATA_POLICY, policy.reason, proposal)
     if not (bound or direct):
         return Refused(Refusal.UNVERIFIED_ACTION, "İşlem ve hedef güvenilir alan girdisiyle doğrulanmadı.", proposal)
-    return Authorization(capability, proposal, request, scope, risk, arguments)
+    return Authorization(capability, proposal, request, scope, risk, arguments,
+                         goal_reference=goal_refs[0] if continuation else None,
+                         clarification_origin_id=prior.request_id if prior is not None else None)
 
 
 def describe(verdict: Verdict) -> str:

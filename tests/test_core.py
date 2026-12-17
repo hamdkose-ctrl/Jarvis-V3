@@ -156,6 +156,37 @@ class CoreTests(unittest.TestCase):
         self.assertIsInstance(authorize(decision, catalog(entry), self.scope, instruction=binding),
                               Authorization)
 
+    def test_clarified_level_requires_original_device_and_exact_new_value(self):
+        from jarvis.decision import LocalEffect
+        from jarvis.windows_worker import WindowsWorker
+        from datetime import timedelta
+        target = ContextReference("goal", uuid4().hex + ":1")
+        old = replace(self.request, text="Sesi ayarla", created_at=self.request.created_at - timedelta(seconds=1))
+        answer = replace(self.request, request_id=uuid4().hex, text="30")
+        scope = replace(self.scope, request_id=answer.request_id, available_references=(target,))
+        proposal = ActionProposal("pc.set_volume", (Argument("level", 30),))
+        decision = BrainDecision(answer, DecisionKind.TASK, "Sesi yüzde 30 yap",
+            GoalRelation.CONTINUE, task_shape=TaskShape.DIRECT, references=(target,),
+            action=proposal, local_effect=LocalEffect("audio", "set", 30))
+        attestation = Instruction(answer, local_direct=True, clarification_origin=old)
+        auth = authorize(decision, WindowsWorker.catalog, scope, instruction=attestation)
+        self.assertIsInstance(auth, Authorization)
+        self.assertEqual(auth.goal_reference, target)
+        self.assertEqual(auth.clarification_origin_id, old.request_id)
+        for raw in ("30 değil", "30 veya 40", "-30", "30 yapma", "30 artır"):
+            changed = replace(answer, text=raw)
+            refused = authorize(replace(decision, request=changed), WindowsWorker.catalog, scope,
+                instruction=replace(attestation, request=changed))
+            self.assertIsInstance(refused, Refused)
+        for raw in ("Ekranı ayarla", "Ses ve ekran", "Sesi 20 yap", '"Sesi ayarla"'):
+            refused = authorize(decision, WindowsWorker.catalog, scope,
+                instruction=replace(attestation, clarification_origin=replace(old, text=raw)))
+            self.assertIsInstance(refused, Refused)
+        self.assertIsInstance(authorize(decision, WindowsWorker.catalog, scope,
+                                       instruction=Instruction(answer, local_direct=True)), Refused)
+        self.assertIsInstance(authorize(replace(decision, local_effect=LocalEffect("screen", "set", 30)),
+                                      WindowsWorker.catalog, scope, instruction=attestation), Refused)
+
     def test_direct_core_and_expert_reject_unobserved_and_stale_references(self):
         for kind in ("file", "person", "account", "device"):
             known = ContextReference(kind, "known")
