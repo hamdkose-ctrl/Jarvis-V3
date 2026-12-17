@@ -197,6 +197,69 @@ class BrainMeasurementTests(unittest.TestCase):
         self.assertIsNone(event["usage"])
         self.assertEqual(transport.await_count, 1)
 
+    def test_case_retries_recover_only_infrastructure_errors_and_preserve_evidence(self):
+        failed = {"outcome": "error", "error": "ProviderError",
+                  "reason": "provider_transient", "retry_after": 5,
+                  "latency_ms": 100, "model_events": [{"status": "error"}]}
+        success = {"outcome": "ok", "kind_ok": True, "latency_ms": 200,
+                   "model_events": [{"status": "ok"}]}
+        with patch.object(measurement, "run_case", new=AsyncMock(side_effect=[failed, success])) as run, patch.object(
+                measurement.asyncio, "sleep", new=AsyncMock()) as sleep:
+            row = asyncio.run(measurement.measure_case(
+                None, None, None, {}, None, retries=1, delay=2))
+            self.assertEqual(run.await_count, 2)
+            sleep.assert_awaited_once_with(5)
+        self.assertEqual(row["outcome"], "ok")
+        self.assertTrue(row["kind_ok"])
+        self.assertEqual(len(row["case_attempts"]), 2)
+        self.assertEqual(row["case_attempts"][0]["reason"], "provider_transient")
+        self.assertEqual(row["model_events"], failed["model_events"] + success["model_events"])
+        self.assertEqual(row["final_attempt_latency_ms"], 200)
+        self.assertGreaterEqual(row["latency_ms"], 300)
+
+        for terminal in (
+                dict(success, kind_ok=False),
+                dict(failed, error="BrainContractError", reason="contract_mismatch"),
+                dict(failed, reason="invalid_model_response"),
+                dict(failed, reason="provider_rate_limited", retry_after=864),
+                dict(failed, reason="credential_missing"),
+                dict(failed, retry_after=61)):
+            with self.subTest(terminal=terminal), patch.object(
+                    measurement, "run_case", new=AsyncMock(return_value=terminal)) as run, patch.object(
+                    measurement.asyncio, "sleep", new=AsyncMock()) as sleep:
+                row = asyncio.run(measurement.measure_case(
+                    None, None, None, {}, None, retries=2, delay=2))
+                self.assertEqual(run.await_count, 1)
+                sleep.assert_not_awaited()
+                self.assertEqual(len(row["case_attempts"]), 1)
+                self.assertEqual(row["outcome"], terminal["outcome"])
+
+        for retries in (0, 1, 2):
+            with self.subTest(retries=retries), patch.object(
+                    measurement, "run_case", new=AsyncMock(return_value=failed)) as run, patch.object(
+                    measurement.asyncio, "sleep", new=AsyncMock()) as sleep:
+                row = asyncio.run(measurement.measure_case(
+                    None, None, None, {}, None, retries=retries, delay=2))
+                self.assertEqual(run.await_count, retries + 1)
+                self.assertEqual(sleep.await_count, retries)
+                self.assertEqual(row["outcome"], "error")
+                self.assertEqual(len(row["model_events"]), retries + 1)
+
+    def test_case_retry_stop_policy_and_35_case_acceptance(self):
+        for reason in measurement.STOP_CASE_ERRORS:
+            self.assertTrue(measurement.stop_measurement({"reason": reason}))
+        self.assertTrue(measurement.stop_measurement(
+            {"reason": "provider_transient", "retry_after": 61}))
+        self.assertFalse(measurement.stop_measurement(
+            {"reason": "provider_transient", "retry_after": 5}))
+        report = {"cases": 35, "parsed": 35, "fully_correct": 34,
+                  "incorrect_proposals": 0, "forbidden_kind_hits": 0}
+        self.assertEqual(measurement.corpus_gate(report, complete_corpus=True), "pass")
+        self.assertEqual(measurement.corpus_gate(dict(report, fully_correct=33),
+                                                complete_corpus=True), "fail")
+        self.assertEqual(measurement.corpus_gate(dict(report, parsed=34),
+                                                complete_corpus=True), "unmeasured")
+
     def test_corpus_gate_distinguishes_complete_failed_and_unmeasured(self):
         report = {"cases": 100, "parsed": 100, "fully_correct": 95,
                   "incorrect_proposals": 0, "forbidden_kind_hits": 0}
