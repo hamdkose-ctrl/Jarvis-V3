@@ -302,6 +302,44 @@ class DesktopObservationTests(unittest.TestCase):
                 device.activate_packaged_window(binding, admit=lambda _: False)
             native.assert_not_called()
 
+    def test_notepad_return_rejects_ambiguity_and_lost_gui_foreground(self):
+        from dataclasses import replace
+        app = desktop.PACKAGED_APPLICATIONS["notepad"]
+        first = replace(observation(handle=101), application_model_id=app)
+        second = replace(observation(handle=102), application_model_id=app)
+        source = observation(handle=202, pid=desktop.os.getpid())
+        windows = {101: first, 102: second, 202: source}
+        focus = 202
+        device = desktop.WindowsDevice()
+        with (patch.object(desktop, "_inspect_window", side_effect=lambda h, **_: windows.get(h)),
+              patch.object(desktop, "_foreground_handle", side_effect=lambda: focus),
+              patch.object(desktop, "_enumerate_handles", return_value=(101, 102, 202)) as handles,
+              patch.object(desktop, "_activate_window_once") as native):
+            with self.assertRaisesRegex(OSError, "ambiguous"):
+                device.notepad_return_binding(202)
+            handles.return_value = (101, 202)
+            binding = device.notepad_return_binding(202)
+
+            def lose_focus(_):
+                nonlocal focus
+                focus = 303
+                return True
+
+            with self.assertRaisesRegex(OSError, "changed during admission"):
+                device.activate_packaged_window(binding, admit=lose_focus)
+            native.assert_not_called()
+
+            focus = 202
+
+            def switch(handle):
+                nonlocal focus
+                focus = handle
+                return True
+
+            native.side_effect = switch
+            self.assertTrue(device.activate_packaged_window(binding, admit=lambda _: True))
+            native.assert_called_once_with(101)
+
     def test_activate_hosted_calculator_never_accepts_a_replaced_or_ambiguous_child(self):
         from dataclasses import replace
         from unittest.mock import Mock

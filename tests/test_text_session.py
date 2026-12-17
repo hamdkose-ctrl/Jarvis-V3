@@ -60,6 +60,57 @@ class PersonalLaunchTests(unittest.TestCase):
 
 
 class DesktopSessionTests(unittest.TestCase):
+    def test_explicit_notepad_return_uses_current_desktop_session_once(self):
+        from unittest.mock import Mock
+
+        class Desktop:
+            def __init__(self):
+                self.ui = DesktopSession(Mock())
+                self.ui.root.wm_frame.return_value = "0x40"
+                self.replies = []
+
+            def configure(self, text_origin, voice_origin, *_):
+                self.ui._text_origin = text_origin
+                self.assertions = (self.ui._return_to_notepad(), self.ui._return_to_notepad())
+
+            def requests(self):
+                item = self.ui._requests.get_nowait()
+                return iter((item, item))
+
+            def reply(self, text, spoken):
+                self.replies.append(text)
+
+            def after_render(self, callback):
+                callback()
+
+            working = request_status = Mock()
+
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            desktop = Desktop()
+            profile = ProfilePaths(Path(tmp) / "fixture")
+            conversation = Memory(profile).create_conversation(datetime.now(timezone.utc))
+            with (patch("jarvis.__main__.WindowsDevice") as device,
+                  patch("jarvis.__main__.brain_decide") as brain):
+                native = device.return_value
+                native.notepad_return_binding.return_value = "bound"
+                def activate(value, *, admit):
+                    self.assertEqual(value, "bound")
+                    self.assertTrue(admit("verified native target"))
+                    return "verified native target"
+                native.activate_packaged_window.side_effect = activate
+                code = text_session(profile, perf_counter(), hub=None, desktop=desktop,
+                                    conversation_id=conversation)
+            self.assertEqual(code, 0)
+            self.assertEqual(desktop.assertions, (True, False))
+            native.notepad_return_binding.assert_called_once_with(64)
+            native.activate_packaged_window.assert_called_once()
+            brain.assert_not_called()
+            (turn,) = Memory(profile).history(conversation)
+            self.assertEqual(turn.request.session_id, desktop.ui._text_origin.session_id)
+            self.assertIs(turn.request.source, RequestSource.UI)
+            self.assertIsNotNone(turn.reply)
+            self.assertEqual(len(desktop.replies), 1)
+
     def test_delivery_ack_follows_visible_message_even_with_full_history(self):
         from unittest.mock import Mock
         ui = DesktopSession(Mock())

@@ -130,7 +130,8 @@ class ConversationView:
     Destroy/recreate binding on authenticated scope change.
     """
     def __init__(self, parent, *, profile_id: str, session_id: str,
-                 submit: Callable[[str], bool], control: Callable[[Control], None]):
+                 submit: Callable[[str], bool], control: Callable[[Control], None],
+                 return_to_notepad: Callable[[], bool] | None = None):
         import tkinter as tk
         from tkinter import ttk
         self.binding = ViewBinding(profile_id, session_id)
@@ -167,6 +168,11 @@ class ConversationView:
         for button in (self.capture, self.stop, self.mute):
             button.pack(side='left', padx=(0, 6))
             button.state(['disabled'])
+        self.notepad = None
+        if return_to_notepad is not None:
+            self.notepad = ttk.Button(controls, text='Not Defteri\u2019ne d\u00f6n', command=return_to_notepad)
+            self.notepad.pack(side='left', padx=(0, 6))
+            self.notepad.state(['disabled'])
         self.entry.state(['disabled'])
         self.send.state(['disabled'])
 
@@ -207,7 +213,10 @@ class ConversationView:
             self.history.configure(state='disabled')
             self.history.see('end')
         self.entry.state(['!disabled'])
-        self.send.state(['!disabled'] if request_available(snapshot) else ['disabled'])
+        availability = ['!disabled'] if request_available(snapshot) else ['disabled']
+        self.send.state(availability)
+        if self.notepad is not None:
+            self.notepad.state(availability)
         self.capture.configure(text='Konuşmayı bitir' if snapshot.capture_open else 'Konuş')
         self.mute.configure(text='Sesi aç' if snapshot.muted else 'Sesi kapat')
         for button, control in (

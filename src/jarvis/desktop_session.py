@@ -2,13 +2,22 @@
 
 from collections import deque
 from concurrent.futures import Future
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from queue import Queue, SimpleQueue
 from threading import Event, Lock, RLock, Thread
 from uuid import uuid4
 
 from .conversation_view import Activity, Control, ConversationView, Message, Snapshot, Speaker
+from .request import Request, RequestSource, UIInput
+from .windows_worker import WINDOW_ACTIVATE
 from .voice_input import VoiceInputError, capture, open_microphone
+
+
+@dataclass(frozen=True)
+class DesktopWindowReturn:
+    request: Request
+    source_window: int
 
 
 class DesktopSession:
@@ -88,6 +97,17 @@ class DesktopSession:
         self._status = ""
         self._busy = True
         self._requests.put(request)
+        return True
+
+    def _return_to_notepad(self):
+        if self._closed.is_set() or self._busy or self._capture_stop is not None:
+            return False
+        source_window = int(self.root.wm_frame(), 0)
+        origin = replace(self._text_origin, source=RequestSource.UI)
+        request = origin.create(uuid4().hex, datetime.now(timezone.utc), ui=UIInput(WINDOW_ACTIVATE))
+        self._status = ""
+        self._busy = True
+        self._requests.put(DesktopWindowReturn(request, source_window))
         return True
 
     def _capture(self, stop, ready):
@@ -178,7 +198,7 @@ class DesktopSession:
             self._text_origin, self._voice_origin, self._output, self._microphone, history = value
             self.view = ConversationView(
                 self.root, profile_id=self._text_origin.profile_id, session_id=self._text_origin.session_id,
-                submit=self._submit, control=self._control,
+                submit=self._submit, control=self._control, return_to_notepad=self._return_to_notepad,
             )
             self.view.frame.pack(fill="both", expand=True)
             for turn in history:

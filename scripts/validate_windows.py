@@ -119,6 +119,8 @@ REQUIRED_TESTS = frozenset({
     "test_scheduler.SchedulerExecutionTests.test_wrong_effect_target_cannot_confirm_an_admitted_operation",
     "test_scheduler.SchedulerExecutionTests.test_revised_unknown_step_keeps_original_operation_for_read_only_probe",
     "test_text_session.DesktopSessionTests.test_delivery_ack_follows_visible_message_even_with_full_history",
+    "test_text_session.DesktopSessionTests.test_explicit_notepad_return_uses_current_desktop_session_once",
+    "test_desktop_observation.DesktopObservationTests.test_notepad_return_rejects_ambiguity_and_lost_gui_foreground",
     "test_text_session.TextSessionTests.test_resume_renders_pending_reply_once_without_replaying_the_effect",
     "test_application.ApplicationTests.test_direct_unadmitted_claim_never_reports_success",
     "test_worker.WorkerTests.test_reference_requires_openable_scoped_domain_evidence",

@@ -35,7 +35,7 @@ INVOKE_CALCULATOR_DIGIT = "pc.invoke_calculator_digit"
 _VERIFY_PACKAGED_FOREGROUND = "pc.verify_foreground_app"
 _WINDOW_IDENTIFY = "pc.identify_foreground_window"
 _WINDOW_SWITCH_IDENTIFY = "pc.identify_switch_window"
-_WINDOW_ACTIVATE = "pc.activate_window"
+WINDOW_ACTIVATE = "pc.activate_window"
 SWITCH_FOCUS_REQUIRED = "windows_switch_focus_required"
 _WINDOW_MINIMIZE = "pc.minimize_window"
 _WINDOW_RESTORE = "pc.restore_window"
@@ -44,7 +44,7 @@ _MENU_EXPAND = "pc.expand_foreground_menu"
 _BOX_IDENTIFY = "pc.identify_foreground_box"
 _BOX_CHECK = "pc.check_foreground_box"
 _TYPED_OBSERVATIONS = frozenset((_FOREGROUND_IDENTIFY, _FIELD_IDENTIFY, _MENU_IDENTIFY, _BOX_IDENTIFY, _BUTTON_IDENTIFY))
-_TYPED_EFFECTS = frozenset((_FOREGROUND_SELECT, FOREGROUND_WRITE, FOREGROUND_FORM, _FIELD_COPY, _MENU_EXPAND, _BOX_CHECK, FOREGROUND_INVOKE, INVOKE_CALCULATOR_DIGIT, SAVE_NEW_TEXT, _WINDOW_MINIMIZE, _WINDOW_RESTORE, _WINDOW_ACTIVATE, _RENAME_TEXT_FILE))
+_TYPED_EFFECTS = frozenset((_FOREGROUND_SELECT, FOREGROUND_WRITE, FOREGROUND_FORM, _FIELD_COPY, _MENU_EXPAND, _BOX_CHECK, FOREGROUND_INVOKE, INVOKE_CALCULATOR_DIGIT, SAVE_NEW_TEXT, _WINDOW_MINIMIZE, _WINDOW_RESTORE, WINDOW_ACTIVATE, _RENAME_TEXT_FILE))
 _TYPED_ONLY = _TYPED_OBSERVATIONS | _TYPED_EFFECTS | {VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY,
                                                       _VERIFY_PACKAGED_FOREGROUND, _WINDOW_IDENTIFY, _WINDOW_SWITCH_IDENTIFY}
 _DESKTOP_EFFECTS = _TYPED_EFFECTS | {"pc.open_app", "pc.close_app"}
@@ -172,7 +172,7 @@ _CAPABILITIES = (
                 _PACKAGED_APP, ValueKind.TEXT, EffectKind.READ_ONLY),
     _capability(_WINDOW_SWITCH_IDENTIFY, "Identify one foreground packaged switch target",
                 _PACKAGED_APP, ValueKind.TEXT, EffectKind.READ_ONLY),
-    _capability(_WINDOW_ACTIVATE, "Activate only an explicitly bound Windows window",
+    _capability(WINDOW_ACTIVATE, "Activate only an explicitly bound Windows window",
                 _CONTROL_ID, ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
     _capability(_WINDOW_MINIMIZE, "Minimize an explicitly identified Windows window",
                 _CONTROL_ID, ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
@@ -349,7 +349,7 @@ class WindowsWorker:
                     attempted, admitted_target = True, target
                     return True
 
-                if key == _WINDOW_ACTIVATE:
+                if key == WINDOW_ACTIVATE:
                     selected = self.device.activate_packaged_window(value, admit=authorize_selection)
                 elif key in (_WINDOW_MINIMIZE, _WINDOW_RESTORE):
                     selected = self.device.set_packaged_window_state(
@@ -459,7 +459,7 @@ class WindowsWorker:
                     break
             return failure("windows_window_state_unknown", uncertain=attempted)
         except ForegroundSwitchDeclined:
-            if key == _WINDOW_ACTIVATE and attempted:
+            if key == WINDOW_ACTIVATE and attempted:
                 return failure(SWITCH_FOCUS_REQUIRED)
             return failure("windows_effect_unknown", uncertain=attempted)
         except (OSError, ValueError):

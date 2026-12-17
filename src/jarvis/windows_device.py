@@ -1142,10 +1142,42 @@ class WindowsDevice:
         issued = int(time())
         return f"{issued}.{frame.identity.handle}.{self._switch_window_digest(issued, frame, child)}"
 
+    @staticmethod
+    def _own_foreground(handle):
+        window = _inspect_window(handle, details=False) if _foreground_handle() == handle else None
+        if window is None or window.identity.pid != os.getpid() or _foreground_handle() != handle:
+            raise OSError("Jarvis window is no longer foreground")
+        return window.identity
+
+    def notepad_return_binding(self, source):
+        initial = self._own_foreground(source)
+        found = []
+        for handle in _enumerate_handles():
+            try:
+                target = self._packaged_target("notepad", handle, observe_hosted=False)
+            except OSError:
+                continue
+            found.append(target)
+            if len(found) > 1:
+                raise OSError("ambiguous Notepad windows")
+        if not found or self._own_foreground(source) != initial:
+            raise OSError("Notepad target or source unavailable")
+        frame, child = found[0]
+        issued = int(time())
+        digest = self._switch_window_digest(issued, frame, child)
+        return f"notepad|{issued}.{frame.identity.handle}.{digest}|{source}"
+
     def activate_packaged_window(self, binding, *, admit):
         app, sep, token = binding.partition("|")
         if not sep or app not in PACKAGED_APPLICATIONS:
             raise ValueError("invalid switch binding")
+        token, source_separator, required_source = token.partition("|")
+        source_identity = None
+        if source_separator:
+            if (app != "notepad" or not required_source.isascii()
+                    or not required_source.isdecimal() or not 1 <= len(required_source) <= 19):
+                raise ValueError("invalid source window")
+            source_identity = self._own_foreground(int(required_source))
         issued, handle, digest = parse_window_token(token)
         if not 0 <= int(time()) - issued <= _CONTROL_OBSERVATION_LIFETIME:
             raise OSError("switch binding expired")
@@ -1159,12 +1191,16 @@ class WindowsDevice:
         source = _foreground_handle()
         if not source:
             raise OSError("foreground is unavailable")
+        if source_identity is not None and source != source_identity.handle:
+            raise OSError("source window changed")
         original = read_target()
         identity = json.dumps([_packaged_window_identity(original[0]), digest], separators=(",", ":"))
         if not admit(identity):
             raise OSError("switch was not admitted")
         if _foreground_handle() != source or read_target() != original or _foreground_handle() != source:
             raise OSError("foreground or switch target changed during admission")
+        if source_identity is not None and self._own_foreground(source) != source_identity:
+            raise OSError("source identity changed during admission")
         if not 0 <= int(time()) - issued <= _CONTROL_OBSERVATION_LIFETIME:
             raise OSError("switch binding expired during admission")
         if source == handle:

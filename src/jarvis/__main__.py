@@ -32,10 +32,11 @@ from .decision import ActionProposal, Argument, BrainDecision, DecisionKind, Goa
 from .plan_model import PlanUnavailable, propose_plan
 from .resource_probe import WindowsResourceProbe
 from .scheduler import SchedulerSession
+from .desktop_session import DesktopWindowReturn
 from .windows_device import WindowsDevice
 from .windows_worker import (FOREGROUND_FORM, FOREGROUND_INVOKE, FOREGROUND_WRITE,
                              INVOKE_CALCULATOR_DIGIT, SAVE_NEW_TEXT, SWITCH_FOCUS_REQUIRED,
-                             VERIFY_CALCULATOR_DISPLAY, VERIFY_TEXT_FILE, WindowsWorker)
+                             VERIFY_CALCULATOR_DISPLAY, VERIFY_TEXT_FILE, WINDOW_ACTIVATE, WindowsWorker)
 from .worker import describe as step_describe, execute
 from .permission import apply as permission_apply
 from .credentials import CredentialError, ProfileSecrets
@@ -302,6 +303,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
     source = RequestSource.VOICE if voice_model_dir is not None else RequestSource.TEXT
     text_origin = RequestOrigin(session_id, "local", profile.root.name, RequestSource.TEXT)
     voice_origin = RequestOrigin(session_id, "local", profile.root.name, RequestSource.VOICE)
+    ui_origin = replace(text_origin, source=RequestSource.UI)
     origin = voice_origin if source is RequestSource.VOICE else text_origin
     scope = TrustedScope(origin.profile_id, origin.session_id, origin.owner_id)
     worker = WindowsWorker(WindowsDevice())
@@ -346,6 +348,16 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
             goal_core.presented(state)
         else:
             desktop.after_render(lambda: goal_core.presented(state))
+
+    def publish_direct(log, request, proposal, direct_catalog, request_origin, received, *, speak=True):
+        direct = (None if direct_catalog.hub.get(proposal.capability_id).effect_kind is EffectKind.READ_ONLY
+                  else (goal_core, conversation_id, request_origin))
+        response, receipt, recorded = report_core_verdict(
+            log, Instruction(request, proposal), direct_catalog, scope, received,
+            workers=worker.registry, verifiers=worker.verifiers, on_working=on_working, direct=direct)
+        publish(request, response, receipt, speak=speak)
+        if recorded is not None:
+            acknowledge(recorded)
 
     def show_notice(message, state=None):
         print("JARVIS: " + message, flush=True)
@@ -415,14 +427,27 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
             for item in requests:
                 received = perf_counter()
                 captured = type(item) is FinalSpeech and voice_model_dir is not None
-                request = request_from_final(item, voice_origin) if captured else item
-                request_origin = voice_origin if request.source is RequestSource.VOICE else text_origin
+                notepad_return = desktop is not None and type(item) is DesktopWindowReturn
+                request = (item.request if notepad_return else
+                           request_from_final(item, voice_origin) if captured else item)
+                request_origin = (ui_origin if notepad_return else
+                                  voice_origin if request.source is RequestSource.VOICE else text_origin)
                 if conversation_id is None:
                     conversation_id = memory.create_conversation(request.created_at)
                     print(f"JARVIS: Konuşma: {conversation_id}", flush=True)
                 if not memory.record_request(conversation_id, request, origin=request_origin):
                     record(log, session_id, "request.replayed", "not_processed", received,
                            request=request, error_code="request.duplicate")
+                    continue
+                if notepad_return:
+                    record(log, session_id, "request.received", "ok", received, request=request)
+                    try:
+                        binding = worker.device.notepad_return_binding(item.source_window)
+                    except OSError:
+                        publish(request, "Not Defteri\u2019ne d\u00f6n\u00fclemedi. Jarvis \u00f6ndeyken yaln\u0131zca bir Not Defteri penceresi a\u00e7\u0131k olmal\u0131.", speak=False)
+                        continue
+                    publish_direct(log, request, control_proposal(WINDOW_ACTIVATE, binding),
+                                   worker.typed_catalog, ui_origin, received, speak=False)
                     continue
                 # A context-free protocol command cannot consume a pending question.
                 reflex_started = perf_counter()
@@ -443,16 +468,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             response = "JARVIS sesi kapatıldı."
                         publish(request, response, speak=False)
                     else:
-                        control = Instruction(request, proposal)
-                        response, receipt, recorded = report_core_verdict(
-                            log, control, catalog, scope, received, workers=worker.registry,
-                            verifiers=worker.verifiers, on_working=on_working,
-                            direct=(None if catalog.hub.get(proposal.capability_id).effect_kind is EffectKind.READ_ONLY
-                                    else (goal_core, conversation_id, request_origin)),
-                        )
-                        publish(request, response, receipt)
-                        if recorded is not None:
-                            acknowledge(recorded)
+                        publish_direct(log, request, proposal, catalog, request_origin, received)
                     continue
                 recorded = None
                 cards, more, questions, goal_store_failed = (), False, (), False
