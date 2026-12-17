@@ -43,6 +43,7 @@
 - Gerçek Windows tarayıcısında IANA sayfasının RFC 2606 atfı doğrulandı. Atıf bağlantısı açılmadan iki belge okundu; yayın ve güncelleme tarihleri ayrı, ikinci bağımsız teyit yok. 162 ilgili yerel test başarılı. Anlamsal destek/çelişki ve kaynak güveni açık.
 - Ayni konuyu ve UTC olay zamanini acik yazan tipli kaynak kayitlarinda, ayni birimde farkli sayi veya true/false ayrimi iki birebir alintiyla gosteriliyor. Farkli zaman, birim, desteklenmeyen serbest metin veya okunamayan kaynakta kesin celiski yok. Kontrollu Windows yazi yolu 6/6, ilgili regresyon 163/163; serbest metin anlami ve gercek bagimsiz kaynak celiskisi henuz kabul edilmedi.
 - Serbest metin icin yalniz acik secilmis yerel model, iki mevcut birebir alintiyla olasi celiski onerebilir; uzak yol yok. Uydurulan veya yer degistiren alinti, farkli olay tarihleri ve eksik kaynakla sonuc uretilmiyor. Windows'ta kontrollu model ve normal yazi girisi gecti (108 ilgili test). Yerel model yolu bu oturumda yapilandirilmadigi icin gercek model anlami ve bagimsiz kaynak celiskisi kabul edilmedi.
+- Canli Windows laboratuvari (cevrimdisi Vulkan b13344, sentetik kaynaklar; dagitim motoru degil): Tigin ilk istemde 1/3 celiski buldu. Sabit dosya ozeti dogrulanan Qwen 7B ilk istemde 3/3 buldu ama 5 karsit durumun 3'unde yanlis uyari verdi. Daha temkinli istem 12 ornekte 8/8 karsit durumda yanlis uyari vermedi, 4 gercek celiskinin 2'sini kacirdi. Diger sayisal istem 1/4 ile reddedildi. Tam yerel dagitim ve gercek bagimsiz belgelerdeki anlamsal celiski henuz kabul edilmedi.
 
 ## 13 — kapanış kabulü
 
