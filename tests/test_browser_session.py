@@ -16,6 +16,37 @@ class OwnedBrowserTests(unittest.TestCase):
         self.page.is_closed.return_value = False
         self.cdp = self.context.new_cdp_session.return_value
 
+    def test_public_read_never_follows_redirects_or_renders_oversize_data(self):
+        from jarvis import browser_session as reader
+
+        for status, media, encoding, body in (
+            (302, "text/html", "identity", b"redirect"),
+            (200, "application/octet-stream", "identity", b"unsupported"),
+            (200, "text/html", "gzip", b"unsupported"),
+            (200, "text/html", "identity", b"x" * (reader._MAX_BYTES + 1)),
+        ):
+            with self.subTest(status=status, media=media, encoding=encoding, size=len(body)):
+                with patch.object(reader, "HTTPSConnection") as open_http, \
+                        patch.object(reader, "open_isolated_browser") as chrome:
+                    conn = open_http.return_value
+                    response = conn.getresponse.return_value.__enter__.return_value
+                    response.status = status
+                    response.headers.get_content_type.return_value = media
+                    response.headers.get.return_value = encoding
+                    response.read.return_value = body
+                    with self.assertRaises(OSError):
+                        reader._read_public_excerpt(reader._PUBLIC_URL)
+                    open_http.assert_called_once_with("www.iana.org", timeout=8)
+                    conn.request.assert_called_once_with("GET", "/help/example-domains",
+                                                         headers={"Accept": "text/html", "Accept-Encoding": "identity"})
+                    chrome.assert_not_called()
+                    conn.close.assert_called_once_with()
+                    if status == 200 and media == "text/html" and encoding == "identity":
+                        response.read.assert_called_once_with(reader._MAX_BYTES + 1)
+                    else:
+                        response.read.assert_not_called()
+
+
     def test_single_owned_profile_and_exact_cleanup(self):
         state = DocumentState("frame", "loader", "about:blank", "complete")
         with (patch("jarvis.browser_session._playwright", return_value=self.manager),

@@ -191,6 +191,70 @@ class DesktopSessionTests(unittest.TestCase):
                                 "short_lived_binding", "second_binding", "Private synthetic window"):
                     self.assertNotIn(private, repr(turn) + out.getvalue())
 
+    def test_written_public_read_requires_exact_url_and_keeps_excerpt_local(self):
+        from unittest.mock import Mock
+
+        url = "https://www.iana.org/help/example-domains"
+        key = "web.read_public_page"
+        quote = "Synthetic page text is local only."
+        route = ModelRoute("fixture", "local-test", ModelAccess.LOCAL)
+        cases = (
+            ("Sayfayı oku: " + url, url, quote, True),
+            ("Bu sayfayı oku.", url, quote, False),
+            ("Sayfayı oku: " + url + "?token=fixture", url, quote, False),
+            ("Sayfayı oku: " + url, "https://other.invalid/", quote, False),
+            ("Sayfayı oku: " + url, url, OSError("fixture error"), True),
+        )
+        for request_text, proposed_url, response, called in cases:
+            with self.subTest(request_text=request_text, proposed_url=proposed_url, response=response), \
+                    tempfile.TemporaryDirectory() as root, redirect_stdout(io.StringIO()) as out:
+                profile = ProfilePaths(Path(root) / "fixture")
+                desktop = DesktopSession(Mock())
+                desktop.view = Mock()
+                memory = Memory(profile)
+                conversation = memory.create_conversation(datetime.now(timezone.utc))
+                calls = []
+
+                class Model:
+                    async def generate(self, route, call, *, credential):
+                        calls.append("\n".join(part.text for part in call.messages))
+                        decision = dict(kind="task", intent=request_text, relation="new", task_shape="direct",
+                                        domain_id="web", expert_id="web", references=[], missing_fields=[],
+                                        memory_question=False, reply="Do not use model text as evidence",
+                                        action=dict(capability_id=key, arguments=[
+                                            dict(name="url", value=proposed_url)]))
+                        return ModelReply(route.model_id, json.dumps(dict(
+                            schema_version=1, kind="brain_decision", payload=decision)))
+
+                def configure(text_origin, *_):
+                    desktop._text_origin = text_origin
+
+                def requests():
+                    self.assertTrue(desktop._submit(request_text))
+                    yield desktop._requests.get_nowait()
+
+                desktop.configure = configure
+                desktop.requests = requests
+                hub = ProviderHub((ProviderBinding(route, Model(), (ModelClass.BRAIN,)),))
+                from jarvis import browser_session
+                read = Mock(side_effect=response) if isinstance(response, OSError) else Mock(return_value=response)
+                with patch.object(browser_session, "_read_public_excerpt", new=read, create=True):
+                    self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop,
+                                                  route=route, conversation_id=conversation), 0)
+                self.assertEqual(read.call_count, int(called))
+                if called:
+                    read.assert_called_once_with(url)
+                self.assertEqual(len(calls), 1)
+                observed = []
+                while not desktop._events.empty():
+                    kind, value = desktop._events.get_nowait()
+                    if kind == "reply":
+                        observed.append(value)
+                self.assertEqual(any(quote in value and url in value for value in observed),
+                                 called and response == quote)
+                self.assertNotIn(quote, repr(memory.history(conversation)) + out.getvalue() + calls[0])
+
+
     def test_written_browser_check_verifies_only_an_isolated_blank_page(self):
         from contextlib import contextmanager
         from types import SimpleNamespace

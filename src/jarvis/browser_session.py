@@ -1,23 +1,34 @@
 """Own one isolated Chromium context for the first read-only browser slice.
 
 The caller never receives a CDP transport or a mutable Playwright page. No
-personal profile, existing debug port, external navigation or page effect.
+personal profile, existing debug port, or mutable page effect. A verified
+public snapshot is rendered offline; Chrome itself never connects to the site.
 """
 
 import asyncio
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
+from hashlib import sha256
+from http.client import HTTPException, HTTPSConnection
+import re
 from threading import Lock, current_thread
 
-from .browser_observation import observe_document
-from .capability import Capability, CapabilityHub, EffectKind, Support, ValueKind
+from .browser_observation import observe_document, observe_public_region
+from .capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
 from .catalog import Catalog, CatalogEntry
 from .core import Instruction
-from .decision import ActionProposal
+from .datapolicy import contains_secret
+from .decision import ActionProposal, Argument
 from .request import ContextReference, RequestSource
 from .runtime import EffectState, ResultStatus, RuntimeProblem, WorkerResult
+from .web_evidence import bind_excerpt
 
 
 _BROWSER_OWNER = Lock()
+_PUBLIC_HOST = 'www.iana.org'
+_PUBLIC_PATH = '/help/example-domains'
+_PUBLIC_URL = 'https://' + _PUBLIC_HOST + _PUBLIC_PATH
+_MAX_BYTES = 64 * 1024
+_MAX_QUOTE = 320
 
 
 def _playwright():
@@ -41,16 +52,38 @@ class _OwnedPage:
 
     def document(self):
         """Read the live document identity on the owning thread only."""
+        self._require_live()
+        return observe_document(self._cdp)
+
+    def public_excerpt(self):
+        document = self.document()
+        if document.url != _PUBLIC_URL or document.ready_state != "complete":
+            raise ValueError("public document identity unverified")
+        observation = observe_public_region(self._cdp, expected=document, region="article", max_chars=16_384)
+        start = len(observation.text) - len(observation.text.lstrip())
+        words = tuple(re.finditer(r"\S+", observation.text[start:start + _MAX_QUOTE]))[:20]
+        if not words:
+            raise ValueError("no readable text")
+        if (start + words[-1].end() < len(observation.text)
+                and not observation.text[start + words[-1].end()].isspace()):
+            words = words[:-1]
+        if not words:
+            raise ValueError("no complete readable text")
+        end = start + words[-1].end()
+        quote = observation.text[start:end]
+        bind_excerpt(observation, start, end, quote)
+        return quote
+
+    def _require_live(self):
         if not self._live or current_thread() is not self._owner:
             raise OSError("Browser observation is outside its owning scope")
         if self._page.is_closed():
             raise OSError("Browser page is closed")
-        return observe_document(self._cdp)
-
-
 @contextmanager
-def open_isolated_browser():
-    """Open an offline empty Chrome session, and release all resources on exit."""
+def open_isolated_browser(*, snapshot=None):
+    """Own offline Chrome for one blank page or the fixed public snapshot."""
+    if snapshot is not None and (type(snapshot) is not bytes or not 0 < len(snapshot) <= _MAX_BYTES):
+        raise ValueError("invalid public snapshot")
     with ExitStack() as resources:
         if not _BROWSER_OWNER.acquire(blocking=False):
             raise OSError("An isolated browser already has an owner")
@@ -61,10 +94,23 @@ def open_isolated_browser():
             args=["--disable-background-networking"])
         resources.callback(browser.close)
         context = browser.new_context(
-            offline=True, accept_downloads=False, service_workers="block")
+            offline=True, accept_downloads=False, service_workers="block", java_script_enabled=False)
         resources.callback(context.close)
-        context.route("**/*", lambda route: route.abort())
         page = context.new_page()
+
+        def route_snapshot(route):
+            if (snapshot is None or route.request.method != "GET" or route.request.url != _PUBLIC_URL
+                    or not route.request.is_navigation_request() or route.request.frame != page.main_frame):
+                route.abort()
+                return
+            route.fulfill(status=200, body=snapshot, headers={
+                "content-type": "text/html; charset=utf-8",
+                "content-security-policy": "default-src 'none'; base-uri 'none'; form-action 'none'",
+            })
+
+        context.route("**/*", route_snapshot)
+        if snapshot is not None:
+            page.goto(_PUBLIC_URL, wait_until="load", timeout=5_000)
         cdp = context.new_cdp_session(page)
         resources.callback(cdp.detach)
         owned = _OwnedPage(page, cdp)
@@ -79,51 +125,105 @@ BROWSER_CHECK = Capability(
 )
 
 
+BROWSER_READ = Capability(
+    "web.read_public_page", "web", "web",
+    "Read this one public IANA page only if its exact URL was supplied: " + _PUBLIC_URL,
+    Support.SUPPORTED, (ArgumentSpec("url", ValueKind.TEXT),), ValueKind.TEXT, EffectKind.READ_ONLY,
+)
+_BROWSER_CAPABILITIES = (BROWSER_CHECK, BROWSER_READ)
+
+
+def _allowed_proposal(request, proposal):
+    if request.source is not RequestSource.TEXT:
+        return False
+    if proposal == ActionProposal(BROWSER_CHECK.capability_id, ()):
+        return True
+    return (proposal == ActionProposal(BROWSER_READ.capability_id, (Argument("url", _PUBLIC_URL),))
+            and request.text is not None
+            and _PUBLIC_URL in (token.strip('<>()"\'') for token in request.text.split()))
+
+
 def with_browser_check(catalog):
-    """Add a desktop-only proposal to the existing catalog, not the plan catalog."""
-    summary = CatalogEntry(BROWSER_CHECK.capability_id, "Çevrimdışı tarayıcı denetimi", BROWSER_CHECK.summary)
+    """Add desktop-only reads to the existing catalog, not the plan catalog."""
+    entries = tuple(CatalogEntry(c.capability_id, c.capability_id, c.summary) for c in _BROWSER_CAPABILITIES)
+
     def bind_input(request, proposal):
-        if request.source is RequestSource.TEXT and proposal == ActionProposal(BROWSER_CHECK.capability_id, ()):
+        if _allowed_proposal(request, proposal):
             return Instruction(request, proposal)
         return catalog.bind_input(request, proposal) if catalog.bind_input is not None else None
 
-    return Catalog(CapabilityHub(catalog.hub.capabilities + (BROWSER_CHECK,)), catalog.entries + (summary,),
+    return Catalog(CapabilityHub(catalog.hub.capabilities + _BROWSER_CAPABILITIES), catalog.entries + entries,
                    bind_input=bind_input)
 
 
-def _evidence(correlation):
-    return (ContextReference("browser_observation", correlation.attempt_id),)
+def _read_public_excerpt(url):
+    """A single fixed HTTPS GET without redirects, user data, cookies or browser egress."""
+    if url != _PUBLIC_URL:
+        raise ValueError("URL not supported")
+    try:
+        with closing(HTTPSConnection(_PUBLIC_HOST, timeout=8)) as connection:
+            connection.request("GET", _PUBLIC_PATH, headers={"Accept": "text/html",
+                                                              "Accept-Encoding": "identity"})
+            with connection.getresponse() as response:
+                if (response.status != 200 or response.headers.get_content_type() != "text/html"
+                        or response.headers.get("Content-Encoding", "identity").lower() != "identity"):
+                    raise OSError("unsupported public response")
+                body = response.read(_MAX_BYTES + 1)
+                if not 0 < len(body) <= _MAX_BYTES:
+                    raise OSError("public response size unverified")
+    except HTTPException as error:
+        raise OSError("public response unavailable") from error
+    with open_isolated_browser(snapshot=body) as browser:
+        return browser.public_excerpt()
+
+
+def _valid_excerpt(value):
+    return (type(value) is str and bool(value.strip()) and len(value) <= _MAX_QUOTE
+            and len(value.split()) <= 20 and not contains_secret(value))
+
+
+def _evidence(correlation, proposal, value):
+    data = repr((correlation.attempt_id, proposal.capability_id, proposal.arguments, value))
+    return (ContextReference("browser_observation", sha256(data.encode()).hexdigest()),)
 
 
 class BrowserWorker:
-    """Use Core's shared dispatch to verify one offline-owned blank document."""
+    """Run one authorized desktop read through Core's existing dispatch."""
 
     async def run(self, authorization, *, correlation):
-        return await asyncio.to_thread(self._check, authorization, correlation)
+        return await asyncio.to_thread(self._read, authorization, correlation)
 
     @staticmethod
-    def _check(authorization, correlation):
+    def _read(authorization, correlation):
         proposal = authorization.proposal
+
         def failure():
             return WorkerResult(correlation, proposal.capability_id, ResultStatus.FAILED, EffectState.NONE,
-                                problem=RuntimeProblem("browser_offline_session_unverified"),
+                                problem=RuntimeProblem("browser_read_unverified"),
                                 arguments=proposal.arguments)
-        if (authorization.correlation is not None or authorization.request.source is not RequestSource.TEXT
-                or authorization.capability != BROWSER_CHECK
-                or proposal != ActionProposal(BROWSER_CHECK.capability_id, ())):
+
+        if (authorization.correlation is not None or authorization.capability not in _BROWSER_CAPABILITIES
+                or not _allowed_proposal(authorization.request, proposal)):
             return failure()
         try:
-            with open_isolated_browser() as browser:
-                document = browser.document()
-                verified = document.url == "about:blank" and document.ready_state == "complete"
+            if authorization.capability == BROWSER_READ:
+                value = _read_public_excerpt(proposal.arguments[0].value)
+                if not _valid_excerpt(value):
+                    return failure()
+            else:
+                with open_isolated_browser() as browser:
+                    document = browser.document()
+                    value = document.url == "about:blank" and document.ready_state == "complete"
+                if not value:
+                    return failure()
         except (OSError, ValueError):
             return failure()
-        if not verified:
-            return failure()
         return WorkerResult(correlation, proposal.capability_id, ResultStatus.SUCCEEDED, EffectState.NONE,
-                            value=True, evidence=_evidence(correlation))
+                            value=value, evidence=_evidence(correlation, proposal, value), arguments=proposal.arguments)
 
     @staticmethod
     def verify(authorization, result):
-        return (authorization.capability == BROWSER_CHECK and result.value is True
-                and result.effect is EffectState.NONE and result.evidence == _evidence(result.correlation))
+        value_ok = (_valid_excerpt(result.value) if authorization.capability == BROWSER_READ
+                    else authorization.capability == BROWSER_CHECK and result.value is True)
+        return (value_ok and result.effect is EffectState.NONE
+                and result.evidence == _evidence(result.correlation, authorization.proposal, result.value))
