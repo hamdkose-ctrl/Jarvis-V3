@@ -6,6 +6,7 @@ public snapshot is rendered offline; Chrome itself never connects to the site.
 """
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing, contextmanager
 from hashlib import sha256
 from http.client import HTTPException, HTTPSConnection
@@ -30,7 +31,7 @@ from .decision import ActionProposal
 from .request import ContextReference, RequestSource
 from .runtime import EffectState, ResultStatus, RuntimeProblem, WorkerResult
 from .web_evidence import bind_excerpt
-from .youtube import read_video_identity, valid_title as _valid_video_title, video_id
+from .youtube import OwnedYouTubeWindow, read_video_identity, valid_title as _valid_video_title, video_id
 
 
 _BROWSER_OWNER = Lock()
@@ -290,10 +291,17 @@ YOUTUBE_IDENTIFY = Capability(
     "only when asked to identify or check it; never plays a video.",
     Support.SUPPORTED, (ArgumentSpec("url", ValueKind.TEXT),), ValueKind.TEXT, EffectKind.READ_ONLY,
 )
+YOUTUBE_OPEN = Capability(
+    "web.open_youtube_window", "web", "web",
+    "Open exactly the typed public YouTube video in a visible isolated Chrome window when asked. "
+    "This verifies the watch page, not playback. Does not control play, pause or seeking.",
+    Support.SUPPORTED, YOUTUBE_IDENTIFY.arguments, ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE,
+)
 _BROWSER_CAPABILITIES = (
     BROWSER_CHECK, BROWSER_READ, BROWSER_LINK, BROWSER_READ_LINK, BROWSER_SEARCH, BROWSER_SEARCH_RESULT,
-    BROWSER_FORM_DRAFT, BROWSER_TAB_READ, YOUTUBE_IDENTIFY,
+    BROWSER_FORM_DRAFT, BROWSER_TAB_READ, YOUTUBE_IDENTIFY, YOUTUBE_OPEN,
 )
+BROWSER_GUARDED_IDS = (BROWSER_FORM_DRAFT.capability_id, YOUTUBE_OPEN.capability_id)
 BROWSER_CAPABILITY_IDS = tuple(capability.capability_id for capability in _BROWSER_CAPABILITIES)
 
 
@@ -369,7 +377,7 @@ def _allowed_proposal(request, proposal):
         return True
     if proposal is None or not request.text:
         return False
-    if proposal.capability_id == YOUTUBE_IDENTIFY.capability_id:
+    if proposal.capability_id in (YOUTUBE_IDENTIFY.capability_id, YOUTUBE_OPEN.capability_id):
         if len(proposal.arguments) != 1 or proposal.arguments[0].name != "url":
             return False
         url = proposal.arguments[0].value
@@ -609,6 +617,8 @@ class BrowserWorker:
     """Run one authorized desktop read through Core's existing dispatch."""
 
     def __init__(self):
+        self._youtube_window = OwnedYouTubeWindow(_playwright)
+        self._youtube_executor = None
         self._search_lock = Lock()
         self._search_offer = None
 
@@ -641,10 +651,23 @@ class BrowserWorker:
         return await asyncio.to_thread(self._read, authorization, correlation)
 
     async def run_guarded(self, authorization, admit):
-        if (authorization.capability != BROWSER_FORM_DRAFT or authorization.correlation is None
-                or not callable(admit)):
-            raise ValueError("guarded browser form authorization required")
+        if (authorization.capability not in (BROWSER_FORM_DRAFT, YOUTUBE_OPEN)
+                or authorization.correlation is None or not callable(admit)):
+            raise ValueError("guarded browser authorization required")
+        if authorization.capability == YOUTUBE_OPEN:
+            if self._youtube_executor is None:
+                self._youtube_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="jarvis-youtube")
+            return await asyncio.get_running_loop().run_in_executor(
+                self._youtube_executor, self._read, authorization, authorization.correlation, admit)
         return await asyncio.to_thread(self._read, authorization, authorization.correlation, admit)
+
+    def close(self):
+        if self._youtube_executor is not None:
+            executor, self._youtube_executor = self._youtube_executor, None
+            try:
+                executor.submit(self._youtube_window.close).result()
+            finally:
+                executor.shutdown()
 
     def _read(self, authorization, correlation, admit=None):
         proposal = authorization.proposal
@@ -654,7 +677,7 @@ class BrowserWorker:
                                 problem=RuntimeProblem("browser_read_unverified"),
                                 arguments=proposal.arguments)
 
-        guarded = authorization.capability == BROWSER_FORM_DRAFT
+        guarded = authorization.capability in (BROWSER_FORM_DRAFT, YOUTUBE_OPEN)
         if (authorization.capability not in _BROWSER_CAPABILITIES
                 or (guarded and (authorization.correlation != correlation or not callable(admit)))
                 or (not guarded and authorization.correlation is not None)
@@ -663,7 +686,7 @@ class BrowserWorker:
         effect = EffectState.NONE
         target_evidence = ()
         try:
-            if authorization.capability == BROWSER_FORM_DRAFT:
+            if guarded:
                 args = {arg.name: arg.value for arg in proposal.arguments}
 
                 def record_target(target):
@@ -673,11 +696,14 @@ class BrowserWorker:
                     target_evidence = (effect_target(proposal, target),)
                     return True
 
-                with _open_public_snapshot(args["url"]) as browser:
-                    value = browser.fill_public_form(args["form"], args["label"], args["text"], record_target)
+                if authorization.capability == YOUTUBE_OPEN:
+                    value = self._youtube_window.show(args["url"], record_target)
+                else:
+                    with _open_public_snapshot(args["url"]) as browser:
+                        value = browser.fill_public_form(args["form"], args["label"], args["text"], record_target)
                 if value is None:
                     return WorkerResult(correlation, proposal.capability_id, ResultStatus.UNKNOWN, EffectState.UNKNOWN,
-                                        problem=RuntimeProblem("browser_form_unverified"), arguments=proposal.arguments)
+                                        problem=RuntimeProblem("browser_effect_unverified"), arguments=proposal.arguments)
                 if value is not True or not target_evidence:
                     return failure()
                 effect = EffectState.CONFIRMED
@@ -723,7 +749,7 @@ class BrowserWorker:
     @staticmethod
     def verify(authorization, result):
         effect = EffectState.NONE
-        if authorization.capability == BROWSER_FORM_DRAFT:
+        if authorization.capability in (BROWSER_FORM_DRAFT, YOUTUBE_OPEN):
             effect = EffectState.CONFIRMED
             value_ok = result.value is True
         elif authorization.capability == YOUTUBE_IDENTIFY:

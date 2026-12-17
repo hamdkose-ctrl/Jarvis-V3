@@ -31,7 +31,8 @@
 - Ilk adim: yazili istekte birebir YouTube video adresini guvenilir kimlige bagla ve acik basligini dogrula. Tek sabit YouTube HTTPS istegi; HTML oynatici calistirilmaz, hesap veya oynatma yok.
 - Kaynak: [YouTube IFrame Player API](https://developers.google.com/youtube/iframe_api_reference), [YouTube arama API](https://developers.google.com/youtube/data/reference/rest/v3/search/list). Sonraki adim: yalitimli gorunur oynatici ve dogru video kimligine bagli gercek durum. Platform engelinde basari/atlatma yok.
 - Yerel kimlik kabulü: resmi IFrame API ornegi M7lc1UVf-VE normal yazili Jarvis yolunda tek gercek YouTube istegiyle dogrulandi (kontrollu Brain). Farkli video, sahte alan, birden cok iframe ve modelin degistirdigi URL reddedildi; oynatici ve video sesi baslatilmadi. 182 ilgili Windows testi PASS.
-- Siradaki kesin adim: kullaniciya gorunur, hesapsiz ve ayri Chrome oynaticisini Core yetkisine bagla; once agirlikla gercek oynatma/duraklatma durumunu ve video kimligini olc. Sonra ileri alma ve arama. Canli oynatma, canli model ve CI henuz yok; 14.2 kapanmadi.
+- Oynatici penceresi: Jarvis yazili istekteki tam resmi YouTube adresini Core izniyle yeni, kullaniciya gorunur Chrome baglaminda acar. Kisisel profil yok; ikinci pencere, degistirilmis URL veya yonlendirme basarili sayilmaz. Yalniz sayfa acilisi kaniti; oynatma komutu veya otomatik oynatma ayari yok.
+- Test: kontrollu tarayici ve normal yazili akisla 186 yerel Windows testi PASS. Fiziksel pencere ve oynatma henuz olculmedi. Sonraki adim: gercek Chrome'da acilis, sonra platformun destekledigi video kimligi ve oynat/duraklat/ileri kontrolu. [YouTube kimlik ve gorunurluk kurallari](https://developers.google.com/youtube/terms/required-minimum-functionality) korunur; izin veya platform engelinde dur. 14.2 kapanmadi.
 
 ## 13 — kapanış kabulü
 

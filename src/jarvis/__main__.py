@@ -18,9 +18,9 @@ from time import perf_counter
 from uuid import uuid4
 
 from .browser_session import (
-    BROWSER_CAPABILITY_IDS, BROWSER_CHECK, BROWSER_FORM_DRAFT, BROWSER_LINK, BROWSER_READ_LINK,
+    BROWSER_CAPABILITY_IDS, BROWSER_CHECK, BROWSER_FORM_DRAFT, BROWSER_GUARDED_IDS, BROWSER_LINK, BROWSER_READ_LINK,
     BROWSER_SEARCH, BROWSER_SEARCH_RESULT, BROWSER_TAB_READ,
-    BrowserWorker, YOUTUBE_IDENTIFY, render_public_search, with_browser_check,
+    BrowserWorker, YOUTUBE_IDENTIFY, YOUTUBE_OPEN, render_public_search, with_browser_check,
 )
 from .youtube import canonical_video_url
 from .paths import ProfilePaths, development_profile
@@ -873,8 +873,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         if (browser_worker is not None and browser_check
                                 and decision.action.capability_id == BROWSER_SEARCH.capability_id):
                             browser_worker.clear_search_results()
-                        browser_form = (browser_check
-                                        and decision.action.capability_id == BROWSER_FORM_DRAFT.capability_id)
+                        browser_effect = (browser_check
+                                          and decision.action.capability_id in BROWSER_GUARDED_IDS)
                         action_catalog = brain_catalog if local_display or browser_check else catalog
                         instruction = (action_catalog.bind_input(request, decision.action)
                                        if action_catalog.bind_input is not None else None)
@@ -884,10 +884,10 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             log, decision, action_catalog, scoped, received,
                             workers=registered_workers, verifiers=registered_verifiers,
                             instruction=instruction, on_working=on_working,
-                            direct=(None if local_display or (browser_check and not browser_form)
+                            direct=(None if local_display or (browser_check and not browser_effect)
                                     else (goal_core, conversation_id, goal_origin)),
-                            can_apply=desktop.local_effect_allowed if browser_form else None,
-                            request_only=browser_form,
+                            can_apply=desktop.local_effect_allowed if browser_effect else None,
+                            request_only=browser_effect,
                         )
                         if local_display:
                             # This display is session-local, never a persisted or model-visible result.
@@ -898,6 +898,12 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             continue
                         if browser_check and decision.action.capability_id != BROWSER_CHECK.capability_id:
                             # Observed page contents are untrusted and stay outside memory, logs and model prompts.
+                            if decision.action.capability_id == YOUTUBE_OPEN.capability_id:
+                                message = ("YouTube sayfası ayrı Chrome penceresinde açıldı. Oynatma doğrulanmadı."
+                                           if receipt is not None else
+                                           "YouTube sayfasının açıldığı doğrulanamadı. Yeniden denenmedi.")
+                                desktop.reply(message, None)
+                                continue
                             if decision.action.capability_id == YOUTUBE_IDENTIFY.capability_id:
                                 if receipt is None:
                                     message = "YouTube videosu doğrulanamadı. Oynatma başlatılmadı."
@@ -979,8 +985,12 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
             try:
                 plans.close()
             finally:
-                if output is not None:
-                    output.stop()
+                try:
+                    if browser_worker is not None:
+                        browser_worker.close()
+                finally:
+                    if output is not None:
+                        output.stop()
         record(log, session_id, "application.stopped", "ok", started)
         print("JARVIS: Kapatıldı.", flush=True)
         return 0
