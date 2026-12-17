@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import hashlib
 import json
+import math
 import subprocess
 import sys
 from dataclasses import replace
@@ -349,6 +350,52 @@ async def run_case(hub, profile, route, case, now, *, catalog=None, catalog_retr
             "latency_ms": elapsed, "model_events": events}
 
 
+# Only infrastructure failures without a decoded decision may be retried.
+# Never retry a wrong semantic decision or malformed model output for a better score.
+RETRYABLE_CASE_ERRORS = frozenset((
+    ProviderProblem.TRANSIENT.value, ProviderProblem.UNAVAILABLE.value,
+    ProviderProblem.TIMEOUT.value,
+))
+STOP_CASE_ERRORS = frozenset((
+    ProviderProblem.RATE_LIMITED.value, ProviderProblem.CREDENTIAL_MISSING.value,
+    ProviderProblem.CREDENTIAL_STORE.value, ProviderProblem.AUTH_REJECTED.value,
+))
+MAX_CASE_RETRY_AFTER = 60
+
+
+def stop_measurement(row):
+    return (row.get("reason") in STOP_CASE_ERRORS
+            or (row.get("reason") in RETRYABLE_CASE_ERRORS
+                and (row.get("retry_after") or 0) > MAX_CASE_RETRY_AFTER))
+
+
+async def measure_case(hub, profile, route, case, now, *, retries, delay, **options):
+    """Measurement-only bounded recovery on the same route, never rescore a decision."""
+    rows = []
+    waited_ms = 0
+    for attempt in range(retries + 1):
+        row = await run_case(hub, profile, route, case, now, **options)
+        rows.append(row)
+        if (row["outcome"] != "error" or row.get("error") != "ProviderError"
+                or row.get("reason") not in RETRYABLE_CASE_ERRORS
+                or stop_measurement(row) or attempt == retries):
+            break
+        wait = max(1, delay, row.get("retry_after") or 0)
+        started = perf_counter()
+        await asyncio.sleep(wait)
+        waited_ms += round((perf_counter() - started) * 1000)
+    # One final scored row per case; keep all prior failure evidence and usage.
+    return {**rows[-1],
+            "case_attempts": [{key: item.get(key) for key in
+                               ("outcome", "error", "reason", "retry_after", "latency_ms")}
+                              | {"model_event_count": len(item["model_events"])}
+                              for item in rows],
+            "case_retry_wait_ms": waited_ms,
+            "final_attempt_latency_ms": rows[-1]["latency_ms"],
+            "latency_ms": sum(item["latency_ms"] for item in rows) + waited_ms,
+            "model_events": [event for item in rows for event in item["model_events"]]}
+
+
 def corpus_gate(report, *, complete_corpus):
     """Acceptance of these measured cases only, not product or device acceptance."""
     total = report["cases"]
@@ -398,6 +445,8 @@ async def main(argv=None):
                         help="With --catalog-check, test 200 cards and vary target position.")
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--delay", type=float, default=4.0)
+    parser.add_argument("--case-retries", type=int, choices=(0, 1, 2), default=1,
+                        help="Extra same-route attempts for infrastructure failures only (default: 1).")
     args = parser.parse_args(argv)
     if args.english_instructions and (args.catalog_check or args.communication_check or args.goal_check):
         parser.error("--english-instructions requires the general intent corpus")
@@ -407,8 +456,8 @@ async def main(argv=None):
         parser.error('--catalog-retrieval requires a large catalog and non-strict JSON mode')
     if args.large_catalog_position is not None and not args.catalog_check:
         parser.error("--large-catalog-position requires --catalog-check")
-    if args.limit < 0 or args.delay < 0:
-        parser.error("limit and delay must be nonnegative")
+    if args.limit < 0 or not math.isfinite(args.delay) or args.delay < 0:
+        parser.error("limit and delay must be finite and nonnegative")
     profile = development_profile()
     hub = provider_hub()
     route = hub.route_for(ModelClass.BRAIN, provider_id=args.provider, model_id=args.model)
@@ -434,15 +483,18 @@ async def main(argv=None):
         parser.error("empty corpus")
     for index, case in enumerate(cases[:args.limit or None]):
         if index:
-            await asyncio.sleep(args.delay)
-        result = await run_case(hub, profile, route, case, now, catalog=catalog, catalog_retrieval=args.catalog_retrieval,
-                                include_examples=not args.compact_prompt, goal_retrieval=args.goal_retrieval)
+            previous = results[-1]
+            cooldown = (previous.get("retry_after") or 0
+                        if previous.get("reason") in RETRYABLE_CASE_ERRORS else 0)
+            await asyncio.sleep(max(args.delay, cooldown))
+        result = await measure_case(
+            hub, profile, route, case, now, retries=args.case_retries, delay=args.delay,
+            catalog=catalog, catalog_retrieval=args.catalog_retrieval,
+            include_examples=not args.compact_prompt, goal_retrieval=args.goal_retrieval)
         results.append(result)
         sys.stderr.write(json.dumps(result, ensure_ascii=False) + "\n")
-        if comparison is not None and result.get("reason") in (
-                ProviderProblem.RATE_LIMITED.value, ProviderProblem.CREDENTIAL_MISSING.value,
-                ProviderProblem.CREDENTIAL_STORE.value, ProviderProblem.AUTH_REJECTED.value):
-            break  # Stop an incomplete experiment; never burn quota by polling.
+        if stop_measurement(result):
+            break  # All providers: no quota polling, credential retries or long cooldown loops.
     ok = [item for item in results if item["outcome"] == "ok"]
     total = len(results)
     report = {
@@ -454,6 +506,9 @@ async def main(argv=None):
         "prompt_variant": "compact" if args.compact_prompt else "baseline",
         "instruction_language": "en" if args.english_instructions else "tr",
         "large_catalog_position": args.large_catalog_position,
+        "case_retry_limit": args.case_retries,
+        "case_retries": sum(len(row["case_attempts"]) - 1 for row in results),
+        "recovered_cases": sum(len(row["case_attempts"]) > 1 and row["outcome"] == "ok" for row in results),
         "model_attempts": sum(event["event"] == "model.attempt" for row in results
                               for event in row["model_events"]),
         "cases": total, "parsed": len(ok), "corpus_cases": len(cases),
