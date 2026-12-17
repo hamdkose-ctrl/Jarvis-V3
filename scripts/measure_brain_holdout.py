@@ -24,6 +24,7 @@ from jarvis.core_goals import GoalCore, MAX_CARDS as GOAL_CARD_LIMIT
 from jarvis.decision import BrainDecision, DecisionKind, GoalRelation, TaskShape
 from jarvis.memory import Memory
 from jarvis.groq_adapter import GroqAdapter
+from jarvis.gemini_adapter import GeminiAdapter
 from jarvis.paths import ProfilePaths, development_profile
 from jarvis.provider import ModelClass, ProviderError, ProviderHub, ProviderProblem
 from jarvis.provider_catalog import provider_hub
@@ -41,9 +42,19 @@ GROQ_COMPARISONS = {
 }
 
 
-def comparison_hub(hub, route, mode):
+def comparison_hub(hub, route, mode, *, gemini_schema=False):
     # Explicit developer measurement only. Retain the original ProviderHub
     # credential, secret detection, HTTP transport and quota policy.
+    if gemini_schema:
+        if (mode is not None or route.provider_id != "gemini"
+                or route.model_id != "gemini-3.5-flash-lite"):
+            raise ValueError("Gemini schema comparison requires explicit Gemini Flash-Lite route")
+        adapter = GeminiAdapter(strict_brain_schema=True)
+        bindings = tuple(replace(binding, adapter=adapter) if binding.route == route else binding
+                         for binding in hub.bindings)
+        return ProviderHub(bindings, alternatives=hub.alternatives), {
+            "mode": "gemini_schema", "max_output_tokens": 2048,
+            "response_format": "json_schema"}
     if mode is None:
         return hub, None
     if route.provider_id != "groq" or route.model_id != "openai/gpt-oss-20b":
@@ -486,6 +497,8 @@ async def main(argv=None):
                         help="Exit nonzero unless the full corpus passes on the same clean source checkout.")
     parser.add_argument("--groq-comparison", choices=tuple(GROQ_COMPARISONS),
                         help="Opt-in synthetic comparison; no fallback, no runtime default change.")
+    parser.add_argument("--gemini-schema", action="store_true",
+                        help="Compare structured decision output using the same canonical JSON schema.")
     parser.add_argument("--goal-retrieval", action="store_true",
                         help="Compare semantic goal selection against the bounded literal baseline.")
     parser.add_argument("--english-instructions", action="store_true",
@@ -503,6 +516,8 @@ async def main(argv=None):
     parser.add_argument("--case-retries", type=int, choices=(0, 1, 2), default=1,
                         help="Extra same-route attempts for infrastructure failures only (default: 1).")
     args = parser.parse_args(argv)
+    if args.gemini_schema and (args.groq_comparison is not None or args.catalog_retrieval or args.goal_retrieval):
+        parser.error("--gemini-schema requires decision-only measurement without retrieval or Groq options")
     if args.english_instructions and (args.catalog_check or args.communication_check or args.goal_check):
         parser.error("--english-instructions requires the general intent corpus")
     if args.goal_retrieval and (not args.goal_check or args.groq_comparison == "strict"):
@@ -517,10 +532,10 @@ async def main(argv=None):
     hub = provider_hub()
     route = hub.route_for(ModelClass.BRAIN, provider_id=args.provider, model_id=args.model)
     try:
-        hub, comparison = comparison_hub(hub, route, args.groq_comparison)
+        hub, comparison = comparison_hub(hub, route, args.groq_comparison, gemini_schema=args.gemini_schema)
     except ValueError as error:
         parser.error(str(error))
-    if comparison is not None and args.delay < 20:
+    if args.groq_comparison is not None and args.delay < 20:
         parser.error("Groq comparison requires at least 20 seconds between cases")
     if args.english_instructions:
         hub = EnglishInstructionHub(hub)
