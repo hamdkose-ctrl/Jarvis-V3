@@ -112,6 +112,17 @@ class BrainPromptTests(BrainCase):
         self.assertEqual(compact, baseline.replace(COMMUNICATION_EXAMPLES + "\n", "", 1))
         self.assertLess(len(compact), len(baseline))
 
+    def test_revised_prompt_keeps_intent_independent_of_tool_availability(self):
+        context = self.ask("Merhaba")
+        prompt = system_prompt(Catalog(CapabilityHub()), context)
+        self.assertIn("araç veya kayıt yokluğu task niyetini sohbet yapmaz", prompt)
+        self.assertIn("pause/resume/cancel için action=null ve local_effect=null", prompt)
+        self.assertIn("Niyet, hedef veya gereken değer belirsizse action/local_effect=null", prompt)
+        self.assertIn("memory_target.label=mention=adresimi", prompt)
+        self.assertIn("memory_target.label=mention=Eşimin doğum günü", prompt)
+        # Developer-only budget for the static, empty-catalog/no-history prompt.
+        self.assertLessEqual(len(prompt), 5000)
+
     def test_prompt_exposes_typed_action_schema_to_model(self):
         prompt = system_prompt(self.catalog, self.ask("Please open a.txt"))
         self.assertIn("files.open | (target:text)", prompt)
@@ -162,6 +173,15 @@ class BrainDecideTests(BrainCase):
         return await decide(self.providers, self.profile, context, self.catalog, route=self.route,
                             lookup_record=lambda target: self.memory.match_record(
                                 self.conversation, context.request, label=target.label, mention=target.mention))
+
+    async def test_user_reminder_preserves_negation_and_method_boundaries(self):
+        context = self.ask("Bu bir açıklama isteği.")
+        await self.call(context, self.decision(context.request))
+        message = self.adapter.calls[0][1].messages[1].text
+        self.assertEqual(model_user_data(self.adapter.calls[0][1]), {"utterance": context.request.text})
+        self.assertIn("yöntem sorusu", message)
+        self.assertIn("olumsuzlanan hedefe dokunma", message)
+        self.assertIn("Niyet veya hedef belirsizse eylem yok", message)
 
     async def test_catalog_overflow_fails_before_model_call(self):
         from jarvis.brain import MAX_CATALOG_BYTES
