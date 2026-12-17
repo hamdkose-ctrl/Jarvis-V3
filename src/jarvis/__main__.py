@@ -20,7 +20,8 @@ from uuid import uuid4
 from .browser_session import (
     BROWSER_CAPABILITY_IDS, BROWSER_CHECK, BROWSER_FORM_DRAFT, BROWSER_GUARDED_IDS, BROWSER_LINK, BROWSER_READ_LINK,
     BROWSER_SEARCH, BROWSER_SEARCH_RESULT, BROWSER_TAB_READ,
-    BrowserWorker, YOUTUBE_IDENTIFY, YOUTUBE_OPEN, render_public_search, with_browser_check,
+    BrowserWorker, YOUTUBE_IDENTIFY, YOUTUBE_MEDIA, YOUTUBE_OPEN, YOUTUBE_SEARCH,
+    render_public_search, with_browser_check,
 )
 from .youtube import canonical_video_url
 from .paths import ProfilePaths, development_profile
@@ -898,6 +899,18 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             continue
                         if browser_check and decision.action.capability_id != BROWSER_CHECK.capability_id:
                             # Observed page contents are untrusted and stay outside memory, logs and model prompts.
+                            if decision.action.capability_id in (
+                                    YOUTUBE_MEDIA.capability_id, YOUTUBE_SEARCH.capability_id):
+                                if receipt is None:
+                                    message = "YouTube sonucu doğrulanamadı. İşlem tekrarlanmadı."
+                                elif decision.action.capability_id == YOUTUBE_SEARCH.capability_id:
+                                    message = "YouTube arama sonuçları açıldı. Hiçbir video seçilmedi."
+                                else:
+                                    args = {arg.name: arg.value for arg in receipt.authorization.proposal.arguments}
+                                    message = {"play": "Video oynuyor.", "pause": "Video duraklatıldı.",
+                                               "forward": "Video 5 saniye ileri alındı."}[args["operation"]]
+                                desktop.reply(message, None)
+                                continue
                             if decision.action.capability_id == YOUTUBE_OPEN.capability_id:
                                 message = ("YouTube sayfası ayrı Chrome penceresinde açıldı. Oynatma doğrulanmadı."
                                            if receipt is not None else

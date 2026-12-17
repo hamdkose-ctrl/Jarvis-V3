@@ -31,7 +31,10 @@ from .decision import ActionProposal
 from .request import ContextReference, RequestSource
 from .runtime import EffectState, ResultStatus, RuntimeProblem, WorkerResult
 from .web_evidence import bind_excerpt
-from .youtube import OwnedYouTubeWindow, read_video_identity, valid_title as _valid_video_title, video_id
+from .youtube import (
+    MEDIA_OPERATIONS, YOUTUBE_SITE, OwnedYouTubeWindow, read_video_identity,
+    valid_query as _valid_youtube_query, valid_title as _valid_video_title, video_id,
+)
 
 
 _BROWSER_OWNER = Lock()
@@ -297,11 +300,27 @@ YOUTUBE_OPEN = Capability(
     "This verifies the watch page, not playback. Does not control play, pause or seeking.",
     Support.SUPPORTED, YOUTUBE_IDENTIFY.arguments, ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE,
 )
+YOUTUBE_MEDIA = Capability(
+    "web.control_youtube_video", "web", "web",
+    "On the already open exact typed YouTube video, explicitly play, pause or move forward by five seconds. "
+    "Use operation play, pause or forward. Does not open another window, change volume or skip ads.",
+    Support.SUPPORTED, (ArgumentSpec("url", ValueKind.TEXT), ArgumentSpec("operation", ValueKind.TEXT)),
+    ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE,
+)
+YOUTUBE_SEARCH = Capability(
+    "web.open_youtube_search", "web", "web",
+    "Open visible native YouTube search results without selecting or playing a result. "
+    "The user must type https://www.youtube.com/ and the exact public search query in double quotes.",
+    Support.SUPPORTED, (ArgumentSpec("url", ValueKind.TEXT), ArgumentSpec("query", ValueKind.TEXT)),
+    ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE,
+)
+_YOUTUBE_GUARDED = (YOUTUBE_OPEN, YOUTUBE_MEDIA, YOUTUBE_SEARCH)
+_BROWSER_GUARDED = (BROWSER_FORM_DRAFT, *_YOUTUBE_GUARDED)
 _BROWSER_CAPABILITIES = (
     BROWSER_CHECK, BROWSER_READ, BROWSER_LINK, BROWSER_READ_LINK, BROWSER_SEARCH, BROWSER_SEARCH_RESULT,
-    BROWSER_FORM_DRAFT, BROWSER_TAB_READ, YOUTUBE_IDENTIFY, YOUTUBE_OPEN,
+    BROWSER_TAB_READ, YOUTUBE_IDENTIFY, *_BROWSER_GUARDED,
 )
-BROWSER_GUARDED_IDS = (BROWSER_FORM_DRAFT.capability_id, YOUTUBE_OPEN.capability_id)
+BROWSER_GUARDED_IDS = tuple(cap.capability_id for cap in _BROWSER_GUARDED)
 BROWSER_CAPABILITY_IDS = tuple(capability.capability_id for capability in _BROWSER_CAPABILITIES)
 
 
@@ -377,10 +396,20 @@ def _allowed_proposal(request, proposal):
         return True
     if proposal is None or not request.text:
         return False
-    if proposal.capability_id in (YOUTUBE_IDENTIFY.capability_id, YOUTUBE_OPEN.capability_id):
-        if len(proposal.arguments) != 1 or proposal.arguments[0].name != "url":
+    if proposal.capability_id == YOUTUBE_SEARCH.capability_id:
+        args = {arg.name: arg.value for arg in proposal.arguments}
+        return (len(proposal.arguments) == 2 and args.keys() == {"url", "query"}
+                and args["url"] == YOUTUBE_SITE and YOUTUBE_SITE in _explicit_urls(request.text)
+                and _valid_youtube_query(args["query"]) and _quoted_literal(request.text, args["query"], 100))
+    if proposal.capability_id in (YOUTUBE_IDENTIFY.capability_id, YOUTUBE_OPEN.capability_id,
+                                  YOUTUBE_MEDIA.capability_id):
+        args = {arg.name: arg.value for arg in proposal.arguments}
+        names = {"url", "operation"} if proposal.capability_id == YOUTUBE_MEDIA.capability_id else {"url"}
+        if len(proposal.arguments) != len(names) or args.keys() != names:
             return False
-        url = proposal.arguments[0].value
+        if "operation" in args and (type(args["operation"]) is not str or args["operation"] not in MEDIA_OPERATIONS):
+            return False
+        url = args["url"]
         try:
             video_id(url)
         except ValueError:
@@ -651,10 +680,10 @@ class BrowserWorker:
         return await asyncio.to_thread(self._read, authorization, correlation)
 
     async def run_guarded(self, authorization, admit):
-        if (authorization.capability not in (BROWSER_FORM_DRAFT, YOUTUBE_OPEN)
+        if (authorization.capability not in _BROWSER_GUARDED
                 or authorization.correlation is None or not callable(admit)):
             raise ValueError("guarded browser authorization required")
-        if authorization.capability == YOUTUBE_OPEN:
+        if authorization.capability in _YOUTUBE_GUARDED:
             if self._youtube_executor is None:
                 self._youtube_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="jarvis-youtube")
             return await asyncio.get_running_loop().run_in_executor(
@@ -677,7 +706,7 @@ class BrowserWorker:
                                 problem=RuntimeProblem("browser_read_unverified"),
                                 arguments=proposal.arguments)
 
-        guarded = authorization.capability in (BROWSER_FORM_DRAFT, YOUTUBE_OPEN)
+        guarded = authorization.capability in _BROWSER_GUARDED
         if (authorization.capability not in _BROWSER_CAPABILITIES
                 or (guarded and (authorization.correlation != correlation or not callable(admit)))
                 or (not guarded and authorization.correlation is not None)
@@ -698,6 +727,10 @@ class BrowserWorker:
 
                 if authorization.capability == YOUTUBE_OPEN:
                     value = self._youtube_window.show(args["url"], record_target)
+                elif authorization.capability == YOUTUBE_MEDIA:
+                    value = self._youtube_window.control(args["url"], args["operation"], record_target)
+                elif authorization.capability == YOUTUBE_SEARCH:
+                    value = self._youtube_window.search(args["query"], record_target)
                 else:
                     with _open_public_snapshot(args["url"]) as browser:
                         value = browser.fill_public_form(args["form"], args["label"], args["text"], record_target)
@@ -749,7 +782,7 @@ class BrowserWorker:
     @staticmethod
     def verify(authorization, result):
         effect = EffectState.NONE
-        if authorization.capability in (BROWSER_FORM_DRAFT, YOUTUBE_OPEN):
+        if authorization.capability in _BROWSER_GUARDED:
             effect = EffectState.CONFIRMED
             value_ok = result.value is True
         elif authorization.capability == YOUTUBE_IDENTIFY:

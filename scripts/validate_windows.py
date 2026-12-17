@@ -21,6 +21,10 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_youtube_window.YouTubeWindowTests.test_control_never_accepts_a_different_video_ad_or_failed_admission",
+    "test_youtube_window.YouTubeWindowTests.test_native_media_actions_verify_fresh_state_without_retry",
+    "test_youtube_window.YouTubeWindowTests.test_youtube_search_only_opens_native_results_and_never_selects_a_video",
+    "test_text_session.DesktopSessionTests.test_youtube_media_and_search_use_core_once_per_native_operation",
     "test_browser_session.OwnedBrowserTests.test_two_snapshot_routes_are_bound_to_their_own_tab_and_used_once",
     "test_browser_session.OwnedBrowserTests.test_selected_tab_uses_exact_url_and_same_loaded_document",
     "test_browser_session.OwnedBrowserTests.test_public_transport_pins_the_checked_address_and_keeps_tls_hostname",

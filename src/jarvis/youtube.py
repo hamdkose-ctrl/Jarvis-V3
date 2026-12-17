@@ -2,6 +2,8 @@
 
 from contextlib import ExitStack, suppress
 from html.parser import HTMLParser
+from math import isfinite
+from time import monotonic
 import json
 import re
 from urllib.parse import urlencode
@@ -10,6 +12,27 @@ from .datapolicy import contains_secret
 
 
 YOUTUBE_HOST = "www.youtube.com"
+YOUTUBE_SITE = f"https://{YOUTUBE_HOST}/"
+MEDIA_OPERATIONS = frozenset(("play", "pause", "forward"))
+_NO_AD = ":not(.ad-showing):not(.ad-interrupting)"
+_PLAYER_SAMPLE = """target => {
+    const roots = document.querySelectorAll('ytd-watch-flexy[video-id]:not([hidden])');
+    if (location.href !== target || document.visibilityState !== 'visible' || roots.length !== 1 ||
+        document.querySelector('link[rel=canonical]')?.href !== target ||
+        roots[0].getAttribute('video-id') !== new URL(target).searchParams.get('v')) return null;
+    const player = roots[0].querySelector('#movie_player');
+    const videos = player?.querySelectorAll('video');
+    if (!player || videos.length !== 1 || player.matches('.ad-showing,.ad-interrupting') ||
+        [...player.querySelectorAll('.ytp-ad-player-overlay,.ytp-ad-text-overlay')].some(
+            x => x.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))) return null;
+    const rect = player.getBoundingClientRect();
+    const visible = Math.max(0, Math.min(innerWidth,rect.right)-Math.max(0,rect.left)) *
+                    Math.max(0, Math.min(innerHeight,rect.bottom)-Math.max(0,rect.top));
+    if (rect.width < 200 || rect.height < 200 || visible <= rect.width * rect.height / 2) return null;
+    const media=videos[0];
+    return {epoch:performance.timeOrigin, paused:media.paused, ready:media.readyState,
+            duration:media.duration, position:media.currentTime, changing:media.seeking, ended:media.ended};
+}"""
 _VIDEO_URL = re.compile(
     r"https://(?:www\.youtube\.com/watch\?v=|youtu\.be/)([A-Za-z0-9_-]{11})"
 )
@@ -26,6 +49,18 @@ def video_id(url):
 
 def canonical_video_url(url):
     return f"https://{YOUTUBE_HOST}/watch?v={video_id(url)}"
+
+
+def valid_query(query):
+    return (type(query) is str and 0 < len(query) <= 100 and query.strip() == query
+            and "  " not in query and any(ch.isalnum() for ch in query)
+            and all(ch.isalnum() or ch in " -" for ch in query) and not contains_secret(query))
+
+
+def search_url(query):
+    if not valid_query(query):
+        raise ValueError("unsupported public YouTube search query")
+    return YOUTUBE_SITE + "results?" + urlencode({"search_query": query})
 
 
 def valid_title(value):
@@ -81,17 +116,23 @@ class OwnedYouTubeWindow:
         self._resources = None
         self._page = None
         self._browser = None
+        self._target = None
 
     def close(self):
         resources, self._resources = self._resources, None
-        self._page = self._browser = None
+        self._page = self._browser = self._target = None
         if resources is not None:
             # A browser closed by the user is already gone. ExitStack still runs all cleanup.
             with suppress(Exception):
                 resources.close()
 
     def show(self, url, admit):
-        target = canonical_video_url(url)
+        return self._show(canonical_video_url(url), admit)
+
+    def search(self, query, admit):
+        return self._show(search_url(query), admit, is_search=True)
+
+    def _show(self, target, admit, *, is_search=False):
         if self._resources is not None:
             if self._browser.is_connected() and not self._page.is_closed():
                 return False
@@ -130,9 +171,84 @@ class OwnedYouTubeWindow:
                 if (response is None or not response.ok or response.url != target
                         or page.is_closed() or page.url != target):
                     return None
-                self._page, self._browser = page, browser
+                if is_search:
+                    page.locator("ytd-search ytd-video-renderer a#video-title").first.wait_for(
+                        state="visible", timeout=7_000)
+                    if page.url != target:
+                        return None
+                self._page, self._browser, self._target = page, browser, target
                 self._resources = resources.pop_all()
         except Exception:
             # A guarded local effect could have opened; never resend or claim success.
             return None
         return True
+
+
+    @staticmethod
+    def _sample(page, target):
+        sample = page.evaluate(_PLAYER_SAMPLE, target)
+        if type(sample) is not dict or any(
+            type(sample.get(key)) not in (int, float) or not isfinite(sample[key])
+            for key in ("epoch", "position", "duration")
+        ):
+            return None
+        if (type(sample.get("paused")) is not bool or type(sample.get("changing")) is not bool
+                or sample.get("ended") is not False or type(sample.get("ready")) is not int
+                or sample["ready"] < 2 or not 0 <= sample["position"] < sample["duration"]):
+            return None
+        return sample
+
+    def control(self, url, operation, admit):
+        """Send one native player gesture on the exact, visible, owned watch page."""
+        target = canonical_video_url(url)
+        if operation not in MEDIA_OPERATIONS or self._target != target or self._page is None:
+            return False
+        page = self._page
+        admitted = False
+        try:
+            if not self._browser.is_connected() or page.is_closed() or page.url != target:
+                return False
+            before = self._sample(page, target)
+            if (before is None or before["changing"] or (operation == "play" and not before["paused"])
+                    or (operation == "pause" and before["paused"])
+                    or (operation == "forward" and before["duration"] - before["position"] < 7)):
+                return False
+            root = f'ytd-watch-flexy[video-id="{video_id(url)}"] #movie_player{_NO_AD}'
+            if operation == "forward":
+                control = page.locator(root + " .ytp-progress-bar[role=slider]")
+            else:
+                label = "Play" if operation == "play" else "Pause"
+                translated = "Oynat" if operation == "play" else "Duraklat"
+                control = page.locator(root + f' button.ytp-play-button:is([aria-label^="{label}"],[aria-label^="{translated}"])')
+            if control.count() != 1 or not control.is_visible():
+                return False
+            binding = json.dumps((target, before["epoch"], operation), separators=(",", ":"))
+            if admit(binding) is not True:
+                return False
+            admitted = True
+            current = self._sample(page, target)
+            if (current is None or current["changing"] or current["epoch"] != before["epoch"]
+                    or current["paused"] != before["paused"]):
+                return None
+            before = current
+            if operation == "forward":
+                control.press("ArrowRight", timeout=1_500)
+            else:
+                control.click(timeout=1_500)
+            deadline = monotonic() + 2.5
+            while monotonic() < deadline:
+                after = self._sample(page, target)
+                if after is None or after["epoch"] != before["epoch"] or page.url != target:
+                    return None
+                if not after["changing"]:
+                    difference = after["position"] - before["position"]
+                    if operation == "play" and not after["paused"] and difference >= 0.10:
+                        return True
+                    if operation == "pause" and after["paused"]:
+                        return True
+                    if operation == "forward" and after["paused"] == before["paused"] and 4 <= difference <= 7.5:
+                        return True
+                page.wait_for_timeout(80)
+            return None
+        except Exception:
+            return None if admitted else False

@@ -73,3 +73,89 @@ class YouTubeWindowTests(unittest.TestCase):
             context.close.assert_called_once_with()
         finally:
             player.close()
+
+
+    def test_control_never_accepts_a_different_video_ad_or_failed_admission(self):
+        target = "https://www.youtube.com/watch?v=M7lc1UVf-VE"
+        factory = MagicMock()
+        chrome = factory.return_value.__enter__.return_value.chromium.launch.return_value
+        chrome.is_connected.return_value = True
+        page = chrome.new_context.return_value.new_page.return_value
+        page.is_closed.return_value = False
+        page.url = target
+        page.goto.return_value.ok = True
+        page.goto.return_value.url = target
+        player = youtube.OwnedYouTubeWindow(factory)
+        try:
+            self.assertIs(player.show(target, lambda _: True), True)
+            action = player.control
+            admit = MagicMock(return_value=True)
+            self.assertIs(action("https://youtu.be/dQw4w9WgXcQ", "play", admit), False)
+            admit.assert_not_called()
+            page.evaluate.return_value = None
+            self.assertIs(action(target, "play", admit), False)
+            admit.assert_not_called()
+            page.locator.assert_not_called()
+        finally:
+            player.close()
+
+
+    def test_native_media_actions_verify_fresh_state_without_retry(self):
+        target = "https://www.youtube.com/watch?v=M7lc1UVf-VE"
+        for operation, before_paused, after_paused, delta, expected in (
+            ("play", True, False, 0.3, True),
+            ("pause", False, True, 0.05, True),
+            ("forward", True, True, 5.0, True),
+            ("play", True, False, 0.3, None),
+        ):
+            with self.subTest(operation=operation, expected=expected):
+                factory = MagicMock()
+                chrome = factory.return_value.__enter__.return_value.chromium.launch.return_value
+                chrome.is_connected.return_value = True
+                page = chrome.new_context.return_value.new_page.return_value
+                page.is_closed.return_value = False
+                page.url = target
+                page.goto.return_value.ok = True
+                page.goto.return_value.url = target
+                button = page.locator.return_value
+                button.count.return_value = 1
+                button.is_visible.return_value = True
+                before = dict(epoch=1, paused=before_paused, changing=False,
+                              ended=False, ready=4, duration=100, position=10)
+                after = (dict(before, paused=after_paused, position=10 + delta)
+                         if expected is True else None)
+                page.evaluate.side_effect = (before, before, after)
+                player = youtube.OwnedYouTubeWindow(factory)
+                admit = MagicMock(return_value=True)
+                try:
+                    self.assertIs(player.show(target, lambda _: True), True)
+                    self.assertIs(player.control(target, operation, admit), expected)
+                    admit.assert_called_once()
+                    if operation == "forward":
+                        button.press.assert_called_once_with("ArrowRight", timeout=1500)
+                        button.click.assert_not_called()
+                    else:
+                        button.click.assert_called_once_with(timeout=1500)
+                        button.press.assert_not_called()
+                finally:
+                    player.close()
+
+
+    def test_youtube_search_only_opens_native_results_and_never_selects_a_video(self):
+        factory = MagicMock()
+        chrome = factory.return_value.__enter__.return_value.chromium.launch.return_value
+        page = chrome.new_context.return_value.new_page.return_value
+        page.is_closed.return_value = False
+        page.url = "https://www.youtube.com/results?search_query=YouTube+Developers"
+        page.goto.return_value.ok = True
+        page.goto.return_value.url = page.url
+        player = youtube.OwnedYouTubeWindow(factory)
+        admit = MagicMock(return_value=True)
+        try:
+            self.assertIs(player.search("YouTube Developers", admit), True)
+            admit.assert_called_once_with(page.url)
+            page.locator.return_value.first.wait_for.assert_called_once_with(state="visible", timeout=7000)
+            page.locator.return_value.click.assert_not_called()
+            page.evaluate.assert_not_called()
+        finally:
+            player.close()

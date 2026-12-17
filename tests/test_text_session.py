@@ -643,6 +643,73 @@ class DesktopSessionTests(unittest.TestCase):
                                  proposed == source and returned is True)
 
 
+    def test_youtube_media_and_search_use_core_once_per_native_operation(self):
+        from unittest.mock import Mock
+
+        url = "https://youtu.be/M7lc1UVf-VE"
+        site = "https://www.youtube.com/"
+        cases = (
+            ("web.control_youtube_video", f"Play {url}", {"url": url, "operation": "play"}, True),
+            ("web.control_youtube_video", f"Play {url}",
+             {"url": "https://youtu.be/dQw4w9WgXcQ", "operation": "play"}, False),
+            ("web.open_youtube_search", f'Search {site} for "YouTube Developers"',
+             {"url": site, "query": "YouTube Developers"}, True),
+            ("web.open_youtube_search", f'Search {site} for "YouTube Developers"',
+             {"url": site, "query": "Invented"}, False),
+        )
+        route = ModelRoute("fixture", "local-test", ModelAccess.LOCAL)
+        for key, request_text, args, expected in cases:
+            with (self.subTest(key=key, expected=expected),
+                  tempfile.TemporaryDirectory() as root, redirect_stdout(io.StringIO()) as out):
+                desktop = DesktopSession(Mock())
+                desktop.view = Mock()
+                profile = ProfilePaths(Path(root) / "fixture")
+                admissions = []
+
+                class Model:
+                    async def generate(self, route, call, *, credential):
+                        payload = dict(kind="task", intent=request_text, relation="new", task_shape="direct",
+                                       domain_id="web", expert_id="web", references=[], missing_fields=[],
+                                       memory_question=False, reply="fixture",
+                                       action=dict(capability_id=key, arguments=[
+                                           dict(name=name, value=value) for name, value in args.items()]))
+                        return ModelReply(route.model_id, json.dumps(dict(
+                            schema_version=1, kind="brain_decision", payload=payload)))
+
+                def configure(origin, *_):
+                    desktop._text_origin = origin
+
+                def requests():
+                    self.assertTrue(desktop._submit(request_text))
+                    yield desktop._requests.get_nowait()
+
+                def guarded(*items):
+                    admit = items[-1]
+                    self.assertTrue(admit("exact_test_target"))
+                    self.assertFalse(admit("second_test_target"))
+                    admissions.append(items[:-1])
+                    return True
+
+                desktop.configure, desktop.requests = configure, requests
+                hub = ProviderHub((ProviderBinding(route, Model(), (ModelClass.BRAIN,)),))
+                with patch("jarvis.browser_session.OwnedYouTubeWindow") as youtube:
+                    youtube.return_value.control.side_effect = guarded
+                    youtube.return_value.search.side_effect = guarded
+                    self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop, route=route), 0)
+                    youtube.return_value.show.assert_not_called()
+                    self.assertEqual(youtube.return_value.close.call_count, int(expected))
+                expected_args = (url, "play") if key.endswith("control_youtube_video") else ("YouTube Developers",)
+                self.assertEqual(admissions, [expected_args] if expected else [])
+                replies = []
+                while not desktop._events.empty():
+                    kind, value = desktop._events.get_nowait()
+                    if kind == "reply":
+                        replies.append(value)
+                self.assertEqual(any("Video oynuyor." in reply or "Hiçbir video" in reply for reply in replies),
+                                 expected)
+                self.assertNotIn("exact_test_target", out.getvalue())
+
+
     def test_written_browser_check_verifies_only_an_isolated_blank_page(self):
         from contextlib import contextmanager
         from types import SimpleNamespace
