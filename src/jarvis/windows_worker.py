@@ -46,6 +46,8 @@ _WINDOW_MINIMIZE = "pc.minimize_window"
 _WINDOW_RESTORE = "pc.restore_window"
 _MENU_IDENTIFY = "pc.identify_foreground_menu"
 MENU_EXPAND = "pc.expand_foreground_menu"
+MENU_PREVIEW = "pc.preview_menu"
+FORM_PREVIEW = "pc.preview_form"
 _BOX_IDENTIFY = "pc.identify_foreground_box"
 _BOX_CHECK = "pc.check_foreground_box"
 _TYPED_OBSERVATIONS = frozenset((_FOREGROUND_IDENTIFY, _FIELD_IDENTIFY, _MENU_IDENTIFY, _BOX_IDENTIFY, _BUTTON_IDENTIFY))
@@ -239,8 +241,17 @@ def _catalog(capabilities):
 
 class WindowsWorker:
     catalog = _catalog(tuple(c for c in _CAPABILITIES if c.capability_id not in _TYPED_ONLY))
+    # These two proposals prepare a local preview only. They are not registered
+    # Worker effects and are deliberately absent from the execution catalogs.
     desktop_brain_catalog = _catalog(tuple(
-        c for c in _CAPABILITIES if c.capability_id not in _TYPED_ONLY or c.capability_id == READ_CALCULATOR_RESULT))
+        c for c in _CAPABILITIES if c.capability_id not in _TYPED_ONLY or c.capability_id == READ_CALCULATOR_RESULT) + (
+        _capability(MENU_PREVIEW, "Preview one named menu for local confirmation",
+                    ArgumentSpec("label", ValueKind.TEXT), ValueKind.BOOLEAN, EffectKind.READ_ONLY),
+        Capability(FORM_PREVIEW, "pc", "pc", "Preview two named fields and exact user-supplied values",
+                   Support.SUPPORTED, tuple(ArgumentSpec(name, ValueKind.TEXT)
+                                            for name in ("label", "text", "second_label", "second_text")),
+                   ValueKind.BOOLEAN, EffectKind.READ_ONLY),
+    ))
     desktop_plan_catalog = _catalog(tuple(
         c for c in _CAPABILITIES if c.capability_id not in _TYPED_ONLY
         or c.capability_id in (SAVE_NEW_TEXT, OPEN_SAVED_NOTEPAD)))

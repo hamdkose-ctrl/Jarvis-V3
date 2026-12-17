@@ -129,6 +129,9 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
             "tam sayıyı intent içinde rakamla belirt ve aynı değeri aktar. ? isteğe bağlı alan. "
             "Kartlar references listesine girmez.",
         ))
+    if "pc.preview_menu" in capabilities:
+        lines.append("Menü veya form önizlemesinde etiketleri ve değerleri son kullanıcı cümlesinden "
+                     "aynen kopyala; eksikse sor. Önizleme izin veya yürütme değildir.")
     if "pc.read_calculator_result" in capabilities:
         lines.append(
             "Yeni bir g\u00f6revde Hesap Makinesi ekran sonucunu yeni metin dosyas\u0131na kaydetme "

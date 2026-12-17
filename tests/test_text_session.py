@@ -191,6 +191,95 @@ class DesktopSessionTests(unittest.TestCase):
                                 "short_lived_binding", "second_binding", "Private synthetic window"):
                     self.assertNotIn(private, repr(turn) + out.getvalue())
 
+    def test_written_menu_and_form_wait_for_verified_local_target_and_confirmation(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        cases = (
+            ("pc.preview_menu", MENU_EXPAND, "Dosya menüsünü aç.", {"label": "Dosya"}),
+            ("pc.preview_form", FOREGROUND_FORM, "Şehir alanına Ankara, Kod alanına 701 yaz.",
+             {"label": "Şehir", "text": "Ankara", "second_label": "Kod", "second_text": "701"}),
+        )
+        for preview, operation, question, fields in cases:
+            for mode in ("confirmed", "cancelled", "wrong_window", "invented"):
+                with self.subTest(operation=operation, mode=mode), tempfile.TemporaryDirectory() as tmp:
+                    desktop = DesktopSession(Mock())
+                    desktop.root.wm_frame.return_value = "0x40"
+                    desktop.view = Mock()
+                    profile = ProfilePaths(Path(tmp) / "fixture")
+                    seen = []
+                    route = ModelRoute("fixture", "local-test", ModelAccess.LOCAL)
+                    target = SimpleNamespace(handle=87)
+                    form = operation == FOREGROUND_FORM
+
+                    class ControlledModel:
+                        async def generate(self, route, call, *, credential):
+                            seen.append("\n".join(part.text for part in call.messages))
+                            args = dict(fields)
+                            if mode == "invented":
+                                args["text" if form else "label"] = "Unmentioned"
+                            payload = dict(kind="task", intent=question, relation="new", task_shape="direct",
+                                           domain_id="pc", expert_id="pc", memory_question=False,
+                                           references=[], missing_fields=[], reply="Do not treat me as a receipt.",
+                                           action=dict(capability_id=preview, arguments=[
+                                               dict(name=k, value=v) for k, v in args.items()]))
+                            return ModelReply(route.model_id, json.dumps(dict(schema_version=1,
+                                                                               kind="brain_decision", payload=payload)))
+
+                    def configure(text_origin, *_):
+                        desktop._text_origin = text_origin
+
+                    def consume_events():
+                        while not desktop._events.empty():
+                            desktop._consume(*desktop._events.get_nowait())
+
+                    def requests():
+                        self.assertTrue(desktop._submit(question))
+                        yield desktop._requests.get_nowait()
+                        consume_events()
+                        effect.assert_not_called()
+                        if mode == "invented":
+                            self.assertTrue(desktop._requests.empty())
+                            return
+                        self.assertFalse(desktop._confirm_target())
+                        yield desktop._requests.get_nowait()
+                        consume_events()
+                        effect.assert_not_called()
+                        if form:
+                            self.assertIn("Şehir", desktop.view.offer_target.call_args.args[0])
+                            self.assertIn("Ankara", desktop.view.offer_target.call_args.args[0])
+                            self.assertIn("701", desktop.view.offer_target.call_args.args[0])
+                        if mode == "cancelled":
+                            desktop._cancel_target()
+                            self.assertFalse(desktop._confirm_target())
+                            return
+                        self.assertTrue(desktop._confirm_target())
+                        self.assertFalse(desktop._confirm_target())
+                        approved = desktop._requests.get_nowait()
+                        yield approved
+                        yield approved
+
+                    desktop.configure = configure
+                    desktop.requests = requests
+                    desktop.after_render = lambda callback: callback()
+                    hub = ProviderHub((ProviderBinding(route, ControlledModel(), (ModelClass.BRAIN,)),))
+                    with patch("jarvis.__main__.WindowsDevice") as device, redirect_stdout(io.StringIO()) as out:
+                        native = device.return_value
+                        native.wait_for_desktop_handoff.side_effect = (
+                            SimpleNamespace(identity=target, title="Deneme"), OSError("wrong window")
+                            if mode == "wrong_window" else None)
+                        native.observe_named_menu.return_value = "menu-token"
+                        native.observe_named_form.return_value = ("field-one", "field-two")
+                        effect = native.write_foreground_form if form else native.expand_foreground_menu
+                        effect.side_effect = lambda *args, admit: "known-target" if admit("known-target") else False
+                        self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop,
+                                                      route=route), 0)
+                        self.assertEqual(effect.call_count, int(mode == "confirmed"))
+                    self.assertEqual(len(seen), 1)
+                    self.assertIn(preview, seen[0])
+                    self.assertNotIn(operation, seen[0])
+                    self.assertNotIn("Do not treat me as a receipt.", out.getvalue())
+
     def test_explicit_notepad_return_uses_current_desktop_session_once(self):
         from unittest.mock import Mock
 

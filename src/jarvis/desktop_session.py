@@ -81,6 +81,7 @@ class DesktopSession:
         self._saved_open_requested = False
         self._document_ticket = None
         self._target_stop = self._target_choice = None
+        self._chat_target_request = None
         self._voice_origin = self._text_origin = None
         self._microphone = self._output = None
         self.view = None
@@ -137,6 +138,7 @@ class DesktopSession:
         request = self._text_origin.create(uuid4().hex, datetime.now(timezone.utc), text=text)
         self._cancel_target()
         self._messages.append(Message(Speaker.USER, text))
+        self._chat_target_request = request.request_id
         self._status = ""
         self._busy = True
         self._requests.put(request)
@@ -148,6 +150,7 @@ class DesktopSession:
         origin = replace(self._text_origin, source=RequestSource.UI)
         request = origin.create(uuid4().hex, datetime.now(timezone.utc), ui=UIInput(capability))
         item = build_input(request)
+        self._chat_target_request = None
         self._status = ""
         self._busy = True
         self._requests.put(item)
@@ -207,6 +210,9 @@ class DesktopSession:
         if not recheck and self.view is not None:
             self.view.offer_saved_text(True, verify_only=True)
         return True
+
+    def offer_chat_target(self, request_id, operation, label, texts):
+        self._events.put(("chat_target", (request_id, operation, label, texts)))
 
     def _inspect_target(self, operation, label, texts=()):
         if operation not in (FOREGROUND_SELECT, MENU_EXPAND, FOREGROUND_FORM, FIND_VISIBLE_TEXT):
@@ -387,6 +393,14 @@ class DesktopSession:
             if not self._closed.is_set():
                 saved, verify_only, ticket = value
                 self._offer_saved_text(saved, verify_only=verify_only, ticket=ticket)
+        elif code == "chat_target":
+            request_id, operation, label, texts = value
+            if (self._chat_target_request == request_id and self._busy
+                    and not self._closed.is_set() and self.view is not None):
+                self._chat_target_request = None
+                self._busy = False
+                if not self._inspect_target(operation, label, texts):
+                    self._status = "Hedef önizlemesi hazırlanamadı. İşlem yapılmadı."
         elif code == "target_observed":
             self._busy = False
             stop, choice, preview = value

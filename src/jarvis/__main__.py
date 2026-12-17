@@ -36,7 +36,8 @@ from .scheduler import SchedulerSession
 from .desktop_session import (DesktopCalculatorRead, DesktopNewText, DesktopSavedNotepad,
                               DesktopTargetControl, DesktopWindowReturn, FIND_VISIBLE_TEXT)
 from .windows_device import WindowsDevice
-from .windows_worker import (CALCULATOR_DOCUMENT_SCOPE, FOREGROUND_FORM, FOREGROUND_INVOKE, FOREGROUND_SELECT, FOREGROUND_WRITE, MENU_EXPAND,
+from .windows_worker import (CALCULATOR_DOCUMENT_SCOPE, FOREGROUND_FORM, FOREGROUND_INVOKE, FOREGROUND_SELECT, FOREGROUND_WRITE,
+                             FORM_PREVIEW, MENU_EXPAND, MENU_PREVIEW,
                              INVOKE_CALCULATOR_DIGIT, OPEN_SAVED_NOTEPAD, READ_CALCULATOR_RESULT, SAVE_NEW_TEXT, SWITCH_FOCUS_REQUIRED,
                              VERIFY_CALCULATOR_DISPLAY, VERIFY_TEXT_FILE, WINDOW_ACTIVATE, WindowsWorker)
 from .worker import describe as step_describe, execute
@@ -509,7 +510,16 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     else:
                         title = " ".join(observed.title.split())[:140] or observed.identity.path.name
                         choice = (item.request.ui.action_id, observed.identity, binding, item.texts)
-                        preview = "Yerel ekran okuması" if operation == FIND_VISIBLE_TEXT else " / ".join(item.labels)
+                        if operation == FIND_VISIBLE_TEXT:
+                            preview = "Yerel ekran okuması"
+                        elif operation == FOREGROUND_FORM:
+                            fields = "\n".join(f"{label}: {value}" for label, value
+                                               in zip(item.labels, item.texts, strict=True))
+                            preview = "Formu doldur:\n" + fields
+                        elif operation == MENU_EXPAND:
+                            preview = "Menüyü aç: " + item.labels[0]
+                        else:
+                            preview = " / ".join(item.labels)
                         desktop.target_observed(item.stop, choice, f"{title} · {preview}")
                     continue
                 if desktop_control and type(item) is DesktopTargetControl and item.request.ui.action_id == FIND_VISIBLE_TEXT:
@@ -813,6 +823,23 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                    request=request)
                         response = "Hangi önceki yanıtı kastediyorsun?"
                     elif decision.kind is DecisionKind.TASK:
+                        if (brain_catalog is desktop_brain_catalog and decision.action is not None
+                                and decision.action.capability_id in (MENU_PREVIEW, FORM_PREVIEW)):
+                            proposal = decision.action
+                            fields = {arg.name: arg.value for arg in proposal.arguments}
+                            if (decision.relation is not GoalRelation.NEW or decision.task_shape is not TaskShape.DIRECT
+                                    or decision.references or request.context or decision.missing_fields
+                                    or decision.local_effect is not None
+                                    or any(not value.strip() or value not in request.text or contains_secret(value)
+                                           for value in fields.values())):
+                                request_status("Menü veya form için etiketleri ve değerleri açıkça yaz. İşlem yapılmadı.")
+                            elif proposal.capability_id == MENU_PREVIEW:
+                                desktop.offer_chat_target(request.request_id, MENU_EXPAND, fields["label"], ())
+                            else:
+                                desktop.offer_chat_target(request.request_id, FOREGROUND_FORM,
+                                                          (fields["label"], fields["second_label"]),
+                                                          (fields["text"], fields["second_text"]))
+                            continue
                         scoped = TrustedScope(
                             profile.root.name, session_id, request_id=request.request_id,
                             available_references=tuple(dict.fromkeys(
