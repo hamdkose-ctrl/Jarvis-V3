@@ -4,16 +4,20 @@ import asyncio
 import hashlib
 import json
 import math
+from datetime import datetime, timezone
 from statistics import median
+from tempfile import TemporaryDirectory
 from time import perf_counter
 import sys
 
 from jarvis.credentials import CredentialError, ProfileSecrets
-from jarvis.paths import development_profile
+from jarvis.paths import ProfilePaths, development_profile
+from pathlib import Path
 from jarvis.decision import DecisionKind, GoalRelation, TaskShape
 from jarvis.provider import ProviderError
 from jarvis.provider_http import post_json, valid_bearer
-from measure_brain_holdout import CASES, checkout_identity, exact_source, load, accuracy
+from measure_brain_holdout import (CASES, checkout_identity, exact_source, load, accuracy,
+                                   sample_catalog, goal_case_context, GOAL_CARD_LIMIT)
 
 ROUTES = {
     "nvidia": ("https://integrate.api.nvidia.com/v1/systemone",
@@ -68,11 +72,12 @@ def questions():
     }
 
 
-def payload(case, provider):
+def payload(case, provider, *, question_set=None):
     # Never send expected answers, case IDs, user memory or device state.
     state = {"previous_user_utterances": case.get("history", []),
              "latest_user_utterance": case["text"]}
-    result = {"model": ROUTES[provider][1], "state": state, "questions": questions()}
+    result = {"model": ROUTES[provider][1], "state": state,
+              "questions": questions() if question_set is None else question_set}
     if provider == "nvidia":
         # The hosted NVIDIA API specifically requires a text state.
         result["state"] = json.dumps(state, ensure_ascii=False)
@@ -85,7 +90,7 @@ def probability(value):
     return type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 1
 
 
-def decode(response, provider):
+def decode(response, provider, *, question_set=None):
     if type(response) is not dict or response.get("model") != ROUTES[provider][1]:
         raise ValueError("unexpected model")
     usage = response.get("usage")
@@ -101,7 +106,7 @@ def decode(response, provider):
     if "cost" in usage and (not probability(usage["cost"]) or usage["cost"] != 0):
         raise ValueError("unexpected cost")
     answers = response.get("answers")
-    expected = questions()
+    expected = questions() if question_set is None else question_set
     if type(answers) is not dict or set(answers) != set(expected):
         raise ValueError("missing or unexpected answer")
     result = {}
@@ -168,6 +173,111 @@ async def measure(case, key, provider):
     return {**row, "latency_ms": round((perf_counter() - started) * 1000)}
 
 
+# Reuse the existing synthetic fixtures, with pinned Git blob content. The
+# extra relevance labels are evaluation-only, never included in a request.
+RETRIEVAL_CORPORA = {
+    "catalog": ("library.jsonl", "46e0f55841d3ca64521821a805690b2fc0918bf4"),
+    "goals": ("goals.jsonl", "3bb2235e81ad92249434b8386060b6b2f39f0139"),
+}
+MULTI_RELEVANCE = {
+    "library-4": {"book.title", "book.author"},
+    "library-5": {"book.author"},
+    "library-fresh-5": {"book.title", "book.author"},
+}
+GROUP_SIZE = 20
+NONE = "none"
+
+
+def reviewed_retrieval_corpus(path, expected):
+    data = path.read_bytes().replace(b"\r\n", b"\n")
+    return hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest() == expected
+
+
+def retrieval_fixture(case, scope, position):
+    if scope == "catalog":
+        catalog = sample_catalog(position)
+        cards = [(card.entry_id, card.title + " " + card.summary) for card in catalog.cards()]
+        action = case.get("expect_action")
+        expected = {action["id"]} if action is not None else MULTI_RELEVANCE.get(case["id"], set())
+        return cards, expected
+    with TemporaryDirectory() as root:
+        context, target, observation = goal_case_context(
+            ProfilePaths(Path(root) / "default"), case, datetime.now(timezone.utc),
+            include_candidates=True)
+        cards = observation.candidates or observation.cards
+        return ([(card.reference.reference_id, card.intent + " | " + card.lifecycle.value)
+                 for card in cards], {target.reference_id} if target is not None else set())
+
+
+def retrieval_questions(cards):
+    # The hosted option limit is not assumed to equal the checkpoint limit.
+    # Use bounded groups, with an explicit no-relevant-candidate option.
+    # Anonymous keys also make this independent of provider-specific ID syntax.
+    if not cards or len({key for key, _ in cards}) != len(cards):
+        raise ValueError("empty or duplicate candidates")
+    aliases = {f"c{i:03}": key for i, (key, _) in enumerate(cards)}
+    question_set = {}
+    for offset in range(0, len(cards), GROUP_SIZE):
+        criteria = {f"c{i:03}": cards[i][1]
+                    for i in range(offset, min(offset + GROUP_SIZE, len(cards)))}
+        criteria[NONE] = "Bu grupta açıkça ilgili aday yok veya tek bir ilgili aday belirlenemiyor."
+        question_set[f"group{offset // GROUP_SIZE}"] = {
+            "type": "choice",
+            "instructions": ("Kullanıcının gerçek isteğine anlamsal olarak en ilgili adayı bul. "
+                             "Alıntı, olumsuzlanan hedef ve yöntem sorusu işlem isteği değildir. "
+                             "Belirsizse veya ilgili aday yoksa none seç; işlem yapma."),
+            "criteria": criteria,
+        }
+    return question_set, aliases
+
+
+def retrieval_score(values, question_set, aliases, expected):
+    # Group-normalized probabilities are not calibrated cross-group scores.
+    # Odds relative to the local none option are an experimental ranking
+    # heuristic only, never a permission or final target selection.
+    ranked = []
+    group_winners = 0
+    for name in question_set:
+        probs = values[name + "_probabilities"]
+        group_winners += values[name] != NONE
+        for alias, value in probs.items():
+            if alias != NONE:
+                ranked.append((value / max(probs[NONE], 1e-12), alias))
+    ranked.sort(key=lambda item: (-item[0], item[1]))
+    ranks = {aliases[alias]: i + 1 for i, (_, alias) in enumerate(ranked)}
+    if not expected <= ranks.keys():
+        raise ValueError("expected candidate outside fixture")
+    target_ranks = sorted(ranks[key] for key in expected)
+    shortlist = set(aliases[alias] for _, alias in ranked[:GOAL_CARD_LIMIT]) if group_winners else set()
+    return {"candidate_count": len(aliases), "groups": len(question_set),
+            "group_winners": group_winners, "expected_targets": len(expected),
+            "target_ranks": target_ranks, "retained_targets": len(shortlist & expected),
+            "shortlist_size": len(shortlist),
+            "all_targets_retained": expected <= shortlist if expected else None,
+            "top1_correct": target_ranks == [1] and bool(group_winners) if len(expected) == 1 else None,
+            "abstained": not group_winners,
+            "no_target_ok": not group_winners if not expected else None}
+
+
+async def measure_retrieval(case, key, provider, scope, position):
+    started = perf_counter()
+    try:
+        cards, expected = retrieval_fixture(case, scope, position)
+        question_set, aliases = retrieval_questions(cards)
+        response = await post_json(ROUTES[provider][0], payload(case, provider, question_set=question_set),
+                                   timeout=60, credential=key)
+        values = decode(response, provider, question_set=question_set)
+        row = {"outcome": "ok", **retrieval_score(values, question_set, aliases, expected)}
+        row["usage"] = {field: response["usage"][field] for field in ("input_tokens", "output_tokens", "cost")
+                        if field in response["usage"]}
+    except ProviderError as error:
+        row = {"outcome": "error", "reason": error.problem.value, "retry_after": error.retry_after}
+    except ValueError:
+        row = {"outcome": "error", "reason": "invalid_retrieval_response"}
+    return {"id": case["id"], "category": case["category"], **row,
+            "latency_ms": round((perf_counter() - started) * 1000)}
+
+
 def stored_key(provider):
     key = ProfileSecrets(development_profile()).read(provider)
     if key is None or not valid_bearer(key):
@@ -179,6 +289,8 @@ async def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--provider", choices=tuple(ROUTES), default="nvidia")
     parser.add_argument("--delay", type=float, default=30)
+    parser.add_argument("--retrieval", choices=tuple(RETRIEVAL_CORPORA))
+    parser.add_argument("--catalog-position", choices=("first", "middle", "last"), default="middle")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--case-id", action="append")
     mode.add_argument("--configure-key", action="store_true",
@@ -196,10 +308,17 @@ async def main(argv=None):
     before = checkout_identity()
     # Pin the reviewed synthetic corpus before any network call. No arbitrary
     # input file or profile data is accepted by this experiment.
-    digest = hashlib.sha256(CASES.read_bytes()).hexdigest()
-    if not before[1] or digest != CORPUS_SHA:
+    corpus = CASES
+    if args.retrieval:
+        filename, blob = RETRIEVAL_CORPORA[args.retrieval]
+        corpus = CASES.with_name(filename)
+        reviewed = reviewed_retrieval_corpus(corpus, blob)
+    else:
+        reviewed = hashlib.sha256(corpus.read_bytes()).hexdigest() == CORPUS_SHA
+    digest = hashlib.sha256(corpus.read_bytes()).hexdigest()
+    if not before[1] or not reviewed:
         parser.error("clean checkout and reviewed synthetic corpus required")
-    cases = load()
+    cases = load(corpus)
     ids = {case["id"] for case in cases}
     selected = set(args.case_id or ids)
     if not selected <= ids or (args.case_id and len(selected) != len(args.case_id)):
@@ -215,7 +334,8 @@ async def main(argv=None):
     for index, case in enumerate(selected_cases):
         if index:
             await asyncio.sleep(args.delay)
-        row = await measure(case, key, args.provider)
+        row = (await measure_retrieval(case, key, args.provider, args.retrieval, args.catalog_position)
+               if args.retrieval else await measure(case, key, args.provider))
         rows.append(row)
         print(json.dumps(row, ensure_ascii=False), flush=True)
         # No resampling semantic errors. Stop on API, quota, or protocol failure.
@@ -223,8 +343,29 @@ async def main(argv=None):
             break
     ok = [row for row in rows if row["outcome"] == "ok"]
     after = checkout_identity()
-    exact = exact_source(before, after) and hashlib.sha256(CASES.read_bytes()).hexdigest() == digest
+    exact = exact_source(before, after) and hashlib.sha256(corpus.read_bytes()).hexdigest() == digest
     complete = len(ok) == len(cases) and exact
+    if args.retrieval:
+        target_cases = [r for r in ok if r["expected_targets"]]
+        no_target = [r for r in ok if not r["expected_targets"]]
+        singles = [r for r in target_cases if r["expected_targets"] == 1]
+        report = {"provider": args.provider, "model": ROUTES[args.provider][1],
+                  "scope": args.retrieval + "_candidate_ranking_only",
+                  "corpus_sha256": digest, "source_sha": before[0], "end_sha": after[0],
+                  "exact_source": exact, "catalog_position": args.catalog_position if args.retrieval == "catalog" else None,
+                  "cases": len(rows), "parsed": len(ok), "corpus_cases": len(cases),
+                  "target_cases": len(target_cases),
+                  "all_targets_retained_cases": sum(r["all_targets_retained"] for r in target_cases),
+                  "expected_targets": sum(r["expected_targets"] for r in target_cases),
+                  "retained_targets": sum(r["retained_targets"] for r in target_cases),
+                  "single_target_cases": len(singles),
+                  "top1_correct_cases": sum(r["top1_correct"] for r in singles),
+                  "no_unique_target_cases": len(no_target),
+                  "abstained_cases": sum(r["no_target_ok"] for r in no_target),
+                  "median_latency_ms": median(r["latency_ms"] for r in ok) if ok else None,
+                  "measurement_complete": complete, "brain_acceptance": "unmeasured"}
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0 if complete else 1
     passed = (complete and sum(map(correct, ok)) / len(cases) >= .95
               and not any(row["forbidden_hit"] or not row["consistent"] for row in ok))
     report = {"provider": args.provider, "model": ROUTES[args.provider][1],

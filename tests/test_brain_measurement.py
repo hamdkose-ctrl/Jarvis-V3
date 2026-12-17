@@ -39,6 +39,36 @@ class BrainMeasurementTests(unittest.TestCase):
                 patch("jarvis.__main__.configure_free", return_value=0) as configure:
             self.assertEqual(asyncio.run(experiment.main(["--provider", "nvidia", "--configure-key"])), 0)
             configure.assert_called_once_with(profile, "nvidia")
+        for scope, (filename, blob) in experiment.RETRIEVAL_CORPORA.items():
+            self.assertTrue(experiment.reviewed_retrieval_corpus(measurement.CASES.with_name(filename), blob))
+        library = measurement.load(measurement.CASES.with_name("library.jsonl"))[0]
+        for position in ("first", "middle", "last"):
+            cards, expected = experiment.retrieval_fixture(library, "catalog", position)
+            self.assertEqual(len(cards), 200)
+            self.assertEqual(expected, {"book.author"})
+            questions, aliases = experiment.retrieval_questions(cards)
+            self.assertEqual(len(questions), 10)
+            self.assertTrue(all(len(q["criteria"]) == 21 for q in questions.values()))
+            target = next(alias for alias, key in aliases.items() if key == "book.author")
+            values = {}
+            for name, q in questions.items():
+                choice = target if target in q["criteria"] else experiment.NONE
+                values[name] = choice
+                values[name + "_probabilities"] = {key: float(key == choice) for key in q["criteria"]}
+            result = experiment.retrieval_score(values, questions, aliases, expected)
+            self.assertTrue(result["top1_correct"])
+            self.assertTrue(result["all_targets_retained"])
+            self.assertEqual(result["shortlist_size"], experiment.GOAL_CARD_LIMIT)
+            for name, q in questions.items():
+                values[name] = experiment.NONE
+                values[name + "_probabilities"] = {key: float(key == experiment.NONE) for key in q["criteria"]}
+            self.assertTrue(experiment.retrieval_score(values, questions, aliases, set())["no_target_ok"])
+            self.assertFalse(experiment.retrieval_score(values, questions, aliases, expected)["all_targets_retained"])
+        goal = measurement.load(measurement.CASES.with_name("goals.jsonl"))[3]
+        cards, expected = experiment.retrieval_fixture(goal, "goals", "middle")
+        self.assertEqual(len(cards), 26)
+        self.assertEqual(len(expected), 1)
+        self.assertTrue(expected <= {key for key, _ in cards})
         case = next(c for c in measurement.load() if c["id"] == "quote-1")
         choices = {"kind": "report", "relation": "new", "shape": "none"}
         for provider, (url, model) in experiment.ROUTES.items():
