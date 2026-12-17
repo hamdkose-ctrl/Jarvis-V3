@@ -704,6 +704,20 @@ class TextSessionTests(unittest.TestCase):
         self.session("Selam\n", {})
         self.assertEqual(self.memory.open_question(self.conversation), pending)
 
+    def test_invalid_model_decision_is_not_a_user_clarification(self):
+        now = datetime.now(timezone.utc)
+        origin = RequestOrigin(uuid4().hex, "local", self.profile.root.name, RequestSource.TEXT)
+        request = origin.create(uuid4().hex, now, text="Hangisi?")
+        self.memory.record_request(self.conversation, request, origin=origin)
+        pending = self.memory.ask(self.conversation, request.request_id,
+                                  reference_kind="last_output", asked_at=now)
+        output = self.session("Yeni bir konu\nSelam\n",
+                              {"kind": "invalid"}, {"kind": "invalid"}, {})
+        self.assertIn("Model geçerli bir karar üretemedi. Bu istek için işlem yapılmadı.", output)
+        self.assertNotIn("Soruyu daha açık", output)
+        self.assertEqual(self.memory.open_question(self.conversation), pending)
+        self.assertTrue(self.memory.history(self.conversation)[-1].reply.endswith("Merhaba"))
+
     def test_task_never_displays_or_stores_an_unverified_success(self):
         for reply in (None, "Bitti, gönderdim."):
             output = self.session("Bildirimi ilet\n",

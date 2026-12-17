@@ -525,8 +525,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     if code in ("catalog_context_limit", "goal_context_limit"):
                         request_status("Adaylar model bağlamı sınırını aşıyor. Hiçbir eylem yapılmadı.")
                     else:
-                        request_status("Kararı sözleşmeye uymadı. Hiçbir eylem yapılmadı. "
-                                       "Soruyu daha açık yazar mısınız?")
+                        request_status("Model geçerli bir karar üretemedi. Bu istek için işlem yapılmadı.")
                 else:
                     decision = turn.decision
                     receipt = None
