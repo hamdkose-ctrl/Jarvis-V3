@@ -258,11 +258,6 @@ def system_prompt(catalog: Catalog, context: ConversationContext, *, include_exa
         lines.extend(f"- {_clip(item.key)}: {_clip(item.value)}"
                      for item in context.preferences[:MAX_PREFERENCES])
     history = context.model_history
-    if (not history and not context.request.context and not context.available_references
-            and not context.goal_references):
-        lines.append('Hedef görünmese de iptal isteği relation=cancel; duraklatma pause, sürdürme resume. '
-                     'Bunlar yeni iş değildir. Hedef görünmediğinde action=null, references=[] ve '
-                     'missing_fields=["goal"] ver. Yalnız bağımsız yeni isteğin kendi içindeki çelişki için relation=new.')
     if history:
         lines.append("Son konuşma:")
         output_ids = {r.reference_id for r in context.available_references if r.kind == "last_output"}

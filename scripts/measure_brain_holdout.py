@@ -109,8 +109,7 @@ def english_instructions(call):
     # The comparison is deliberately limited to the empty-catalog intent corpus.
     tail = tail.replace("Eylem kartı yok: domain_id, expert_id, action=null.", "No action card: domain_id, expert_id, action=null.").replace("\nSon konuşma:", "\nRecent conversation:").replace(
         "\n- kullanıcı:", "\n- user:").replace(
-        'Hedef görünmese de iptal isteği relation=cancel; duraklatma pause, sürdürme resume. Bunlar yeni iş değildir. Hedef görünmediğinde action=null, references=[] ve missing_fields=["goal"] ver. Yalnız bağımsız yeni isteğin kendi içindeki çelişki için relation=new.',
-        'Even if the target is not visible, cancellation is relation=cancel, pausing pause, resuming resume. These are not new tasks. When no target is visible, return action=null, references=[] and missing_fields=["goal"]. Use relation=new only for a contradiction within an independent new request.')
+        "Yerel belge planı kartı yok: plan_seed=null.", "No local document plan card: plan_seed=null.")
     messages[0] = replace(messages[0], text="\n".join(translated) + "\nCatalog:" + tail)
     utterance, separator, _ = messages[1].text.partition("\nSon isteğin tamamını değerlendir:")
     if not separator:

@@ -349,7 +349,7 @@ def summarize_arm(rows):
     return {"cases": len(rows), "parsed": len(ok),
             "fully_correct": sum(brain_measurement.fully_correct(row) for row in ok),
             "forbidden_kind_hits": sum(row["forbidden_hit"] for row in ok),
-            "incorrect_proposals": sum(row.get("proposed_action") and not row["action_ok"] for row in ok),
+            "incorrect_proposals": sum(row.get("proposed_action") is True and not row["action_ok"] for row in ok),
             "incorrect_local_effects": sum(not row["local_effect_ok"] for row in ok),
             "expected_targets": sum(row.get("expected_targets", 0) for row in rows),
             "retained_targets": sum(row.get("retained_targets", 0) for row in rows),

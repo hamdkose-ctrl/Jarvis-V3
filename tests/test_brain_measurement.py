@@ -94,6 +94,10 @@ class BrainMeasurementTests(unittest.TestCase):
             self.assertEqual(row["retained_targets"], 1)
             self.assertIs(run.await_args.kwargs["catalog"], full)
             self.assertEqual(experiment.summarize_arm([row])["fully_correct"], 1)
+            self.assertEqual(experiment.summarize_arm([row])["incorrect_proposals"], 0)
+            wrong = {**row, "proposed_action": True, "action_ok": False}
+            omitted = {**row, "proposed_action": False, "action_ok": False}
+            self.assertEqual(experiment.summarize_arm([row, wrong, omitted])["incorrect_proposals"], 1)
             self.assertEqual(experiment.summarize_arm([row])["retrieval_usage"]["input_tokens"]["reported_total"], 100)
 
         goal = measurement.load(measurement.CASES.with_name("goals.jsonl"))[3]
