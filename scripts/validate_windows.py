@@ -47,6 +47,8 @@ REQUIRED_TESTS = frozenset({
     "test_measure_desktop.DesktopMeasurementTests.test_native_powershell_scripts_parse_without_running_actions",
     "test_measure_desktop.DesktopMeasurementTests.test_uia_requires_complete_tree_and_keeps_editable_name_masked",
     "test_measure_desktop.DesktopMeasurementTests.test_missing_ocr_is_unmeasured_not_success",
+    "test_desktop_observation.ControlObservationTests.test_untyped_explorer_proxy_is_inert_but_keeps_duplicate_identity_visible",
+    "test_desktop_observation.ControlObservationTests.test_private_search_label_change_invalidates_same_list_row_binding",
     "test_desktop_observation.ControlObservationTests.test_selection_binding_expires_before_native_dispatch",
     "test_desktop_observation.ControlObservationTests.test_two_field_bindings_share_one_observation_and_reject_stale_peer",
     "test_application.ApplicationTests.test_typed_form_never_reports_unverified_fields_or_persists_values",

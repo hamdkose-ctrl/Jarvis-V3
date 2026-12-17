@@ -596,6 +596,47 @@ class ControlObservationTests(unittest.TestCase):
             "complete": False, "controls": [self.row]})
         self.assertFalse(result.complete)
 
+    def test_untyped_explorer_proxy_is_inert_but_keeps_duplicate_identity_visible(self):
+        root = {**self.row, "runtime_id": [42, 100], "control_type": "ControlType.Window"}
+        proxy = {**self.row, "runtime_id": [42, 101], "control_type": "", "patterns": ["expand", "toggle"],
+                 "name": "private", "automation_id": "result"}
+        row = {**self.row, "runtime_id": [42, 102], "control_type": "ControlType.ListItem",
+               "patterns": ["select"], "automation_id": "result"}
+        payload = {"complete": True, "controls": [root, proxy, row]}
+        tree = desktop._parse_controls(self.window, payload)
+        self.assertTrue(tree.complete)
+        self.assertEqual((tree.controls[1].name, tree.controls[1].patterns), ("", ()))
+        self.assertEqual(tree.controls[1].automation_id, "result")
+        with self.assertRaises(OSError):
+            desktop.select_control(tree, (42, 101), pattern="expand")
+        device = desktop.WindowsDevice()
+        with patch.object(device, "observe_foreground_controls", return_value=tree):
+            with self.assertRaises(OSError):
+                device.foreground_item_token("result")
+
+    def test_private_search_label_change_invalidates_same_list_row_binding(self):
+        root = {**self.row, "runtime_id": [42, 100], "control_type": "ControlType.Window"}
+        row = {**self.row, "runtime_id": [42, 101], "control_type": "ControlType.ListItem",
+               "automation_id": "0", "name": "", "patterns": ["select", "value"],
+               "selection_label_digest": "a" * 64}
+
+        def tree(item):
+            return desktop._parse_controls(self.window, {"complete": True, "controls": [root, item]})
+
+        original = tree(row)
+        current = tree({**row, "selection_label_digest": "b" * 64})
+        target = desktop.select_control(original, (42, 101), pattern="select")
+        token = desktop._selection_token(target, 1000) + ":0"
+        self.assertEqual(original.controls[1].name, "")
+        self.assertNotIn("a" * 64, repr(original.controls[1]))
+        device = desktop.WindowsDevice()
+        with (patch.object(desktop, "time", return_value=1001),
+              patch.object(device, "observe_foreground_controls", return_value=current),
+              patch.object(desktop, "_uia_apply") as effect):
+            with self.assertRaises(OSError):
+                device.select_foreground_item(token, admit=lambda _: True)
+            effect.assert_not_called()
+
     def test_selection_binding_expires_before_native_dispatch(self):
         device = desktop.WindowsDevice()
         row = {**self.row, "control_type": "ControlType.ListItem", "patterns": ["select"]}

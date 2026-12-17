@@ -409,6 +409,7 @@ class ControlObservation:
     offscreen: bool
     password: bool
     patterns: tuple[str, ...]
+    selection_label_digest: str = field(default="", repr=False)
 
 
 @dataclass(frozen=True)
@@ -434,7 +435,7 @@ class ControlTarget:
 def _control_identity(item):
     # RuntimeId alone is not durable. Include observed semantic identity, not
     # an arbitrary title lookup or a coordinate from a model.
-    return (item.runtime_id, item.automation_id, item.name, item.control_type)
+    return (item.runtime_id, item.automation_id, item.name, item.control_type, item.selection_label_digest)
 
 
 def _resolve_control(tree, target):
@@ -451,7 +452,8 @@ def _resolve_control(tree, target):
     if (_control_identity(item) != _control_identity(target.control)
             or item.password or not item.enabled or item.offscreen
             or target.pattern not in _CONTROL_PATTERNS or target.pattern not in item.patterns
-            or item.control_type in ("ControlType.Pane", "ControlType.Custom")):
+            or item.control_type in ("ControlType.Pane", "ControlType.Custom")
+            or target.pattern == "select" and not item.name and not item.selection_label_digest):
         raise OSError("control identity or availability changed")
     return item
 
@@ -490,6 +492,13 @@ try {
     }
     $root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr][long]$request.handle)
     if ($null -eq $root -or $root.Current.ProcessId -ne $request.pid) { throw 'wrong root' }
+    function SelectionLabelDigest([string]$label, [string]$runtime) {
+        if ([string]::IsNullOrWhiteSpace($label)) { return '' }
+        $data = [Text.Encoding]::UTF8.GetBytes("$($request.handle):$($request.process_started):$($runtime):$label")
+        $hasher = [Security.Cryptography.SHA256]::Create()
+        try { return [BitConverter]::ToString($hasher.ComputeHash($data)).Replace('-', '').ToLowerInvariant() }
+        finally { $hasher.Dispose() }
+    }
     if ($null -ne $request.notepad_path) {
         Add-Type -Name TooltipPointer -Namespace JarvisInterop -MemberDefinition '
             [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
@@ -633,11 +642,25 @@ try {
             $nameAllowed = -not $password -and $patterns.Count -gt 0 -and
                 $patterns -cnotcontains 'value' -and
                 @('ControlType.Pane', 'ControlType.Custom', 'ControlType.Edit', 'ControlType.Document') -cnotcontains $controlType
+            # Explorer can expose proxies without a programmatic type. Keep
+            # their identity for ambiguity checks, but never make them actionable.
+            if ([string]::IsNullOrEmpty($controlType)) {
+                $nameAllowed = $false
+                $patterns = @()
+            }
+            $labelDigest = ''
+            if (-not $password -and -not $nameAllowed -and $controlType -ceq 'ControlType.ListItem' -and
+                $patterns -ccontains 'select') {
+                # File-list proxies expose a usable label and also ValuePattern.
+                # Bind the exact label locally without emitting the readable name.
+                $labelDigest = SelectionLabelDigest ([string]$current.Name) ($runtimeId -join ',')
+            }
             if (-not $calculatorApply) { $controls.Add(@{
                 runtime_id = $runtimeId
                 automation_id = $(if ($password) { '' } else { [string]$current.AutomationId })
                 name = $(if ($nameAllowed) { [string]$current.Name } else { '' })
                 control_type = $controlType
+                selection_label_digest = $labelDigest
                 enabled = [bool]$current.IsEnabled
                 offscreen = [bool]$current.IsOffscreen
                 password = $password
@@ -714,11 +737,17 @@ try {
         }
         function ControlIsCurrent($control, $binding) {
             $info = $control.Current
+            if ($info.IsPassword) { return $false }
+            $runtime = $control.GetRuntimeId() -join ','
+            $labelMatches = ($calculatorApply -or $binding.pattern -ceq 'value' -or $info.Name -ceq $binding.name)
+            if ($binding.pattern -ceq 'select' -and $binding.selection_label_digest) {
+                $labelMatches = (SelectionLabelDigest ([string]$info.Name) $runtime) -ceq $binding.selection_label_digest
+            }
             return ($info.ProcessId -eq $request.pid -and
-                ($control.GetRuntimeId() -join ',') -ceq ($binding.runtime_id -join ',') -and
+                $runtime -ceq ($binding.runtime_id -join ',') -and
                 $info.AutomationId -ceq $binding.automation_id -and
                 $info.ControlType.ProgrammaticName -ceq $binding.control_type -and
-                ($calculatorApply -or $binding.pattern -ceq "value" -or $info.Name -ceq $binding.name) -and
+                $labelMatches -and
                 ($binding.pattern -ceq 'read_calculator' -or $info.IsEnabled) -and -not $info.IsOffscreen -and -not $info.IsPassword)
         }
         if ($null -ne $request.peer -and
@@ -974,7 +1003,7 @@ def _control_target_identity(target):
     window, item = target.window, target.control
     return json.dumps([str(window.path), window.pid, window.handle, window.process_started,
                        window.thread_id, target.root_runtime_id, item.runtime_id,
-                       item.automation_id, item.control_type, item.name, target.pattern],
+                       item.automation_id, item.control_type, item.name, item.selection_label_digest, target.pattern],
                       separators=(",", ":"))
 
 
@@ -987,7 +1016,8 @@ def _field_payload(target, text):
     item = target.control
     return {"root_id": target.root_runtime_id, "runtime_id": item.runtime_id,
             "automation_id": item.automation_id, "control_type": item.control_type,
-            "name": item.name, "pattern": target.pattern, "text": text}
+            "name": item.name, "pattern": target.pattern, "text": text,
+            "selection_label_digest": item.selection_label_digest}
 
 
 def _uia_apply(target, admit, *, expires_at, text=None, peer=None, peer_text=None,
@@ -1059,6 +1089,7 @@ def _parse_controls(window, payload):
             raise OSError("invalid control observation")
         runtime_id = row.get("runtime_id")
         patterns = row.get("patterns")
+        digest = row.get("selection_label_digest", "")
         if (type(runtime_id) is not list or not runtime_id or len(runtime_id) > 64
                 or any(type(part) is not int or not -(2**31) <= part < 2**31
                        for part in runtime_id)
@@ -1067,10 +1098,14 @@ def _parse_controls(window, payload):
                 or len(set(patterns)) != len(patterns)
                 or any(type(row.get(key)) is not str for key in (
                     "automation_id", "name", "control_type"))
-                or not row["control_type"]
                 or any(type(row.get(key)) is not bool for key in (
                     "enabled", "offscreen", "password"))):
             raise OSError("invalid control observation")
+        if type(digest) is not str or digest and (
+                len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest)
+                or row["password"] or row["control_type"] != "ControlType.ListItem"
+                or "select" not in patterns or row["name"]):
+            raise OSError("invalid private selection identity")
         identity = tuple(runtime_id)
         if identity in ids:
             raise OSError("ambiguous control identity")
@@ -1081,9 +1116,15 @@ def _parse_controls(window, payload):
         name = (row["name"] if patterns and "value" not in patterns and row["control_type"] not in
                 ("ControlType.Pane", "ControlType.Custom", "ControlType.Edit", "ControlType.Document")
                 else "")
+        control_type = row["control_type"]
+        if not control_type:
+            if not controls:
+                raise OSError("untyped UI Automation root")
+            name, patterns = "", ()
+            control_type = "ControlType.Unknown"
         controls.append(ControlObservation(identity, row["automation_id"], name,
-                        row["control_type"], row["enabled"], row["offscreen"],
-                        row["password"], tuple(patterns)))
+                        control_type, row["enabled"], row["offscreen"],
+                        row["password"], tuple(patterns), digest))
     return ControlTree(window, tuple(controls), payload["complete"])
 
 
