@@ -163,7 +163,7 @@ _REGION = """(selector, limit) => {
 
 def observe_public_region(cdp, *, expected: DocumentState, region: str,
                                 max_chars: int) -> PageObservation:
-    """Capture one explicitly scoped main/article in an authorized public tab.
+    """Capture one explicitly scoped public region in an authorized public tab.
 
     Caller owns public scope and the lease. These narrow structural checks
     do not establish privacy, page truth or pixel visibility. No partial text,
@@ -173,7 +173,7 @@ def observe_public_region(cdp, *, expected: DocumentState, region: str,
     if not isinstance(expected, DocumentState):
         raise ValueError("expected document observation required")
     require_web_url(expected.url)
-    if type(region) is not str or region not in ("main", "article"):
+    if type(region) is not str or region not in ("main", "article", "blockquote.abstract"):
         raise ValueError("unsupported source region")
     if type(max_chars) is not int or not 1 <= max_chars <= 100_000:
         raise ValueError("invalid source text limit")

@@ -42,6 +42,7 @@ from .youtube import (
 
 _BROWSER_OWNER = Lock()
 _MAX_BYTES = 64 * 1024
+_MAX_RESEARCH_ARCHIVE_BYTES = 256 * 1024
 _MAX_QUOTE = 320
 _SEARCH_HOST = "tr.wikipedia.org"
 _SEARCH_SITE = f"https://{_SEARCH_HOST}/"
@@ -132,6 +133,10 @@ class _OwnedPage:
                 return observation
             observation = replace(observation, links=tuple(link.url for link in candidates.links))
         return observation
+
+    def public_abstract(self):
+        document = self._public_document()
+        return observe_public_region(self._cdp, expected=document, region="blockquote.abstract", max_chars=4096)
 
     def public_excerpt(self):
         observation = self.public_observation()
@@ -500,7 +505,7 @@ def with_browser_check(catalog):
                    bind_input=bind_input)
 
 
-def _fetch_public_body(host, path, *, media, user_agent=None):
+def _fetch_public_body(host, path, *, media, user_agent=None, max_bytes=_MAX_BYTES):
     headers = {"Accept": media, "Accept-Encoding": "identity"}
     if user_agent is not None:
         headers["User-Agent"] = user_agent
@@ -511,8 +516,8 @@ def _fetch_public_body(host, path, *, media, user_agent=None):
                 if (response.status != 200 or response.headers.get_content_type() != media
                         or response.headers.get("Content-Encoding", "identity").lower() != "identity"):
                     raise OSError("unsupported public response")
-                body = response.read(_MAX_BYTES + 1)
-                if not 0 < len(body) <= _MAX_BYTES:
+                body = response.read(max_bytes + 1)
+                if not 0 < len(body) <= max_bytes:
                     raise OSError("public response size unverified")
     except HTTPException as error:
         raise OSError("public response unavailable") from error
@@ -538,6 +543,12 @@ def _read_research_observation(url):
         body = _fetch_public_body(host, path, media="text/plain")
         text = body.decode("utf-8")
         return PageObservation(url, sha256(body).hexdigest(), datetime.now(timezone.utc), text)
+    if host == "arxiv.org" and re.fullmatch(r"/abs/[0-9]{4}\.[0-9]{4,5}(?:v[1-9][0-9]*)?", path):
+        snapshot = _fetch_public_body(host, path, media="text/html", max_bytes=_MAX_RESEARCH_ARCHIVE_BYTES)
+        if type(snapshot) is not bytes or not 0 < len(snapshot) <= _MAX_RESEARCH_ARCHIVE_BYTES:
+            raise ValueError("invalid archive snapshot")
+        with _open_isolated_pages({url: snapshot}) as (pages, _):
+            return pages[url].public_abstract()
     with _open_public_snapshot(url) as browser:
         return browser.public_observation(include_links=True)
 

@@ -70,6 +70,29 @@ class OwnedBrowserTests(unittest.TestCase):
                         response.read.assert_not_called()
 
 
+
+    def test_research_only_accepts_bounded_abstracts_for_exact_archive_articles(self):
+        from jarvis import browser_session as reader
+        approved = "https://arxiv.org/abs/1807.06209"
+        with patch.object(reader, "_fetch_public_body", return_value=b"x" * 100_000) as get, \
+                patch.object(reader, "_open_isolated_pages") as pages:
+            chrome = MagicMock()
+            pages.return_value.__enter__.return_value = ({approved: chrome}, None)
+            self.assertIs(reader._read_research_observation(approved),
+                          chrome.public_abstract.return_value)
+            get.assert_called_once_with("arxiv.org", "/abs/1807.06209", media="text/html",
+                                        max_bytes=reader._MAX_RESEARCH_ARCHIVE_BYTES)
+            chrome.public_observation.assert_not_called()
+        for url in ("https://arxiv.org/search", "https://example.com/abs/1807.06209"):
+            with patch.object(reader, "_open_public_snapshot") as ordinary:
+                reader._read_research_observation(url)
+                ordinary.assert_called_once_with(url)
+        with patch.object(reader, "_fetch_public_body", return_value=b"x" * 300_000), \
+                patch.object(reader, "_open_isolated_pages") as pages:
+            with self.assertRaises(ValueError):
+                reader._read_research_observation(approved)
+            pages.assert_not_called()
+
     def test_public_link_resolves_only_one_exact_observed_label_without_navigation(self):
         from jarvis import browser_session as reader
         from jarvis.browser_observation import LinkCandidate, PublicLinks
