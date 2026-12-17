@@ -197,6 +197,41 @@ class BrainMeasurementTests(unittest.TestCase):
         self.assertIsNone(event["usage"])
         self.assertEqual(transport.await_count, 1)
 
+    def test_contract_rejection_diagnostics_preserve_both_attempts_without_raw_data(self):
+        import json
+        from jarvis.provider import ModelReply, ModelRoute, ModelAccess
+        from jarvis.wire import encode_message
+        from jarvis.decision import BrainDecision, DecisionKind
+        calls = []
+
+        class Hub:
+            async def generate(self, call, **kwargs):
+                calls.append(call)
+                data = json.loads(encode_message(BrainDecision(
+                    call.request, DecisionKind.CHAT, "test", reply="test")))
+                if len(calls) == 1:
+                    del data["payload"]["reply"]
+                    data["payload"]["SECRET_UNEXPECTED_KEY"] = "SECRET_VALUE"
+                else:
+                    data["payload"]["kind"] = "SECRET_WRONG_KIND"
+                return ModelReply("model", json.dumps(data), "capture")
+
+        case = {"id": "diagnostic", "category": "question", "text": "Merhaba.",
+                "expect_kind": ["chat"]}
+        with TemporaryDirectory() as root:
+            profile = measurement.ProfilePaths(Path(root) / "default")
+            route = ModelRoute("capture", "model", ModelAccess.LOCAL)
+            row = asyncio.run(measurement.run_case(
+                Hub(), profile, route, case, datetime.now(timezone.utc)))
+        self.assertEqual(row["reason"], "contract_mismatch")
+        self.assertEqual(row["contract_rejections"], [
+            {"attempt": 1, "code": "contract_fields", "missing_fields": ["reply"],
+             "extra_field_count": 1, "object_required": False},
+            {"attempt": 2, "code": "invalid_enum"},
+        ])
+        self.assertNotIn("SECRET_", json.dumps(row))
+        self.assertEqual(len(calls), 2)
+
     def test_case_retries_recover_only_infrastructure_errors_and_preserve_evidence(self):
         failed = {"outcome": "error", "error": "ProviderError",
                   "reason": "provider_transient", "retry_after": 5,
