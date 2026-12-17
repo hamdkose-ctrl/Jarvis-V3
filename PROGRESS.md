@@ -42,6 +42,7 @@
 - Gercek kabul dilimi: example.com icin [IANA](https://www.iana.org/help/example-domains) ve [RFC 2606](https://www.rfc-editor.org/rfc/rfc2606.txt) normal yazili yoldan okundu. 2/2 kanit; IANA guncelleme 2026-09-27, RFC yayin Haziran 1999. Kontrollu Brain, canli HTTPS ve gercek izole Chrome; 193 ilgili yerel Windows testi. GitHub ve canli model kabulu yok.
 - Gerçek Windows tarayıcısında IANA sayfasının RFC 2606 atfı doğrulandı. Atıf bağlantısı açılmadan iki belge okundu; yayın ve güncelleme tarihleri ayrı, ikinci bağımsız teyit yok. 162 ilgili yerel test başarılı. Anlamsal destek/çelişki ve kaynak güveni açık.
 - Ayni konuyu ve UTC olay zamanini acik yazan tipli kaynak kayitlarinda, ayni birimde farkli sayi veya true/false ayrimi iki birebir alintiyla gosteriliyor. Farkli zaman, birim, desteklenmeyen serbest metin veya okunamayan kaynakta kesin celiski yok. Kontrollu Windows yazi yolu 6/6, ilgili regresyon 163/163; serbest metin anlami ve gercek bagimsiz kaynak celiskisi henuz kabul edilmedi.
+- Serbest metin icin yalniz acik secilmis yerel model, iki mevcut birebir alintiyla olasi celiski onerebilir; uzak yol yok. Uydurulan veya yer degistiren alinti, farkli olay tarihleri ve eksik kaynakla sonuc uretilmiyor. Windows'ta kontrollu model ve normal yazi girisi gecti (108 ilgili test). Yerel model yolu bu oturumda yapilandirilmadigi icin gercek model anlami ve bagimsiz kaynak celiskisi kabul edilmedi.
 
 ## 13 — kapanış kabulü
 

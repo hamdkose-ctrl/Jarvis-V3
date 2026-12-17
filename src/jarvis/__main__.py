@@ -23,6 +23,7 @@ from .browser_session import (
     BrowserWorker, YOUTUBE_IDENTIFY, YOUTUBE_MEDIA, YOUTUBE_OPEN, YOUTUBE_SEARCH,
     render_public_search, with_browser_check,
 )
+from .research_meaning import propose_meaning
 from .research_sources import render_sources
 from .youtube import canonical_video_url
 from .paths import ProfilePaths, development_profile
@@ -899,13 +900,19 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                 desktop.calculator_result(None if receipt is None else receipt.observed)
                             continue
                         if browser_check and decision.action.capability_id != BROWSER_CHECK.capability_id:
-                            # Observed page contents are untrusted and stay outside memory, logs and model prompts.
+                            # Page contents stay outside memory, logs and Brain. Research can use an explicit local route.
                             if decision.action.capability_id == BROWSER_RESEARCH_SOURCES.capability_id:
                                 if receipt is None:
                                     message = "Kaynak incelemesi doğrulanamadı."
                                 else:
                                     args = {arg.name: arg.value for arg in receipt.authorization.proposal.arguments}
-                                    message = render_sources(receipt.observed, (args["first"], args["second"]))
+                                    urls = (args["first"], args["second"])
+                                    message = render_sources(receipt.observed, urls)
+                                    suggestion = asyncio.run(propose_meaning(
+                                        hub, profile, receipt.authorization.request, route=route,
+                                        topic=args["topic"], observed=receipt.observed, urls=urls))
+                                    if suggestion == "possible_conflict":
+                                        message = ("Olası çelişki (yerel model yorumu; kesin değil).\n" + message)
                                 desktop.reply(message, None)
                                 continue
                             if decision.action.capability_id in (

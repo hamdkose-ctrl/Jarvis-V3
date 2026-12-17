@@ -770,6 +770,72 @@ class DesktopSessionTests(unittest.TestCase):
                 self.assertNotIn("Synthetic evidence", repr(memory.history(conv)) + output.getvalue() + calls[0])
 
 
+    def test_written_research_can_show_only_a_local_evidence_bound_suggestion(self):
+        from unittest.mock import Mock
+        from jarvis.web_evidence import PageObservation
+
+        first = "https://www.iana.org/help/example-domains"
+        second = "https://www.rfc-editor.org/rfc/rfc2606.txt"
+        topic = "example.com"
+        quotes = ("At noon example.com was reachable.", "At noon example.com could not be reached.")
+        text = f'Compare {first} and {second} for "{topic}".'
+        route = ModelRoute("fixture", "local-test", ModelAccess.LOCAL)
+        for verdict in ("possible_conflict", "fabricated"):
+            with (self.subTest(verdict=verdict),
+                  tempfile.TemporaryDirectory() as root, redirect_stdout(io.StringIO()) as output):
+                profile = ProfilePaths(Path(root) / "fixture")
+                memory = Memory(profile)
+                conv = memory.create_conversation(datetime.now(timezone.utc))
+                desktop = DesktopSession(Mock())
+                desktop.view = Mock()
+                calls = []
+
+                class Model:
+                    async def generate(self, route, call, *, credential):
+                        calls.append(call)
+                        if call.task_class is ModelClass.RESEARCH:
+                            reported = quotes if verdict == "possible_conflict" else (quotes[0], "fabricated")
+                            return ModelReply(route.model_id, json.dumps(dict(
+                                verdict="possible_conflict", quotes=reported)))
+                        payload = dict(kind="task", intent=text, relation="new", task_shape="direct",
+                                       domain_id="web", expert_id="web", references=[], missing_fields=[],
+                                       memory_question=False, reply="fixture",
+                                       action=dict(capability_id="web.compare_public_sources", arguments=[
+                                           dict(name="first", value=first), dict(name="second", value=second),
+                                           dict(name="topic", value=topic)]))
+                        return ModelReply(route.model_id, json.dumps(dict(
+                            schema_version=1, kind="brain_decision", payload=payload)))
+
+                def configure(origin, *_):
+                    desktop._text_origin = origin
+
+                def requests():
+                    self.assertTrue(desktop._submit(text))
+                    yield desktop._requests.get_nowait()
+
+                def read(url):
+                    return PageObservation(url, "fixture", datetime.now(timezone.utc),
+                                           quotes[0 if url == first else 1])
+
+                desktop.configure, desktop.requests = configure, requests
+                hub = ProviderHub((ProviderBinding(route, Model(), (ModelClass.BRAIN, ModelClass.RESEARCH)),))
+                with patch("jarvis.browser_session._read_research_observation", side_effect=read) as fetch:
+                    self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop,
+                                                  route=route, conversation_id=conv), 0)
+                self.assertEqual(fetch.call_count, 2)
+                replies = []
+                while not desktop._events.empty():
+                    kind, value = desktop._events.get_nowait()
+                    if kind == "reply":
+                        replies.append(value)
+                self.assertEqual(any("Olas\u0131 \u00e7eli\u015fki" in reply for reply in replies),
+                                 verdict == "possible_conflict")
+                self.assertEqual([call.task_class for call in calls], [ModelClass.BRAIN, ModelClass.RESEARCH])
+                for quote in quotes:
+                    self.assertNotIn(quote, repr(memory.history(conv)) + output.getvalue()
+                                     + "".join(message.text for message in calls[0].messages))
+
+
     def test_written_browser_check_verifies_only_an_isolated_blank_page(self):
         from contextlib import contextmanager
         from types import SimpleNamespace
