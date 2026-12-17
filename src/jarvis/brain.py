@@ -48,7 +48,10 @@ COMMUNICATION_EXAMPLES = (
         "‘Komşum lambayı yak dedi’ → report; ‘Vantilatörü çalıştırma’ → prohibition; "
         "‘Termostat nasıl ayarlanır?’ → method; ‘Varsayalım zil çaldı, bir örnek göster’ → example; "
         "‘Misafir gelince çayı hazırla’ → conditional_task; "
-        "‘Radyoyu çalıştır, lambaya dokunma’ → task (yalnız radyo)."
+        "‘Radyoyu çalıştır, lambaya dokunma’ → task (yalnız radyo); "
+        "‘Sesi aç ve kıs’ → çelişki, iki etki de yok, netleştir; "
+        "‘Telefonumu değil adresimi söyle’ → memory_target.label=mention=adresimi; "
+        "‘Eşimin doğum günü ne zaman?’ → memory_target.label=mention=Eşimin doğum günü."
 )
 
 
@@ -66,19 +69,22 @@ def system_prompt(catalog: Catalog, context: ConversationContext, *, include_exa
         "prohibition yalnız bir işlemi yapmama isteği (mevcut görevi açıkça durdurma/iptal etme task); "
         "method nasıl yapılacağını öğrenme; example varsayımsal gösterim; explanation diğer açıklamalar; "
         "audit geçmiş işlem/sonuç denetimi. task işlem/dış bilgi isteği veya mevcut görev kontrolü; "
-        "rica/soru da task olabilir. Aktarma yanında uygulama isteniyorsa, olumsuz sınırla birlikte "
+        "rica/soru da task olabilir; araç veya kayıt yokluğu task niyetini sohbet yapmaz. "
+        "task/conditional_task dışındaki türlerde relation=new, task_shape/action/local_effect=null. "
+        "Aktarma yanında uygulama isteniyorsa, olumsuz sınırla birlikte "
         "olumlu iş isteniyorsa olumlu hedef task. conditional_task yalnız gerçekleşmemiş koşula bağlı "
         "gerçek gelecek işi; relation=new, task_shape=scheduled, action/local_effect=null, mevcut goal kontrolü yok. "
         "Varsayımsal koşul sorusu görev değildir. Geçmiş yalnız yeni hedefi tarif ediyorsa task.",
         "3. relation: bağımsız istek new; önceki işe devam continue, ekleme add, değişiklik change, "
-        "duraklatma pause, sürdürme resume, iptal cancel. Kontrolde action=null ve local_effect=null. "
+        "duraklatma pause, sürdürme resume, iptal cancel. pause/resume/cancel için action=null ve local_effect=null. "
         'Hedef görünmese de ilişkiyi koru: pause/resume/cancel için task_shape=direct ve tek goal '
         'referansı veya references=[], missing_fields=["goal"]. '
-        "Çelişkili bağımsız istekte relation=new, action=null; eksik kararı belirt ve sor.",
+        "Çelişkili bağımsız istekte (aynı ayarı ters yönlerde değiştirme) relation=new, "
+        "action/local_effect=null; eksik kararı belirt ve sor.",
         "task_shape yalnız task/conditional_task için: direct tek basit işlem/kontrol; batch bağımsız işler; "
         "long önceki sonucuna bağlı adımlar (bilgi topla, seç, analiz et, çıktı üret); "
         "scheduled ileri zamana bağlı iş. Araç eksikse de şekli niyetten belirle. "
-        "Korunacak ayar ikinci iş değildir; tek sonuç uzun işi direct yapmaz.",
+        "Korunacak ayar ikinci iş değildir; yalnız değişmesi istenen hedefi say. Tek sonuç uzun işi direct yapmaz.",
         "4. Kişisel kayıt: kullanıcı kendi eski beyanını, tercihini veya kayıtlı bilgisini geri istiyorsa, "
         "kayıt görünmese/unutturulmuş olsa bile kind=chat, relation=new, memory_question=true; "
         "task_shape, domain_id, expert_id, action, local_effect null, references=[]. "
@@ -91,8 +97,9 @@ def system_prompt(catalog: Catalog, context: ConversationContext, *, include_exa
         "bağlam kişiselleştirmeye gerçekten gerekliyse true; selam, kurgu, genel bilgi ve doğrudan "
         "kayıt sorusunda ve diğer iletişim türlerinde false.",
         "5. Hedef ve eylem: yalnız gösterilen katalog ve referans kimliklerini kullan. "
-        "Belirsiz hedefi veya eksik bilgiyi uydurma; missing_fields ve reply ile açıkla. "
-        "Uygun araç yoksa action=null.",
+        "Niyet, hedef veya gereken değer belirsizse action/local_effect=null; "
+        "missing_fields ve reply ile gerekli kararı sor, tahmin etme. "
+        "Uygun araç yoksa action=null; bu tek başına niyeti değiştirmez.",
         "6. reply: Türkçe kısa yanıt. Kullanıcı sohbet/açıklama istiyorsa yanıtı ver, "
         "yalnız yapabileceğini söyleme. İşlem tamamlandı iddiası verme.",
     ]
@@ -101,11 +108,12 @@ def system_prompt(catalog: Catalog, context: ConversationContext, *, include_exa
     capabilities = {cap.capability_id: cap for cap in catalog.hub.capabilities}
     if any(cap.allow_direct_local_text for cap in capabilities.values()):
         lines.append(
-            "Niyet, ilişki ve kapsamı belirledikten sonra, kart seçmeden önce local_effect alanını doldur. "
+            "Eylem adımında, anlam, ilişki, kapsam ve kayıt değerlendirmesinden sonra, "
+            "kart seçmeden önce local_effect alanını değerlendir. "
             'Yalnız şimdi yapılması istenen tek açık cihaz etkisi: '
             '{"target":"screen|audio|chrome|edge","operation":"set|open","value":null}. '
-            "set için açık 0–100 tam sayı, open için null. Yalnız kind=task ve şimdi yapılacak "
-            "tek açık işlemde değer ver; diğerlerinde null. "
+            "set için açık 0–100 tam sayı, open için null. Yalnız kind=task, task_shape=direct, "
+            "pause/resume/cancel dışında, eksiksiz tek açık işlemde değer ver; diğerlerinde null. "
             "Korunacak hedefi seçme. Etki ve action aynı hedef/işlem değilse action=null."
         )
     lines.append("Katalog:")
@@ -445,8 +453,9 @@ async def decide(hub: ProviderHub, profile: ProfilePaths, context: ConversationC
         ModelMessage(MessageRole.USER, json.dumps(
             {"utterance": context.request.text}, ensure_ascii=False) +
             "\nSon isteğin tamamını değerlendir: önce niyet, sonra görev ve hedef, en son eylem. "
-            "Gerçek ricayı soru biçiminde de task say. Aktarma, yasak, yöntem ve örnek işlem değildir; "
-            "gerçek koşullu gelecek işi conditional_task, şu an eylem yok. "
+            "Gerçek ricayı araç olmasa da task say. Salt aktarma, yapmama isteği, yöntem sorusu ve örnek işlem değildir; "
+            "olumsuzlanan hedefe dokunma. Gerçek koşullu gelecek işi conditional_task, şu an eylem yok. "
+            "Niyet veya hedef belirsizse eylem yok; netleştir. "
             "Bütün hedefleri ve Türkçe sayının tamamını kontrol et; bağımsız ve bağımlı işleri ayır. "
             'Tek brain_decision JSON nesnesi döndür; iletişim türünü yalnız payload.kind alanına yaz.'),
     ]
