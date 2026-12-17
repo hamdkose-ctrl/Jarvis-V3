@@ -32,7 +32,7 @@ from .decision import ActionProposal, Argument, BrainDecision, DecisionKind, Goa
 from .plan_model import PlanUnavailable, propose_plan
 from .resource_probe import WindowsResourceProbe
 from .scheduler import SchedulerSession
-from .desktop_session import DesktopWindowReturn
+from .desktop_session import DesktopNewText, DesktopWindowReturn
 from .windows_device import WindowsDevice
 from .windows_worker import (FOREGROUND_FORM, FOREGROUND_INVOKE, FOREGROUND_WRITE,
                              INVOKE_CALCULATOR_DIGIT, SAVE_NEW_TEXT, SWITCH_FOCUS_REQUIRED,
@@ -109,7 +109,7 @@ def core_reason(verdict) -> str:
     return "core.pending_confirmation"
 
 
-async def run_windows_step(verdict, workers, verifiers, scope, *, direct=None, request_only=False):
+async def run_windows_step(verdict, workers, verifiers, scope, *, direct=None, request_only=False, can_apply=None):
     # This timer only presents progress. It neither retries nor changes the effect.
     timer = asyncio.get_running_loop().call_later(
         _WINDOWS_WAIT_NOTICE_SECONDS,
@@ -123,9 +123,14 @@ async def run_windows_step(verdict, workers, verifiers, scope, *, direct=None, r
             return step, started, perf_counter(), None
         core, conversation_id, origin = direct
         bound = core.begin_direct(verdict, conversation_id, origin=origin, request_only=request_only)
+        def admit(target):
+            return ((can_apply is None or can_apply())
+                    and core.admit_direct(bound, conversation_id, target)
+                    and (can_apply is None or can_apply()))
+
         step = await execute(bound, workers, scope, verifiers=verifiers,
                              revalidate_plan=lambda auth: core.direct_current(auth, conversation_id),
-                             admit_local=lambda target: core.admit_direct(bound, conversation_id, target))
+                             admit_local=admit)
         state = core.finish_direct(bound, conversation_id, step)
         return step, started, perf_counter(), state
     finally:
@@ -133,7 +138,7 @@ async def run_windows_step(verdict, workers, verifiers, scope, *, direct=None, r
 
 
 def report_core_verdict(log, decision, catalog, scope, received, *, workers, verifiers, instruction=None,
-                        on_working=None, direct=None):
+                        on_working=None, direct=None, can_apply=None):
     verdict = permission_apply(decision, catalog, scope, instruction=instruction)
     record(log, decision.request.session_id, "core.verdict", "ok", received,
            request=decision.request, error_code=core_reason(verdict))
@@ -146,7 +151,8 @@ def report_core_verdict(log, decision, catalog, scope, received, *, workers, ver
             if on_working is not None:
                 on_working(True)
             step, started, finished, state = asyncio.run(run_windows_step(
-                verdict, workers, verifiers, scope, direct=direct, request_only=isinstance(decision, Instruction)))
+                verdict, workers, verifiers, scope, direct=direct, request_only=isinstance(decision, Instruction),
+                can_apply=can_apply))
         except KeyboardInterrupt:
             record(log, decision.request.session_id, "worker.cancelled", "cancelled",
                    waiting_started, request=decision.request)
@@ -349,13 +355,16 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
         else:
             desktop.after_render(lambda: goal_core.presented(state))
 
-    def publish_direct(log, request, proposal, direct_catalog, request_origin, received, *, speak=True):
+    def publish_direct(log, request, proposal, direct_catalog, request_origin, received, *, speak=True,
+                       can_apply=None, success=None):
         direct = (None if direct_catalog.hub.get(proposal.capability_id).effect_kind is EffectKind.READ_ONLY
                   else (goal_core, conversation_id, request_origin))
         response, receipt, recorded = report_core_verdict(
             log, Instruction(request, proposal), direct_catalog, scope, received,
-            workers=worker.registry, verifiers=worker.verifiers, on_working=on_working, direct=direct)
-        publish(request, response, receipt, speak=speak)
+            workers=worker.registry, verifiers=worker.verifiers, on_working=on_working,
+            direct=direct, can_apply=can_apply)
+        publish(request, success if receipt is not None and success is not None else response,
+                receipt, speak=speak)
         if recorded is not None:
             acknowledge(recorded)
 
@@ -427,10 +436,10 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
             for item in requests:
                 received = perf_counter()
                 captured = type(item) is FinalSpeech and voice_model_dir is not None
-                notepad_return = desktop is not None and type(item) is DesktopWindowReturn
-                request = (item.request if notepad_return else
+                desktop_control = desktop is not None and type(item) in (DesktopNewText, DesktopWindowReturn)
+                request = (item.request if desktop_control else
                            request_from_final(item, voice_origin) if captured else item)
-                request_origin = (ui_origin if notepad_return else
+                request_origin = (ui_origin if desktop_control else
                                   voice_origin if request.source is RequestSource.VOICE else text_origin)
                 if conversation_id is None:
                     conversation_id = memory.create_conversation(request.created_at)
@@ -439,15 +448,22 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     record(log, session_id, "request.replayed", "not_processed", received,
                            request=request, error_code="request.duplicate")
                     continue
-                if notepad_return:
+                if desktop_control:
                     record(log, session_id, "request.received", "ok", received, request=request)
-                    try:
-                        binding = worker.device.notepad_return_binding(item.source_window)
-                    except OSError:
-                        publish(request, "Not Defteri\u2019ne d\u00f6n\u00fclemedi. Jarvis \u00f6ndeyken yaln\u0131zca bir Not Defteri penceresi a\u00e7\u0131k olmal\u0131.", speak=False)
-                        continue
-                    publish_direct(log, request, control_proposal(WINDOW_ACTIVATE, binding),
-                                   worker.typed_catalog, ui_origin, received, speak=False)
+                    if type(item) is DesktopNewText:
+                        proposal = ActionProposal(
+                            SAVE_NEW_TEXT, (Argument("path", item.path), Argument("text", item.text)))
+                        success = "Yeni metin dosyas\u0131 kaydedildi ve do\u011fruland\u0131."
+                    else:
+                        try:
+                            binding = worker.device.notepad_return_binding(item.source_window)
+                        except OSError:
+                            publish(request, "Not Defteri\u2019ne d\u00f6n\u00fclemedi. Jarvis \u00f6ndeyken yaln\u0131zca bir Not Defteri penceresi a\u00e7\u0131k olmal\u0131.", speak=False)
+                            continue
+                        proposal = control_proposal(WINDOW_ACTIVATE, binding)
+                        success = "Not Defteri \u00f6ne getirildi."
+                    publish_direct(log, request, proposal, worker.typed_catalog, ui_origin, received,
+                                   speak=False, can_apply=desktop.local_effect_allowed, success=success)
                     continue
                 # A context-free protocol command cannot consume a pending question.
                 reflex_started = perf_counter()

@@ -2,7 +2,7 @@
 
 from collections import deque
 from concurrent.futures import Future
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from queue import Queue, SimpleQueue
 from threading import Event, Lock, RLock, Thread
@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from .conversation_view import Activity, Control, ConversationView, Message, Snapshot, Speaker
 from .request import Request, RequestSource, UIInput
-from .windows_worker import WINDOW_ACTIVATE
+from .windows_worker import SAVE_NEW_TEXT, WINDOW_ACTIVATE
 from .voice_input import VoiceInputError, capture, open_microphone
 
 
@@ -18,6 +18,13 @@ from .voice_input import VoiceInputError, capture, open_microphone
 class DesktopWindowReturn:
     request: Request
     source_window: int
+
+
+@dataclass(frozen=True)
+class DesktopNewText:
+    request: Request
+    path: str = field(repr=False)
+    text: str = field(repr=False)
 
 
 class DesktopSession:
@@ -99,16 +106,28 @@ class DesktopSession:
         self._requests.put(request)
         return True
 
-    def _return_to_notepad(self):
+    def _submit_control(self, capability, build_input):
         if self._closed.is_set() or self._busy or self._capture_stop is not None:
             return False
-        source_window = int(self.root.wm_frame(), 0)
         origin = replace(self._text_origin, source=RequestSource.UI)
-        request = origin.create(uuid4().hex, datetime.now(timezone.utc), ui=UIInput(WINDOW_ACTIVATE))
+        request = origin.create(uuid4().hex, datetime.now(timezone.utc), ui=UIInput(capability))
+        item = build_input(request)
         self._status = ""
         self._busy = True
-        self._requests.put(DesktopWindowReturn(request, source_window))
+        self._requests.put(item)
         return True
+
+    def _return_to_notepad(self):
+        return self._submit_control(WINDOW_ACTIVATE, lambda request: DesktopWindowReturn(
+            request, int(self.root.wm_frame(), 0)))
+
+    def _save_new_text(self, path, text):
+        if not path or not text.strip() or len(text) > 512 or not text.isprintable():
+            return False
+        return self._submit_control(SAVE_NEW_TEXT, lambda request: DesktopNewText(request, path, text))
+
+    def local_effect_allowed(self):
+        return not self._closed.is_set()
 
     def _capture(self, stop, ready):
         rec, sd, device = self._microphone
@@ -199,6 +218,7 @@ class DesktopSession:
             self.view = ConversationView(
                 self.root, profile_id=self._text_origin.profile_id, session_id=self._text_origin.session_id,
                 submit=self._submit, control=self._control, return_to_notepad=self._return_to_notepad,
+                save_new_text=self._save_new_text,
             )
             self.view.frame.pack(fill="both", expand=True)
             for turn in history:

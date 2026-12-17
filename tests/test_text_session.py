@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from jarvis.__main__ import main, text_session
 from jarvis.conversation_view import Control
+from jarvis.core_goals import GoalCore
 from jarvis.credentials import ProfileSecrets
 from jarvis.desktop_session import DesktopSession
 from jarvis.memory import Memory
@@ -84,6 +85,8 @@ class DesktopSessionTests(unittest.TestCase):
                 callback()
 
             working = request_status = Mock()
+            def local_effect_allowed(self):
+                return self.ui.local_effect_allowed()
 
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
             desktop = Desktop()
@@ -110,6 +113,77 @@ class DesktopSessionTests(unittest.TestCase):
             self.assertIs(turn.request.source, RequestSource.UI)
             self.assertIsNotNone(turn.reply)
             self.assertEqual(len(desktop.replies), 1)
+
+    def test_new_text_saved_locally_in_one_desktop_session_without_replay(self):
+        from unittest.mock import Mock
+
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as out:
+            path = Path(tmp) / "result.txt"
+            text = "Sonu\u00e7: 12"
+            profile = ProfilePaths(Path(tmp) / "fixture")
+            memory = Memory(profile)
+            conversation = memory.create_conversation(datetime.now(timezone.utc))
+            desktop = DesktopSession(Mock())
+            replies = []
+
+            def configure(text_origin, voice_origin, *_):
+                desktop._text_origin = text_origin
+                self.assertFalse(desktop._save_new_text("", text))
+                self.assertTrue(desktop._save_new_text(str(path), text))
+                self.assertFalse(desktop._save_new_text(str(path), text))
+                request = desktop._requests.get_nowait()
+                desktop._requests.put(request)
+                desktop._requests.put(request)
+                desktop._requests.put(None)
+
+            desktop.configure = configure
+            desktop.reply = lambda response, spoken: replies.append(response)
+            with patch("jarvis.__main__.brain_decide") as brain:
+                self.assertEqual(text_session(profile, perf_counter(), hub=None, desktop=desktop,
+                                              conversation_id=conversation), 0)
+            self.assertEqual(path.read_text(encoding="utf-8"), text)
+            (turn,) = memory.history(conversation)
+            self.assertIs(turn.request.source, RequestSource.UI)
+            self.assertEqual(turn.request.session_id, desktop._text_origin.session_id)
+            self.assertEqual(replies, ["Yeni metin dosyas\u0131 kaydedildi ve do\u011fruland\u0131."])
+            brain.assert_not_called()
+            self.assertNotIn(text, out.getvalue())
+            logs = (profile.log_dir / "events.jsonl").read_text(encoding="utf-8")
+            self.assertNotIn("result.txt", logs)
+            self.assertEqual(sum(json.loads(line)["event"] == "worker.result" for line in logs.splitlines()), 1)
+
+    def test_desktop_close_during_save_admission_leaves_no_file(self):
+        from unittest.mock import Mock
+
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            target = Path(tmp) / "cancelled.txt"
+            desktop = DesktopSession(Mock())
+            profile = ProfilePaths(Path(tmp) / "fixture")
+            conversation = Memory(profile).create_conversation(datetime.now(timezone.utc))
+            responses = []
+            admissions = []
+            admit = GoalCore.admit_direct
+
+            def configure(text_origin, voice_origin, *_):
+                desktop._text_origin = text_origin
+                self.assertTrue(desktop._save_new_text(str(target), "do not write"))
+                desktop._requests.put(None)
+
+            def close_while_admitted(core, auth, conversation_id, identity):
+                verdict = admit(core, auth, conversation_id, identity)
+                admissions.append(verdict)
+                desktop.close()
+                return verdict
+
+            desktop.configure = configure
+            desktop.reply = lambda response, _: responses.append(response)
+            with patch.object(GoalCore, "admit_direct", close_while_admitted):
+                self.assertEqual(text_session(profile, perf_counter(), hub=None, desktop=desktop,
+                                              conversation_id=conversation), 0)
+            self.assertEqual(admissions, [True])
+            self.assertFalse(target.exists())
+            self.assertEqual(len(responses), 1)
+            self.assertNotIn("kaydedildi", responses[0])
 
     def test_delivery_ack_follows_visible_message_even_with_full_history(self):
         from unittest.mock import Mock

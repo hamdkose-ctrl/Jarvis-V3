@@ -131,11 +131,12 @@ class ConversationView:
     """
     def __init__(self, parent, *, profile_id: str, session_id: str,
                  submit: Callable[[str], bool], control: Callable[[Control], None],
-                 return_to_notepad: Callable[[], bool] | None = None):
+                 return_to_notepad: Callable[[], bool] | None = None,
+                 save_new_text: Callable[[str, str], bool] | None = None):
         import tkinter as tk
         from tkinter import ttk
         self.binding = ViewBinding(profile_id, session_id)
-        self._submit, self._control = submit, control
+        self._submit, self._control, self._save_new_text = submit, control, save_new_text
         self.frame = ttk.Frame(parent, padding=12)
         self.frame.columnconfigure(0, weight=1)
         self.frame.rowconfigure(2, weight=1)
@@ -173,6 +174,11 @@ class ConversationView:
             self.notepad = ttk.Button(controls, text='Not Defteri\u2019ne d\u00f6n', command=return_to_notepad)
             self.notepad.pack(side='left', padx=(0, 6))
             self.notepad.state(['disabled'])
+        self.save_text = None
+        if save_new_text is not None:
+            self.save_text = ttk.Button(compose, text='Yeni dosyaya kaydet', command=self._save_entry)
+            self.save_text.grid(row=0, column=2, padx=(6, 0))
+            self.save_text.state(['disabled'])
         self.entry.state(['disabled'])
         self.send.state(['disabled'])
 
@@ -183,6 +189,20 @@ class ConversationView:
         if text.strip() and self._submit(text) is True:
             self.entry.delete(0, 'end')
         return 'break'
+
+    def _save_entry(self):
+        from tkinter import filedialog
+
+        snapshot = self.binding.snapshot
+        text = self.entry.get()
+        if snapshot is None or not request_available(snapshot) or not text.strip() or len(text) > 512:
+            return
+        target = filedialog.asksaveasfilename(
+            parent=self.frame, title='Giri\u015fteki metni yeni dosyaya kaydet',
+            defaultextension='.txt', filetypes=[('Metin dosyas\u0131', '*.txt')], confirmoverwrite=False,
+        )
+        if target:
+            self._save_new_text(target, text)
 
     def _dispatch(self, control: Control):
         snap = self.binding.snapshot
@@ -215,6 +235,8 @@ class ConversationView:
         self.entry.state(['!disabled'])
         availability = ['!disabled'] if request_available(snapshot) else ['disabled']
         self.send.state(availability)
+        if self.save_text is not None:
+            self.save_text.state(availability)
         if self.notepad is not None:
             self.notepad.state(availability)
         self.capture.configure(text='Konuşmayı bitir' if snapshot.capture_open else 'Konuş')
