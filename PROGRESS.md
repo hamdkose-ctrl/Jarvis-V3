@@ -24,7 +24,14 @@
 - Kapanis ayrimi: URL/gezinme ve Vikipedi arama/secim gercek kaynakla dogrulandi; form yalniz agsiz kopyada kabul edildi. Kullaniciya ait browser profili veya canli form gonderimi yok. Siradaki eksik: kullanici akisinda sekme secimi ve kaynak degisimi; ardindan 14.1 toplu yerel/Windows CI ve gercek kabul. 14.2 baslatilmadi.
 
 - Sekme secimi: iki acik adres ayni yalitilmis Chrome oturumunda, yalniz tirnakli hedef okunur. Gercek IANA akisi PASS; degistirilmis secim ve iki tirnakli hedef baslatilmadi. Ayni URL'de yeni yukleme, baglam ve acik sayfa hedefi yerel testlerde reddedildi. Tarayici bagimliligi kilitli, istege bagli web ekinde.
-- Toplu aday kontrolu: yerel unittest 617 basarili, 1 beklenen atlama (618). CI icin kritik sekme, arama, form ve yetki testleri zorunlu listeye eklendi. Temiz SHA kabul raporu ve kilitli web kurulumu bu adaydan ayrica olculecek; GitHub veya canli model kabulu degildir. 14.2 baslatilmadi.
+- Yerel kapanis: aday e6861cf temiz Windows kabulunde 8/8, 617 basarili, 1 beklenen atlama, iki cikis kodu 0. Kilitli web kurulumu ve gercek iki IANA sekmesinin dogru secimi ayri temiz ortamda tekrar PASS. GitHub ve canli model kabulu degil.
+
+## 14.2 - Etkin kart (yerel)
+
+- Ilk adim: yazili istekte birebir YouTube video adresini guvenilir kimlige bagla ve acik basligini dogrula. Tek sabit YouTube HTTPS istegi; HTML oynatici calistirilmaz, hesap veya oynatma yok.
+- Kaynak: [YouTube IFrame Player API](https://developers.google.com/youtube/iframe_api_reference), [YouTube arama API](https://developers.google.com/youtube/data/reference/rest/v3/search/list). Sonraki adim: yalitimli gorunur oynatici ve dogru video kimligine bagli gercek durum. Platform engelinde basari/atlatma yok.
+- Yerel kimlik kabulü: resmi IFrame API ornegi M7lc1UVf-VE normal yazili Jarvis yolunda tek gercek YouTube istegiyle dogrulandi (kontrollu Brain). Farkli video, sahte alan, birden cok iframe ve modelin degistirdigi URL reddedildi; oynatici ve video sesi baslatilmadi. 182 ilgili Windows testi PASS.
+- Siradaki kesin adim: kullaniciya gorunur, hesapsiz ve ayri Chrome oynaticisini Core yetkisine bagla; once agirlikla gercek oynatma/duraklatma durumunu ve video kimligini olc. Sonra ileri alma ve arama. Canli oynatma, canli model ve CI henuz yok; 14.2 kapanmadi.
 
 ## 13 — kapanış kabulü
 

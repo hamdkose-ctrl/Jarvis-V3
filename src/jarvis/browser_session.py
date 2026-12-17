@@ -30,6 +30,7 @@ from .decision import ActionProposal
 from .request import ContextReference, RequestSource
 from .runtime import EffectState, ResultStatus, RuntimeProblem, WorkerResult
 from .web_evidence import bind_excerpt
+from .youtube import read_video_identity, valid_title as _valid_video_title, video_id
 
 
 _BROWSER_OWNER = Lock()
@@ -283,9 +284,15 @@ BROWSER_TAB_READ = Capability(
     Support.SUPPORTED, tuple(ArgumentSpec(name, ValueKind.TEXT) for name in ("first", "second", "selected")),
     ValueKind.TEXT, EffectKind.READ_ONLY,
 )
+YOUTUBE_IDENTIFY = Capability(
+    "web.identify_youtube_video", "web", "web",
+    "Verify the title/identity of one exact written public YouTube video URL, "
+    "only when asked to identify or check it; never plays a video.",
+    Support.SUPPORTED, (ArgumentSpec("url", ValueKind.TEXT),), ValueKind.TEXT, EffectKind.READ_ONLY,
+)
 _BROWSER_CAPABILITIES = (
     BROWSER_CHECK, BROWSER_READ, BROWSER_LINK, BROWSER_READ_LINK, BROWSER_SEARCH, BROWSER_SEARCH_RESULT,
-    BROWSER_FORM_DRAFT, BROWSER_TAB_READ,
+    BROWSER_FORM_DRAFT, BROWSER_TAB_READ, YOUTUBE_IDENTIFY,
 )
 BROWSER_CAPABILITY_IDS = tuple(capability.capability_id for capability in _BROWSER_CAPABILITIES)
 
@@ -362,6 +369,15 @@ def _allowed_proposal(request, proposal):
         return True
     if proposal is None or not request.text:
         return False
+    if proposal.capability_id == YOUTUBE_IDENTIFY.capability_id:
+        if len(proposal.arguments) != 1 or proposal.arguments[0].name != "url":
+            return False
+        url = proposal.arguments[0].value
+        try:
+            video_id(url)
+        except ValueError:
+            return False
+        return url in _explicit_urls(request.text) or _quoted_literal(request.text, url, 100)
     if proposal.capability_id == BROWSER_TAB_READ.capability_id:
         return _tab_request(request, proposal)
     if proposal.capability_id == BROWSER_SEARCH_RESULT.capability_id:
@@ -430,6 +446,10 @@ def _fetch_public_body(host, path, *, media, user_agent=None):
     except HTTPException as error:
         raise OSError("public response unavailable") from error
     return body
+
+
+def _read_youtube_identity(url):
+    return read_video_identity(url, _fetch_public_body)
 
 
 @contextmanager
@@ -669,6 +689,8 @@ class BrowserWorker:
                 args = {argument.name: argument.value for argument in proposal.arguments}
                 with _open_public_snapshot(args["url"]) as browser:
                     value = browser.public_link(args["label"])
+            elif authorization.capability == YOUTUBE_IDENTIFY:
+                value = _read_youtube_identity(proposal.arguments[0].value)
             elif authorization.capability == BROWSER_TAB_READ:
                 args = {arg.name: arg.value for arg in proposal.arguments}
                 value = _read_public_tab(args["first"], args["second"], args["selected"])
@@ -704,6 +726,8 @@ class BrowserWorker:
         if authorization.capability == BROWSER_FORM_DRAFT:
             effect = EffectState.CONFIRMED
             value_ok = result.value is True
+        elif authorization.capability == YOUTUBE_IDENTIFY:
+            value_ok = _valid_video_title(result.value)
         elif authorization.capability in (BROWSER_READ, BROWSER_TAB_READ):
             value_ok = _valid_excerpt(result.value)
         elif authorization.capability == BROWSER_LINK:

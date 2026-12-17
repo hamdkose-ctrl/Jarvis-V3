@@ -20,8 +20,9 @@ from uuid import uuid4
 from .browser_session import (
     BROWSER_CAPABILITY_IDS, BROWSER_CHECK, BROWSER_FORM_DRAFT, BROWSER_LINK, BROWSER_READ_LINK,
     BROWSER_SEARCH, BROWSER_SEARCH_RESULT, BROWSER_TAB_READ,
-    BrowserWorker, render_public_search, with_browser_check,
+    BrowserWorker, YOUTUBE_IDENTIFY, render_public_search, with_browser_check,
 )
+from .youtube import canonical_video_url
 from .paths import ProfilePaths, development_profile
 from .memory import HistoryTurn, Memory
 from .brain import BrainContractError, decide as brain_decide, recall_allowed, task_preview
@@ -897,6 +898,15 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             continue
                         if browser_check and decision.action.capability_id != BROWSER_CHECK.capability_id:
                             # Observed page contents are untrusted and stay outside memory, logs and model prompts.
+                            if decision.action.capability_id == YOUTUBE_IDENTIFY.capability_id:
+                                if receipt is None:
+                                    message = "YouTube videosu doğrulanamadı. Oynatma başlatılmadı."
+                                else:
+                                    url = receipt.authorization.proposal.arguments[0].value
+                                    message = ("YouTube videosu doğrulandı: " + receipt.observed
+                                               + "\nKaynak: " + canonical_video_url(url) + "\nOynatılmadı.")
+                                desktop.reply(message, None)
+                                continue
                             if decision.action.capability_id == BROWSER_FORM_DRAFT.capability_id:
                                 message = ("Alan yalnızca çevrimdışı kopyada dolduruldu ve doğrulandı. Form gönderilmedi."
                                            if receipt is not None else

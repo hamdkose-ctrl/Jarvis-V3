@@ -534,6 +534,60 @@ class DesktopSessionTests(unittest.TestCase):
                 self.assertEqual(len(calls), 1)
                 self.assertNotIn("Selected public excerpt.", repr(memory.history(conversation)) + output.getvalue() + calls[0])
 
+    def test_written_youtube_identity_rejects_an_unrequested_video_and_never_plays(self):
+        from unittest.mock import Mock
+
+        source = "https://youtu.be/M7lc1UVf-VE"
+        title = "Public video title"
+        route = ModelRoute("fixture", "local-test", ModelAccess.LOCAL)
+        for proposed in (source, "https://youtu.be/dQw4w9WgXcQ"):
+            with (self.subTest(proposed=proposed),
+                  tempfile.TemporaryDirectory() as root, redirect_stdout(io.StringIO()) as output):
+                text = "Identify the video " + source
+                profile = ProfilePaths(Path(root) / "fixture")
+                desktop = DesktopSession(Mock())
+                desktop.view = Mock()
+                memory = Memory(profile)
+                conversation = memory.create_conversation(datetime.now(timezone.utc))
+                calls = []
+
+                class Model:
+                    async def generate(self, route, call, *, credential):
+                        calls.append(repr(call.messages))
+                        payload = dict(kind="task", intent=text, relation="new", task_shape="direct",
+                                       domain_id="web", expert_id="web", references=[], missing_fields=[],
+                                       memory_question=False, reply="fixture",
+                                       action=dict(capability_id="web.identify_youtube_video", arguments=[
+                                           dict(name="url", value=proposed)]))
+                        return ModelReply(route.model_id, json.dumps(dict(
+                            schema_version=1, kind="brain_decision", payload=payload)))
+
+                def configure(origin, *_):
+                    desktop._text_origin = origin
+
+                def requests():
+                    self.assertTrue(desktop._submit(text))
+                    yield desktop._requests.get_nowait()
+
+                desktop.configure, desktop.requests = configure, requests
+                hub = ProviderHub((ProviderBinding(route, Model(), (ModelClass.BRAIN,)),))
+                with (patch("jarvis.browser_session._read_youtube_identity", return_value=title) as read,
+                      patch("jarvis.browser_session.open_isolated_browser") as browser):
+                    self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop,
+                                                  route=route, conversation_id=conversation), 0)
+                self.assertEqual(read.call_count, int(proposed == source))
+                browser.assert_not_called()
+                replies = []
+                while not desktop._events.empty():
+                    kind, value = desktop._events.get_nowait()
+                    if kind == "reply":
+                        replies.append(value)
+                self.assertEqual(any(title in value and "https://www.youtube.com/watch?v=M7lc1UVf-VE" in value
+                                     for value in replies), proposed == source)
+                self.assertEqual(len(calls), 1)
+                self.assertNotIn(title, repr(memory.history(conversation)) + output.getvalue() + calls[0])
+
+
     def test_written_browser_check_verifies_only_an_isolated_blank_page(self):
         from contextlib import contextmanager
         from types import SimpleNamespace

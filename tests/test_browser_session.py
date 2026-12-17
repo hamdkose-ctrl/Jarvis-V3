@@ -316,6 +316,49 @@ class OwnedBrowserTests(unittest.TestCase):
             request("https://www.iana.org/help/", page_one.main_frame).abort.assert_called_once()
 
 
+    def test_youtube_identity_is_exact_and_does_not_open_the_player(self):
+        import json
+        from urllib.parse import parse_qs, urlsplit
+        from jarvis import browser_session as reader
+
+        video = "M7lc1UVf-VE"
+        canonical = "https://www.youtube.com/watch?v=" + video
+        body = {"provider_name": "YouTube", "provider_url": "https://www.youtube.com/",
+                "type": "video", "title": "Public Developer Sample",
+                "html": '<iframe src="https://www.youtube.com/embed/' + video + '?feature=oembed"></iframe>'}
+        read = reader._read_youtube_identity
+        common = (patch.object(reader, "_fetch_public_body", return_value=json.dumps(body).encode()),
+                  patch.object(reader, "open_isolated_browser"))
+        with common[0] as fetch, common[1] as browser:
+            self.assertEqual(read("https://youtu.be/" + video), "Public Developer Sample")
+            host, path = fetch.call_args.args
+            self.assertEqual(host, "www.youtube.com")
+            self.assertEqual(urlsplit(path).path, "/oembed")
+            self.assertEqual(parse_qs(urlsplit(path).query), {"url": [canonical], "format": ["json"]})
+            for url in (canonical + "&list=extra", "https://youtube.invalid/watch?v=" + video,
+                        "https://youtu.be/" + video + "?tracking=true"):
+                with self.assertRaises(ValueError):
+                    read(url)
+            self.assertEqual(fetch.call_count, 1)
+            browser.assert_not_called()
+
+
+    def test_youtube_refuses_metadata_with_different_or_multiple_embeds(self):
+        import json
+        from jarvis import browser_session as reader
+
+        url = "https://www.youtube.com/watch?v=M7lc1UVf-VE"
+        valid = '<iframe src="https://www.youtube.com/embed/M7lc1UVf-VE"></iframe>'
+        for markup in (valid.replace("M7lc1UVf-VE", "dQw4w9WgXcQ"),
+                       valid + valid, valid.replace("www.youtube.com", "example.com"),
+                       '<iframe src="https://www.youtube.com/embed/M7lc1UVf-VE" src="wrong"></iframe>'):
+            with self.subTest(markup=markup), patch.object(reader, "_fetch_public_body", return_value=json.dumps({
+                    "provider_name": "YouTube", "provider_url": "https://www.youtube.com/",
+                    "type": "video", "title": "Sample", "html": markup}).encode()):
+                with self.assertRaises(ValueError):
+                    reader._read_youtube_identity(url)
+
+
     def test_single_owned_profile_and_exact_cleanup(self):
         state = DocumentState("frame", "loader", "about:blank", "complete")
         with (patch("jarvis.browser_session._playwright", return_value=self.manager),
