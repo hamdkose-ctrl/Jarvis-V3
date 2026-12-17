@@ -47,7 +47,7 @@ def prepare():
     device.WindowsDevice().save_new_text(str(path), "Jarvis stage 13 fixture " + id_, admit=lambda _: True)
     # Print the owned fixture ID even if the host will not permit application activation.
     print(json.dumps({"fixture": id_}), flush=True)
-    return run_native(_OPEN, {"path": str(path)}).get("opened") is True
+    return device._handoff_notepad(path)
 
 
 def check_save(id_):
@@ -98,34 +98,6 @@ def main():
         print(str(exc), file=sys.stderr)
         return 1
 
-
-_OPEN = r"""
-$ErrorActionPreference='Stop'
-[Console]::InputEncoding=[Text.Encoding]::UTF8
-[Console]::OutputEncoding=[Text.Encoding]::UTF8
-$q=[Console]::ReadLine() | ConvertFrom-Json
-Add-Type -AssemblyName System.Runtime.WindowsRuntime
-[Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime] > $null
-[Windows.System.Launcher,Windows.System,ContentType=WindowsRuntime] > $null
-[Windows.System.LauncherOptions,Windows.System,ContentType=WindowsRuntime] > $null
-$convert=[System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
-    $parameters=$_.GetParameters()
-    $_.Name -ceq 'AsTask' -and $_.IsGenericMethodDefinition -and $parameters.Length -eq 1 -and
-    $parameters[0].ParameterType.IsGenericType -and $parameters[0].ParameterType.GetGenericTypeDefinition().Name -ceq 'IAsyncOperation`1'
-}
-if (@($convert).Count -ne 1) { throw 'WinRT binding unavailable' }
-function Await($operation,[Type]$kind) {
-    $task=$convert.MakeGenericMethod($kind).Invoke($null,@($operation))
-    if (-not $task.Wait(6000)) { throw 'WinRT handoff timeout' }
-    return $task.Result
-}
-$file=Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync([string]$q.path)) ([Windows.Storage.StorageFile])
-if ($file.Path -ine $q.path) { throw 'wrong file' }
-$options=[Windows.System.LauncherOptions]::new()
-$options.TargetApplicationPackageFamilyName='Microsoft.WindowsNotepad_8wekyb3d8bbwe'
-$options.DisplayApplicationPicker=$false
-@{opened=(Await ([Windows.System.Launcher]::LaunchFileAsync($file,$options)) ([bool]))} | ConvertTo-Json -Compress
-"""
 
 _SAVE = r"""
 $ErrorActionPreference='Stop'

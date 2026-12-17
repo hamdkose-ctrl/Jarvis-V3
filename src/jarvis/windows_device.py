@@ -12,7 +12,7 @@ import stat
 from queue import Empty, Queue
 import subprocess
 from threading import Thread
-from time import sleep, time
+from time import monotonic, sleep, time
 
 from .windows_audio import endpoint
 
@@ -891,6 +891,48 @@ try {
 """
 
 
+_NOTEPAD_OPEN = r"""
+$ErrorActionPreference='Stop'
+[Console]::InputEncoding=[Text.Encoding]::UTF8
+[Console]::OutputEncoding=[Text.Encoding]::UTF8
+$q=[Console]::ReadLine() | ConvertFrom-Json
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+[Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime] > $null
+[Windows.System.Launcher,Windows.System,ContentType=WindowsRuntime] > $null
+[Windows.System.LauncherOptions,Windows.System,ContentType=WindowsRuntime] > $null
+$convert=[System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+    $parameters=$_.GetParameters()
+    $_.Name -ceq 'AsTask' -and $_.IsGenericMethodDefinition -and $parameters.Length -eq 1 -and
+    $parameters[0].ParameterType.IsGenericType -and $parameters[0].ParameterType.GetGenericTypeDefinition().Name -ceq 'IAsyncOperation`1'
+}
+if (@($convert).Count -ne 1) { throw 'WinRT binding unavailable' }
+function Await($operation,[Type]$kind) {
+    $task=$convert.MakeGenericMethod($kind).Invoke($null,@($operation))
+    if (-not $task.Wait(6000)) { throw 'WinRT handoff timeout' }
+    return $task.Result
+}
+$file=Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync([string]$q.path)) ([Windows.Storage.StorageFile])
+if (-not [string]::Equals($file.Path, [string]$q.path, [StringComparison]::OrdinalIgnoreCase)) { throw 'wrong file' }
+$options=[Windows.System.LauncherOptions]::new()
+$options.TargetApplicationPackageFamilyName='Microsoft.WindowsNotepad_8wekyb3d8bbwe'
+$options.DisplayApplicationPicker=$false
+@{opened=(Await ([Windows.System.Launcher]::LaunchFileAsync($file,$options)) ([bool]))} | ConvertTo-Json -Compress
+"""
+
+
+def _handoff_notepad(path):
+    """Use the fixed Windows Notepad package, not the user's default handler."""
+    try:
+        result = subprocess.run(
+            [str(_system_powershell()), "-NoProfile", "-NonInteractive", "-Command", _NOTEPAD_OPEN],
+            input=json.dumps({"path": str(path)}) + "\n",
+            capture_output=True, encoding="utf-8", errors="strict",
+            timeout=14, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        return json.loads(result.stdout.lstrip("\ufeff")).get("opened") is True
+    except (subprocess.SubprocessError, UnicodeError, ValueError, AttributeError):
+        raise OSError("Notepad handoff unavailable") from None
+
+
 def _uia_read(window, *, calculator_label=None, calculator_digit=None, calculator_display=False, notepad_path=None):
     _require_window_identity(window)
     request = {"handle": window.handle, "pid": window.pid,
@@ -1563,22 +1605,25 @@ class WindowsDevice:
             if (not stat.S_ISREG(entry.st_mode)
                     or entry.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
                 raise OSError("not an ordinary text file")
-            window = self._packaged_foreground("notepad")
-            samples = []
-            for _ in range(2):
-                observation = _uia_read(window[1], notepad_path=str(path))
-                if not isinstance(observation, dict) or observation.get("matched") is not True:
-                    raise OSError("Notepad tab path did not match")
-                ids = tuple(observation.get(key) for key in ("root_id", "tab_id", "tooltip_id"))
-                if any(not isinstance(parts, list) or not 1 <= len(parts) <= 32
-                       or any(type(part) is not int for part in parts) for parts in ids):
-                    raise OSError("incomplete Notepad tab identity")
-                samples.append(tuple(map(tuple, ids)))
-                if self._packaged_foreground("notepad") != window:
-                    raise OSError("Notepad window changed")
-            if samples[0] != samples[1] or not os.path.samestat(entry, path.lstat()):
-                raise OSError("Notepad tab or file changed")
-            return True
+            return self._verify_notepad_path(path, entry)
+
+    def _verify_notepad_path(self, path, entry):
+        window = self._packaged_foreground("notepad")
+        samples = []
+        for _ in range(2):
+            observation = _uia_read(window[1], notepad_path=str(path))
+            if not isinstance(observation, dict) or observation.get("matched") is not True:
+                raise OSError("Notepad tab path did not match")
+            ids = tuple(observation.get(key) for key in ("root_id", "tab_id", "tooltip_id"))
+            if any(not isinstance(parts, list) or not 1 <= len(parts) <= 32
+                   or any(type(part) is not int for part in parts) for parts in ids):
+                raise OSError("incomplete Notepad tab identity")
+            samples.append(tuple(map(tuple, ids)))
+            if self._packaged_foreground("notepad") != window:
+                raise OSError("Notepad window changed")
+        if samples[0] != samples[1] or not os.path.samestat(entry, path.lstat()):
+            raise OSError("Notepad tab or file changed")
+        return True
 
     def save_new_text(self, value, text, *, admit):
         """Create only the explicit local file; never replace an existing entry."""
@@ -1607,6 +1652,32 @@ class WindowsDevice:
 
     def verify_text_file(self, value, expected):
         """Read and compare an explicit existing file without exposing its data."""
+        with self._checked_text_file(value, expected):
+            pass
+
+    def open_saved_notepad(self, value, expected, *, admit, cancelled):
+        """Hand off exactly once; without confirmed tab identity the effect is unknown."""
+        with self._checked_text_file(value, expected) as (path, opened):
+            identity = str(path)
+            if cancelled.is_set() or not admit(identity) or cancelled.is_set():
+                raise OSError("Notepad handoff not admitted")
+            if not _handoff_notepad(path):
+                raise OSError("Windows did not accept Notepad handoff")
+            deadline = monotonic() + 15
+            while not cancelled.is_set() and monotonic() < deadline:
+                try:
+                    self._verify_notepad_path(path, opened)
+                except OSError:
+                    cancelled.wait(min(0.25, max(0, deadline - monotonic())))
+                else:
+                    if not cancelled.is_set() and monotonic() < deadline:
+                        return identity
+                    break
+            raise OSError("Notepad tab was not verified")
+
+    @contextmanager
+    def _checked_text_file(self, value, expected):
+        """Pin ancestors and hold an exact read-only file without write/delete sharing."""
         import msvcrt
         expected_bytes = self._document_bytes(expected)
         with self._pinned_text_path(value) as path:
@@ -1636,6 +1707,7 @@ class WindowsDevice:
                 if (not os.path.samestat(opened, current)
                         or current.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
                     raise OSError("document changed while reading")
+                yield path, opened
             finally:
                 os.close(fd)
 

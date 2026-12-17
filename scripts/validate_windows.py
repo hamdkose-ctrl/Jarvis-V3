@@ -41,6 +41,8 @@ REQUIRED_TESTS = frozenset({
     "test_application.ApplicationTests.test_typed_existing_text_checks_expected_bytes_without_disclosing_read_content",
     "test_application.ApplicationTests.test_typed_save_new_text_verifies_file_and_refuses_overwrite",
     "test_application.ApplicationTests.test_save_new_text_requires_live_admission_and_rejects_invalid_targets",
+    "test_text_session.DesktopSessionTests.test_desktop_opens_only_last_verified_save_and_reports_only_exact_proof",
+    "test_desktop_observation.DesktopObservationTests.test_saved_notepad_needs_admission_and_exact_proof_without_relaunch",
     "test_desktop_observation.ControlObservationTests.test_selection_binding_expires_before_native_dispatch",
     "test_desktop_observation.ControlObservationTests.test_two_field_bindings_share_one_observation_and_reject_stale_peer",
     "test_application.ApplicationTests.test_typed_form_never_reports_unverified_fields_or_persists_values",

@@ -306,6 +306,42 @@ class DesktopObservationTests(unittest.TestCase):
                         device.verify_notepad_tab_path(str(target))
                 self.assertEqual(read.call_args_list[0].kwargs, {"notepad_path": str(target)})
 
+    def test_saved_notepad_needs_admission_and_exact_proof_without_relaunch(self):
+        from contextlib import nullcontext
+        from pathlib import Path
+        from threading import Event
+        from unittest.mock import Mock
+
+        device = desktop.WindowsDevice()
+        path, identity = Path("C:/fixture/a/same.txt"), object()
+        for admit_result, complete in ((False, False), (True, False), (True, True)):
+            with self.subTest(admitted=admit_result, exact=complete):
+                cancelled = Event()
+                admit = Mock(return_value=admit_result)
+
+                def prove(*args):
+                    if not complete:
+                        cancelled.set()
+                        raise OSError("wrong path")
+                    return True
+
+                with (patch.object(device, "_checked_text_file", return_value=nullcontext((path, identity))),
+                      patch.object(desktop, "_handoff_notepad", return_value=True) as handoff,
+                      patch.object(device, "_verify_notepad_path", side_effect=prove) as proof):
+                    if complete:
+                        self.assertEqual(device.open_saved_notepad(str(path), "sample", admit=admit,
+                                                                  cancelled=cancelled), str(path))
+                    else:
+                        with self.assertRaises(OSError):
+                            device.open_saved_notepad(str(path), "sample", admit=admit, cancelled=cancelled)
+                    admit.assert_called_once_with(str(path))
+                    if admit_result:
+                        handoff.assert_called_once_with(path)
+                        proof.assert_called_once_with(path, identity)
+                    else:
+                        handoff.assert_not_called()
+                        proof.assert_not_called()
+
     def test_activate_window_needs_stable_source_and_observed_foreground_result(self):
         from dataclasses import replace
         target = replace(observation(), application_model_id=desktop.PACKAGED_APPLICATIONS["notepad"])

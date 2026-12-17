@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from .conversation_view import Activity, Control, ConversationView, Message, Snapshot, Speaker
 from .request import Request, RequestSource, UIInput
-from .windows_worker import READ_CALCULATOR_RESULT, SAVE_NEW_TEXT, WINDOW_ACTIVATE
+from .windows_worker import OPEN_SAVED_NOTEPAD, READ_CALCULATOR_RESULT, SAVE_NEW_TEXT, WINDOW_ACTIVATE
 from .voice_input import VoiceInputError, capture, open_microphone
 
 
@@ -22,6 +22,13 @@ class DesktopWindowReturn:
 
 @dataclass(frozen=True)
 class DesktopNewText:
+    request: Request
+    path: str = field(repr=False)
+    text: str = field(repr=False)
+
+
+@dataclass(frozen=True)
+class DesktopSavedNotepad:
     request: Request
     path: str = field(repr=False)
     text: str = field(repr=False)
@@ -51,6 +58,7 @@ class DesktopSession:
         self._audio_busy = False
         self._revision = 0
         self._previous = None
+        self._saved_text = None
         self._voice_origin = self._text_origin = None
         self._microphone = self._output = None
         self.view = None
@@ -135,7 +143,24 @@ class DesktopSession:
     def _save_new_text(self, path, text):
         if not path or not text.strip() or len(text) > 512 or not text.isprintable():
             return False
-        return self._submit_control(SAVE_NEW_TEXT, lambda request: DesktopNewText(request, path, text))
+        if not self._submit_control(SAVE_NEW_TEXT, lambda request: DesktopNewText(request, path, text)):
+            return False
+        self._offer_saved_text(None)
+        return True
+
+    def saved_text(self, path, text):
+        self._events.put(("saved_text", (path, text)))
+
+    def _offer_saved_text(self, saved):
+        self._saved_text = saved
+        if self.view is not None:
+            self.view.offer_saved_text(saved is not None)
+
+    def _open_saved_notepad(self):
+        if self._saved_text is None:
+            return False
+        path, text = self._saved_text
+        return self._submit_control(OPEN_SAVED_NOTEPAD, lambda request: DesktopSavedNotepad(request, path, text))
 
     def local_effect_allowed(self):
         return not self._closed.is_set()
@@ -230,6 +255,7 @@ class DesktopSession:
                 self.root, profile_id=self._text_origin.profile_id, session_id=self._text_origin.session_id,
                 submit=self._submit, control=self._control, return_to_notepad=self._return_to_notepad,
                 save_new_text=self._save_new_text, read_calculator_result=self._read_calculator_result,
+                open_saved_notepad=self._open_saved_notepad,
             )
             self.view.frame.pack(fill="both", expand=True)
             for turn in history:
@@ -237,6 +263,9 @@ class DesktopSession:
                     self._messages.append(Message(Speaker.USER, turn.request.text))
                 if turn.reply:
                     self._messages.append(Message(Speaker.JARVIS, turn.reply))
+        elif code == "saved_text":
+            if not self._closed.is_set():
+                self._offer_saved_text(value)
         elif code == "calculator_result":
             self._busy = False
             if not self._closed.is_set() and self.view is not None:

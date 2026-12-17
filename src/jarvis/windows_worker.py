@@ -28,6 +28,7 @@ _FIELD_COPY = "pc.copy_foreground_field"
 _BUTTON_IDENTIFY = "pc.identify_foreground_button"
 FOREGROUND_INVOKE = "pc.invoke_foreground_button"
 SAVE_NEW_TEXT = "pc.save_new_text"
+OPEN_SAVED_NOTEPAD = "pc.open_saved_notepad"
 _RENAME_TEXT_FILE = "pc.rename_text_file"
 VERIFY_TEXT_FILE = "pc.verify_text_file"
 VERIFY_NOTEPAD_TAB_PATH = "pc.verify_notepad_tab_path"
@@ -46,7 +47,7 @@ _MENU_EXPAND = "pc.expand_foreground_menu"
 _BOX_IDENTIFY = "pc.identify_foreground_box"
 _BOX_CHECK = "pc.check_foreground_box"
 _TYPED_OBSERVATIONS = frozenset((_FOREGROUND_IDENTIFY, _FIELD_IDENTIFY, _MENU_IDENTIFY, _BOX_IDENTIFY, _BUTTON_IDENTIFY))
-_TYPED_EFFECTS = frozenset((_FOREGROUND_SELECT, FOREGROUND_WRITE, FOREGROUND_FORM, _FIELD_COPY, _MENU_EXPAND, _BOX_CHECK, FOREGROUND_INVOKE, INVOKE_CALCULATOR_DIGIT, SAVE_NEW_TEXT, _WINDOW_MINIMIZE, _WINDOW_RESTORE, WINDOW_ACTIVATE, _RENAME_TEXT_FILE))
+_TYPED_EFFECTS = frozenset((_FOREGROUND_SELECT, FOREGROUND_WRITE, FOREGROUND_FORM, _FIELD_COPY, _MENU_EXPAND, _BOX_CHECK, FOREGROUND_INVOKE, INVOKE_CALCULATOR_DIGIT, SAVE_NEW_TEXT, OPEN_SAVED_NOTEPAD, _WINDOW_MINIMIZE, _WINDOW_RESTORE, WINDOW_ACTIVATE, _RENAME_TEXT_FILE))
 _TYPED_ONLY = _TYPED_OBSERVATIONS | _TYPED_EFFECTS | {VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY,
                                                       _VERIFY_PACKAGED_FOREGROUND, _WINDOW_IDENTIFY, _WINDOW_SWITCH_IDENTIFY,
                                                       READ_CALCULATOR_RESULT, VERIFY_NOTEPAD_TAB_PATH}
@@ -161,6 +162,9 @@ _CAPABILITIES = (
                Support.SUPPORTED, (_CONTROL_ID, ArgumentSpec("text", ValueKind.TEXT)),
                ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
     Capability(SAVE_NEW_TEXT, "pc", "pc", "Create a new explicit local text file without overwriting",
+               Support.SUPPORTED, (_DOCUMENT_PATH, ArgumentSpec("text", ValueKind.TEXT)),
+               ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
+    Capability(OPEN_SAVED_NOTEPAD, "pc", "pc", "Open an explicitly saved text file in Notepad and verify its tab",
                Support.SUPPORTED, (_DOCUMENT_PATH, ArgumentSpec("text", ValueKind.TEXT)),
                ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
     _capability(VERIFY_NOTEPAD_TAB_PATH, "Verify the exact path of the selected Notepad tab under its visible tooltip",
@@ -382,6 +386,12 @@ class WindowsWorker:
                         value, key == _WINDOW_MINIMIZE, admit=authorize_selection)
                 elif key == _RENAME_TEXT_FILE:
                     selected = self.device.rename_text_file(value, admit=authorize_selection)
+                elif key == OPEN_SAVED_NOTEPAD:
+                    text = action.arguments[1].value
+                    if contains_secret(text):
+                        return failure("windows_private_field_input")
+                    selected = self.device.open_saved_notepad(
+                        value, text, admit=authorize_selection, cancelled=cancelled)
                 elif key == SAVE_NEW_TEXT:
                     text = action.arguments[1].value
                     if contains_secret(text):

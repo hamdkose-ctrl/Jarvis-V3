@@ -32,10 +32,10 @@ from .decision import ActionProposal, Argument, BrainDecision, DecisionKind, Goa
 from .plan_model import PlanUnavailable, propose_plan
 from .resource_probe import WindowsResourceProbe
 from .scheduler import SchedulerSession
-from .desktop_session import DesktopCalculatorRead, DesktopNewText, DesktopWindowReturn
+from .desktop_session import DesktopCalculatorRead, DesktopNewText, DesktopSavedNotepad, DesktopWindowReturn
 from .windows_device import WindowsDevice
 from .windows_worker import (FOREGROUND_FORM, FOREGROUND_INVOKE, FOREGROUND_WRITE,
-                             INVOKE_CALCULATOR_DIGIT, READ_CALCULATOR_RESULT, SAVE_NEW_TEXT, SWITCH_FOCUS_REQUIRED,
+                             INVOKE_CALCULATOR_DIGIT, OPEN_SAVED_NOTEPAD, READ_CALCULATOR_RESULT, SAVE_NEW_TEXT, SWITCH_FOCUS_REQUIRED,
                              VERIFY_CALCULATOR_DISPLAY, VERIFY_TEXT_FILE, WINDOW_ACTIVATE, WindowsWorker)
 from .worker import describe as step_describe, execute
 from .permission import apply as permission_apply
@@ -367,6 +367,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 receipt, speak=speak)
         if recorded is not None:
             acknowledge(recorded)
+        return receipt is not None
 
     def show_notice(message, state=None):
         print("JARVIS: " + message, flush=True)
@@ -437,7 +438,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 received = perf_counter()
                 captured = type(item) is FinalSpeech and voice_model_dir is not None
                 desktop_control = desktop is not None and type(item) in (
-                    DesktopCalculatorRead, DesktopNewText, DesktopWindowReturn)
+                    DesktopCalculatorRead, DesktopNewText, DesktopSavedNotepad, DesktopWindowReturn)
                 request = (item.request if desktop_control else
                            request_from_final(item, voice_origin) if captured else item)
                 request_origin = (ui_origin if desktop_control else
@@ -461,7 +462,12 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     if type(item) is DesktopNewText:
                         proposal = ActionProposal(
                             SAVE_NEW_TEXT, (Argument("path", item.path), Argument("text", item.text)))
-                        success = "Yeni metin dosyas\u0131 kaydedildi ve do\u011fruland\u0131."
+                        success = "Yeni metin dosyası kaydedildi ve doğrulandı."
+                    elif type(item) is DesktopSavedNotepad:
+                        proposal = ActionProposal(
+                            OPEN_SAVED_NOTEPAD, (Argument("path", item.path), Argument("text", item.text)))
+                        desktop.notice("Açılan sekmenin üstünde imleci tut: Jarvis tam yolu doğrulayacak.")
+                        success = "Not Defteri’nde doğru dosyanın açıldığı doğrulandı."
                     else:
                         try:
                             binding = worker.device.notepad_return_binding(item.source_window)
@@ -470,8 +476,10 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             continue
                         proposal = control_proposal(WINDOW_ACTIVATE, binding)
                         success = "Not Defteri \u00f6ne getirildi."
-                    publish_direct(log, request, proposal, worker.typed_catalog, ui_origin, received,
-                                   speak=False, can_apply=desktop.local_effect_allowed, success=success)
+                    verified = publish_direct(log, request, proposal, worker.typed_catalog, ui_origin, received,
+                                              speak=False, can_apply=desktop.local_effect_allowed, success=success)
+                    if verified and type(item) is DesktopNewText:
+                        desktop.saved_text(item.path, item.text)
                     continue
                 # A context-free protocol command cannot consume a pending question.
                 reflex_started = perf_counter()
@@ -803,6 +811,8 @@ def main() -> int:
     args = parser.parse_args()
     control = None
     if args.control is not None:
+        if args.control[0] == OPEN_SAVED_NOTEPAD:
+            parser.error("Kaydedilen dosya yalnız mevcut masaüstü oturumundan açılabilir.")
         if args.control[0] == READ_CALCULATOR_RESULT:
             parser.error("Hesap sonucu yaln\u0131z yerel masa\u00fcst\u00fc ekran\u0131ndan al\u0131nabilir.")
         if any(value is not None for value in (args.provider, args.model, args.task_class,

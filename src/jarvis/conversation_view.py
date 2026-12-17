@@ -133,7 +133,8 @@ class ConversationView:
                  submit: Callable[[str], bool], control: Callable[[Control], None],
                  return_to_notepad: Callable[[], bool] | None = None,
                  save_new_text: Callable[[str, str], bool] | None = None,
-                 read_calculator_result: Callable[[], bool] | None = None):
+                 read_calculator_result: Callable[[], bool] | None = None,
+                 open_saved_notepad: Callable[[], bool] | None = None):
         import tkinter as tk
         from tkinter import ttk
         self.binding = ViewBinding(profile_id, session_id)
@@ -175,6 +176,13 @@ class ConversationView:
             self.notepad = ttk.Button(controls, text='Not Defteri\u2019ne d\u00f6n', command=return_to_notepad)
             self.notepad.pack(side='left', padx=(0, 6))
             self.notepad.state(['disabled'])
+        self.saved_notepad = None
+        self._saved_text_available = False
+        if open_saved_notepad is not None:
+            self.saved_notepad = ttk.Button(
+                controls, text='Kaydedileni aç', command=open_saved_notepad)
+            self.saved_notepad.pack(side='left', padx=(0, 6))
+            self.saved_notepad.state(['disabled'])
         self.save_text = None
         if save_new_text is not None:
             self.save_text = ttk.Button(compose, text='Yeni dosyaya kaydet', command=self._save_entry)
@@ -218,6 +226,13 @@ class ConversationView:
         if target:
             self._save_new_text(target, text)
 
+    def offer_saved_text(self, available: bool):
+        self._saved_text_available = available
+        snap = self.binding.snapshot
+        if self.saved_notepad is not None:
+            enabled = available and snap is not None and request_available(snap)
+            self.saved_notepad.state(['!disabled'] if enabled else ['disabled'])
+
     def offer_calculator_result(self, text):
         # Keep independently acquired local data out of the conversational input.
         self._local_result = text
@@ -258,6 +273,8 @@ class ConversationView:
             self.save_text.state(availability)
         if self.notepad is not None:
             self.notepad.state(availability)
+        if self.saved_notepad is not None:
+            self.saved_notepad.state(availability if self._saved_text_available else ['disabled'])
         if self.calculator is not None:
             self.calculator.state(availability)
             self.calculator_save.state(availability if self._local_result is not None else ['disabled'])

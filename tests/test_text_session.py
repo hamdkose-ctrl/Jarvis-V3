@@ -152,6 +152,59 @@ class DesktopSessionTests(unittest.TestCase):
             self.assertNotIn("result.txt", logs)
             self.assertEqual(sum(json.loads(line)["event"] == "worker.result" for line in logs.splitlines()), 1)
 
+    def test_desktop_opens_only_last_verified_save_and_reports_only_exact_proof(self):
+        from unittest.mock import Mock
+        from jarvis.windows_device import WindowsDevice
+
+        for proved in (True, False):
+            with (self.subTest(proved=proved), tempfile.TemporaryDirectory() as tmp,
+                  redirect_stdout(io.StringIO()) as out):
+                path = Path(tmp) / "result.txt"
+                source = "Sonuc: 12"
+                profile = ProfilePaths(Path(tmp) / "fixture")
+                desktop = DesktopSession(Mock())
+                replies = []
+
+                def requests():
+                    self.assertFalse(desktop._open_saved_notepad())
+                    self.assertTrue(desktop._save_new_text(str(path), source))
+                    yield desktop._requests.get_nowait()
+                    while not desktop._events.empty():
+                        desktop._consume(*desktop._events.get_nowait())
+                    self.assertTrue(desktop._open_saved_notepad())
+                    yield desktop._requests.get_nowait()
+
+                def configure(origin, *_):
+                    desktop._text_origin = origin
+
+                def open_native(value, text, *, admit, cancelled):
+                    self.assertEqual((value, text), (str(path), source))
+                    self.assertTrue(admit(str(path)))
+                    self.assertFalse(cancelled.is_set())
+                    if not proved:
+                        raise OSError("exact path absent")
+                    return str(path)
+
+                desktop.configure = configure
+                desktop.requests = requests
+                reply = desktop.reply
+
+                def capture(response, spoken):
+                    replies.append(response)
+                    reply(response, spoken)
+
+                desktop.reply = capture
+                with (patch.object(WindowsDevice, "open_saved_notepad", create=True,
+                                   side_effect=open_native) as native,
+                      patch("jarvis.__main__.brain_decide") as brain):
+                    self.assertEqual(text_session(profile, perf_counter(), hub=None, desktop=desktop), 0)
+                native.assert_called_once()
+                brain.assert_not_called()
+                self.assertEqual(path.read_text(encoding="utf-8"), source)
+                self.assertEqual("Not Defteri" in replies[-1] and "do\u011fruland\u0131" in replies[-1], proved)
+                self.assertNotIn(source, out.getvalue())
+                self.assertNotIn(str(path), out.getvalue())
+
     def test_desktop_close_during_save_admission_leaves_no_file(self):
         from unittest.mock import Mock
 
