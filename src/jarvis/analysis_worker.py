@@ -1,15 +1,18 @@
 """Direct, read-only calculations over the table in the current written request."""
 
 import asyncio
+from collections import Counter
+from decimal import Decimal
 from hashlib import sha256
 import json
+import re
 
 from .analysis_math import decode_table, evaluate_table_rows, render_evaluation
 from .browser_session import read_public_research, require_research_urls
 from .datapolicy import contains_secret
 from .research_meaning import analysis_note, propose_meaning
 from .research_sources import decode_sources, render_sources
-from .capability import Capability, CapabilityHub, EffectKind, Support, ValueKind
+from .capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
 from .catalog import Catalog, CatalogEntry
 from .core import Instruction
 from .decision import ActionProposal
@@ -19,19 +22,24 @@ from .runtime import EffectState, ResultStatus, RuntimeProblem, WorkerResult
 
 WEIGHTED_ANALYSIS = Capability(
     "analysis.weighted_compare", "analysis", "analysis",
-    "Recompute a weighted comparison from one user-written JSON table in the current request. "
-    "Use zero tool arguments. The table needs criteria (name, basis, weight) and alternatives "
-    "(name and scores by criterion). Optional research: two explicit public urls and a topic; explain is optional and only local. "
-    "Sources add context only; never supply missing values.",
-    Support.SUPPORTED, (), ValueKind.TEXT, EffectKind.READ_ONLY,
+    "Weighted comparison. User JSON: zero args. Prose with complete inputs: draft (JSON text), "
+    "preview only. Ask for missing inputs; never guess.",
+    Support.SUPPORTED, (ArgumentSpec("draft", ValueKind.TEXT, required=False),),
+    ValueKind.TEXT, EffectKind.READ_ONLY,
 )
 _PROPOSAL = ActionProposal(WEIGHTED_ANALYSIS.capability_id, ())
+_WRITTEN_NUMBER = re.compile(r"(?<![\w.,])[-+−]?[0-9]{1,16}(?:[.,][0-9]{1,16})?(?!\w|[.,][0-9])")
+
+
+def _current_text(request):
+    if (request.source is not RequestSource.TEXT or request.context or not request.text
+            or len(request.text) > 12_000):
+        raise ValueError("analysis needs one current written request")
+    return request.text.strip()
 
 
 def _current_table(request):
-    if request.source is not RequestSource.TEXT or request.context or not request.text:
-        raise ValueError("analysis needs one current written table")
-    text = request.text.strip()
+    text = _current_text(request)
     pos = text.find("{")
     if pos < 0:
         raise ValueError("missing user analysis table")
@@ -43,9 +51,11 @@ def _current_table(request):
 
 def with_weighted_analysis(catalog):
     def bind_input(request, proposal):
-        if proposal == _PROPOSAL:
+        if proposal.capability_id == WEIGHTED_ANALYSIS.capability_id:
             try:
-                _current_table(request)
+                _current_text(request)
+                if not proposal.arguments:
+                    _current_table(request)
             except ValueError:
                 return None
             return Instruction(request, proposal)
@@ -66,10 +76,36 @@ def _research_plan(research):
     return urls, research["topic"], research.get("explain", False)
 
 
+def _render_draft(request, proposal):
+    text = _current_text(request)
+    if (len(proposal.arguments) != 1
+            or not WEIGHTED_ANALYSIS.arguments[0].accepts(proposal.arguments[0])
+            or "{" in text or contains_secret(text)):
+        raise ValueError("invalid prose analysis draft")
+    raw = proposal.arguments[0].value.strip()
+    checked = evaluate_table_rows(decode_table(raw))
+    labels = [label for row in checked.criteria for label in (row.name, row.basis)]
+    labels.extend(item.alternative.name for item in checked.alternatives)
+    if any(re.search(r"(?<!\w)" + re.escape(label) + r"(?!\w)", text) is None
+           for label in labels):
+        raise ValueError("draft label was not written")
+    values = [row.weight for row in checked.criteria]
+    values.extend(score for item in checked.alternatives for _, score in item.alternative.scores)
+    written = Counter(Decimal(match[0].replace(",", ".").replace("−", "-"))
+                      for match in _WRITTEN_NUMBER.finditer(text))
+    if Counter(Decimal(value) for value in values) - written:
+        raise ValueError("draft number was not written")
+    # Literal matches cannot prove which score belongs to which option. A draft
+    # is never an accepted input, and a bare confirmation cannot reuse it.
+    return ("Tablo taslağı (henüz sonuç yok). Eşleştirmeleri kontrol et. "
+            "Hesap için düzeltilmiş tabloyu mesaj olarak gönder.\n\n" + raw)
+
+
 def _calculate(authorization):
-    if (authorization.capability != WEIGHTED_ANALYSIS or authorization.proposal != _PROPOSAL
-            or authorization.correlation is not None):
+    if authorization.capability != WEIGHTED_ANALYSIS or authorization.correlation is not None:
         raise ValueError("wrong read-only analysis authorization")
+    if authorization.proposal != _PROPOSAL:
+        return _render_draft(authorization.request, authorization.proposal), None
     table = decode_table(_current_table(authorization.request))
     plan = None
     if "research" in table:
@@ -105,7 +141,7 @@ async def render_analysis(authorization, value, *, hub, profile, route):
 
 
 def _evidence(correlation, request, text):
-    content = repr((correlation.attempt_id, request.request_id, _current_table(request), text))
+    content = repr((correlation.attempt_id, request.request_id, _current_text(request), text))
     return (ContextReference("weighted_calculation", sha256(content.encode()).hexdigest()),)
 
 
@@ -123,7 +159,8 @@ class AnalysisWorker:
                                 EffectState.NONE, problem=RuntimeProblem("analysis_table_unverified"),
                                 arguments=authorization.proposal.arguments)
         return WorkerResult(correlation, WEIGHTED_ANALYSIS.capability_id, ResultStatus.SUCCEEDED,
-                            EffectState.NONE, value=value, evidence=_evidence(correlation, authorization.request, value))
+                            EffectState.NONE, value=value, arguments=authorization.proposal.arguments,
+                            evidence=_evidence(correlation, authorization.request, value))
 
     @staticmethod
     def verify(authorization, result):

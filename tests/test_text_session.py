@@ -938,6 +938,76 @@ class DesktopSessionTests(unittest.TestCase):
                 self.assertNotIn("29/50", repr(memory.history(conv)) + stdout.getvalue())
                 self.assertNotIn("Model guessed 99", "\n".join(replies))
 
+    def test_written_prose_analysis_only_offers_a_draft_until_table_is_submitted(self):
+        from unittest.mock import Mock
+
+        route = ModelRoute("fixture", "local-test", ModelAccess.LOCAL)
+        prose = ("Kavak ile Meseyi karsilastir. Ucret olcutu ucuz olan yuksek, agirligi 3. "
+                 "Kavak icin 0,7 ve Mese icin 0,4 yaz.")
+        table = {
+            "criteria": [{"name": "Ucret", "basis": "ucuz olan yuksek", "weight": 3}],
+            "alternatives": [{"name": "Kavak", "scores": {"Ucret": 0.7}},
+                             {"name": "Mese", "scores": {"Ucret": 0.4}}],
+        }
+        for mode in ("draft", "submitted", "bare_yes", "invented", "missing", "swapped_label", "web", "payload"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as root, redirect_stdout(io.StringIO()):
+                profile = ProfilePaths(Path(root) / "fixture")
+                desktop = DesktopSession(Mock())
+                desktop.view = Mock()
+                calls = []
+                candidate = json.loads(json.dumps(table))
+                if mode in ("invented", "missing"):
+                    candidate["alternatives"][1]["scores"]["Ucret"] = 0.9 if mode == "invented" else 0.7
+                if mode == "swapped_label":
+                    candidate["alternatives"][1]["name"] = "Kayin"
+                if mode == "web":
+                    candidate["research"] = {"urls": ["https://example.com/a", "https://example.org/b"], "topic": "x"}
+                body = ("Evet." if mode == "bare_yes"
+                        else prose.replace(" ve Mese icin 0,4", "") if mode == "missing"
+                        else json.dumps(table) if mode in ("submitted", "payload") else prose)
+                args = [] if mode == "submitted" else [{"name": "draft", "value": json.dumps(candidate)}]
+
+                class Model:
+                    async def generate(self, route, call, *, credential):
+                        calls.append(call)
+                        proposal = dict(kind="task", intent="karsilastir", relation="new", task_shape="direct",
+                                        domain_id="analysis", expert_id="analysis", references=[], missing_fields=[],
+                                        memory_question=False, reply="guvenilmez cevap",
+                                        action={"capability_id": "analysis.weighted_compare", "arguments": args})
+                        return ModelReply(route.model_id, json.dumps(dict(
+                            schema_version=1, kind="brain_decision", payload=proposal)))
+
+                def configure(origin, *_):
+                    desktop._text_origin = origin
+
+                def requests():
+                    self.assertTrue(desktop._submit(body))
+                    yield desktop._requests.get_nowait()
+
+                desktop.configure, desktop.requests = configure, requests
+                hub = ProviderHub((ProviderBinding(route, Model(), (ModelClass.BRAIN,)),))
+                conv = Memory(profile).create_conversation(datetime.now(timezone.utc))
+                with patch("jarvis.analysis_worker.read_public_research") as fetch:
+                    self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop,
+                                                  route=route, conversation_id=conv), 0)
+                    fetch.assert_not_called()
+                replies = []
+                while not desktop._events.empty():
+                    event, value = desktop._events.get_nowait()
+                    if event == "reply":
+                        replies.append(value)
+                output = "\n".join(replies)
+                self.assertEqual("Tablo tasla" in output, mode == "draft")
+                self.assertEqual("Kavak: (" in output, mode == "submitted")
+                self.assertNotIn("guvenilmez cevap", output)
+                self.assertEqual(len(calls), 1)
+                prompt = calls[0].messages[0].text
+                self.assertIn("analysis.weighted_compare | (draft:text?)", prompt)
+                self.assertIn('"alternatives":[{"name":"A","scores":', prompt)
+                if mode == "draft":
+                    self.assertIn('"Mese"', output)
+                    self.assertNotIn(" = 7/10", output)
+
     def test_written_browser_check_verifies_only_an_isolated_blank_page(self):
         from contextlib import contextmanager
         from types import SimpleNamespace
