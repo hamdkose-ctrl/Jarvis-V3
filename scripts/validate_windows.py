@@ -249,6 +249,7 @@ REQUIRED_TESTS = frozenset({
     "test_brain.BrainDecideTests.test_last_catalog_capability_uses_normal_decision_contract",
     "test_brain.BrainDecideTests.test_semantic_catalog_retrieval_is_bounded_and_not_a_decision",
     "test_brain_measurement.BrainMeasurementTests.test_rate_limit_is_recorded_by_real_provider_event_and_measurement",
+    "test_brain_measurement.BrainMeasurementTests.test_contract_rejection_diagnostics_preserve_both_attempts_without_raw_data",
     "test_brain_measurement.BrainMeasurementTests.test_case_retries_recover_only_infrastructure_errors_and_preserve_evidence",
     "test_brain_measurement.BrainMeasurementTests.test_case_retry_stop_policy_and_35_case_acceptance",
     "test_brain_measurement.BrainMeasurementTests.test_corpus_gate_distinguishes_complete_failed_and_unmeasured",
