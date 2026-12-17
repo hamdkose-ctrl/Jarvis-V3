@@ -3,20 +3,16 @@
 import asyncio
 
 from .provider import (
-    MessageRole, ModelAccess, ModelCall, ModelClass, ModelReply, ModelRoute, ModelUsage, OutputMode,
+    MessageRole, ModelAccess, ModelCall, ModelReply, ModelRoute, ModelUsage, OutputMode,
     ProviderError, ProviderProblem, validated_reply,
 )
 from .provider_http import post_json, valid_bearer
-from .wire import brain_output_schema
 
 
 class GeminiAdapter:
-    def __init__(self, *, timeout: float = 60, strict_brain_schema: bool = False):
+    def __init__(self, *, timeout: float = 60):
         if type(timeout) not in (int, float) or not 0 < timeout <= 600:
             raise ValueError("invalid model timeout")
-        if type(strict_brain_schema) is not bool:
-            raise ValueError("invalid structured schema option")
-        self._strict_brain_schema = strict_brain_schema
         self._timeout = timeout
 
     async def generate(self, route: ModelRoute, call: ModelCall,
@@ -39,11 +35,6 @@ class GeminiAdapter:
         config = {"maxOutputTokens": 2048, "candidateCount": 1}
         if call.output is OutputMode.JSON:
             config["responseMimeType"] = "application/json"
-        if self._strict_brain_schema:
-            # Opt-in decision-only measurement, using the same wire projection as Groq.
-            if call.task_class is not ModelClass.BRAIN or call.output is not OutputMode.JSON:
-                raise ProviderError(ProviderProblem.CLASS_UNSUPPORTED)
-            config["responseJsonSchema"] = brain_output_schema()
         payload = {"contents": contents, "generationConfig": config}
         if system:
             payload["systemInstruction"] = {"parts": system}

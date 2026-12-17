@@ -24,7 +24,6 @@ from jarvis.core_goals import GoalCore, MAX_CARDS as GOAL_CARD_LIMIT
 from jarvis.decision import BrainDecision, DecisionKind, GoalRelation, TaskShape
 from jarvis.memory import Memory
 from jarvis.groq_adapter import GroqAdapter
-from jarvis.gemini_adapter import GeminiAdapter
 from jarvis.paths import ProfilePaths, development_profile
 from jarvis.provider import ModelClass, ProviderError, ProviderHub, ProviderProblem
 from jarvis.provider_catalog import provider_hub
@@ -42,27 +41,19 @@ GROQ_COMPARISONS = {
 }
 
 
-def comparison_hub(hub, route, mode, *, gemini_schema=False):
+def comparison_hub(hub, route, mode):
     # Explicit developer measurement only. Retain the original ProviderHub
     # credential, secret detection, HTTP transport and quota policy.
-    if gemini_schema:
-        if (mode is not None or route.provider_id != "gemini"
-                or route.model_id != "gemini-3.5-flash-lite"):
-            raise ValueError("Gemini schema comparison requires explicit Gemini Flash-Lite route")
-        adapter = GeminiAdapter(strict_brain_schema=True)
-        comparison = {"mode": "gemini_schema", "max_output_tokens": 2048,
-                      "response_format": "json_schema"}
-    elif mode is None:
+    if mode is None:
         return hub, None
-    else:
-        if route.provider_id != "groq" or route.model_id != "openai/gpt-oss-20b":
-            raise ValueError("Groq comparison requires explicit GPT-OSS 20B route")
-        budget, effort = GROQ_COMPARISONS[mode]
-        strict = mode == "strict"
-        adapter = GroqAdapter(max_completion_tokens=budget, reasoning_effort=effort,
-                              strict_brain_schema=strict)
-        comparison = {"mode": mode, "max_completion_tokens": budget, "reasoning_effort": effort,
-                      "response_format": "json_schema" if strict else "json_object"}
+    if route.provider_id != "groq" or route.model_id != "openai/gpt-oss-20b":
+        raise ValueError("Groq comparison requires explicit GPT-OSS 20B route")
+    budget, effort = GROQ_COMPARISONS[mode]
+    strict = mode == "strict"
+    adapter = GroqAdapter(max_completion_tokens=budget, reasoning_effort=effort,
+                          strict_brain_schema=strict)
+    comparison = {"mode": mode, "max_completion_tokens": budget, "reasoning_effort": effort,
+                  "response_format": "json_schema" if strict else "json_object"}
     bindings = tuple(replace(binding, adapter=adapter) if binding.route == route else binding
                      for binding in hub.bindings)
     return ProviderHub(bindings, alternatives=hub.alternatives), comparison
@@ -84,7 +75,7 @@ _ENGLISH_RULES = (
     "Return exactly one JSON object, no extra text. Outer kind=brain_decision, schema_version=1; the communication type is payload.kind.",
     "Decision order: meaning and communicative purpose → task relation and scope → required record/reference and target → explicit action if any → reply. Fill fields in this order: " + brain_module.JSON_SHAPE,
     "1. intent: summarize the entire final user sentence, preserving the main predicate and addressee. Do not treat a quotation as the user's instruction. Exclude actions that are negated or requested to remain unchanged.",
-    "2. kind: one label for the purpose. chat conversation/creative reply; report mere relay or status report; prohibition a request not to perform an operation (explicitly stopping/cancelling an existing task is task); method learning how to do something; example hypothetical demonstration; explanation other explanations; audit review of past operation/results. task request for an operation/external information or existing task control; requests/questions may also be task; absence of tools or records does not turn task intent into chat. For types other than task/conditional_task, task_shape/action/local_effect=null. When execution is requested alongside a report, or positive work alongside a negative constraint, the positive goal is task. conditional_task only genuine future work dependent on an unmet condition; relation=new, task_shape=scheduled, action/local_effect=null, no existing goal control. A hypothetical conditional question is not a task. If the past only describes a new goal, classify as task.",
+    "2. kind: one label for the purpose. chat conversation/creative reply; report the user's relay or status statement; prohibition a request not to perform an operation (explicitly stopping/cancelling an existing task is task); method learning how to do something; example hypothetical demonstration; explanation other explanations; audit asking about or reviewing the user's/JARVIS's past work, results and status; say when records are missing. task request for an operation/external information or existing task control; requests/questions may also be task; absence of tools or records does not turn task intent into chat. For types other than task/conditional_task, task_shape/action/local_effect=null. When execution is requested alongside a report, or positive work alongside a negative constraint, the positive goal is task. conditional_task only genuine future work dependent on an unmet condition; relation=new, task_shape=scheduled, action/local_effect=null, no existing goal control. A hypothetical conditional question is not a task. If the past only describes a new goal, classify as task.",
     '3. relation: independent turn (including chat and explanation) new; continuation continue, addition add, modification change, pause pause, resumption resume, cancellation cancel. For pause/resume/cancel, action=null and local_effect=null. Preserve relation even if the target is not visible: pause/resume/cancel require task_shape=direct and exactly one goal reference or references=[], missing_fields=["goal"]. For a contradictory independent request (changing the same setting in opposing directions), relation=new, action/local_effect=null; identify the missing decision and ask.',
     "task_shape only for task/conditional_task: direct one simple operation/control; batch independent jobs; long steps dependent on previous results (collect, select, analyze, produce); scheduled future work. Determine shape from intent even when a tool is missing. Count only requested jobs; reported speech and preserved settings are not separate jobs. One result does not make a long job direct.",
     "4. Personal record: if the user asks for their own prior statement, preference or stored information, even if the record is invisible/forgotten, kind=chat, relation=new, memory_question=true; task_shape, domain_id, expert_id, action, local_effect null, references=[]. Do not guess the value; the local record will provide it. Copy exactly the complete distinguishing phrase including suffixes from the question; memory_target.label and mention are identical. Do not retrieve a negated, compared or different record; if unclear, memory_target=null. No shortening, correction or renaming.",
@@ -495,8 +486,6 @@ async def main(argv=None):
                         help="Exit nonzero unless the full corpus passes on the same clean source checkout.")
     parser.add_argument("--groq-comparison", choices=tuple(GROQ_COMPARISONS),
                         help="Opt-in synthetic comparison; no fallback, no runtime default change.")
-    parser.add_argument("--gemini-schema", action="store_true",
-                        help="Compare structured decision output using the same canonical JSON schema.")
     parser.add_argument("--goal-retrieval", action="store_true",
                         help="Compare semantic goal selection against the bounded literal baseline.")
     parser.add_argument("--english-instructions", action="store_true",
@@ -514,8 +503,6 @@ async def main(argv=None):
     parser.add_argument("--case-retries", type=int, choices=(0, 1, 2), default=1,
                         help="Extra same-route attempts for infrastructure failures only (default: 1).")
     args = parser.parse_args(argv)
-    if args.gemini_schema and (args.groq_comparison is not None or args.catalog_retrieval or args.goal_retrieval):
-        parser.error("--gemini-schema requires decision-only measurement without retrieval or Groq options")
     if args.english_instructions and (args.catalog_check or args.communication_check or args.goal_check):
         parser.error("--english-instructions requires the general intent corpus")
     if args.goal_retrieval and (not args.goal_check or args.groq_comparison == "strict"):
@@ -530,7 +517,7 @@ async def main(argv=None):
     hub = provider_hub()
     route = hub.route_for(ModelClass.BRAIN, provider_id=args.provider, model_id=args.model)
     try:
-        hub, comparison = comparison_hub(hub, route, args.groq_comparison, gemini_schema=args.gemini_schema)
+        hub, comparison = comparison_hub(hub, route, args.groq_comparison)
     except ValueError as error:
         parser.error(str(error))
     if args.groq_comparison is not None and args.delay < 20:

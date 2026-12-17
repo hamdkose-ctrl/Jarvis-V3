@@ -77,26 +77,6 @@ class GeminiAdapterTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ProviderError):
                 await adapter.generate(self.route, call, credential="bad\nheader")
 
-    async def test_structured_brain_schema_is_opt_in_and_keeps_existing_payload(self):
-        from jarvis.provider import ModelClass
-        from jarvis.wire import brain_output_schema
-
-        call = replace(self.call, output=OutputMode.JSON, task_class=ModelClass.BRAIN)
-        transport = AsyncMock(return_value=self.response(text='{"ok":true}'))
-        with patch("jarvis.gemini_adapter.post_json", transport):
-            await GeminiAdapter().generate(self.route, call, credential=self.secret)
-            baseline = transport.await_args.args[1]
-            adapter = GeminiAdapter(strict_brain_schema=True)
-            await adapter.generate(self.route, call, credential=self.secret)
-            structured = transport.await_args.args[1]
-            self.assertEqual(structured["generationConfig"].pop("responseJsonSchema"),
-                             brain_output_schema())
-            self.assertEqual(structured, baseline)
-            with self.assertRaises(ProviderError) as error:
-                await adapter.generate(self.route, self.call, credential=self.secret)
-            self.assertIs(error.exception.problem, ProviderProblem.CLASS_UNSUPPORTED)
-            self.assertEqual(transport.await_count, 2)
-
     async def test_gemini_reported_usage_keeps_thoughts_separate(self):
         response = self.response()
         response["usageMetadata"] = {"promptTokenCount": 10, "candidatesTokenCount": 7,

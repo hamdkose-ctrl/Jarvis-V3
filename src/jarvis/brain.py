@@ -65,10 +65,10 @@ def system_prompt(catalog: Catalog, context: ConversationContext, *, include_exa
         "ve hedef → varsa açık eylem → yanıt. Alanları bu sırayla doldur: " + JSON_SHAPE,
         "1. intent: kullanıcının son cümlesinin tamamını, ana yüklemi ve muhatabı koruyarak özetle. "
         "Alıntıyı kullanıcının talimatı sayma. Olumsuzlanan veya aynı kalması istenen eylemleri dışla.",
-        "2. kind: amaç tek etikette. chat sohbet/yaratıcı yanıt; report yalnız aktarma veya durum bildirimi; "
+        "2. kind: amaç tek etikette. chat sohbet/yaratıcı yanıt; report kullanıcının aktarma/durum bildirimi; "
         "prohibition yalnız bir işlemi yapmama isteği (mevcut görevi açıkça durdurma/iptal etme task); "
         "method nasıl yapılacağını öğrenme; example varsayımsal gösterim; explanation diğer açıklamalar; "
-        "audit geçmiş işlem/sonuç denetimi. task işlem/dış bilgi isteği veya mevcut görev kontrolü; "
+        "audit kullanıcının/JARVIS'in geçmiş iş, sonuç ve durumunu sorma/denetleme; kayıt yoksa söyle. task işlem/dış bilgi isteği veya mevcut görev kontrolü; "
         "rica/soru da task olabilir; araç veya kayıt yokluğu task niyetini sohbet yapmaz. "
         "task/conditional_task dışındaki türlerde task_shape/action/local_effect=null. "
         "Aktarma yanında uygulama isteniyorsa, olumsuz sınırla birlikte "
