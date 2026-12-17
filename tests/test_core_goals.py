@@ -1071,7 +1071,10 @@ class GoalTests(unittest.TestCase):
         async def decide(_hub, _profile, context, catalog, **kwargs):
             self.assertFalse(context.goal_questions)
             if not context.goal_cards:
-                self.assertIn("Hedef görünmese de iptal isteği relation=cancel", system_prompt(catalog, context))
+                prompt = system_prompt(catalog, context)
+                self.assertIn("duraklatma pause, sürdürme resume, iptal cancel.", prompt)
+                self.assertIn("Hedef görünmese de ilişkiyi koru: pause/resume/cancel için task_shape=direct ve tek goal "
+                              'referansı veya references=[], missing_fields=["goal"].', prompt)
             return BrainTurn(self.decision(context.request, GoalRelation.CANCEL,
                                            missing=("goal",), shape=TaskShape.DIRECT),
                              0, "test", "test")

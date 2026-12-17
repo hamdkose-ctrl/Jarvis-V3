@@ -12,7 +12,7 @@ from jarvis.decision import (
 )
 from jarvis.request import ContextReference, Request, RequestSource, UIInput
 from jarvis.capability import CapabilityHub
-from jarvis.wire import brain_output_schema, decode_brain_decision, encode_message
+from jarvis.wire import decode_brain_decision, encode_message
 
 
 class DecisionTests(unittest.TestCase):
@@ -126,8 +126,21 @@ class DecisionTests(unittest.TestCase):
         deferred = BrainDecision(self.request, DecisionKind.CONDITIONAL_TASK, "later",
                                  GoalRelation.NEW, task_shape=TaskShape.SCHEDULED)
         self.assertIs(deferred.kind.family, DecisionKind.TASK)
-        enum = brain_output_schema()["properties"]["payload"]["properties"]["kind"]["enum"]
-        self.assertEqual(set(enum), {kind.value for kind in DecisionKind})
+        # The live decoder, rather than a retired provider schema, owns this boundary.
+        for kind in DecisionKind:
+            if kind is DecisionKind.CONDITIONAL_TASK:
+                decision = deferred
+            elif kind is DecisionKind.TASK:
+                decision = self.direct(action=None)
+            else:
+                decision = BrainDecision(self.request, kind, "describe", reply="Anladım.")
+            raw = json.loads(encode_message(decision))
+            self.assertEqual(raw["payload"]["kind"], kind.value)
+            self.assertEqual(decode_brain_decision(json.dumps(raw), request=self.request,
+                                                   hub=CapabilityHub()), decision)
+        raw["payload"]["kind"] = "unknown_communication_kind"
+        with self.assertRaises(ValueError):
+            decode_brain_decision(json.dumps(raw), request=self.request, hub=CapabilityHub())
         for decision in (deferred, *(BrainDecision(self.request, kind, "describe", reply="Anladım.")
                                      for kind in (DecisionKind.REPORT, DecisionKind.PROHIBITION,
                                                   DecisionKind.METHOD, DecisionKind.EXAMPLE))):
