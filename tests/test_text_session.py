@@ -416,6 +416,73 @@ class DesktopSessionTests(unittest.TestCase):
             self.assertEqual(len(calls),4)
             self.assertNotIn(target, repr(memory.history(conversation)) + out.getvalue() + "".join(calls))
 
+    def test_offline_form_fill_uses_core_intent_and_rejects_changed_value(self):
+        from contextlib import contextmanager
+        from unittest.mock import Mock
+
+        source = "https://www.iana.org/help/example-domains"
+        text = f'{source} fill offline "demo" "Search" "Ankara".'
+        route = ModelRoute("fixture", "local-test", ModelAccess.LOCAL)
+        for proposed, closed, verified in (("Ankara", False, True), ("Izmir", False, False),
+                                          ("Ankara", True, False)):
+            with (self.subTest(proposed=proposed, closed=closed),
+                  tempfile.TemporaryDirectory() as root, redirect_stdout(io.StringIO())):
+                profile = ProfilePaths(Path(root) / "fixture")
+                desktop = DesktopSession(Mock())
+                desktop.view = Mock()
+                desktop.local_effect_allowed = lambda: not closed
+                changes = []
+
+                class Model:
+                    async def generate(self, route, call, *, credential):
+                        payload = dict(kind="task", intent=text, relation="new", task_shape="direct",
+                                       domain_id="web", expert_id="web", references=[], missing_fields=[],
+                                       memory_question=False, reply="fixture",
+                                       action=dict(capability_id="web.fill_offline_public_form", arguments=[
+                                           dict(name=name, value=value) for name, value in (
+                                               ("url", source), ("form", "demo"), ("label", "Search"), ("text", proposed))]))
+                        return ModelReply(route.model_id, json.dumps(dict(
+                            schema_version=1, kind="brain_decision", payload=payload)))
+
+                class Page:
+                    def fill_public_form(self, form, label, value, admit):
+                        if not admit("observed_native_target"):
+                            raise ValueError("closed")
+                        changes.append((form, label, value))
+                        self.assert_no_second_effect(admit)
+                        return True
+
+                    @staticmethod
+                    def assert_no_second_effect(admit):
+                        if admit("second_target"):
+                            raise AssertionError("second effect admitted for the same attempt")
+
+                @contextmanager
+                def snapshot(url):
+                    self.assertEqual(url, source)
+                    yield Page()
+
+                def configure(origin, *_):
+                    desktop._text_origin = origin
+
+                def requests():
+                    self.assertTrue(desktop._submit(text))
+                    yield desktop._requests.get_nowait()
+
+                desktop.configure, desktop.requests = configure, requests
+                hub = ProviderHub((ProviderBinding(route, Model(), (ModelClass.BRAIN,)),))
+                with patch("jarvis.browser_session._open_public_snapshot", side_effect=snapshot) as opened:
+                    self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop, route=route), 0)
+                self.assertEqual(opened.call_count, int(proposed == "Ankara"))
+                self.assertEqual(changes, [("demo", "Search", "Ankara")] if verified else [])
+                replies = []
+                while not desktop._events.empty():
+                    kind, value = desktop._events.get_nowait()
+                    if kind == "reply":
+                        replies.append(value)
+                self.assertEqual(any("dolduruldu" in reply for reply in replies), verified)
+
+
     def test_written_browser_check_verifies_only_an_isolated_blank_page(self):
         from contextlib import contextmanager
         from types import SimpleNamespace

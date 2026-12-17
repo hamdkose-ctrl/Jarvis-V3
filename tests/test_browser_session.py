@@ -224,6 +224,36 @@ class OwnedBrowserTests(unittest.TestCase):
                 self.assertNotIn("redirects", parse_qs(path.query))
 
 
+    def test_form_fill_is_bound_to_one_label_and_never_submits(self):
+        from jarvis import browser_session as reader
+        from jarvis.browser_observation import FormField
+
+        source = "https://www.iana.org/help/example-domains"
+        document = DocumentState("frame", "loader", source, "complete")
+        field = FormField("example", "search", "q", "Search", "search", source, "get")
+        duplicate = FormField("example", "other", "second", "Search", "text", source, "get")
+        owned = reader._OwnedPage(self.page, self.cdp, source)
+        for fields in ((field,), (), (field, duplicate)):
+            with (self.subTest(fields=fields),
+                  patch.object(reader, "observe_document", return_value=document),
+                  patch.object(reader, "observe_form_fields", return_value=fields) as observe,
+                  patch.object(reader, "fill_form_field", return_value=True) as fill):
+                run = owned.fill_public_form
+                may_apply = lambda _: True
+                if fields == (field,):
+                    self.assertIs(run("example", "Search", "Ankara", may_apply), True)
+                    observe.assert_called_once_with(self.cdp, expected=document, form_id="example")
+                    fill.assert_called_once_with(self.cdp, expected=document, selected=field,
+                                                 text="Ankara", admit=fill.call_args.kwargs["admit"])
+                    self.assertTrue(fill.call_args.kwargs["admit"]("checked-binding"))
+                    self.assertFalse(fill.call_args.kwargs["admit"]("checked-binding"))
+                else:
+                    with self.assertRaises(ValueError):
+                        run("example", "Search", "Ankara", may_apply)
+                    fill.assert_not_called()
+                self.page.goto.assert_not_called()
+
+
     def test_single_owned_profile_and_exact_cleanup(self):
         state = DocumentState("frame", "loader", "about:blank", "complete")
         with (patch("jarvis.browser_session._playwright", return_value=self.manager),

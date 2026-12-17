@@ -20,6 +20,9 @@
 - Secim dogrulandi: son listenin tam basligi ayni oturumda 180 saniye ve bir kullanim siniriyla bagli. [TextExtracts](https://www.mediawiki.org/wiki/Extension:TextExtracts) ile kimlik ve baslik eslesiyorsa kisa alinti ve kaynak gosteriliyor. Gercek Ankara arama + secim: 2 GET, tek alinti; uydurma ve tekrarlanan secimde ek ag istegi yok. Kontrollu Brain; 174 ilgili Windows testi. GitHub CI ve canli model yok. Siradaki 14.1 aciklari: genel arama, izinli form ve genel sekme yonetimi.
 
 
+- Form kabul dilimi: acik HTTPS sayfasinin agsiz kopyasinda tek gorunur alan doldurulup geri okunuyor. Core gercek alan bagini ve etki makbuzunu eslestiriyor; form hicbir siteye gonderilmiyor. Normal yazili yol + gercek offline Chrome, sentetik form ve kontrollu Brain 3/3: dogru alan, parola reddi, degistirilmis deger reddi. 176 ilgili yerel Windows testi.
+- Kapanis ayrimi: URL/gezinme ve Vikipedi arama/secim gercek kaynakla dogrulandi; form yalniz agsiz kopyada kabul edildi. Kullaniciya ait browser profili veya canli form gonderimi yok. Siradaki eksik: kullanici akisinda sekme secimi ve kaynak degisimi; ardindan 14.1 toplu yerel/Windows CI ve gercek kabul. 14.2 baslatilmadi.
+
 ## 13 — kapanış kabulü
 
 - [#52](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/52), #51'in tipli Windows temelini normal yazılı Jarvis isteğine bağlar. Denetlenen kod SHA'sı: `733cff15004b5e076e0c7be2946f3a568dc9d21c`. [Bu SHA'nın Windows raporu](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/50093724887/job/154446518865): 542 başarılı, 1 beklenen atlama, 0 hata; 8/8 doğrulama ve iki çıkış kodu 0. Bağımsız izole sınama 18/18; 13.1–13.5 kabulü 5/5. D13-004 kapandı; eski dosyanın doğrulama teklifi yeni aktarımda geçersizdir.

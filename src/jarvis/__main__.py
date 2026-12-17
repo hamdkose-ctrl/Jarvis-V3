@@ -18,7 +18,8 @@ from time import perf_counter
 from uuid import uuid4
 
 from .browser_session import (
-    BROWSER_CAPABILITY_IDS, BROWSER_CHECK, BROWSER_LINK, BROWSER_READ_LINK, BROWSER_SEARCH, BROWSER_SEARCH_RESULT,
+    BROWSER_CAPABILITY_IDS, BROWSER_CHECK, BROWSER_FORM_DRAFT, BROWSER_LINK, BROWSER_READ_LINK,
+    BROWSER_SEARCH, BROWSER_SEARCH_RESULT,
     BrowserWorker, render_public_search, with_browser_check,
 )
 from .paths import ProfilePaths, development_profile
@@ -145,7 +146,7 @@ async def run_windows_step(verdict, workers, verifiers, scope, *, direct=None, r
 
 
 def report_core_verdict(log, decision, catalog, scope, received, *, workers, verifiers, instruction=None,
-                        on_working=None, direct=None, can_apply=None):
+                        on_working=None, direct=None, can_apply=None, request_only=False):
     verdict = permission_apply(decision, catalog, scope, instruction=instruction)
     record(log, decision.request.session_id, "core.verdict", "ok", received,
            request=decision.request, error_code=core_reason(verdict))
@@ -158,7 +159,7 @@ def report_core_verdict(log, decision, catalog, scope, received, *, workers, ver
             if on_working is not None:
                 on_working(True)
             step, started, finished, state = asyncio.run(run_windows_step(
-                verdict, workers, verifiers, scope, direct=direct, request_only=isinstance(decision, Instruction),
+                verdict, workers, verifiers, scope, direct=direct, request_only=request_only or isinstance(decision, Instruction),
                 can_apply=can_apply))
         except KeyboardInterrupt:
             record(log, decision.request.session_id, "worker.cancelled", "cancelled",
@@ -871,6 +872,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         if (browser_worker is not None and browser_check
                                 and decision.action.capability_id == BROWSER_SEARCH.capability_id):
                             browser_worker.clear_search_results()
+                        browser_form = (browser_check
+                                        and decision.action.capability_id == BROWSER_FORM_DRAFT.capability_id)
                         action_catalog = brain_catalog if local_display or browser_check else catalog
                         instruction = (action_catalog.bind_input(request, decision.action)
                                        if action_catalog.bind_input is not None else None)
@@ -880,7 +883,10 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             log, decision, action_catalog, scoped, received,
                             workers=registered_workers, verifiers=registered_verifiers,
                             instruction=instruction, on_working=on_working,
-                            direct=None if local_display or browser_check else (goal_core, conversation_id, goal_origin),
+                            direct=(None if local_display or (browser_check and not browser_form)
+                                    else (goal_core, conversation_id, goal_origin)),
+                            can_apply=desktop.local_effect_allowed if browser_form else None,
+                            request_only=browser_form,
                         )
                         if local_display:
                             # This display is session-local, never a persisted or model-visible result.
@@ -891,6 +897,12 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             continue
                         if browser_check and decision.action.capability_id != BROWSER_CHECK.capability_id:
                             # Observed page contents are untrusted and stay outside memory, logs and model prompts.
+                            if decision.action.capability_id == BROWSER_FORM_DRAFT.capability_id:
+                                message = ("Alan yalnızca çevrimdışı kopyada dolduruldu ve doğrulandı. Form gönderilmedi."
+                                           if receipt is not None else
+                                           "Form alanı doğrulanamadı. Siteye form gönderilmedi.")
+                                desktop.reply(message, None)
+                                continue
                             if decision.action.capability_id == BROWSER_SEARCH.capability_id:
                                 if receipt is None:
                                     message = "Arama doğrulanamadı."

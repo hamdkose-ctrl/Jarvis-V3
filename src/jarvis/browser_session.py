@@ -18,10 +18,12 @@ from threading import Lock, current_thread
 from time import monotonic
 from urllib.parse import quote, urlencode, urlsplit
 
-from .browser_observation import observe_document, observe_public_links, observe_public_region
+from .browser_observation import (
+    fill_form_field, observe_document, observe_form_fields, observe_public_links, observe_public_region,
+)
 from .capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
 from .catalog import Catalog, CatalogEntry
-from .core import Instruction
+from .core import Instruction, effect_target
 from .datapolicy import contains_secret
 from .decision import ActionProposal
 from .request import ContextReference, RequestSource
@@ -83,6 +85,28 @@ class _OwnedPage:
             raise ValueError("requested label missing or ambiguous")
         _public_url_parts(matches[0])
         return matches[0]
+
+    def fill_public_form(self, form_id, label, text, may_apply):
+        """Fill one field in this offline snapshot. Never submit or retain it."""
+        document = self._public_document()
+        fields = observe_form_fields(self._cdp, expected=document, form_id=form_id)
+        matches = tuple(field for field in fields if field.label == label)
+        if len(matches) != 1:
+            raise ValueError("form field missing or ambiguous")
+        selected = matches[0]
+        if _public_url_parts(document.url)[0] != _public_url_parts(selected.action)[0]:
+            raise ValueError("foreign form destination")
+        admitted = False
+
+        def admit(binding):
+            nonlocal admitted
+            self._require_live()
+            if admitted or not binding or may_apply(binding) is not True:
+                return False
+            admitted = True
+            return True
+
+        return fill_form_field(self._cdp, expected=document, selected=selected, text=text, admit=admit)
 
     def public_excerpt(self):
         document = self._public_document()
@@ -191,8 +215,17 @@ BROWSER_SEARCH_RESULT = Capability(
     "explicitly asks to read/open its exact double-quoted title. This is a new direct read, not a goal continuation.",
     Support.SUPPORTED, (ArgumentSpec("title", ValueKind.TEXT),), ValueKind.TEXT, EffectKind.READ_ONLY,
 )
+BROWSER_FORM_DRAFT = Capability(
+    "web.fill_offline_public_form", "web", "web",
+    "Only when asked to fill a local, offline copy without submitting: use the exact public page URL "
+    'and three double-quoted values in order: "form HTML ID" "visible field label" "draft text". '
+    "No credentials, hidden fields, live account or submission.",
+    Support.SUPPORTED, tuple(ArgumentSpec(name, ValueKind.TEXT) for name in ("url", "form", "label", "text")),
+    ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE,
+)
 _BROWSER_CAPABILITIES = (
     BROWSER_CHECK, BROWSER_READ, BROWSER_LINK, BROWSER_READ_LINK, BROWSER_SEARCH, BROWSER_SEARCH_RESULT,
+    BROWSER_FORM_DRAFT,
 )
 BROWSER_CAPABILITY_IDS = tuple(capability.capability_id for capability in _BROWSER_CAPABILITIES)
 
@@ -258,12 +291,20 @@ def _allowed_proposal(request, proposal):
         names = {"url", "label"}
     elif proposal.capability_id == BROWSER_SEARCH.capability_id:
         names = {"url", "query"}
+    elif proposal.capability_id == BROWSER_FORM_DRAFT.capability_id:
+        names = {"url", "form", "label", "text"}
     else:
         return False
     args = {argument.name: argument.value for argument in proposal.arguments}
     if len(proposal.arguments) != len(names) or args.keys() != names:
         return False
-    if "label" in args and not _quoted_literal(request.text, args["label"], 100):
+    if "form" in args:
+        ordered = (args["form"], args["label"], args["text"])
+        if (any(not _quoted_literal(request.text, value, limit)
+                for value, limit in zip(ordered, (80, 100, 160), strict=True))
+                or tuple(re.findall(r'"([^"\r\n]+)"', request.text)) != ordered):
+            return False
+    elif "label" in args and not _quoted_literal(request.text, args["label"], 100):
         return False
     url = args["url"]
     if "query" in args and (url != _SEARCH_SITE or not _valid_public_query(args["query"])
@@ -496,7 +537,13 @@ class BrowserWorker:
     async def run(self, authorization, *, correlation):
         return await asyncio.to_thread(self._read, authorization, correlation)
 
-    def _read(self, authorization, correlation):
+    async def run_guarded(self, authorization, admit):
+        if (authorization.capability != BROWSER_FORM_DRAFT or authorization.correlation is None
+                or not callable(admit)):
+            raise ValueError("guarded browser form authorization required")
+        return await asyncio.to_thread(self._read, authorization, authorization.correlation, admit)
+
+    def _read(self, authorization, correlation, admit=None):
         proposal = authorization.proposal
 
         def failure():
@@ -504,11 +551,34 @@ class BrowserWorker:
                                 problem=RuntimeProblem("browser_read_unverified"),
                                 arguments=proposal.arguments)
 
-        if (authorization.correlation is not None or authorization.capability not in _BROWSER_CAPABILITIES
+        guarded = authorization.capability == BROWSER_FORM_DRAFT
+        if (authorization.capability not in _BROWSER_CAPABILITIES
+                or (guarded and (authorization.correlation != correlation or not callable(admit)))
+                or (not guarded and authorization.correlation is not None)
                 or not _allowed_proposal(authorization.request, proposal)):
             return failure()
+        effect = EffectState.NONE
+        target_evidence = ()
         try:
-            if authorization.capability == BROWSER_READ:
+            if authorization.capability == BROWSER_FORM_DRAFT:
+                args = {arg.name: arg.value for arg in proposal.arguments}
+
+                def record_target(target):
+                    nonlocal target_evidence
+                    if target_evidence or admit(target) is not True:
+                        return False
+                    target_evidence = (effect_target(proposal, target),)
+                    return True
+
+                with _open_public_snapshot(args["url"]) as browser:
+                    value = browser.fill_public_form(args["form"], args["label"], args["text"], record_target)
+                if value is None:
+                    return WorkerResult(correlation, proposal.capability_id, ResultStatus.UNKNOWN, EffectState.UNKNOWN,
+                                        problem=RuntimeProblem("browser_form_unverified"), arguments=proposal.arguments)
+                if value is not True or not target_evidence:
+                    return failure()
+                effect = EffectState.CONFIRMED
+            elif authorization.capability == BROWSER_READ:
                 value = _read_public_excerpt(proposal.arguments[0].value)
                 if not _valid_excerpt(value):
                     return failure()
@@ -536,12 +606,17 @@ class BrowserWorker:
                     return failure()
         except (OSError, ValueError):
             return failure()
-        return WorkerResult(correlation, proposal.capability_id, ResultStatus.SUCCEEDED, EffectState.NONE,
-                            value=value, evidence=_evidence(correlation, proposal, value), arguments=proposal.arguments)
+        return WorkerResult(correlation, proposal.capability_id, ResultStatus.SUCCEEDED, effect,
+                            value=value, evidence=_evidence(correlation, proposal, value) + target_evidence,
+                            arguments=proposal.arguments)
 
     @staticmethod
     def verify(authorization, result):
-        if authorization.capability == BROWSER_READ:
+        effect = EffectState.NONE
+        if authorization.capability == BROWSER_FORM_DRAFT:
+            effect = EffectState.CONFIRMED
+            value_ok = result.value is True
+        elif authorization.capability == BROWSER_READ:
             value_ok = _valid_excerpt(result.value)
         elif authorization.capability == BROWSER_LINK:
             value_ok = _valid_link(result.value)
@@ -562,5 +637,9 @@ class BrowserWorker:
             value_ok = _valid_linked_excerpt(args.get("url"), result.value)
         else:
             value_ok = authorization.capability == BROWSER_CHECK and result.value is True
-        return (value_ok and result.effect is EffectState.NONE
-                and result.evidence == _evidence(result.correlation, authorization.proposal, result.value))
+        observed = _evidence(result.correlation, authorization.proposal, result.value)
+        evidence_ok = result.evidence == observed
+        if effect is EffectState.CONFIRMED:
+            evidence_ok = (len(result.evidence) == 2 and result.evidence[:1] == observed
+                           and result.evidence[1].kind == "effect_target")
+        return value_ok and result.effect is effect and evidence_ok
