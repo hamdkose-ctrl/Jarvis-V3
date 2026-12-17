@@ -70,6 +70,40 @@ class OwnedBrowserTests(unittest.TestCase):
                         response.read.assert_not_called()
 
 
+    def test_public_link_resolves_only_one_exact_observed_label_without_navigation(self):
+        from jarvis import browser_session as reader
+        from jarvis.browser_observation import LinkCandidate, PublicLinks
+
+        source = "https://www.iana.org/help/example-domains"
+        expected = DocumentState("frame", "loader", source, "complete")
+        destination = "https://www.iana.org/domains/reserved"
+        label = "Reserved Domains"
+        exact = LinkCandidate(label, destination)
+        close = LinkCandidate("Reserved Domains archive", "https://www.iana.org/help/")
+        foreign = LinkCandidate(label, "https://www.w3.org/about/")
+        invalid = LinkCandidate(label, "https://www.iana.org/help/?private=1")
+        cases = (
+            ((exact, close), 0, destination),
+            ((exact, foreign), 0, None),
+            ((close,), 0, None),
+            ((invalid,), 0, None),
+            ((exact,) + (close,) * 99, 1, None),
+        )
+        for links, omitted, result in cases:
+            with (self.subTest(result=result, omitted=omitted),
+                patch.object(reader, "observe_document", return_value=expected),
+                patch.object(reader, "observe_public_links",
+                             return_value=PublicLinks(expected, links, omitted, "main", 100)),
+            ):
+                owned = reader._OwnedPage(self.page, self.cdp, source)
+                if result is None:
+                    with self.assertRaises(ValueError):
+                        owned.public_link(label)
+                else:
+                    self.assertEqual(owned.public_link(label), result)
+                self.page.goto.assert_not_called()
+
+
     def test_single_owned_profile_and_exact_cleanup(self):
         state = DocumentState("frame", "loader", "about:blank", "complete")
         with (patch("jarvis.browser_session._playwright", return_value=self.manager),

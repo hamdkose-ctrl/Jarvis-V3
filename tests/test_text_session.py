@@ -198,17 +198,27 @@ class DesktopSessionTests(unittest.TestCase):
         key = "web.read_public_page"
         quote = "Synthetic page text is local only."
         route = ModelRoute("fixture", "local-test", ModelAccess.LOCAL)
+        label = "Reserved Domains"
+        link_key = "web.find_public_link"
+        target = "https://www.iana.org/domains/reserved"
+        request = f'Find link "{label}" on {url}'
         cases = (
-            ("Sayfayı oku: " + url, url, quote, True),
-            ("Sayfayı oku: https://www.w3.org/Consortium/", "https://www.w3.org/Consortium/", quote, True),
-            ("Sayfayı oku: https://127.0.0.1/read", "https://127.0.0.1/read", quote, False),
-            ("Sayfayı oku: https://router.local/read", "https://router.local/read", quote, False),
-            ("Bu sayfayı oku.", url, quote, False),
-            ("Sayfayı oku: " + url + "?token=fixture", url, quote, False),
-            ("Sayfayı oku: " + url, "https://other.invalid/", quote, False),
-            ("Sayfayı oku: " + url, url, OSError("fixture error"), True),
+            (key, "Read " + url, url, None, quote, True),
+            (key, "Read https://www.w3.org/Consortium/", "https://www.w3.org/Consortium/", None, quote, True),
+            (key, "Read https://127.0.0.1/read", "https://127.0.0.1/read", None, quote, False),
+            (key, "Read https://router.local/read", "https://router.local/read", None, quote, False),
+            (key, "Read this page.", url, None, quote, False),
+            (key, "Read " + url + "?token=fixture", url, None, quote, False),
+            (key, "Read " + url, "https://other.invalid/", None, quote, False),
+            (key, "Read " + url, url, None, OSError("fixture error"), True),
+            (link_key, request, url, label, target, True),
+            (link_key, request, url, "Other Link", target, False),
+            (link_key, request.replace('"', ''), url, label, target, False),
+            (link_key, request, "https://www.w3.org/about/", label, target, False),
+            (link_key, request, url, label, ValueError("ambiguous"), True),
         )
-        for request_text, proposed_url, response, called in cases:
+        for capability, request_text, proposed_url, proposed_label, response, called in cases:
+            secret_output = quote if proposed_label is None else target
             with self.subTest(request_text=request_text, proposed_url=proposed_url, response=response), \
                     tempfile.TemporaryDirectory() as root, redirect_stdout(io.StringIO()) as out:
                 profile = ProfilePaths(Path(root) / "fixture")
@@ -224,8 +234,9 @@ class DesktopSessionTests(unittest.TestCase):
                         decision = dict(kind="task", intent=request_text, relation="new", task_shape="direct",
                                         domain_id="web", expert_id="web", references=[], missing_fields=[],
                                         memory_question=False, reply="Do not use model text as evidence",
-                                        action=dict(capability_id=key, arguments=[
-                                            dict(name="url", value=proposed_url)]))
+                                        action=dict(capability_id=capability, arguments=(
+                                            [dict(name="label", value=proposed_label)] if proposed_label is not None else []
+                                        ) + [dict(name="url", value=proposed_url)]))
                         return ModelReply(route.model_id, json.dumps(dict(
                             schema_version=1, kind="brain_decision", payload=decision)))
 
@@ -239,23 +250,34 @@ class DesktopSessionTests(unittest.TestCase):
                 desktop.configure = configure
                 desktop.requests = requests
                 hub = ProviderHub((ProviderBinding(route, Model(), (ModelClass.BRAIN,)),))
+                from contextlib import contextmanager
                 from jarvis import browser_session
-                read = Mock(side_effect=response) if isinstance(response, OSError) else Mock(return_value=response)
-                with patch.object(browser_session, "_read_public_excerpt", new=read, create=True):
+                read = Mock(side_effect=response) if isinstance(response, Exception) else Mock(return_value=response)
+
+                @contextmanager
+                def snapshot(source):
+                    self.assertEqual(source, url)
+                    yield type("Snapshot", (), {"public_link": read})()
+
+                if proposed_label is None:
+                    mock = patch.object(browser_session, "_read_public_excerpt", new=read)
+                else:
+                    mock = patch.object(browser_session, "_open_public_snapshot", side_effect=snapshot)
+                with mock:
                     self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop,
                                                   route=route, conversation_id=conversation), 0)
                 self.assertEqual(read.call_count, int(called))
                 if called:
-                    read.assert_called_once_with(proposed_url)
+                    read.assert_called_once_with(proposed_label if proposed_label is not None else proposed_url)
                 self.assertEqual(len(calls), 1)
                 observed = []
                 while not desktop._events.empty():
                     kind, value = desktop._events.get_nowait()
                     if kind == "reply":
                         observed.append(value)
-                self.assertEqual(any(quote in value and proposed_url in value for value in observed),
-                                 called and response == quote)
-                self.assertNotIn(quote, repr(memory.history(conversation)) + out.getvalue() + calls[0])
+                self.assertEqual(any(secret_output in value and proposed_url in value for value in observed),
+                                 called and response == secret_output)
+                self.assertNotIn(secret_output, repr(memory.history(conversation)) + out.getvalue() + calls[0])
 
 
     def test_written_browser_check_verifies_only_an_isolated_blank_page(self):

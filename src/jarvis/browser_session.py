@@ -16,7 +16,7 @@ import ssl
 from threading import Lock, current_thread
 from urllib.parse import urlsplit
 
-from .browser_observation import observe_document, observe_public_region
+from .browser_observation import observe_document, observe_public_links, observe_public_region
 from .capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
 from .catalog import Catalog, CatalogEntry
 from .core import Instruction
@@ -57,10 +57,28 @@ class _OwnedPage:
         self._require_live()
         return observe_document(self._cdp)
 
-    def public_excerpt(self):
+    def _public_document(self):
         document = self.document()
         if self._source_url is None or document.url != self._source_url or document.ready_state != "complete":
             raise ValueError("public document identity unverified")
+        return document
+
+    def public_link(self, label):
+        document = self._public_document()
+        try:
+            observed = observe_public_links(self._cdp, expected=document, region="main", max_links=100)
+        except ValueError:
+            observed = observe_public_links(self._cdp, expected=document, region="article", max_links=100)
+        if len(observed.links) == observed.max_links and observed.omitted:
+            raise ValueError("link list incomplete")
+        matches = tuple(link.url for link in observed.links if link.label == label)
+        if len(matches) != 1:
+            raise ValueError("requested label missing or ambiguous")
+        _public_url_parts(matches[0])
+        return matches[0]
+
+    def public_excerpt(self):
+        document = self._public_document()
         try:
             observation = observe_public_region(self._cdp, expected=document, region="article", max_chars=16_384)
         except ValueError:
@@ -141,7 +159,14 @@ BROWSER_READ = Capability(
     "Read public HTTPS HTML for one exact URL explicitly typed in the current request.",
     Support.SUPPORTED, (ArgumentSpec("url", ValueKind.TEXT),), ValueKind.TEXT, EffectKind.READ_ONLY,
 )
-_BROWSER_CAPABILITIES = (BROWSER_CHECK, BROWSER_READ)
+BROWSER_LINK = Capability(
+    "web.find_public_link", "web", "web",
+    "Show, without opening, one link with the exact double-quoted label and exact HTTPS source URL in the request.",
+    Support.SUPPORTED, (ArgumentSpec("url", ValueKind.TEXT), ArgumentSpec("label", ValueKind.TEXT)),
+    ValueKind.TEXT, EffectKind.READ_ONLY,
+)
+_BROWSER_CAPABILITIES = (BROWSER_CHECK, BROWSER_READ, BROWSER_LINK)
+BROWSER_CAPABILITY_IDS = tuple(capability.capability_id for capability in _BROWSER_CAPABILITIES)
 
 
 def _public_url_parts(url):
@@ -187,11 +212,24 @@ def _allowed_proposal(request, proposal):
         return False
     if proposal == ActionProposal(BROWSER_CHECK.capability_id, ()):
         return True
-    if proposal is None or proposal.capability_id != BROWSER_READ.capability_id or not request.text:
+    if proposal is None or not request.text:
         return False
-    if len(proposal.arguments) != 1 or proposal.arguments[0].name != "url":
+    if proposal.capability_id == BROWSER_READ.capability_id:
+        names = {"url"}
+    elif proposal.capability_id == BROWSER_LINK.capability_id:
+        names = {"url", "label"}
+    else:
         return False
-    url = proposal.arguments[0].value
+    args = {argument.name: argument.value for argument in proposal.arguments}
+    if len(proposal.arguments) != len(names) or args.keys() != names:
+        return False
+    if "label" in args:
+        label = args["label"]
+        if (type(label) is not str or not 0 < len(label) <= 100 or label.strip() != label
+                or '"' in label or not label.isprintable() or contains_secret(label)
+                or ('"' + label + '"') not in request.text):
+            return False
+    url = args["url"]
     try:
         _public_url_parts(url)
     except ValueError:
@@ -212,7 +250,8 @@ def with_browser_check(catalog):
                    bind_input=bind_input)
 
 
-def _read_public_excerpt(url):
+@contextmanager
+def _open_public_snapshot(url):
     """One authorized public HTTPS GET, then render without browser egress."""
     host, path = _public_url_parts(url)
     try:
@@ -229,7 +268,20 @@ def _read_public_excerpt(url):
     except HTTPException as error:
         raise OSError("public response unavailable") from error
     with open_isolated_browser(snapshot=body, source_url=url) as browser:
+        yield browser
+
+
+def _read_public_excerpt(url):
+    with _open_public_snapshot(url) as browser:
         return browser.public_excerpt()
+
+
+def _valid_link(value):
+    try:
+        _public_url_parts(value)
+    except ValueError:
+        return False
+    return True
 
 
 def _valid_excerpt(value):
@@ -265,6 +317,10 @@ class BrowserWorker:
                 value = _read_public_excerpt(proposal.arguments[0].value)
                 if not _valid_excerpt(value):
                     return failure()
+            elif authorization.capability == BROWSER_LINK:
+                args = {argument.name: argument.value for argument in proposal.arguments}
+                with _open_public_snapshot(args["url"]) as browser:
+                    value = browser.public_link(args["label"])
             else:
                 with open_isolated_browser() as browser:
                     document = browser.document()
@@ -278,7 +334,11 @@ class BrowserWorker:
 
     @staticmethod
     def verify(authorization, result):
-        value_ok = (_valid_excerpt(result.value) if authorization.capability == BROWSER_READ
-                    else authorization.capability == BROWSER_CHECK and result.value is True)
+        if authorization.capability == BROWSER_READ:
+            value_ok = _valid_excerpt(result.value)
+        elif authorization.capability == BROWSER_LINK:
+            value_ok = _valid_link(result.value)
+        else:
+            value_ok = authorization.capability == BROWSER_CHECK and result.value is True
         return (value_ok and result.effect is EffectState.NONE
                 and result.evidence == _evidence(result.correlation, authorization.proposal, result.value))

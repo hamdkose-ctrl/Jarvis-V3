@@ -17,7 +17,7 @@ from pathlib import Path
 from time import perf_counter
 from uuid import uuid4
 
-from .browser_session import BROWSER_CHECK, BROWSER_READ, BrowserWorker, with_browser_check
+from .browser_session import BROWSER_CAPABILITY_IDS, BROWSER_CHECK, BROWSER_LINK, BrowserWorker, with_browser_check
 from .paths import ProfilePaths, development_profile
 from .memory import HistoryTurn, Memory
 from .brain import BrainContractError, decide as brain_decide, recall_allowed, task_preview
@@ -326,9 +326,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
     registered_verifiers = (worker.verifiers if workers is None else {}) if verifiers is None else verifiers
     if desktop_brain_catalog is not None and workers is None and verifiers is None:
         browser_worker = BrowserWorker()
-        web_ids = (BROWSER_CHECK.capability_id, BROWSER_READ.capability_id)
-        registered_workers = {**registered_workers, **dict.fromkeys(web_ids, browser_worker)}
-        registered_verifiers = {**registered_verifiers, **dict.fromkeys(web_ids, browser_worker.verify)}
+        registered_workers = {**registered_workers, **dict.fromkeys(BROWSER_CAPABILITY_IDS, browser_worker)}
+        registered_verifiers = {**registered_verifiers, **dict.fromkeys(BROWSER_CAPABILITY_IDS, browser_worker.verify)}
     interactive = desktop is None and source is RequestSource.TEXT and sys.stdin is not None and sys.stdin.isatty()
     output = None
     if speech_model_dir is not None:
@@ -860,8 +859,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                          and not decision.references and not request.context)
                         browser_check = (brain_catalog is desktop_brain_catalog
                                          and decision.action is not None
-                                         and decision.action.capability_id in (
-                                             BROWSER_CHECK.capability_id, BROWSER_READ.capability_id)
+                                         and decision.action.capability_id in BROWSER_CAPABILITY_IDS
                                          and decision.relation is GoalRelation.NEW
                                          and decision.task_shape is TaskShape.DIRECT
                                          and not decision.references and not request.context
@@ -884,11 +882,16 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             else:
                                 desktop.calculator_result(None if receipt is None else receipt.observed)
                             continue
-                        if browser_check and decision.action.capability_id == BROWSER_READ.capability_id:
+                        if browser_check and decision.action.capability_id != BROWSER_CHECK.capability_id:
                             # Observed page contents are untrusted and stay outside memory, logs and model prompts.
-                            message = ("Sayfadan alıntı: " + receipt.observed + "\nKaynak: " +
-                                       receipt.authorization.proposal.arguments[0].value if receipt is not None
-                                       else "Sayfa doğrulanamadı. Yalnız istekteki desteklenen açık adres okunabilir.")
+                            link = decision.action.capability_id == BROWSER_LINK.capability_id
+                            if receipt is not None:
+                                args = {arg.name: arg.value for arg in receipt.authorization.proposal.arguments}
+                                heading = ("Bağlantı adresi (açılmadı): " if link else "Sayfadan alıntı: ")
+                                message = heading + receipt.observed + "\nKaynak: " + args["url"]
+                            else:
+                                message = ("Bağlantı doğrulanamadı. Tam etiketi çift tırnakla ve kaynak adresini yaz."
+                                           if link else "Sayfa doğrulanamadı. Yalnız istekteki desteklenen açık adres okunabilir.")
                             desktop.reply(message, None)
                             continue
                         if browser_check:

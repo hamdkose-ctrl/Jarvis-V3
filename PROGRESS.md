@@ -9,6 +9,13 @@
 | Kabulü tamamlanan son aşama | 13 — Windows masaüstü uzmanı |
 | Sıradaki entegrasyon | 14 — Web, YouTube, araştırma ve analiz; #52 ana dala alındıktan sonra |
 
+## 14.1 - Etkin kart (yerel)
+
+- Temel: #52 ana dalda. Yalitilmis Chrome, kullanicinin acik HTTPS adresini salt okunur gosteriyor; hazirlik #49 zorlanmadi.
+- Yeni dilim: yazili istekteki kaynak ve cift tirnak icindeki tam etiketle tek baglanti adresi gosteriliyor. Hedef acilmiyor. Ayni etiket birden fazla bulunursa, liste tam degilse veya adres desteklenmiyorsa sonuc dogrulanamadi. Mevcut Brain, Core ve Worker yolu kullaniliyor; hedef yalniz oturum ekraninda.
+- Kanit: 168 ilgili Windows testi; gercek yalitilmis Chrome, agsiz HTML ile 5/5 (tam eslesme, cakismanin reddi, desteklenmeyen adres, eksik hedef, sayfanin degismemesi). Yazili giris testi kontrollu model karariyla; canli model, GitHub CI ve kullanici kabulu degil.
+- Siradaki adim: gozlenen arama sonucunu ayri kullanici secimiyle mevcut Core yolunda dogrulamak. Arama, hedefi acma, form ve YouTube henuz acik. Yeni veri aktarimi icin mevcut ag ve yetki sinirlari korunacak.
+
 ## 13 — kapanış kabulü
 
 - [#52](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/52), #51'in tipli Windows temelini normal yazılı Jarvis isteğine bağlar. Denetlenen kod SHA'sı: `733cff15004b5e076e0c7be2946f3a568dc9d21c`. [Bu SHA'nın Windows raporu](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/50093724887/job/154446518865): 542 başarılı, 1 beklenen atlama, 0 hata; 8/8 doğrulama ve iki çıkış kodu 0. Bağımsız izole sınama 18/18; 13.1–13.5 kabulü 5/5. D13-004 kapandı; eski dosyanın doğrulama teklifi yeni aktarımda geçersizdir.
