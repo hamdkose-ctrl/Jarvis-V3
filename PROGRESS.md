@@ -26,6 +26,10 @@
 
 - **13.5 gercek Hesap Makinesi ekran olcumu:** Dogrulanmis paket/cerceve/icerik ile ayni pencerede UIA sonuc metni 0 degerini iki kez dogruladi. Bellekte 502x810 bilesik pencere yakalamasi 5,59 ms; yerel Turkce OCR 9,81 ms: Standart modu buldu, gosterge bolgesindeki 0 ve uygulama basligi bulunamadi. Klasik yakalama iki kipte bos uretmisti. Bu tek ornek, kullanici arayuzu veya OCR genellemesi degil. Buna dayanarak OCR basari kaniti veya eylem yetkisi yapilmadi. Gorsel model calistirilmadi; ekran resmi/metin diske ya da baska servise aktarilmadi.
 
+## #51 Windows kabul tanisi (17 Aralik)
+
+- Actions #49954100552, test edilen `735705f`: dosya hedefi onayina gelmeden WindowsDevice ust dizin yolunun kesin karsilastirmasinda hata (windows_device.py:1639). Duzeltme yalniz dogrulayicinin test surecine ait gecici klasoru, mevcut tekil ve cozumlenmis calisma alaninda olusturuyor. Uretim dosya korumasi ve zorunlu test politikasi degismedi. Gunluk/ozel yol rapora eklenmedi. Sonraki adim: yeni tam SHA'da yerel paket ve GitHub Windows Actions; merge onayi ayri.
+
 ## 13.1 - Windows pencere gozlemi (aktif)
 
 - Taban 28ebabd, eski hazirlik #32 degistirilmedi. Yerel Win32/UIA denemesi ayni baslikli iki yapay pencereyi ayirdi, yanlis sureci ve kapanan pencereyi reddetti. WPF giris kutusunu icerigini acmadan buldu. Bu ilk gercek Windows gozlemi urun komutu kabulunden ayridir.

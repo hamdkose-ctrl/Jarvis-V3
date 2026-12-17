@@ -694,8 +694,13 @@ def validate(repo, sha, uv, offline):
             report["stages"].append({"name": stage, "status": "ok"})
             stage = "tests"
             python = workspace / "venv" / "Scripts" / "python.exe"
+            # Use the resolved per-run workspace, not the runner's TEMP spelling.
+            # Jarvis must still reject non-canonical document paths in production.
+            fixtures = workspace / "fixtures"
+            fixtures.mkdir()
+            suite_env = env | dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(fixtures))
             result = command([str(python), "-I", "-B", str(Path(__file__).resolve()),
-                              "--suite", str(repo)], repo, env, 180, stage)
+                              "--suite", str(repo)], repo, suite_env, 180, stage)
             report["validation"]["test_exit_code"] = result.returncode
             try:
                 child = json.loads(result.stdout)
