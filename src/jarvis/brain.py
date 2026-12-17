@@ -436,7 +436,8 @@ async def decide(hub: ProviderHub, profile: ProfilePaths, context: ConversationC
                  lookup_record: Callable[[MemoryTarget], Knowledge | Preference | None] | None = None,
                  load_recall: Callable[[], ConversationContext] | None = None,
                  catalog_retrieval: bool = False,
-                 include_examples: bool = True) -> BrainTurn:
+                 include_examples: bool = True,
+                 on_contract_rejection: Callable[[int, ValueError], None] | None = None) -> BrainTurn:
     """One authoritative decision; optional relevance and reply-only model calls."""
     allow_recall = recall_allowed(route, allow_remote_recall, allow_alternative)
     # Recall may enrich a response, never choose a task or reintroduce a
@@ -469,6 +470,8 @@ async def decide(hub: ProviderHub, profile: ProfilePaths, context: ConversationC
                                              hub=catalog.hub,
                                              available_references=context.available_references + context.goal_references)
         except ValueError as error:
+            if on_contract_rejection is not None:
+                on_contract_rejection(attempt + 1, error)
             if attempt:
                 raise BrainContractError("contract_mismatch") from None
             # Exactly one repair round with the model's own rejected text; no retry loop.
