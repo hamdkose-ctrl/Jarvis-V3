@@ -30,6 +30,7 @@ FOREGROUND_INVOKE = "pc.invoke_foreground_button"
 SAVE_NEW_TEXT = "pc.save_new_text"
 _RENAME_TEXT_FILE = "pc.rename_text_file"
 VERIFY_TEXT_FILE = "pc.verify_text_file"
+VERIFY_NOTEPAD_TAB_PATH = "pc.verify_notepad_tab_path"
 VERIFY_CALCULATOR_DISPLAY = "pc.verify_calculator_display"
 READ_CALCULATOR_RESULT = "pc.read_calculator_result"
 INVOKE_CALCULATOR_DIGIT = "pc.invoke_calculator_digit"
@@ -48,11 +49,11 @@ _TYPED_OBSERVATIONS = frozenset((_FOREGROUND_IDENTIFY, _FIELD_IDENTIFY, _MENU_ID
 _TYPED_EFFECTS = frozenset((_FOREGROUND_SELECT, FOREGROUND_WRITE, FOREGROUND_FORM, _FIELD_COPY, _MENU_EXPAND, _BOX_CHECK, FOREGROUND_INVOKE, INVOKE_CALCULATOR_DIGIT, SAVE_NEW_TEXT, _WINDOW_MINIMIZE, _WINDOW_RESTORE, WINDOW_ACTIVATE, _RENAME_TEXT_FILE))
 _TYPED_ONLY = _TYPED_OBSERVATIONS | _TYPED_EFFECTS | {VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY,
                                                       _VERIFY_PACKAGED_FOREGROUND, _WINDOW_IDENTIFY, _WINDOW_SWITCH_IDENTIFY,
-                                                      READ_CALCULATOR_RESULT}
-_DESKTOP_OPERATIONS = _TYPED_EFFECTS | {"pc.open_app", "pc.close_app", READ_CALCULATOR_RESULT}
+                                                      READ_CALCULATOR_RESULT, VERIFY_NOTEPAD_TAB_PATH}
+_DESKTOP_OPERATIONS = _TYPED_EFFECTS | {"pc.open_app", "pc.close_app", READ_CALCULATOR_RESULT, VERIFY_NOTEPAD_TAB_PATH}
 _READ_ONLY = _TYPED_OBSERVATIONS | {"clock.read", "date.read", _FOREGROUND_READ,
                                     VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY, _VERIFY_PACKAGED_FOREGROUND, _WINDOW_IDENTIFY,
-                                    _WINDOW_SWITCH_IDENTIFY, READ_CALCULATOR_RESULT}
+                                    _WINDOW_SWITCH_IDENTIFY, READ_CALCULATOR_RESULT, VERIFY_NOTEPAD_TAB_PATH}
 
 
 def read_instruction(request, proposal):
@@ -85,7 +86,7 @@ def _verify(authorization, result):
         return bound_effect and result.value is True
     if key == READ_CALCULATOR_RESULT:
         return expected == 'calculator' and valid_calculator_display(result.value)
-    if key in (VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY, _VERIFY_PACKAGED_FOREGROUND):
+    if key in (VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY, _VERIFY_PACKAGED_FOREGROUND, VERIFY_NOTEPAD_TAB_PATH):
         return result.value is True
     if key in (_WINDOW_IDENTIFY, _WINDOW_SWITCH_IDENTIFY):
         try:
@@ -162,6 +163,8 @@ _CAPABILITIES = (
     Capability(SAVE_NEW_TEXT, "pc", "pc", "Create a new explicit local text file without overwriting",
                Support.SUPPORTED, (_DOCUMENT_PATH, ArgumentSpec("text", ValueKind.TEXT)),
                ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
+    _capability(VERIFY_NOTEPAD_TAB_PATH, "Verify the exact path of the selected Notepad tab under its visible tooltip",
+                _DOCUMENT_PATH, ValueKind.BOOLEAN, EffectKind.READ_ONLY),
     Capability(VERIFY_TEXT_FILE, "pc", "pc", "Verify an explicit, existing local text file",
                Support.SUPPORTED, (_DOCUMENT_PATH, ArgumentSpec("text", ValueKind.TEXT)),
                ValueKind.BOOLEAN, EffectKind.READ_ONLY),
@@ -313,6 +316,13 @@ class WindowsWorker:
                 verified = self.device.verify_packaged_foreground(value)
                 if verified is not True or cancelled.is_set():
                     return failure("windows_foreground_app_unverified")
+                return success(True)
+            if key == VERIFY_NOTEPAD_TAB_PATH:
+                ui = authorization.request.ui
+                if ui is None or ui.action_id != key or cancelled.is_set():
+                    return failure("windows_typed_control_required")
+                if self.device.verify_notepad_tab_path(value) is not True or cancelled.is_set():
+                    return failure("windows_notepad_tab_unverified")
                 return success(True)
             if key == READ_CALCULATOR_RESULT:
                 ui = authorization.request.ui

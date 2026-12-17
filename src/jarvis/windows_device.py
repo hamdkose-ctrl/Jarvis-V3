@@ -490,6 +490,71 @@ try {
     }
     $root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr][long]$request.handle)
     if ($null -eq $root -or $root.Current.ProcessId -ne $request.pid) { throw 'wrong root' }
+    if ($null -ne $request.notepad_path) {
+        Add-Type -Name TooltipPointer -Namespace JarvisInterop -MemberDefinition '
+            [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+            public struct Point { public int X; public int Y; }
+            [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
+            [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern System.IntPtr SetThreadDpiAwarenessContext(System.IntPtr value);
+            [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool GetPhysicalCursorPos(out Point point);'
+        $beforeDpi = [JarvisInterop.TooltipPointer]::SetThreadDpiAwarenessContext([IntPtr](-4))
+        if ($beforeDpi -eq [IntPtr]::Zero) { throw 'DPI unavailable' }
+        try {
+            function PointOnSelectedTab($root) {
+                if ([JarvisInterop.TooltipPointer]::GetForegroundWindow().ToInt64() -ne [long]$request.handle) {
+                    throw 'Notepad is not foreground'
+                }
+                $point = New-Object JarvisInterop.TooltipPointer+Point
+                if (-not [JarvisInterop.TooltipPointer]::GetPhysicalCursorPos([ref]$point)) { throw 'pointer unavailable' }
+                $condition = [Windows.Automation.PropertyCondition]::new(
+                    [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::TabItem)
+                $tabs = $root.FindAll([Windows.Automation.TreeScope]::Descendants, $condition)
+                if ($tabs.Count -gt 200) { throw 'incomplete tab observation' }
+                $found = $null
+                foreach ($tab in $tabs) {
+                    $state = $tab.Current
+                    if ($state.ProcessId -ne $request.pid -or $state.IsOffscreen -or
+                        -not $state.BoundingRectangle.Contains([Windows.Point]::new($point.X, $point.Y))) { continue }
+                    $selection = $null
+                    if ($tab.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$selection) -and
+                        $selection.Current.IsSelected) {
+                        if ($null -ne $found) { throw 'ambiguous selected tab' }
+                        $found = $tab
+                    }
+                }
+                if ($null -eq $found -or [JarvisInterop.TooltipPointer]::GetForegroundWindow().ToInt64() -ne [long]$request.handle) {
+                    throw 'pointer is not on the selected Notepad tab'
+                }
+                return $found
+            }
+            $tab = PointOnSelectedTab $root
+            $tabId = @($tab.GetRuntimeId())
+            $rootId = @($root.GetRuntimeId())
+            $condition = [Windows.Automation.PropertyCondition]::new(
+                [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ToolTip)
+            $tip = $null
+            foreach ($candidate in $root.FindAll([Windows.Automation.TreeScope]::Descendants, $condition)) {
+                $info = $candidate.Current
+                if ($info.ProcessId -ne $request.pid -or $info.IsOffscreen -or $info.IsPassword) { continue }
+                if ($null -ne $tip) { throw 'ambiguous Notepad tooltip' }
+                $tip = $candidate
+            }
+            if ($null -eq $tip) { throw 'Notepad path tooltip is not visible' }
+            $tipId = @($tip.GetRuntimeId())
+            $matched = [string]::Equals($tip.Current.Name, [string]$request.notepad_path, [StringComparison]::Ordinal)
+            $after = PointOnSelectedTab $root
+            $current = [Windows.Automation.AutomationElement]::FromHandle([IntPtr][long]$request.handle)
+            if ($process.HasExited -or $null -eq $current -or $current.Current.ProcessId -ne $request.pid -or
+                ($current.GetRuntimeId() -join ',') -cne ($rootId -join ',') -or
+                ($after.GetRuntimeId() -join ',') -cne ($tabId -join ',') -or
+                $tip.Current.IsOffscreen -or
+                -not [string]::Equals($tip.Current.Name, [string]$request.notepad_path, [StringComparison]::Ordinal)) {
+                $matched = $false
+            }
+            @{matched=$matched;root_id=$rootId;tab_id=$tabId;tooltip_id=$tipId} | ConvertTo-Json -Depth 3 -Compress
+            return
+        } finally { [void][JarvisInterop.TooltipPointer]::SetThreadDpiAwarenessContext($beforeDpi) }
+    }
     $calculator = $null -ne $request.calculator_label -or $request.calculator_display -eq $true
     $calculatorMatches = 0
     $calculatorResult = $null
@@ -826,7 +891,7 @@ try {
 """
 
 
-def _uia_read(window, *, calculator_label=None, calculator_digit=None, calculator_display=False):
+def _uia_read(window, *, calculator_label=None, calculator_digit=None, calculator_display=False, notepad_path=None):
     _require_window_identity(window)
     request = {"handle": window.handle, "pid": window.pid,
                "process_started": window.process_started}
@@ -836,6 +901,8 @@ def _uia_read(window, *, calculator_label=None, calculator_digit=None, calculato
         request["calculator_digit"] = calculator_digit
     if calculator_display:
         request["calculator_display"] = True
+    if notepad_path is not None:
+        request["notepad_path"] = notepad_path
     try:
         result = subprocess.run(
             [str(_system_powershell()), "-NoProfile", "-NonInteractive",
@@ -1484,6 +1551,34 @@ class WindowsDevice:
         if type(text) is not str or not 1 <= len(text) <= 512 or not text.isprintable():
             raise ValueError("one printable document line required")
         return text.encode("utf-8")
+
+    def verify_notepad_tab_path(self, value):
+        """Verify an explicit local path against the selected tab's visible tooltip.
+
+        This read never moves the pointer, activates a window, or reads a document.
+        No proof is valid once the Notepad window, tab, or tooltip changes.
+        """
+        with self._pinned_text_path(value) as path:
+            entry = path.lstat()
+            if (not stat.S_ISREG(entry.st_mode)
+                    or entry.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                raise OSError("not an ordinary text file")
+            window = self._packaged_foreground("notepad")
+            samples = []
+            for _ in range(2):
+                observation = _uia_read(window[1], notepad_path=str(path))
+                if not isinstance(observation, dict) or observation.get("matched") is not True:
+                    raise OSError("Notepad tab path did not match")
+                ids = tuple(observation.get(key) for key in ("root_id", "tab_id", "tooltip_id"))
+                if any(not isinstance(parts, list) or not 1 <= len(parts) <= 32
+                       or any(type(part) is not int for part in parts) for parts in ids):
+                    raise OSError("incomplete Notepad tab identity")
+                samples.append(tuple(map(tuple, ids)))
+                if self._packaged_foreground("notepad") != window:
+                    raise OSError("Notepad window changed")
+            if samples[0] != samples[1] or not os.path.samestat(entry, path.lstat()):
+                raise OSError("Notepad tab or file changed")
+            return True
 
     def save_new_text(self, value, text, *, admit):
         """Create only the explicit local file; never replace an existing entry."""

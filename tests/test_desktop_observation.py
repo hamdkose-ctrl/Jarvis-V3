@@ -281,6 +281,31 @@ class DesktopObservationTests(unittest.TestCase):
                   self.assertRaises(OSError)):
                 device.read_calculator_result()
 
+    def test_notepad_tooltip_needs_exact_path_and_current_tab_identity(self):
+        from contextlib import nullcontext
+        from unittest.mock import Mock
+
+        target = Mock()
+        target.__str__ = lambda _: "C:/test/a/same.txt"
+        target.lstat.return_value = Mock(st_mode=0o100600, st_file_attributes=0, st_ino=1, st_dev=1)
+        frame = observation()
+        proof = dict(matched=True, root_id=[1, 2], tab_id=[1, 4], tooltip_id=[1, 5])
+        device = desktop.WindowsDevice()
+        for pair, expected in (
+                ((proof, proof), True),
+                ((proof, dict(proof, matched=False)), False),
+                ((proof, dict(proof, tab_id=[1, 8])), False),
+                ((proof, dict(proof, tooltip_id=[1, 6])), False)):
+            with (patch.object(device, "_pinned_text_path", return_value=nullcontext(target)),
+                  patch.object(device, "_packaged_foreground", return_value=(frame, frame.identity)),
+                  patch.object(desktop, "_uia_read", side_effect=pair) as read):
+                if expected:
+                    self.assertTrue(device.verify_notepad_tab_path(str(target)))
+                else:
+                    with self.assertRaises(OSError):
+                        device.verify_notepad_tab_path(str(target))
+                self.assertEqual(read.call_args_list[0].kwargs, {"notepad_path": str(target)})
+
     def test_activate_window_needs_stable_source_and_observed_foreground_result(self):
         from dataclasses import replace
         target = replace(observation(), application_model_id=desktop.PACKAGED_APPLICATIONS["notepad"])
