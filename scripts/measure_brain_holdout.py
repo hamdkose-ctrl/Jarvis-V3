@@ -91,6 +91,7 @@ _ENGLISH_RULES = (
     "Otherwise memory_question=false, memory_target=null. Do not invent personal values in greetings, fiction, predictions, general knowledge or operation audits. recall_context is true only for chat/explanation when older context is genuinely needed for personalization; false for greetings, fiction, general knowledge, direct record questions and other communication types.",
     "5. Target and action: use only displayed catalog and reference identifiers. If intent, target or required value is unclear, action/local_effect=null; use missing_fields and reply to ask for the needed decision, do not guess. If no suitable tool exists, action=null; that alone does not change intent.",
     "6. reply: a short Turkish reply. If the user wants conversation/explanation, provide the answer, not merely say you could. Do not claim completion.",
+    "No direct device capability: local_effect=null. Still determine the request intent and task shape.",
 )
 
 
