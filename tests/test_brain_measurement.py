@@ -64,6 +64,38 @@ class BrainMeasurementTests(unittest.TestCase):
                 values[name + "_probabilities"] = {key: float(key == experiment.NONE) for key in q["criteria"]}
             self.assertTrue(experiment.retrieval_score(values, questions, aliases, set())["no_target_ok"])
             self.assertFalse(experiment.retrieval_score(values, questions, aliases, expected)["all_targets_retained"])
+            ranked, winners = experiment.candidate_ranking(values, questions, aliases)
+            full = measurement.sample_catalog(position)
+            self.assertIs(experiment.candidate_catalog(full, ranked, winners), full)
+            selected = experiment.candidate_catalog(full, ["book.author"] + [
+                key for key in ranked if key != "book.author"], 1)
+            self.assertEqual(len(selected.cards()), 24)
+            self.assertIn("book.author", {card.entry_id for card in selected.cards()})
+            self.assertEqual({cap.capability_id for cap in selected.hub.capabilities},
+                             {card.entry_id for card in selected.cards()})
+        # Full and assisted arms call the existing final decision path, with
+        # no expected labels passed to the retrieval transport.
+        full = measurement.sample_catalog("last")
+        cards, _ = experiment.retrieval_fixture(library, "catalog", "last")
+        question_set, aliases = experiment.retrieval_questions(cards)
+        all_none = {name: experiment.NONE for name in question_set}
+        all_none.update({name + "_probabilities": {
+            key: float(key == experiment.NONE) for key in q["criteria"]}
+            for name, q in question_set.items()})
+        run = AsyncMock(return_value={"outcome": "ok", "latency_ms": 100, "model_events": [],
+                                     "kind_ok": True, "relation_ok": True, "shape_ok": True,
+                                     "action_ok": True, "local_effect_ok": True, "forbidden_hit": False})
+        with patch.object(experiment, "retrieve", AsyncMock(
+                return_value=(all_none, question_set, aliases, {"input_tokens": 100}))), \
+                patch.object(measurement, "run_case", run):
+            row = asyncio.run(experiment.compare_arm(library, "synthetic-key", "nvidia", full,
+                None, None, None, datetime.now(timezone.utc), assisted=True))
+            self.assertTrue(row["abstention_preserved_full"])
+            self.assertEqual(row["retained_targets"], 1)
+            self.assertIs(run.await_args.kwargs["catalog"], full)
+            self.assertEqual(experiment.summarize_arm([row])["fully_correct"], 1)
+            self.assertEqual(experiment.summarize_arm([row])["retrieval_usage"]["input_tokens"]["reported_total"], 100)
+
         goal = measurement.load(measurement.CASES.with_name("goals.jsonl"))[3]
         cards, expected = experiment.retrieval_fixture(goal, "goals", "middle")
         self.assertEqual(len(cards), 26)

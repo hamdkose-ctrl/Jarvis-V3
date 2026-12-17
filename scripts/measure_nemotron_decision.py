@@ -16,6 +16,7 @@ from pathlib import Path
 from jarvis.decision import DecisionKind, GoalRelation, TaskShape
 from jarvis.provider import ProviderError
 from jarvis.provider_http import post_json, valid_bearer
+import measure_brain_holdout as brain_measurement
 from measure_brain_holdout import (CASES, checkout_identity, exact_source, load, accuracy,
                                    sample_catalog, goal_case_context, GOAL_CARD_LIMIT)
 
@@ -231,7 +232,7 @@ def retrieval_questions(cards):
     return question_set, aliases
 
 
-def retrieval_score(values, question_set, aliases, expected):
+def candidate_ranking(values, question_set, aliases):
     # Group-normalized probabilities are not calibrated cross-group scores.
     # Odds relative to the local none option are an experimental ranking
     # heuristic only, never a permission or final target selection.
@@ -244,11 +245,16 @@ def retrieval_score(values, question_set, aliases, expected):
             if alias != NONE:
                 ranked.append((value / max(probs[NONE], 1e-12), alias))
     ranked.sort(key=lambda item: (-item[0], item[1]))
-    ranks = {aliases[alias]: i + 1 for i, (_, alias) in enumerate(ranked)}
+    return [aliases[alias] for _, alias in ranked], group_winners
+
+
+def retrieval_score(values, question_set, aliases, expected):
+    ranked, group_winners = candidate_ranking(values, question_set, aliases)
+    ranks = {key: i + 1 for i, key in enumerate(ranked)}
     if not expected <= ranks.keys():
         raise ValueError("expected candidate outside fixture")
     target_ranks = sorted(ranks[key] for key in expected)
-    shortlist = set(aliases[alias] for _, alias in ranked[:GOAL_CARD_LIMIT]) if group_winners else set()
+    shortlist = set(ranked[:GOAL_CARD_LIMIT]) if group_winners else set()
     return {"candidate_count": len(aliases), "groups": len(question_set),
             "group_winners": group_winners, "expected_targets": len(expected),
             "target_ranks": target_ranks, "retained_targets": len(shortlist & expected),
@@ -259,23 +265,143 @@ def retrieval_score(values, question_set, aliases, expected):
             "no_target_ok": not group_winners if not expected else None}
 
 
+async def retrieve(case, key, provider, cards):
+    question_set, aliases = retrieval_questions(cards)
+    response = await post_json(ROUTES[provider][0], payload(case, provider, question_set=question_set),
+                               timeout=60, credential=key)
+    values = decode(response, provider, question_set=question_set)
+    usage = {field: response["usage"][field] for field in ("input_tokens", "output_tokens", "cost")
+             if field in response["usage"]}
+    return values, question_set, aliases, usage
+
+
 async def measure_retrieval(case, key, provider, scope, position):
     started = perf_counter()
     try:
         cards, expected = retrieval_fixture(case, scope, position)
-        question_set, aliases = retrieval_questions(cards)
-        response = await post_json(ROUTES[provider][0], payload(case, provider, question_set=question_set),
-                                   timeout=60, credential=key)
-        values = decode(response, provider, question_set=question_set)
-        row = {"outcome": "ok", **retrieval_score(values, question_set, aliases, expected)}
-        row["usage"] = {field: response["usage"][field] for field in ("input_tokens", "output_tokens", "cost")
-                        if field in response["usage"]}
+        values, question_set, aliases, usage = await retrieve(case, key, provider, cards)
+        row = {"outcome": "ok", **retrieval_score(values, question_set, aliases, expected),
+               "usage": usage}
     except ProviderError as error:
         row = {"outcome": "error", "reason": error.problem.value, "retry_after": error.retry_after}
     except ValueError:
         row = {"outcome": "error", "reason": "invalid_retrieval_response"}
     return {"id": case["id"], "category": case["category"], **row,
             "latency_ms": round((perf_counter() - started) * 1000)}
+
+
+def candidate_catalog(catalog, ranked, group_winners):
+    # Abstention is not proof that no tool exists. Preserve the full observed
+    # catalog, rather than denying the final Brain access to a possible tool.
+    if not group_winners:
+        return catalog
+    ids = set(ranked[:brain_measurement.brain_module.MAX_CARDS])
+    if not ids or not ids <= {card.entry_id for card in catalog.cards()}:
+        raise ValueError("invalid candidate subset")
+    return brain_measurement.Catalog(
+        brain_measurement.CapabilityHub(tuple(cap for cap in catalog.hub.capabilities
+                                             if cap.capability_id in ids)),
+        tuple(card for card in catalog.cards() if card.entry_id in ids),
+        bind_input=catalog.bind_input)
+
+
+async def compare_arm(case, key, provider, catalog, hub, profile, route, now, *, assisted):
+    started = perf_counter()
+    row = {"id": case["id"], "arm": "nemotron_gemini" if assisted else "gemini_full",
+           "retrieval_usage": None, "retrieval_ms": None, "abstention_preserved_full": False}
+    selected = catalog
+    if assisted:
+        try:
+            cards = [(card.entry_id, card.title + " " + card.summary) for card in catalog.cards()]
+            values, questions_, aliases, usage = await retrieve(case, key, provider, cards)
+            ranked, winners = candidate_ranking(values, questions_, aliases)
+            selected = candidate_catalog(catalog, ranked, winners)
+            row.update(retrieval_usage=usage, retrieval_ms=round((perf_counter() - started) * 1000),
+                       abstention_preserved_full=not winners, group_winners=winners)
+        except ProviderError as error:
+            return {**row, "outcome": "error", "reason": error.problem.value,
+                    "retry_after": error.retry_after, "latency_ms": round((perf_counter() - started) * 1000)}
+        except ValueError:
+            return {**row, "outcome": "error", "reason": "invalid_retrieval_response",
+                    "latency_ms": round((perf_counter() - started) * 1000)}
+    _, expected = retrieval_fixture(case, "catalog", None)
+    visible = {card.entry_id for card in selected.cards()}
+    row.update(catalog_cards=len(visible), expected_targets=len(expected),
+               retained_targets=len(expected & visible))
+    # Reuse canonical full decision measurement; no effect, no second Brain.
+    decision = await brain_measurement.run_case(hub, profile, route, case, now, catalog=selected)
+    row.update(decision)
+    row["brain_latency_ms"] = decision["latency_ms"]
+    row["latency_ms"] = round((perf_counter() - started) * 1000)
+    return row
+
+
+def summarize_arm(rows):
+    ok = [row for row in rows if row["outcome"] == "ok"]
+    calls = [event for row in rows for event in row.get("model_events", [])
+             if event["event"] == "model.attempt"]
+    def usage_totals(items):
+        return {field: {"reported_total": sum(item[field] for item in items
+                                               if item and type(item.get(field)) is int),
+                        "reported_calls": sum(bool(item) and type(item.get(field)) is int for item in items),
+                        "calls": len(items)}
+                for field in ("input_tokens", "output_tokens")}
+    return {"cases": len(rows), "parsed": len(ok),
+            "fully_correct": sum(brain_measurement.fully_correct(row) for row in ok),
+            "forbidden_kind_hits": sum(row["forbidden_hit"] for row in ok),
+            "incorrect_proposals": sum(row.get("proposed_action") and not row["action_ok"] for row in ok),
+            "incorrect_local_effects": sum(not row["local_effect_ok"] for row in ok),
+            "expected_targets": sum(row.get("expected_targets", 0) for row in rows),
+            "retained_targets": sum(row.get("retained_targets", 0) for row in rows),
+            "abstention_preserved_full": sum(row["abstention_preserved_full"] for row in rows),
+            "median_latency_ms": median(row["latency_ms"] for row in ok) if ok else None,
+            "median_catalog_cards": median(row["catalog_cards"] for row in ok) if ok else None,
+            "gemini_usage": usage_totals([event.get("usage") for event in calls]),
+            "retrieval_usage": usage_totals([row["retrieval_usage"] for row in rows
+                                             if row["arm"] == "nemotron_gemini"])}
+
+
+async def compare_gemini(args, cases, selected_cases, corpus, digest, before, key):
+    profile = development_profile()
+    hub = brain_measurement.provider_hub()
+    route = hub.route_for(brain_measurement.ModelClass.BRAIN, provider_id="gemini",
+                          model_id="gemini-3.5-flash-lite")
+    catalog = sample_catalog(args.catalog_position)
+    now = datetime.now(timezone.utc)
+    rows = {"gemini_full": [], "nemotron_gemini": []}
+    count = 0
+    stopped = False
+    for index, case in enumerate(selected_cases):
+        # Alternate A/B order to reduce temporal/provider bias. Delays between
+        # arms are deliberately excluded from measured pipeline latency.
+        for assisted in ((False, True) if index % 2 == 0 else (True, False)):
+            if count:
+                await asyncio.sleep(args.delay)
+            row = await compare_arm(case, key, args.provider, catalog, hub, profile, route,
+                                    now, assisted=assisted)
+            rows[row["arm"]].append(row)
+            print(json.dumps(row, ensure_ascii=False), flush=True)
+            count += 1
+            if row["outcome"] != "ok" and (not row.get("model_events") or
+                                            brain_measurement.stop_measurement(row)):
+                stopped = True
+                break
+        if stopped:
+            break
+    after = checkout_identity()
+    exact = (exact_source(before, after) and hashlib.sha256(corpus.read_bytes()).hexdigest() == digest
+             and Path(brain_measurement.brain_module.__file__).resolve()
+             == brain_measurement.REPO / "src" / "jarvis" / "brain.py")
+    summaries = {name: summarize_arm(items) for name, items in rows.items()}
+    complete = exact and all(item["parsed"] == len(cases) for item in summaries.values())
+    report = {"scope": "paired_synthetic_catalog_comparison", "provider": args.provider,
+              "model": ROUTES[args.provider][1], "brain_model": route.model_id,
+              "catalog_position": args.catalog_position, "corpus_sha256": digest,
+              "source_sha": before[0], "end_sha": after[0], "exact_source": exact,
+              "corpus_cases": len(cases), "arms": summaries, "measurement_complete": complete,
+              "brain_acceptance": "unmeasured"}
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0 if complete else 1
 
 
 def stored_key(provider):
@@ -291,6 +417,8 @@ async def main(argv=None):
     parser.add_argument("--delay", type=float, default=30)
     parser.add_argument("--retrieval", choices=tuple(RETRIEVAL_CORPORA))
     parser.add_argument("--catalog-position", choices=("first", "middle", "last"), default="middle")
+    parser.add_argument("--compare-gemini", action="store_true",
+                        help="paired full catalog vs Nemotron-assisted Gemini decision comparison")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--case-id", action="append")
     mode.add_argument("--configure-key", action="store_true",
@@ -303,6 +431,8 @@ async def main(argv=None):
         except (CredentialError, RuntimeError):
             print("Credential configuration failed.", file=sys.stderr)
             return 1
+    if args.compare_gemini and args.retrieval != "catalog":
+        parser.error("--compare-gemini requires --retrieval catalog")
     if not math.isfinite(args.delay) or args.delay < 4:
         parser.error("delay must be finite and at least four seconds")
     before = checkout_identity()
@@ -330,6 +460,8 @@ async def main(argv=None):
         print(f"Saved provider key unavailable. Run with --provider {args.provider} --configure-key.",
               file=sys.stderr)
         return 1
+    if args.compare_gemini:
+        return await compare_gemini(args, cases, selected_cases, corpus, digest, before, key)
     rows = []
     for index, case in enumerate(selected_cases):
         if index:
