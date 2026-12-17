@@ -135,3 +135,29 @@ class ResearchSourcesTests(unittest.TestCase):
                     self.assertEqual(rows[0]["quote"], left)
                     self.assertEqual(rows[1]["quote"], right)
                     self.assertIn("ba\u011f\u0131ms\u0131zl\u0131\u011f\u0131 do\u011frulanmad\u0131", rendered)
+
+    def test_rfc_update_uses_only_matching_verified_header_in_both_orders(self):
+        from jarvis.research_sources import collect_sources, render_sources
+        import json
+        old = "https://www.rfc-editor.org/rfc/rfc2606.txt"
+        new = "https://www.rfc-editor.org/rfc/rfc6761.txt"
+        time = datetime(2026, 12, 17, tzinfo=timezone.utc)
+        old_text = "\n\nNetwork Working Group\nRequest for Comments: 2606\nexample.com"
+        for header, body, expected in (
+            ("Updates: 1918, 2606 (if approved)", "", "same_host"),
+            ("Updates: 1918, 2606", "", "updates"),
+            ("Updates: 1918, 26060", "", "same_host"),
+            ("", "\n\nUpdates: 2606", "same_host"),
+        ):
+            for urls in ((old, new), (new, old)):
+                with self.subTest(header=header, body=body, urls=urls):
+                    new_text = ("\n\nInternet Engineering Task Force (IETF)\nRequest for Comments: 6761\n"
+                                + header + "               Apple Inc.\nCategory: Standards Track               February 2013"
+                                + "\n\nSpecial-Use Domain Names\nexample.com" + body)
+                    docs = dict(zip((old, new),(old_text, new_text),strict=True))
+                    def read(url):
+                        return PageObservation(url, url, time, docs[url])
+                    rows = collect_sources(urls, "example.com", read)
+                    self.assertEqual(rows[0]["relation"], expected)
+                    if expected == "updates":
+                        self.assertIn("g\u00fcncelliyor", render_sources(json.dumps(rows), urls))

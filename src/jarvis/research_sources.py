@@ -13,7 +13,7 @@ from .web_evidence import PageObservation, bind_excerpt
 
 _MAX_QUOTE = 320
 _STATUSES = frozenset(("observed", "no_match", "unreadable"))
-_RELATIONS = frozenset(("reference", "same_host", "same_text"))
+_RELATIONS = frozenset(("reference", "updates", "same_host", "same_text"))
 _RFC_TEXT = re.compile(r"https://www\.rfc-editor\.org/rfc/rfc([0-9]+)\.txt")
 _ROLES = {"publication": "Yayın", "updated": "Güncelleme", "event": "Olay"}
 
@@ -107,7 +107,21 @@ def _references(source, target):
     return number is not None and f"https://www.iana.org/go/rfc{number}" in source.links
 
 
+def _rfc_updates(source, target):
+    number, header = _rfc_identity(source)
+    other, _ = _rfc_identity(target)
+    if number is None or other is None or number == other:
+        return False
+    front = re.split(r"\n[ \t]*\n", header, maxsplit=1)[0]
+    left_column = (re.split(r" {4,}", line, maxsplit=1)[0] for line in front.splitlines())
+    lines = [match[1] for line in left_column
+             if (match := re.fullmatch(r"Updates:[ \t]*([0-9]+(?:,[ \t]*[0-9]+)*)[ \t]*", line))]
+    return len(lines) == 1 and other in re.split(r",[ \t]*", lines[0])
+
+
 def _source_relation(first, second):
+    if _rfc_updates(first, second) or _rfc_updates(second, first):
+        return "updates"
     if _references(first, second) or _references(second, first):
         return "reference"
     if urlsplit(first.url).hostname == urlsplit(second.url).hostname:
@@ -230,6 +244,8 @@ def render_sources(value, expected_urls):
     relation = rows[0].get("relation")
     if relation == "reference":
         lines.append("Bir kaynak diğerine atıf yapıyor; bağımsız teyit olarak sayılmadı.")
+    elif relation == "updates":
+        lines.append("RFC belgelerinden biri diğerini güncelliyor; bağımsız teyit olarak sayılmadı.")
     elif relation == "same_host":
         lines.append("Kaynaklar aynı sitede; bağımsız teyit olarak sayılmadı.")
     elif relation == "same_text":
