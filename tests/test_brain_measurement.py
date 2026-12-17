@@ -158,7 +158,7 @@ class BrainMeasurementTests(unittest.TestCase):
             candidate, report = measurement.comparison_hub(hub, route, mode)
             self.assertEqual(report, {"mode": mode, "max_completion_tokens": budget,
                                       "reasoning_effort": effort,
-                                      "response_format": "json_schema" if mode == "strict" else "json_object"})
+                                      "response_format": "json_object"})
             self.assertEqual(candidate.routes(), hub.routes())
             self.assertEqual(candidate.alternatives, hub.alternatives)
             for old, new in zip(hub.bindings, candidate.bindings):

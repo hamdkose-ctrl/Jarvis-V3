@@ -37,7 +37,6 @@ GROQ_COMPARISONS = {
     "budget": (4096, None),
     "low": (4096, "low"),
     "high": (4096, "high"),
-    "strict": (2048, None),
 }
 
 
@@ -49,11 +48,9 @@ def comparison_hub(hub, route, mode):
     if route.provider_id != "groq" or route.model_id != "openai/gpt-oss-20b":
         raise ValueError("Groq comparison requires explicit GPT-OSS 20B route")
     budget, effort = GROQ_COMPARISONS[mode]
-    strict = mode == "strict"
-    adapter = GroqAdapter(max_completion_tokens=budget, reasoning_effort=effort,
-                          strict_brain_schema=strict)
+    adapter = GroqAdapter(max_completion_tokens=budget, reasoning_effort=effort)
     comparison = {"mode": mode, "max_completion_tokens": budget, "reasoning_effort": effort,
-                  "response_format": "json_schema" if strict else "json_object"}
+                  "response_format": "json_object"}
     bindings = tuple(replace(binding, adapter=adapter) if binding.route == route else binding
                      for binding in hub.bindings)
     return ProviderHub(bindings, alternatives=hub.alternatives), comparison
@@ -509,10 +506,10 @@ async def main(argv=None):
     args = parser.parse_args(argv)
     if args.english_instructions and (args.catalog_check or args.communication_check or args.goal_check):
         parser.error("--english-instructions requires the general intent corpus")
-    if args.goal_retrieval and (not args.goal_check or args.groq_comparison == "strict"):
-        parser.error("--goal-retrieval requires --goal-check and non-strict JSON mode")
-    if args.catalog_retrieval and (args.large_catalog_position is None or args.groq_comparison == 'strict'):
-        parser.error('--catalog-retrieval requires a large catalog and non-strict JSON mode')
+    if args.goal_retrieval and not args.goal_check:
+        parser.error("--goal-retrieval requires --goal-check")
+    if args.catalog_retrieval and args.large_catalog_position is None:
+        parser.error('--catalog-retrieval requires a large catalog')
     if args.large_catalog_position is not None and not args.catalog_check:
         parser.error("--large-catalog-position requires --catalog-check")
     if args.limit < 0 or not math.isfinite(args.delay) or args.delay < 0:

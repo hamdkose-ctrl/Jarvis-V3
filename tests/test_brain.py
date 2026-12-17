@@ -4,7 +4,7 @@ import json
 import tempfile
 import unittest
 from datetime import datetime, timezone
-from dataclasses import replace
+from dataclasses import fields, replace
 from pathlib import Path
 from uuid import uuid4
 
@@ -22,7 +22,7 @@ from jarvis.paths import ProfilePaths
 from jarvis.provider import (ModelAccess, ModelClass, ModelReply, ModelRoute, OutputMode,
                              ProviderBinding, ProviderError, ProviderHub, ProviderProblem)
 from jarvis.request import RequestOrigin, RequestSource
-from jarvis.wire import brain_output_schema
+from jarvis.wire import BRAIN_PAYLOAD_ORDER
 
 
 def capability():
@@ -157,9 +157,8 @@ class BrainPromptTests(BrainCase):
         self.assertIn('"capability_id"', prompt)
         self.assertIn('"arguments"', prompt)
         payload = json.loads(JSON_SHAPE)["payload"]
-        schema = brain_output_schema()["properties"]["payload"]
-        self.assertEqual(list(payload), list(schema["properties"]))
-        self.assertEqual(list(payload), schema["required"])
+        self.assertEqual(tuple(payload), BRAIN_PAYLOAD_ORDER)
+        self.assertEqual(set(payload), {item.name for item in fields(BrainDecision)} - {"request"})
         order = list(payload)
         self.assertLess(order.index("intent"), order.index("kind"))
         self.assertLess(order.index("task_shape"), order.index("local_effect"))

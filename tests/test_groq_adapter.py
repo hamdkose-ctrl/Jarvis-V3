@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from dataclasses import fields, replace
+from dataclasses import replace
 from datetime import datetime, timezone
 import os
 from pathlib import Path
@@ -12,8 +12,6 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 from jarvis.credentials import ProfileSecrets
-from jarvis.decision import BrainDecision
-from jarvis.wire import brain_output_schema
 from jarvis.groq_adapter import GroqAdapter
 from jarvis.paths import ProfilePaths
 from jarvis.provider import (
@@ -87,43 +85,17 @@ class GroqAdapterTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 GroqAdapter(**kwargs)
 
-    async def test_strict_brain_schema_is_opt_in_and_uses_canonical_fields(self):
+    async def test_brain_uses_one_json_transport_contract(self):
         route = self.hub.route_for(ModelClass.BRAIN, provider_id="groq",
                                    model_id="openai/gpt-oss-20b")
         call = replace(self.call, output=OutputMode.JSON, task_class=ModelClass.BRAIN)
-        schema = brain_output_schema()
-        self.assertEqual(set(schema["properties"]["payload"]["properties"]),
-                         {item.name for item in fields(BrainDecision)} - {"request"})
-        def assert_closed(node):
-            if isinstance(node, dict):
-                if node.get("type") == "object":
-                    self.assertIs(node["additionalProperties"], False)
-                    self.assertEqual(set(node["required"]), set(node["properties"]))
-                for value in node.values():
-                    assert_closed(value)
-            elif isinstance(node, list):
-                for value in node:
-                    assert_closed(value)
-        assert_closed(schema)
-        self.assertNotIn(self.call.request.request_id, json.dumps(schema))
-        self.assertNotIn(self.call.request.text, json.dumps(schema))
-        adapter = GroqAdapter(strict_brain_schema=True)
         transport = AsyncMock(return_value=self.response(model=route.model_id, content='{"test":true}'))
         with patch("jarvis.groq_adapter.post_json", transport):
-            await adapter.generate(route, call, credential=self.secret)
-            strict_payload = transport.await_args.args[1]
-            self.assertEqual(strict_payload["response_format"], {"type": "json_schema",
-                "json_schema": {"name": "brain_decision", "strict": True, "schema": schema}})
-            await GroqAdapter().generate(route, call, credential=self.secret)
-            baseline = transport.await_args.args[1]
-            self.assertEqual({key: value for key, value in strict_payload.items()
-                              if key != "response_format"},
-                             {key: value for key, value in baseline.items()
-                              if key != "response_format"})
-            for invalid_call in (self.call, replace(call, task_class=ModelClass.RESEARCH)):
-                with self.assertRaises(ProviderError) as error:
-                    await adapter.generate(route, invalid_call, credential=self.secret)
-                self.assertIs(error.exception.problem, ProviderProblem.CLASS_UNSUPPORTED)
+            for adapter in (GroqAdapter(), GroqAdapter(max_completion_tokens=4096, reasoning_effort="low")):
+                await adapter.generate(route, call, credential=self.secret)
+                payload = transport.await_args.args[1]
+                self.assertEqual(payload["response_format"], {"type": "json_object"})
+                self.assertNotIn("json_schema", payload)
             self.assertEqual(transport.await_count, 2)
 
     async def test_groq_json_and_invalid_response(self):

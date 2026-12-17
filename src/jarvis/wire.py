@@ -8,8 +8,6 @@ Wire payloads may be private; never write them to diagnostics.
 from dataclasses import fields
 from datetime import datetime
 from enum import StrEnum
-from types import NoneType, UnionType
-from typing import TypeAliasType, Union, get_args, get_origin, get_type_hints
 import json
 
 from .capability import (
@@ -52,52 +50,6 @@ _RECORD_TYPES = frozenset((*_MESSAGE_KINDS, ContextReference, UIInput, Argument,
                           ActionProposal, ArgumentSpec, Correlation, GoalIdentity,
                           RuntimeProblem, Progress, ModelDiagnostic, ModelUsage, PlanStep, StepInput,
                           LocalEffect, MemoryTarget))
-
-
-def brain_output_schema() -> dict:
-    """Structural projection of the existing records for constrained decoding.
-
-    No request IDs, current references, catalog data or user content enter this
-    schema. The existing decoder and Core still own all semantic validation.
-    """
-    records = (BrainDecision, ContextReference, ActionProposal, Argument, LocalEffect, MemoryTarget)
-    primitive = {str: "string", int: "integer", float: "number",
-                 bool: "boolean", NoneType: "null"}
-
-    def closed(properties):
-        return {"type": "object", "properties": properties,
-                "required": list(properties), "additionalProperties": False}
-
-    def project(annotation):
-        if isinstance(annotation, TypeAliasType):
-            return project(annotation.__value__)
-        if annotation in primitive:
-            return {"type": primitive[annotation]}
-        if isinstance(annotation, type) and issubclass(annotation, StrEnum):
-            return {"type": "string", "enum": [item.value for item in annotation]}
-        origin = get_origin(annotation)
-        args = get_args(annotation)
-        if origin in (UnionType, Union):
-            # JSON numbers already include integers; avoid an overlapping
-            # number/integer branch in the scalar ContractValue union.
-            return {"anyOf": [project(item) for item in args
-                              if not (item is int and float in args)]}
-        if origin is tuple and len(args) == 2 and args[1] is Ellipsis:
-            return {"type": "array", "items": project(args[0])}
-        if annotation in records:
-            hints = get_type_hints(annotation)
-            names = tuple(item.name for item in fields(annotation)
-                          if not (annotation is BrainDecision and item.name == "request"))
-            if annotation is BrainDecision:
-                if len(names) != len(BRAIN_PAYLOAD_ORDER) or set(names) != set(BRAIN_PAYLOAD_ORDER):
-                    raise ValueError("Brain output order must cover the canonical fields")
-                names = BRAIN_PAYLOAD_ORDER
-            return closed({name: project(hints[name]) for name in names})
-        raise ValueError("unsupported Brain schema annotation")
-
-    return closed({"schema_version": {"type": "integer", "enum": [SCHEMA_VERSION]},
-                   "kind": {"type": "string", "enum": [_MESSAGE_KINDS[BrainDecision]]},
-                   "payload": project(BrainDecision)})
 
 
 def _encode(value):
