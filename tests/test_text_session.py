@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from jarvis.__main__ import main, text_session
 from jarvis.conversation_view import Control
+from jarvis.core_goals import GoalCore
 from jarvis.credentials import ProfileSecrets
 from jarvis.desktop_session import DesktopSession
 from jarvis.memory import Memory
@@ -21,6 +22,7 @@ from jarvis.paths import ProfilePaths
 from jarvis.provider import (ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding,
                              ProviderError, ProviderHub, ProviderProblem)
 from jarvis.request import RequestOrigin, RequestSource
+from jarvis.windows_worker import FOREGROUND_FORM, FOREGROUND_SELECT, MENU_EXPAND
 
 
 class PersonalLaunchTests(unittest.TestCase):
@@ -60,6 +62,380 @@ class PersonalLaunchTests(unittest.TestCase):
 
 
 class DesktopSessionTests(unittest.TestCase):
+
+    def test_visible_text_surfaces_only_local_match_after_same_window_confirmation(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        for wrong_window in (False, True):
+            with self.subTest(wrong_window=wrong_window), tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as out:
+                desktop = DesktopSession(Mock())
+                desktop.root.wm_frame.return_value = "0x40"
+                desktop.view = Mock()
+                profile = ProfilePaths(Path(tmp) / "fixture")
+                memory = Memory(profile)
+                conversation = memory.create_conversation(datetime.now(timezone.utc))
+                query = "Synthetic line which must stay private"
+                target = SimpleNamespace(handle=87)
+
+                def configure(text_origin, voice_origin, *_):
+                    desktop._text_origin = text_origin
+
+                def requests():
+                    self.assertTrue(desktop._inspect_target("pc.find_visible_text", query))
+                    yield desktop._requests.get_nowait()
+                    native.find_visible_text.assert_not_called()
+                    desktop._consume(*desktop._events.get_nowait())
+                    self.assertTrue(desktop._confirm_target())
+                    item = desktop._requests.get_nowait()
+                    yield item
+                    yield item
+
+                desktop.configure = configure
+                desktop.requests = requests
+                with (patch("jarvis.__main__.WindowsDevice") as device,
+                      patch("jarvis.__main__.brain_decide") as brain):
+                    native = device.return_value
+                    native.wait_for_desktop_handoff.side_effect = (
+                        SimpleNamespace(identity=target, title="Owned fixture"),
+                        OSError("wrong target") if wrong_window else SimpleNamespace(identity=target))
+                    native.find_visible_text.return_value = "ocr"
+                    self.assertEqual(text_session(profile, perf_counter(), hub=None, desktop=desktop,
+                                                  conversation_id=conversation), 0)
+                    brain.assert_not_called()
+                    self.assertEqual(native.find_visible_text.call_count, int(not wrong_window))
+                    if not wrong_window:
+                        self.assertEqual(native.find_visible_text.call_args.args, (target, query))
+                self.assertFalse(memory.history(conversation))
+                self.assertNotIn(query, out.getvalue())
+                statuses = []
+                while not desktop._events.empty():
+                    kind, value = desktop._events.get_nowait()
+                    if kind == "request_status":
+                        statuses.append(value)
+                self.assertEqual(any("OCR" in status for status in statuses), not wrong_window)
+
+    def test_screen_target_uses_one_typed_effect_and_keeps_private_values_local(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        cases = ((operation, scenario) for operation in (FOREGROUND_SELECT, MENU_EXPAND, FOREGROUND_FORM)
+                 for scenario in ("confirmed", "cancelled_in_admission", "wrong_window"))
+        for operation, scenario in cases:
+            with self.subTest(operation=operation, scenario=scenario), tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as out:
+                desktop = DesktopSession(Mock())
+                desktop.root.wm_frame.return_value = "0x40"
+                desktop.view = Mock()
+                form = operation == FOREGROUND_FORM
+                label = ("Synthetic Address", "Synthetic City") if form else "Synthetic private list label"
+                private_values = ("Synthetic private address", "Synthetic private city") if form else ()
+                profile = ProfilePaths(Path(tmp) / "fixture")
+                memory = Memory(profile)
+                conversation = memory.create_conversation(datetime.now(timezone.utc))
+                native_effects = []
+
+                def configure(text_origin, voice_origin, *_):
+                    desktop._text_origin = text_origin
+
+                def requests():
+                    self.assertTrue(desktop._inspect_target(operation, label, private_values))
+                    yield desktop._requests.get_nowait()
+                    self.assertFalse(native_effects)
+                    desktop._consume(*desktop._events.get_nowait())
+                    self.assertTrue(desktop._confirm_target())
+                    self.assertFalse(desktop._confirm_target())
+                    item = desktop._requests.get_nowait()
+                    yield item
+                    yield item
+
+                desktop.configure = configure
+                desktop.requests = requests
+                desktop.after_render = lambda callback: callback()
+                with (patch("jarvis.__main__.WindowsDevice") as device,
+                      patch("jarvis.__main__.brain_decide") as brain):
+                    native = device.return_value
+                    target = SimpleNamespace(handle=87)
+                    observe = {FOREGROUND_SELECT: native.observe_search_result,
+                               MENU_EXPAND: native.observe_named_menu,
+                               FOREGROUND_FORM: native.observe_named_form}[operation]
+                    observe.return_value = ("short_lived_binding", "second_binding") if form else "short_lived_binding"
+                    other_window = OSError("different") if scenario == "wrong_window" else None
+                    native.wait_for_desktop_handoff.side_effect = (
+                        SimpleNamespace(identity=target, title="Private synthetic window"), other_window)
+
+                    def select(binding, *values, admit):
+                        self.assertEqual(binding, ("short_lived_binding", "second_binding") if form
+                                         else "short_lived_binding")
+                        self.assertEqual(values, (private_values,) if form else ())
+                        if scenario == "cancelled_in_admission":
+                            desktop._target_stop.set()
+                        if admit("native target"):
+                            native_effects.append(binding)
+                            return "native target"
+                        return False
+
+                    effect = {FOREGROUND_SELECT: native.select_foreground_item,
+                              MENU_EXPAND: native.expand_foreground_menu,
+                              FOREGROUND_FORM: native.write_foreground_form}[operation]
+                    effect.side_effect = select
+                    self.assertEqual(text_session(profile, perf_counter(), hub=None, desktop=desktop,
+                                                  conversation_id=conversation), 0)
+                    brain.assert_not_called()
+                    observe.assert_called_once_with(target, label)
+                    self.assertEqual(native.wait_for_desktop_handoff.call_args_list[0].kwargs,
+                                     {"explorer_only": operation == FOREGROUND_SELECT})
+                self.assertEqual(len(native_effects), int(scenario == "confirmed"))
+                (turn,) = memory.history(conversation)
+                self.assertIs(turn.request.source, RequestSource.UI)
+                for private in (*(label if form else (label,)), *private_values,
+                                "short_lived_binding", "second_binding", "Private synthetic window"):
+                    self.assertNotIn(private, repr(turn) + out.getvalue())
+
+    def test_explicit_notepad_return_uses_current_desktop_session_once(self):
+        from unittest.mock import Mock
+
+        class Desktop:
+            def __init__(self):
+                self.ui = DesktopSession(Mock())
+                self.ui.root.wm_frame.return_value = "0x40"
+                self.replies = []
+
+            def configure(self, text_origin, voice_origin, *_):
+                self.ui._text_origin = text_origin
+                self.assertions = (self.ui._return_to_notepad(), self.ui._return_to_notepad())
+
+            def requests(self):
+                item = self.ui._requests.get_nowait()
+                return iter((item, item))
+
+            def reply(self, text, spoken):
+                self.replies.append(text)
+
+            def after_render(self, callback):
+                callback()
+
+            working = request_status = Mock()
+            def local_effect_allowed(self):
+                return self.ui.local_effect_allowed()
+
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            desktop = Desktop()
+            profile = ProfilePaths(Path(tmp) / "fixture")
+            conversation = Memory(profile).create_conversation(datetime.now(timezone.utc))
+            with (patch("jarvis.__main__.WindowsDevice") as device,
+                  patch("jarvis.__main__.brain_decide") as brain):
+                native = device.return_value
+                native.notepad_return_binding.return_value = "bound"
+                def activate(value, *, admit):
+                    self.assertEqual(value, "bound")
+                    self.assertTrue(admit("verified native target"))
+                    return "verified native target"
+                native.activate_packaged_window.side_effect = activate
+                code = text_session(profile, perf_counter(), hub=None, desktop=desktop,
+                                    conversation_id=conversation)
+            self.assertEqual(code, 0)
+            self.assertEqual(desktop.assertions, (True, False))
+            native.notepad_return_binding.assert_called_once_with(64)
+            native.activate_packaged_window.assert_called_once()
+            brain.assert_not_called()
+            (turn,) = Memory(profile).history(conversation)
+            self.assertEqual(turn.request.session_id, desktop.ui._text_origin.session_id)
+            self.assertIs(turn.request.source, RequestSource.UI)
+            self.assertIsNotNone(turn.reply)
+            self.assertEqual(len(desktop.replies), 1)
+
+    def test_new_text_saved_locally_in_one_desktop_session_without_replay(self):
+        from unittest.mock import Mock
+
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as out:
+            path = Path(tmp) / "result.txt"
+            text = "Sonu\u00e7: 12"
+            profile = ProfilePaths(Path(tmp) / "fixture")
+            memory = Memory(profile)
+            conversation = memory.create_conversation(datetime.now(timezone.utc))
+            desktop = DesktopSession(Mock())
+            replies = []
+
+            def configure(text_origin, voice_origin, *_):
+                desktop._text_origin = text_origin
+                self.assertFalse(desktop._save_new_text("", text))
+                self.assertTrue(desktop._save_new_text(str(path), text))
+                self.assertFalse(desktop._save_new_text(str(path), text))
+                request = desktop._requests.get_nowait()
+                desktop._requests.put(request)
+                desktop._requests.put(request)
+                desktop._requests.put(None)
+
+            desktop.configure = configure
+            desktop.reply = lambda response, spoken: replies.append(response)
+            with patch("jarvis.__main__.brain_decide") as brain:
+                self.assertEqual(text_session(profile, perf_counter(), hub=None, desktop=desktop,
+                                              conversation_id=conversation), 0)
+            self.assertEqual(path.read_text(encoding="utf-8"), text)
+            (turn,) = memory.history(conversation)
+            self.assertIs(turn.request.source, RequestSource.UI)
+            self.assertEqual(turn.request.session_id, desktop._text_origin.session_id)
+            self.assertEqual(replies, ["Yeni metin dosyas\u0131 kaydedildi ve do\u011fruland\u0131."])
+            brain.assert_not_called()
+            self.assertNotIn(text, out.getvalue())
+            logs = (profile.log_dir / "events.jsonl").read_text(encoding="utf-8")
+            self.assertNotIn("result.txt", logs)
+            self.assertEqual(sum(json.loads(line)["event"] == "worker.result" for line in logs.splitlines()), 1)
+
+    def test_desktop_opens_only_last_verified_save_and_reports_only_exact_proof(self):
+        from unittest.mock import Mock
+        from jarvis.windows_device import WindowsDevice
+
+        for proved in (True, False):
+            with (self.subTest(proved=proved), tempfile.TemporaryDirectory() as tmp,
+                  redirect_stdout(io.StringIO()) as out):
+                path = Path(tmp) / "result.txt"
+                source = "Sonuc: 12"
+                profile = ProfilePaths(Path(tmp) / "fixture")
+                desktop = DesktopSession(Mock())
+                replies = []
+
+                def requests():
+                    self.assertFalse(desktop._open_saved_notepad())
+                    self.assertTrue(desktop._save_new_text(str(path), source))
+                    yield desktop._requests.get_nowait()
+                    while not desktop._events.empty():
+                        desktop._consume(*desktop._events.get_nowait())
+                    self.assertTrue(desktop._open_saved_notepad())
+                    yield desktop._requests.get_nowait()
+                    if not proved:
+                        while not desktop._events.empty():
+                            desktop._consume(*desktop._events.get_nowait())
+                        self.assertTrue(desktop._open_saved_notepad())
+                        yield desktop._requests.get_nowait()
+
+                def configure(origin, *_):
+                    desktop._text_origin = origin
+
+                def open_native(value, text, *, admit, cancelled):
+                    self.assertEqual((value, text), (str(path), source))
+                    self.assertTrue(admit(str(path)))
+                    self.assertFalse(cancelled.is_set())
+                    if not proved:
+                        raise OSError("exact path absent")
+                    return str(path)
+
+                desktop.configure = configure
+                desktop.requests = requests
+                reply = desktop.reply
+
+                def capture(response, spoken):
+                    replies.append(response)
+                    reply(response, spoken)
+
+                desktop.reply = capture
+                with (patch.object(WindowsDevice, "open_saved_notepad", create=True,
+                                   side_effect=open_native) as native,
+                      patch.object(WindowsDevice, "verify_open_saved_notepad", create=True,
+                                   return_value=True) as recheck,
+                      patch("jarvis.__main__.brain_decide") as brain):
+                    self.assertEqual(text_session(profile, perf_counter(), hub=None, desktop=desktop), 0)
+                native.assert_called_once()
+                if proved:
+                    recheck.assert_not_called()
+                else:
+                    recheck.assert_called_once_with(str(path), source, cancelled=desktop._closed)
+                    events = []
+                    while not desktop._events.empty():
+                        events.append(desktop._events.get_nowait())
+                    self.assertTrue(any(code == "request_status" and "tekrar" in value
+                                        for code, value in events))
+                brain.assert_not_called()
+                self.assertEqual(path.read_text(encoding="utf-8"), source)
+                self.assertEqual("Not Defteri" in replies[-1] and "do\u011fruland\u0131" in replies[-1], proved)
+                self.assertNotIn(source, out.getvalue())
+                self.assertNotIn(str(path), out.getvalue())
+
+    def test_desktop_close_during_save_admission_leaves_no_file(self):
+        from unittest.mock import Mock
+
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            target = Path(tmp) / "cancelled.txt"
+            desktop = DesktopSession(Mock())
+            profile = ProfilePaths(Path(tmp) / "fixture")
+            conversation = Memory(profile).create_conversation(datetime.now(timezone.utc))
+            responses = []
+            admissions = []
+            admit = GoalCore.admit_direct
+
+            def configure(text_origin, voice_origin, *_):
+                desktop._text_origin = text_origin
+                self.assertTrue(desktop._save_new_text(str(target), "do not write"))
+                desktop._requests.put(None)
+
+            def close_while_admitted(core, auth, conversation_id, identity):
+                verdict = admit(core, auth, conversation_id, identity)
+                admissions.append(verdict)
+                desktop.close()
+                return verdict
+
+            desktop.configure = configure
+            desktop.reply = lambda response, _: responses.append(response)
+            with patch.object(GoalCore, "admit_direct", close_while_admitted):
+                self.assertEqual(text_session(profile, perf_counter(), hub=None, desktop=desktop,
+                                              conversation_id=conversation), 0)
+            self.assertEqual(admissions, [True])
+            self.assertFalse(target.exists())
+            self.assertEqual(len(responses), 1)
+            self.assertNotIn("kaydedildi", responses[0])
+
+    def test_calculator_result_cannot_enter_standalone_control_history(self):
+        with (patch("jarvis.__main__.sys.argv", ["jarvis", "--control", "pc.read_calculator_result", "calculator"]),
+              patch("jarvis.__main__.development_profile") as profile, patch("sys.stderr", io.StringIO()),
+              self.assertRaises(SystemExit) as error):
+            main()
+        self.assertEqual(error.exception.code, 2)
+        profile.assert_not_called()
+
+    def test_calculator_result_saved_after_explicit_choice_without_model_or_history_leak(self):
+        from unittest.mock import Mock
+        from jarvis.windows_device import WindowsDevice
+
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as out:
+            target = Path(tmp) / "calculation.txt"
+            expected = "Synthetic display: 481529"
+            profile = ProfilePaths(Path(tmp) / "fixture")
+            memory = Memory(profile)
+            conversation = memory.create_conversation(datetime.now(timezone.utc))
+            desktop = DesktopSession(Mock())
+            desktop.view = Mock()
+            original_result_handler = desktop.calculator_result
+
+            def configure(text_origin, voice_origin, *_):
+                desktop._text_origin = text_origin
+                self.assertTrue(desktop._read_calculator_result())
+
+            def choose_save(value):
+                self.assertEqual(value, expected)
+                original_result_handler(value)
+                desktop._consume(*desktop._events.get_nowait())  # Begin working.
+                desktop._consume(*desktop._events.get_nowait())  # End working.
+                desktop._consume(*desktop._events.get_nowait())  # Show local result.
+                desktop.view.offer_calculator_result.assert_called_once_with(expected)
+                self.assertFalse(target.exists(), "observation must never write a file")
+                self.assertTrue(desktop._save_new_text(str(target), value))
+                desktop._requests.put(None)
+
+            desktop.configure = configure
+            desktop.calculator_result = choose_save
+            with (patch.object(WindowsDevice, "read_calculator_result", return_value=expected),
+                  patch("jarvis.__main__.brain_decide") as brain):
+                self.assertEqual(text_session(profile, perf_counter(), hub=None, desktop=desktop,
+                                              conversation_id=conversation), 0)
+            brain.assert_not_called()
+            self.assertEqual(target.read_text(encoding="utf-8"), expected)
+            turns = memory.history(conversation)
+            self.assertEqual([turn.request.source for turn in turns], [RequestSource.UI] * 2)
+            self.assertEqual({turn.request.session_id for turn in turns}, {desktop._text_origin.session_id})
+            self.assertNotIn(expected, repr(turns))
+            self.assertNotIn(expected, out.getvalue())
+            self.assertNotIn(expected, (profile.log_dir / "events.jsonl").read_text(encoding="utf-8"))
+
     def test_delivery_ack_follows_visible_message_even_with_full_history(self):
         from unittest.mock import Mock
         ui = DesktopSession(Mock())

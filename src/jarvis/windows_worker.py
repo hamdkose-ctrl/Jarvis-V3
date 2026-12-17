@@ -10,17 +10,60 @@ from .capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Sup
 from .catalog import Catalog, CatalogEntry
 from .core import Authorization, Instruction, effect_target
 from .decision import ActionProposal, Argument
+from .datapolicy import contains_secret
 from .request import ContextReference
 from .runtime import Correlation, EffectState, ResultStatus, RuntimeProblem, WorkerResult
-from .windows_device import APPLICATIONS, Level, Window, WindowsDevice, installation_paths
+from .windows_device import (APPLICATIONS, PACKAGED_APPLICATIONS, ForegroundSwitchDeclined,
+                             Level, Window, WindowsDevice,
+                             desktop_effect_reservation, installation_paths, parse_window_token, valid_calculator_display)
 
 WINDOW_WAIT = 5.0
-_READ_ONLY = frozenset(("clock.read", "date.read"))
+_FOREGROUND_READ = "pc.read_foreground_controls"
+FOREGROUND_SELECT = "pc.select_foreground_item"
+_FOREGROUND_IDENTIFY = "pc.identify_foreground_item"
+_FIELD_IDENTIFY = "pc.identify_foreground_field"
+FOREGROUND_WRITE = "pc.write_foreground_field"
+FOREGROUND_FORM = "pc.write_foreground_form"
+_FIELD_COPY = "pc.copy_foreground_field"
+_BUTTON_IDENTIFY = "pc.identify_foreground_button"
+FOREGROUND_INVOKE = "pc.invoke_foreground_button"
+SAVE_NEW_TEXT = "pc.save_new_text"
+OPEN_SAVED_NOTEPAD = "pc.open_saved_notepad"
+_RENAME_TEXT_FILE = "pc.rename_text_file"
+VERIFY_TEXT_FILE = "pc.verify_text_file"
+VERIFY_NOTEPAD_TAB_PATH = "pc.verify_notepad_tab_path"
+VERIFY_CALCULATOR_DISPLAY = "pc.verify_calculator_display"
+READ_CALCULATOR_RESULT = "pc.read_calculator_result"
+INVOKE_CALCULATOR_DIGIT = "pc.invoke_calculator_digit"
+_VERIFY_PACKAGED_FOREGROUND = "pc.verify_foreground_app"
+_WINDOW_IDENTIFY = "pc.identify_foreground_window"
+_WINDOW_SWITCH_IDENTIFY = "pc.identify_switch_window"
+WINDOW_ACTIVATE = "pc.activate_window"
+SWITCH_FOCUS_REQUIRED = "windows_switch_focus_required"
+_WINDOW_MINIMIZE = "pc.minimize_window"
+_WINDOW_RESTORE = "pc.restore_window"
+_MENU_IDENTIFY = "pc.identify_foreground_menu"
+MENU_EXPAND = "pc.expand_foreground_menu"
+_BOX_IDENTIFY = "pc.identify_foreground_box"
+_BOX_CHECK = "pc.check_foreground_box"
+_TYPED_OBSERVATIONS = frozenset((_FOREGROUND_IDENTIFY, _FIELD_IDENTIFY, _MENU_IDENTIFY, _BOX_IDENTIFY, _BUTTON_IDENTIFY))
+_TYPED_EFFECTS = frozenset((FOREGROUND_SELECT, FOREGROUND_WRITE, FOREGROUND_FORM, _FIELD_COPY, MENU_EXPAND, _BOX_CHECK, FOREGROUND_INVOKE, INVOKE_CALCULATOR_DIGIT, SAVE_NEW_TEXT, OPEN_SAVED_NOTEPAD, _WINDOW_MINIMIZE, _WINDOW_RESTORE, WINDOW_ACTIVATE, _RENAME_TEXT_FILE))
+_TYPED_ONLY = _TYPED_OBSERVATIONS | _TYPED_EFFECTS | {VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY,
+                                                      _VERIFY_PACKAGED_FOREGROUND, _WINDOW_IDENTIFY, _WINDOW_SWITCH_IDENTIFY,
+                                                      READ_CALCULATOR_RESULT, VERIFY_NOTEPAD_TAB_PATH}
+_DESKTOP_OPERATIONS = _TYPED_EFFECTS | {"pc.open_app", "pc.close_app", READ_CALCULATOR_RESULT, VERIFY_NOTEPAD_TAB_PATH}
+_READ_ONLY = _TYPED_OBSERVATIONS | {"clock.read", "date.read", _FOREGROUND_READ,
+                                    VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY, _VERIFY_PACKAGED_FOREGROUND, _WINDOW_IDENTIFY,
+                                    _WINDOW_SWITCH_IDENTIFY, READ_CALCULATOR_RESULT, VERIFY_NOTEPAD_TAB_PATH}
 
 
 def read_instruction(request, proposal):
     """Bind trusted local clock/date arguments; never grants a write."""
-    if proposal is not None and proposal.capability_id in _READ_ONLY:
+    if proposal is not None and proposal.capability_id == _FOREGROUND_READ:
+        if proposal.arguments == (Argument("scope", "foreground"),):
+            return Instruction(request, proposal)
+        return None
+    if proposal is not None and proposal.capability_id in ("clock.read", "date.read"):
         return Instruction(request, ActionProposal(proposal.capability_id, (Argument("zone", "local"),)))
     return None
 
@@ -38,6 +81,26 @@ def _verify(authorization, result):
             or result.evidence[0] != _observation(result.correlation, key)
             or bound_effect and result.evidence[1].kind != "effect_target"):
         return False
+    if key == _FOREGROUND_READ:
+        return expected == "foreground" and type(result.value) is int and 0 <= result.value <= 255
+    if key in _TYPED_EFFECTS:
+        return bound_effect and result.value is True
+    if key == READ_CALCULATOR_RESULT:
+        return expected == 'calculator' and valid_calculator_display(result.value)
+    if key in (VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY, _VERIFY_PACKAGED_FOREGROUND, VERIFY_NOTEPAD_TAB_PATH):
+        return result.value is True
+    if key in (_WINDOW_IDENTIFY, _WINDOW_SWITCH_IDENTIFY):
+        try:
+            parse_window_token(result.value)
+        except ValueError:
+            return False
+        return True
+    if key in _TYPED_OBSERVATIONS:
+        if type(result.value) is not str:
+            return False
+        issued, dot, digest = result.value.partition(".")
+        return (bool(dot) and 1 <= len(issued) <= 12 and issued.isascii() and issued.isdecimal()
+                and len(digest) == 64 and all(ch in "0123456789abcdef" for ch in digest))
     if key == "clock.read":
         try:
             return expected == "local" and datetime.strptime(result.value, "%H:%M:%S").strftime("%H:%M:%S") == result.value
@@ -53,8 +116,12 @@ def _verify(authorization, result):
     return key in ("pc.open_app", "pc.close_app") and result.value is (key == "pc.open_app")
 
 _ZONE = ArgumentSpec("zone", ValueKind.TEXT)
+_FOREGROUND = ArgumentSpec("scope", ValueKind.TEXT)
+_CONTROL_ID = ArgumentSpec("control_id", ValueKind.TEXT)
+_DOCUMENT_PATH = ArgumentSpec("path", ValueKind.TEXT)
 _LEVEL = ArgumentSpec("level", ValueKind.INTEGER, requires_request_percent=True)
 _APP = ArgumentSpec("app", ValueKind.TEXT, literal_ids=tuple(APPLICATIONS))
+_PACKAGED_APP = ArgumentSpec("app", ValueKind.TEXT, literal_ids=tuple(PACKAGED_APPLICATIONS))
 
 
 def _capability(key, summary, argument, result, effect, *, level_labels=(), level_subject=None):
@@ -66,6 +133,68 @@ def _capability(key, summary, argument, result, effect, *, level_labels=(), leve
 _CAPABILITIES = (
     _capability("clock.read", "Yerel saat (zone=local)", _ZONE, ValueKind.TEXT, EffectKind.READ_ONLY),
     _capability("date.read", "Yerel tarih (zone=local)", _ZONE, ValueKind.TEXT, EffectKind.READ_ONLY),
+    _capability(_FOREGROUND_READ, "On plandaki pencerenin gorunur kontrollerini say (scope=foreground)",
+                _FOREGROUND, ValueKind.INTEGER, EffectKind.READ_ONLY),
+    _capability(_FOREGROUND_IDENTIFY, "Typed local identification of one foreground control",
+                _CONTROL_ID, ValueKind.TEXT, EffectKind.READ_ONLY),
+    _capability(FOREGROUND_SELECT, "Explicit local control selection",
+                _CONTROL_ID, ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
+    _capability(_BOX_IDENTIFY, "Identify one foreground checkbox",
+                _CONTROL_ID, ValueKind.TEXT, EffectKind.READ_ONLY),
+    _capability(_BOX_CHECK, "Set one foreground checkbox on and verify",
+                _CONTROL_ID, ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
+    _capability(_MENU_IDENTIFY, "Typed local identification of an expandable foreground menu",
+                _CONTROL_ID, ValueKind.TEXT, EffectKind.READ_ONLY),
+    _capability(MENU_EXPAND, "Expand a local menu and verify its resulting state",
+                _CONTROL_ID, ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
+    _capability(_FIELD_IDENTIFY, "Typed local identification of one editable foreground field",
+                _CONTROL_ID, ValueKind.TEXT, EffectKind.READ_ONLY),
+    Capability(FOREGROUND_WRITE, "pc", "pc", "Explicit local text replacement", Support.SUPPORTED,
+               (_CONTROL_ID, ArgumentSpec("text", ValueKind.TEXT)), ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
+    Capability(FOREGROUND_FORM, "pc", "pc", "Fill and verify two explicit local form fields", Support.SUPPORTED,
+               (_CONTROL_ID, ArgumentSpec("text", ValueKind.TEXT), ArgumentSpec("second_text", ValueKind.TEXT)),
+               ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
+    _capability(_FIELD_COPY, "Copy between two identified fields in one window without the clipboard",
+                _CONTROL_ID, ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
+    _capability(_BUTTON_IDENTIFY, "Identify a button or menu option with a scoped local action",
+                _CONTROL_ID, ValueKind.TEXT, EffectKind.READ_ONLY),
+    Capability(FOREGROUND_INVOKE, "pc", "pc", "Invoke a scoped button which changes a separate result field",
+               Support.SUPPORTED, (_CONTROL_ID, ArgumentSpec("text", ValueKind.TEXT)),
+               ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
+    Capability(SAVE_NEW_TEXT, "pc", "pc", "Create a new explicit local text file without overwriting",
+               Support.SUPPORTED, (_DOCUMENT_PATH, ArgumentSpec("text", ValueKind.TEXT)),
+               ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
+    Capability(OPEN_SAVED_NOTEPAD, "pc", "pc", "Open an explicitly saved text file in Notepad and verify its tab",
+               Support.SUPPORTED, (_DOCUMENT_PATH, ArgumentSpec("text", ValueKind.TEXT)),
+               ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
+    _capability(VERIFY_NOTEPAD_TAB_PATH, "Verify the exact path of the selected Notepad tab under its visible tooltip",
+                _DOCUMENT_PATH, ValueKind.BOOLEAN, EffectKind.READ_ONLY),
+    Capability(VERIFY_TEXT_FILE, "pc", "pc", "Verify an explicit, existing local text file",
+               Support.SUPPORTED, (_DOCUMENT_PATH, ArgumentSpec("text", ValueKind.TEXT)),
+               ValueKind.BOOLEAN, EffectKind.READ_ONLY),
+    Capability(INVOKE_CALCULATOR_DIGIT, "pc", "pc", "Invoke one bound Calculator digit and verify its display",
+               Support.SUPPORTED, (_CONTROL_ID, ArgumentSpec("text", ValueKind.TEXT)),
+               ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
+    Capability(VERIFY_CALCULATOR_DISPLAY, "pc", "pc", "Verify only the exact local Calculator display",
+               Support.SUPPORTED, (ArgumentSpec("scope", ValueKind.TEXT, literal_ids=("foreground",)),
+                                   ArgumentSpec("text", ValueKind.TEXT)), ValueKind.BOOLEAN, EffectKind.READ_ONLY),
+    _capability(READ_CALCULATOR_RESULT, "Read only the verified Windows Calculator result",
+                ArgumentSpec("scope", ValueKind.TEXT, literal_ids=("calculator",)),
+                ValueKind.TEXT, EffectKind.READ_ONLY),
+    _capability(_VERIFY_PACKAGED_FOREGROUND, "Verify the actual Windows foreground application",
+                _PACKAGED_APP, ValueKind.BOOLEAN, EffectKind.READ_ONLY),
+    _capability(_WINDOW_IDENTIFY, "Identify a specific foreground packaged window",
+                _PACKAGED_APP, ValueKind.TEXT, EffectKind.READ_ONLY),
+    _capability(_WINDOW_SWITCH_IDENTIFY, "Identify one foreground packaged switch target",
+                _PACKAGED_APP, ValueKind.TEXT, EffectKind.READ_ONLY),
+    _capability(WINDOW_ACTIVATE, "Activate only an explicitly bound Windows window",
+                _CONTROL_ID, ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
+    _capability(_WINDOW_MINIMIZE, "Minimize an explicitly identified Windows window",
+                _CONTROL_ID, ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
+    _capability(_WINDOW_RESTORE, "Restore an explicitly identified Windows window",
+                _CONTROL_ID, ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
+    _capability(_RENAME_TEXT_FILE, "Rename one explicit local text file without replacing any other file",
+                _DOCUMENT_PATH, ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
     _capability("pc.set_volume", "Varsayılan çıkış sesi (level 0–100)", _LEVEL,
                 ValueKind.INTEGER, EffectKind.LOCAL_CHANGE, level_subject="audio",
                 level_labels=("ses", "sesi", "sesini", "sese", "hoparlör", "hoparlörü", "hoparlöre", "hoparlörün")),
@@ -91,14 +220,20 @@ def _valid_windows(windows, path):
         and type(w.handle) is int and w.handle > 0 for w in windows)
 
 
+def _catalog(capabilities):
+    return Catalog(CapabilityHub(capabilities), tuple(
+        CatalogEntry(c.capability_id, c.capability_id, c.summary) for c in capabilities),
+        bind_input=read_instruction)
+
+
 class WindowsWorker:
-    catalog = Catalog(CapabilityHub(_CAPABILITIES), tuple(
-        CatalogEntry(c.capability_id, c.capability_id, c.summary) for c in _CAPABILITIES), bind_input=read_instruction)
+    catalog = _catalog(tuple(c for c in _CAPABILITIES if c.capability_id not in _TYPED_ONLY))
+    typed_catalog = _catalog(_CAPABILITIES)
 
     def __init__(self, device: WindowsDevice):
         self.device = device
         self._volume_lock = Lock()
-        self.registry = {c.capability_id: self for c in self.catalog.hub.capabilities}
+        self.registry = {c.capability_id: self for c in self.typed_catalog.hub.capabilities}
         self.verifiers = dict.fromkeys(self.registry, _verify)
 
     def observe_effect(self, operation, capability):
@@ -124,7 +259,15 @@ class WindowsWorker:
         cancelled = Event()
 
         def perform():
-            if authorization.proposal.capability_id == "pc.set_volume":
+            key = authorization.proposal.capability_id
+            if key in _DESKTOP_OPERATIONS:
+                with desktop_effect_reservation() as acquired:
+                    if not acquired or cancelled.is_set():
+                        return WorkerResult(correlation, key, ResultStatus.FAILED, EffectState.NONE,
+                                            problem=RuntimeProblem("windows_desktop_unavailable"),
+                                            arguments=authorization.proposal.arguments)
+                    return self._perform(authorization, cancelled, correlation, admit)
+            if key == "pc.set_volume":
                 # Share physical access with direct volume controls. The live
                 # Core check then occurs after acquiring this lock and target.
                 with self._volume_lock:
@@ -163,6 +306,139 @@ class WindowsWorker:
 
         attempted = False
         try:
+            if key in (_WINDOW_IDENTIFY, _WINDOW_SWITCH_IDENTIFY):
+                ui = authorization.request.ui
+                if ui is None or ui.action_id != key or cancelled.is_set():
+                    return failure("windows_typed_control_required")
+                observe = (self.device.packaged_switch_token if key == _WINDOW_SWITCH_IDENTIFY
+                           else self.device.packaged_window_token)
+                return success(observe(value))
+            if key == _VERIFY_PACKAGED_FOREGROUND:
+                ui = authorization.request.ui
+                if ui is None or ui.action_id != key or cancelled.is_set():
+                    return failure("windows_typed_control_required")
+                verified = self.device.verify_packaged_foreground(value)
+                if verified is not True or cancelled.is_set():
+                    return failure("windows_foreground_app_unverified")
+                return success(True)
+            if key == VERIFY_NOTEPAD_TAB_PATH:
+                ui = authorization.request.ui
+                if ui is None or ui.action_id != key or cancelled.is_set():
+                    return failure("windows_typed_control_required")
+                if self.device.verify_notepad_tab_path(value) is not True or cancelled.is_set():
+                    return failure("windows_notepad_tab_unverified")
+                return success(True)
+            if key == READ_CALCULATOR_RESULT:
+                ui = authorization.request.ui
+                if ui is None or ui.action_id != key or value != "calculator" or cancelled.is_set():
+                    return failure("windows_typed_control_required")
+                display = self.device.read_calculator_result()
+                if cancelled.is_set() or not valid_calculator_display(display) or contains_secret(display):
+                    return failure("windows_calculator_display_unverified")
+                return success(display)
+            if key in (VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY):
+                ui = authorization.request.ui
+                text = action.arguments[1].value
+                if ui is None or ui.action_id != key or contains_secret(text) or cancelled.is_set():
+                    return failure("windows_typed_control_required")
+                if key == VERIFY_CALCULATOR_DISPLAY:
+                    if value != "foreground" or self.device.verify_calculator_display(text) is not True:
+                        return failure("windows_calculator_display_unverified")
+                else:
+                    self.device.verify_text_file(value, text)
+                if cancelled.is_set():
+                    return failure("windows_cancelled")
+                return success(True)
+            if key in _TYPED_OBSERVATIONS:
+                ui = authorization.request.ui
+                if ui is None or ui.action_id != key:
+                    return failure("windows_typed_control_required")
+                if key == _BUTTON_IDENTIFY:
+                    observe = self.device.foreground_button_token
+                elif key == _BOX_IDENTIFY:
+                    observe = self.device.foreground_box_token
+                elif key == _MENU_IDENTIFY:
+                    observe = self.device.foreground_menu_token
+                elif key == _FIELD_IDENTIFY:
+                    observe = self.device.foreground_field_token
+                else:
+                    observe = self.device.foreground_item_token
+                return success(observe(value))
+            if key in _TYPED_EFFECTS:
+                ui = authorization.request.ui
+                if admit is None or ui is None or ui.action_id != key:
+                    return failure("windows_effect_not_admitted")
+                admitted_target = None
+
+                def authorize_selection(target):
+                    nonlocal attempted, admitted_target
+                    if cancelled.is_set() or attempted:
+                        return False
+                    if admit(target) is not True or cancelled.is_set():
+                        return False
+                    attempted, admitted_target = True, target
+                    return True
+
+                if key == WINDOW_ACTIVATE:
+                    selected = self.device.activate_packaged_window(value, admit=authorize_selection)
+                elif key in (_WINDOW_MINIMIZE, _WINDOW_RESTORE):
+                    selected = self.device.set_packaged_window_state(
+                        value, key == _WINDOW_MINIMIZE, admit=authorize_selection)
+                elif key == _RENAME_TEXT_FILE:
+                    selected = self.device.rename_text_file(value, admit=authorize_selection)
+                elif key == OPEN_SAVED_NOTEPAD:
+                    text = action.arguments[1].value
+                    if contains_secret(text):
+                        return failure("windows_private_field_input")
+                    selected = self.device.open_saved_notepad(
+                        value, text, admit=authorize_selection, cancelled=cancelled)
+                elif key == SAVE_NEW_TEXT:
+                    text = action.arguments[1].value
+                    if contains_secret(text):
+                        return failure("windows_private_field_input")
+                    selected = self.device.save_new_text(value, text, admit=authorize_selection)
+                elif key == FOREGROUND_WRITE:
+                    text = action.arguments[1].value
+                    if contains_secret(text):
+                        return failure("windows_private_field_input")
+                    selected = self.device.write_foreground_field(value, text, admit=authorize_selection)
+                elif key == INVOKE_CALCULATOR_DIGIT:
+                    text = action.arguments[1].value
+                    if contains_secret(text):
+                        return failure("windows_private_field_input")
+                    selected = self.device.invoke_calculator_digit(value, text, admit=authorize_selection)
+                elif key in (FOREGROUND_FORM, _FIELD_COPY, FOREGROUND_INVOKE):
+                    bindings = tuple(value.split("|"))
+                    texts = tuple(argument.value for argument in action.arguments[1:])
+                    if len(bindings) != 2 or any(contains_secret(text) for text in texts):
+                        return failure("windows_form_input_invalid")
+                    if key == _FIELD_COPY:
+                        selected = self.device.copy_foreground_field(bindings, admit=authorize_selection)
+                    elif key == FOREGROUND_INVOKE:
+                        selected = self.device.invoke_foreground_button(bindings, texts[0], admit=authorize_selection)
+                    else:
+                        selected = self.device.write_foreground_form(bindings, texts, admit=authorize_selection)
+                elif key == _BOX_CHECK:
+                    selected = self.device.check_foreground_box(value, admit=authorize_selection)
+                elif key == MENU_EXPAND:
+                    selected = self.device.expand_foreground_menu(value, admit=authorize_selection)
+                else:
+                    selected = self.device.select_foreground_item(value, admit=authorize_selection)
+                if not attempted or not selected or selected != admitted_target:
+                    return failure("windows_selection_unverified", uncertain=attempted)
+                return success(True, selected)
+            if key == _FOREGROUND_READ:
+                if value != "foreground":
+                    return failure("windows_scope_unsupported")
+                tree = self.device.observe_foreground_controls()
+                if not tree.complete or not tree.controls:
+                    return failure("windows_controls_unverified")
+                if cancelled.is_set():
+                    return failure("windows_cancelled")
+                # Only send a count across the Worker boundary. Never publish
+                # window titles, control names, IDs, values or password fields.
+                return success(sum(not item.offscreen and not item.password
+                                   for item in tree.controls[1:]))
             if key in ("clock.read", "date.read"):
                 if value != "local":
                     return failure("windows_zone_unsupported")
@@ -218,6 +494,10 @@ class WindowsWorker:
                 if monotonic() >= deadline or cancelled.wait(0.1):
                     break
             return failure("windows_window_state_unknown", uncertain=attempted)
+        except ForegroundSwitchDeclined:
+            if key == WINDOW_ACTIVATE and attempted:
+                return failure(SWITCH_FOCUS_REQUIRED)
+            return failure("windows_effect_unknown", uncertain=attempted)
         except (OSError, ValueError):
             if not attempted:
                 return failure("windows_read_failed")

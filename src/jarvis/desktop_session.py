@@ -2,13 +2,59 @@
 
 from collections import deque
 from concurrent.futures import Future
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from queue import Queue, SimpleQueue
 from threading import Event, Lock, RLock, Thread
 from uuid import uuid4
 
 from .conversation_view import Activity, Control, ConversationView, Message, Snapshot, Speaker
+from .request import Request, RequestSource, UIInput
+from .datapolicy import contains_secret
+from .windows_device import Window
+from .windows_worker import (FOREGROUND_FORM, FOREGROUND_SELECT, MENU_EXPAND, OPEN_SAVED_NOTEPAD, READ_CALCULATOR_RESULT,
+                             SAVE_NEW_TEXT, WINDOW_ACTIVATE)
 from .voice_input import VoiceInputError, capture, open_microphone
+
+
+FIND_VISIBLE_TEXT = "pc.find_visible_text"
+
+
+@dataclass(frozen=True)
+class DesktopWindowReturn:
+    request: Request
+    source_window: int
+
+
+@dataclass(frozen=True)
+class DesktopNewText:
+    request: Request
+    path: str = field(repr=False)
+    text: str = field(repr=False)
+
+
+@dataclass(frozen=True)
+class DesktopSavedNotepad:
+    request: Request
+    path: str = field(repr=False)
+    text: str = field(repr=False)
+    verify_stop: Event | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True)
+class DesktopCalculatorRead:
+    request: Request
+
+
+@dataclass(frozen=True)
+class DesktopTargetControl:
+    request: Request
+    source_window: int
+    stop: Event = field(repr=False)
+    labels: tuple[str, ...] = field(default=(), repr=False)
+    texts: tuple[str, ...] = field(default=(), repr=False)
+    target: Window | None = None
+    binding: str = field(default="", repr=False)
 
 
 class DesktopSession:
@@ -30,6 +76,9 @@ class DesktopSession:
         self._audio_busy = False
         self._revision = 0
         self._previous = None
+        self._saved_text = None
+        self._saved_open_requested = False
+        self._target_stop = self._target_choice = None
         self._voice_origin = self._text_origin = None
         self._microphone = self._output = None
         self.view = None
@@ -84,11 +133,122 @@ class DesktopSession:
         if self._closed.is_set() or self._busy or self._capture_stop is not None:
             return False
         request = self._text_origin.create(uuid4().hex, datetime.now(timezone.utc), text=text)
+        self._cancel_target()
         self._messages.append(Message(Speaker.USER, text))
         self._status = ""
         self._busy = True
         self._requests.put(request)
         return True
+
+    def _submit_control(self, capability, build_input):
+        if self._closed.is_set() or self._busy or self._capture_stop is not None:
+            return False
+        origin = replace(self._text_origin, source=RequestSource.UI)
+        request = origin.create(uuid4().hex, datetime.now(timezone.utc), ui=UIInput(capability))
+        item = build_input(request)
+        self._status = ""
+        self._busy = True
+        self._requests.put(item)
+        return True
+
+    def _return_to_notepad(self):
+        return self._submit_control(WINDOW_ACTIVATE, lambda request: DesktopWindowReturn(
+            request, int(self.root.wm_frame(), 0)))
+
+    def _read_calculator_result(self):
+        return self._submit_control(READ_CALCULATOR_RESULT, DesktopCalculatorRead)
+
+    def calculator_result(self, result):
+        self._events.put(("calculator_result", result))
+
+    def _save_new_text(self, path, text):
+        if not path or not text.strip() or len(text) > 512 or not text.isprintable():
+            return False
+        if not self._submit_control(SAVE_NEW_TEXT, lambda request: DesktopNewText(request, path, text)):
+            return False
+        self._offer_saved_text(None)
+        return True
+
+    def saved_text(self, path, text):
+        self._events.put(("saved_text", (path, text)))
+
+    def _offer_saved_text(self, saved):
+        self._saved_text = saved
+        self._saved_open_requested = False
+        if self.view is not None:
+            self.view.offer_saved_text(saved is not None)
+
+    def _open_saved_notepad(self):
+        if self._saved_text is None:
+            return False
+        path, text = self._saved_text
+        recheck = self._saved_open_requested
+        if not self._submit_control(OPEN_SAVED_NOTEPAD, lambda request: DesktopSavedNotepad(
+                request, path, text, self._closed if recheck else None)):
+            return False
+        self._saved_open_requested = True
+        if not recheck and self.view is not None:
+            self.view.offer_saved_text(True, verify_only=True)
+        return True
+
+    def _inspect_target(self, operation, label, texts=()):
+        if operation not in (FOREGROUND_SELECT, MENU_EXPAND, FOREGROUND_FORM, FIND_VISIBLE_TEXT):
+            return False
+        form = operation == FOREGROUND_FORM
+        labels = label if form else (label,)
+        if (type(labels) is not tuple or len(labels) != (2 if form else 1)
+                or any(type(name) is not str or not name.strip() or len(name) > 256 or not name.isprintable()
+                       for name in labels)
+                or type(texts) is not tuple or len(texts) != (2 if form else 0)
+                or any(type(value) is not str or not 1 <= len(value) <= 512 or not value.isprintable() for value in texts)
+                or form and labels[0] == labels[1]
+                or operation == FIND_VISIBLE_TEXT and (len(labels[0]) > 160 or contains_secret(labels[0]))):
+            return False
+        stop = Event()
+        source = int(self.root.wm_frame(), 0)
+        if not self._submit_control(operation, lambda request:
+                                    DesktopTargetControl(request, source, stop, labels=labels, texts=texts)):
+            return False
+        self._cancel_target()
+        self._target_stop = stop
+        self.view.offer_target("", cancellable=True)
+        self._status = ("8 saniye içinde arama sonuçlarının bulunduğu Dosya Gezgini penceresine geç."
+                        if operation == FOREGROUND_SELECT else
+                        "8 saniye içinde menünün bulunduğu pencereye geç." if operation == MENU_EXPAND else
+                        "8 saniye içinde okunacak pencereye geç." if operation == FIND_VISIBLE_TEXT else
+                        "8 saniye içinde formun bulunduğu pencereye geç.")
+        return True
+
+    def _confirm_target(self):
+        if self._target_choice is None or self._target_stop is None:
+            return False
+        operation, target, binding, texts = self._target_choice
+        stop = self._target_stop
+        source = int(self.root.wm_frame(), 0)
+        if not self._submit_control(operation, lambda request:
+                                    DesktopTargetControl(request, source, stop, texts=texts, target=target, binding=binding)):
+            return False
+        self._target_choice = None
+        self.view.offer_target("", cancellable=True)
+        self._status = "8 saniye içinde aynı hedef pencereye dön."
+        return True
+
+    def _cancel_target(self):
+        if self._target_stop is not None:
+            self._target_stop.set()
+            self._target_stop = self._target_choice = None
+            if self.view is not None:
+                self.view.offer_target("", cancellable=False)
+            self._status = "Masaüstü işlemi iptal edildi."
+
+    def target_observed(self, stop, choice=None, preview=""):
+        self._events.put(("target_observed", (stop, choice, preview)))
+
+    def target_finished(self, stop):
+        self._events.put(("target_finished", stop))
+
+    def local_effect_allowed(self):
+        return not self._closed.is_set()
 
     def _capture(self, stop, ready):
         rec, sd, device = self._microphone
@@ -114,6 +274,7 @@ class DesktopSession:
         if control is Control.BEGIN_CAPTURE:
             if self._microphone is None or self._busy or self._capture_stop is not None:
                 return
+            self._cancel_target()
             self._capture_stop, self._capture_ready = Event(), Event()
             self._capture_thread = Thread(target=self._capture, daemon=True,
                                           args=(self._capture_stop, self._capture_ready))
@@ -159,6 +320,8 @@ class DesktopSession:
 
     def close(self):
         self._closed.set()
+        if self._target_stop is not None:
+            self._target_stop.set()
         with self._confirmation_lock:
             decision = self._confirmation
         if decision is not None:
@@ -178,7 +341,11 @@ class DesktopSession:
             self._text_origin, self._voice_origin, self._output, self._microphone, history = value
             self.view = ConversationView(
                 self.root, profile_id=self._text_origin.profile_id, session_id=self._text_origin.session_id,
-                submit=self._submit, control=self._control,
+                submit=self._submit, control=self._control, return_to_notepad=self._return_to_notepad,
+                save_new_text=self._save_new_text, read_calculator_result=self._read_calculator_result,
+                open_saved_notepad=self._open_saved_notepad,
+                inspect_target=self._inspect_target, confirm_target=self._confirm_target,
+                cancel_target=self._cancel_target,
             )
             self.view.frame.pack(fill="both", expand=True)
             for turn in history:
@@ -186,6 +353,29 @@ class DesktopSession:
                     self._messages.append(Message(Speaker.USER, turn.request.text))
                 if turn.reply:
                     self._messages.append(Message(Speaker.JARVIS, turn.reply))
+        elif code == "saved_text":
+            if not self._closed.is_set():
+                self._offer_saved_text(value)
+        elif code == "target_observed":
+            self._busy = False
+            stop, choice, preview = value
+            if stop is self._target_stop and not self._closed.is_set():
+                self._target_choice = choice
+                if choice is None:
+                    self._target_stop = None
+                self.view.offer_target(preview, cancellable=choice is not None)
+                self._status = ("Jarvis’e dön ve doğru pencereyse seçimi onayla." if choice is not None
+                                else "Tek bir hedef doğrulanamadı. İşlem yapılmadı.")
+        elif code == "target_finished":
+            if value is self._target_stop and not self._closed.is_set():
+                self._target_stop = self._target_choice = None
+                self.view.offer_target("", cancellable=False)
+        elif code == "calculator_result":
+            self._busy = False
+            if not self._closed.is_set() and self.view is not None:
+                self.view.offer_calculator_result(value)
+                self._status = ("Hesap Makinesi sonucu do\u011frulanamad\u0131." if value is None
+                                else "Hesap sonucu al\u0131nd\u0131. Hen\u00fcz kaydedilmedi.")
         elif code == "result":
             self._messages.append(Message(Speaker.JARVIS, value))
         elif code == "after_render":
