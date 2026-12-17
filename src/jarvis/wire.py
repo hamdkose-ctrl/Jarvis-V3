@@ -36,7 +36,7 @@ SCHEMA_VERSION = 1
 BRAIN_PAYLOAD_ORDER = (
     "intent", "kind", "relation", "task_shape", "memory_question", "memory_target",
     "recall_context", "local_effect", "domain_id", "expert_id", "references",
-    "missing_fields", "action", "reply",
+    "missing_fields", "action", "plan_seed", "reply",
 )
 _MESSAGE_KINDS = {
     Request: "request",
@@ -244,7 +244,7 @@ def _proposal_payload(raw, kind, cls, request):
     names = [item.name for item in fields(cls) if item.name != "request"]
     payload = _payload(raw, kind)
     if cls is BrainDecision and type(payload) is dict:
-        payload = {"local_effect": None, "recall_context": False, "memory_target": None, **payload}
+        payload = {"local_effect": None, "recall_context": False, "memory_target": None, "plan_seed": None, **payload}
     # Correlation is the trusted caller's binding, not model evidence: an echoed id
     # is optional, and a wrong one is still rejected instead of being rewritten.
     expected = set(names)
@@ -296,6 +296,7 @@ def decode_brain_decision(raw: str, *, request: Request, hub: CapabilityHub,
         task_shape=_optional(lambda value: _enum(TaskShape, value)),
         references=_references, missing_fields=lambda value: _array(value, lambda item: item),
         action=_optional(_action),
+        plan_seed=_optional(_action),
         local_effect=_optional(lambda value: _record(LocalEffect, value)),
         memory_target=_optional(lambda value: _record(MemoryTarget, value)),
     )
@@ -312,8 +313,9 @@ def decode_brain_decision(raw: str, *, request: Request, hub: CapabilityHub,
                    and (decision.expert_id is None or card.expert_id == decision.expert_id)
                    for card in hub.cards()):
             raise ValueError("unknown domain or expert")
-    if decision.action is not None:
-        entry = _validate_action(decision.action, hub, known)
+    action = decision.action if decision.plan_seed is None else decision.plan_seed
+    if action is not None:
+        entry = _validate_action(action, hub, known)
         if ((decision.domain_id is not None and decision.domain_id != entry.domain_id)
                 or (decision.expert_id is not None and decision.expert_id != entry.expert_id)):
             raise ValueError("action domain or expert mismatch")

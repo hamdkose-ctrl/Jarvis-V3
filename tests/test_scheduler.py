@@ -15,11 +15,11 @@ from uuid import uuid4
 from jarvis.core import Instruction, ArtifactEvidence, effect_target
 from jarvis.core_goals import AttemptStatus, EffectStatus, GoalConflict, GoalResolution, describe_resolution
 from jarvis.core_goals import GoalCore, GoalState, GoalStep
-from jarvis.capability import Capability, CapabilityHub, EffectKind, Support, ValueKind
+from jarvis.capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
 from jarvis.catalog import Catalog, CatalogEntry
 from jarvis.paths import ProfilePaths
 from jarvis.worker import WorkerResult
-from jarvis.decision import ActionProposal, BrainDecision, DecisionKind, GoalRelation, TaskShape
+from jarvis.decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape
 from jarvis.planning import PlanProposal, PlanStep, StepInput
 from jarvis.request import ContextReference, RequestOrigin, RequestSource
 from jarvis.resource_probe import (ResourceSnapshot, WindowsResourceProbe, NvidiaResourceProbe,
@@ -474,6 +474,60 @@ asyncio.run(work())
             self.assertEqual(reopened.read(state.identity.goal_id, self.conv, request,
                                            origin=self.origin), recovered)
 
+    async def test_artifact_dependency_is_bound_only_after_verified_read(self):
+        reference = ContextReference("artifact", uuid4().hex)
+        source = self.root / "read_a"
+        producer = replace(self.catalog.hub.get("read_a"), result_kind=ValueKind.REFERENCE)
+        consumer = replace(self.catalog.hub.get("read_b"),
+                           arguments=(ArgumentSpec("document", ValueKind.REFERENCE),))
+        def bind(request, action):
+            if action.capability_id == "read_b":
+                expected = (Argument("document", reference),)
+                return Instruction(request, action) if action.arguments == expected else None
+            return fixture_binding(request, action)
+
+        self.catalog = replace(self.catalog, hub=CapabilityHub((producer, consumer)), bind_input=bind)
+
+        for verified in (True, False):
+            with self.subTest(verified=verified):
+                consumed = []
+                class Produce:
+                    async def run(self, auth, *, correlation):
+                        return fixture_result(auth, correlation, reference)
+                class Consume:
+                    async def run(self, auth, *, correlation):
+                        self_ref = auth.proposal.arguments[0].value
+                        consumed.append((self_ref, auth.scope.available_references))
+                        return fixture_result(auth, correlation, "checked")
+
+                def verify(auth, result):
+                    if not verified:
+                        return False
+                    return ArtifactEvidence(result.value, auth.request.owner_id, auth.request.profile_id,
+                                            auth.request.request_id, str(source), "fixture-version")
+
+                self.workers = {"read_a": Produce(), "read_b": Consume()}
+                self.verifiers = {"read_a": verify, "read_b": lambda auth, result: result.value == "checked"}
+                request = self.origin.create(uuid4().hex, datetime.now(timezone.utc), text="Test dosyasini dogrula")
+                decision = BrainDecision(request, DecisionKind.TASK, "Oku", GoalRelation.NEW, task_shape=TaskShape.LONG)
+                state = self.core.resolve(decision, self.conv, origin=self.origin, cards=()).state
+                first = PlanStep(uuid4().hex, ActionProposal("read_a"), "Read", "Verified")
+                second = PlanStep(uuid4().hex, ActionProposal("read_b"), "Verify", "Checked",
+                                  dependencies=(first.step_id,), inputs=(StepInput("document", first.step_id),))
+                plan = PlanProposal(state.identity, state.version, TaskShape.LONG, request.request_id,
+                                    steps=(first, second))
+                literal = replace(second, inputs=(), action=ActionProposal(
+                    "read_b", (Argument("document", reference),)))
+                with self.assertRaises(ValueError):
+                    self.core.install_plan(replace(plan, steps=(first, literal)), request, self.conv,
+                                           origin=self.origin, catalog=self.catalog)
+                state = self.core.install_plan(plan, request, self.conv, origin=self.origin, catalog=self.catalog)
+                final = await self.scheduler.run_ready_reads(state.identity, request, self.conv, origin=self.origin, requirements=lambda _: ((), ()),
+                    catalog=self.catalog, workers=self.workers, verifiers=self.verifiers)
+                self.assertEqual(consumed, [(reference, (reference,))] if verified else [])
+                self.assertEqual(final.lifecycle, GoalLifecycle.SUCCEEDED if verified else GoalLifecycle.FAILED)
+                self.assertEqual(self.origin.available_references, ())
+
     async def test_verified_artifact_is_persisted_with_goal_and_provenance(self):
         from hashlib import sha256
         ref = ContextReference("artifact", uuid4().hex)
@@ -769,6 +823,63 @@ with profile_owner(profile):
         self.assertEqual(already_set.lifecycle, GoalLifecycle.SUCCEEDED)
         self.assertEqual(already_set.steps[0].observed, 26)
         self.assertEqual(len(device.writes), 1)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows file API")
+    async def test_windows_document_plan_opens_only_the_file_chosen_for_save(self):
+        from unittest.mock import patch
+        from jarvis.windows_device import WindowsDevice
+        from jarvis.windows_worker import SAVE_NEW_TEXT, OPEN_SAVED_NOTEPAD, WindowsWorker
+
+        for mode in ("chosen", "unapproved", "substituted", "literal_identity", "no_approval", "wrong_token"):
+            with self.subTest(mode=mode):
+                dest = self.root.resolve() / (mode + ".txt")
+                chosen = self.root.resolve() / "different.txt" if mode == "unapproved" else dest
+                display = "Synthetic document 481529"
+                request = self.origin.create(uuid4().hex, datetime.now(timezone.utc), text="Save and open the test file")
+                state = self.core.resolve(BrainDecision(request, DecisionKind.TASK, "Save and open",
+                    GoalRelation.NEW, task_shape=TaskShape.LONG), self.conv, origin=self.origin, cards=()).state
+                token = uuid4().hex
+                values = (Argument("path", str(dest)), Argument("text", token))
+                save = PlanStep(uuid4().hex, ActionProposal(SAVE_NEW_TEXT, values), "Save", "Verified file")
+                requested_open = ((Argument("path", str(dest.with_name("wrong.txt"))), values[1])
+                                  if mode == "substituted" else values)
+                identity_input = (StepInput("saved_identity", save.step_id),)
+                if mode == "literal_identity":
+                    requested_open += (Argument("saved_identity", "a" * 64),)
+                    identity_input = ()
+                opening = PlanStep(uuid4().hex, ActionProposal(OPEN_SAVED_NOTEPAD, requested_open), "Open", "Verified tab",
+                                   dependencies=(save.step_id,), inputs=identity_input)
+                plan = PlanProposal(state.identity, state.version, TaskShape.LONG, request.request_id, steps=(save, opening))
+                device = WindowsDevice()
+                worker = WindowsWorker(device)
+
+                catalog = worker.typed_catalog
+                state = self.core.install_plan(plan, request, self.conv, origin=self.origin, catalog=catalog)
+                session = SchedulerSession(self.core, catalog=catalog, workers=worker.registry,
+                                           verifiers=worker.verifiers, report=lambda _: None)
+                with (patch("jarvis.windows_device._handoff_notepad", return_value=True) as handoff,
+                      patch.object(device, "_verify_notepad_path") as proof):
+                    if mode == "no_approval":
+                        session.submit(state, request, self.conv, origin=self.origin)
+                        submitted = False
+                    else:
+                        submitted = session.submit_document(state, request, self.conv, origin=self.origin,
+                            approved_path=str(chosen), approved_text=display,
+                            document_token=uuid4().hex if mode == "wrong_token" else token)
+                    await asyncio.to_thread(session.close)
+                final = self.current(request, state)
+                self.assertEqual(submitted, mode == "chosen")
+                self.assertEqual(handoff.call_count, int(mode == "chosen"))
+                self.assertEqual(proof.call_count, int(mode == "chosen"))
+                self.assertEqual(dest.exists(), mode == "chosen")
+                self.assertFalse(worker._document_inputs)
+                self.assertNotIn(display, tuple(arg.value for step in final.current_plan.steps for arg in step.action.arguments))
+                if mode == "chosen":
+                    self.assertEqual(final.lifecycle, GoalLifecycle.SUCCEEDED)
+                    self.assertEqual(dest.read_bytes(), display.encode("utf-8"))
+                    self.assertEqual(final.steps[0].observed, device._saved_file_identity(dest.stat()))
+                    handoff.assert_called_once_with(dest)
+                self.assertFalse(dest.with_name("wrong.txt").exists())
 
     async def test_desktop_session_applies_only_an_approved_current_volume_step(self):
         from jarvis.decision import Argument

@@ -35,7 +35,7 @@ _EXAMPLE_PAYLOAD = {
     "task_shape": None, "memory_question": False, "memory_target": None,
     "recall_context": False, "local_effect": None, "domain_id": None,
     "expert_id": None, "references": [], "missing_fields": [],
-    "action": None, "reply": "kullanıcıya yanıt",
+    "action": None, "plan_seed": None, "reply": "kullanıcıya yanıt",
 }
 JSON_SHAPE = json.dumps({
     "schema_version": 1, "kind": "brain_decision",
@@ -169,6 +169,20 @@ def system_prompt(catalog: Catalog, context: ConversationContext, *, include_exa
         ))
     if not any(cap.support is Support.SUPPORTED for cap in capabilities.values()):
         lines.append("Eylem kartı yok: domain_id, expert_id, action=null.")
+    if "pc.preview_menu" in capabilities:
+        lines.append("Menü veya form önizlemesinde etiketleri ve değerleri son kullanıcı cümlesinden "
+                     "aynen kopyala; eksikse sor. Önizleme izin veya yürütme değildir.")
+    if "pc.read_calculator_result" in capabilities:
+        lines.append(
+            "Yeni bir g\u00f6revde Hesap Makinesi ekran sonucunu yeni metin dosyas\u0131na kaydetme "
+            "ve o dosyay\u0131 Not Defteri'nde a\u00e7ma birlikte a\u00e7\u0131k\u00e7a istenmi\u015fse "
+            'task_shape=long, action=null ve plan_seed={"capability_id":"pc.read_calculator_result",'
+            '"arguments":[{"name":"scope","value":"calculator_document"}]} d\u00f6nd\u00fcr. '
+            "Bu bir yerel plan ba\u015flang\u0131c\u0131d\u0131r, izin de\u011fildir; dosya yolunu veya "
+            "ekran de\u011ferini uydurma. Di\u011fer t\u00fcm g\u00f6revlerde plan_seed=null."
+        )
+    else:
+        lines.append("Yerel belge planı kartı yok: plan_seed=null.")
     if context.selected_references or context.available_references:
         lines.append('references yalnız kind ve reference_id alanlı JSON nesnelerinin dizisidir. '
                      'Düz metin veya tek başına kimlik geçersizdir. İstek bir kaynağa işaret ediyorsa '

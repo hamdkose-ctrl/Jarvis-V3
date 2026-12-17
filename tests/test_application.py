@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from io import StringIO
 import os
 import queue
@@ -447,6 +447,645 @@ raise SystemExit(app.main())
         self.assertEqual(calls, ["Sesi kapatma"])
         self.assertIn("JARVIS ses çıkışı kullanılamıyor.", stdout.getvalue())
         self.assertIn("Anladım.", stdout.getvalue())
+
+    def test_typed_foreground_write_reads_text_from_stdin_without_storing_it(self):
+        from jarvis.__main__ import main
+        from jarvis.windows_worker import WindowsWorker
+
+        visible = {entry.entry_id for entry in WindowsWorker.catalog.cards()}
+        self.assertTrue(visible.isdisjoint({
+            "pc.identify_foreground_field", "pc.write_foreground_field",
+            "pc.identify_foreground_item", "pc.select_foreground_item",
+        }))
+        written = []
+        text = "Sentetik \u0130stanbul 731"
+
+        def write(binding, value, *, admit):
+            self.assertEqual(binding, "a" * 64 + ":fixture-field")
+            self.assertTrue(admit("fixture:bound-window-field"))
+            written.append(value)
+            return "fixture:bound-window-field"
+
+        out = StringIO()
+        with patch.dict(os.environ, {"LOCALAPPDATA": self.temp.name}), redirect_stdout(out), \
+                patch("sys.stdin", StringIO(text + "\n")), \
+                patch("sys.argv", ["jarvis", "--control", "pc.write_foreground_field",
+                                   "a" * 64 + ":fixture-field"]), \
+                patch("jarvis.windows_worker.desktop_effect_reservation", side_effect=lambda: nullcontext(True)), \
+                patch("jarvis.__main__.WindowsDevice") as device:
+            device.return_value.write_foreground_field.side_effect = write
+            self.assertEqual(main(), 0)
+        self.assertEqual(written, [text])
+        self.assertNotIn(text, out.getvalue())
+        for file in self.root.rglob("*"):
+            if file.is_file():
+                raw = file.read_bytes()
+                self.assertNotIn(text.encode("utf-8"), raw)
+                self.assertNotIn(text.encode("utf-16-le"), raw)
+
+
+    def test_typed_foreground_selection_requires_live_admission_and_verified_result(self):
+        from jarvis.__main__ import main
+        from jarvis.core_goals import GoalCore
+
+        for switched in (False, True):
+            with self.subTest(switched=switched), tempfile.TemporaryDirectory() as isolated:
+                out = StringIO()
+                target = "fixture:bound-window-item"
+                admitted = []
+                originals = GoalCore.admit_direct
+
+                def gate(core, auth, conversation, endpoint):
+                    admitted.append(endpoint)
+                    return originals(core, auth, conversation, endpoint)
+
+                def choose(item, *, admit):
+                    self.assertEqual(item, "a" * 64 + ":fixture-item")
+                    self.assertTrue(admit(target))
+                    if switched:
+                        raise OSError("focus changed after admission")
+                    return target
+
+                with patch.dict(os.environ, {"LOCALAPPDATA": isolated}), redirect_stdout(out), \
+                        patch("sys.argv", ["jarvis", "--control", "pc.select_foreground_item", "a" * 64 + ":fixture-item"]), \
+                        patch("jarvis.windows_worker.desktop_effect_reservation", side_effect=lambda: nullcontext(True)), \
+                patch("jarvis.__main__.WindowsDevice") as device, \
+                        patch.object(GoalCore, "admit_direct", new=gate):
+                    device.return_value.select_foreground_item.side_effect = choose
+                    self.assertEqual(main(), 1 if switched else 0)
+                    device.return_value.select_foreground_item.assert_called_once()
+                self.assertEqual(admitted, [target])
+                self.assertEqual("pc.select_foreground_item; g\u00f6zlenen=True" in out.getvalue(), not switched)
+
+
+    def test_typed_foreground_expand_requires_verified_menu_state(self):
+        from jarvis.__main__ import main
+        from jarvis.windows_worker import WindowsWorker
+
+        key = "pc.expand_foreground_menu"
+        identify = "pc.identify_foreground_menu"
+        binding = "1000." + "a" * 64 + ":fixture-menu"
+        cards = {entry.entry_id for entry in WindowsWorker.catalog.cards()}
+        self.assertTrue(cards.isdisjoint({key, identify}))
+        for outcome in ("verified", "uncertain", "not_admitted"):
+            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as isolated:
+                out = StringIO()
+                target = "fixture:bound-window-menu"
+
+                def expand(value, *, admit):
+                    self.assertEqual(value, binding)
+                    if outcome == "not_admitted":
+                        return target
+                    self.assertTrue(admit(target))
+                    if outcome == "uncertain":
+                        raise OSError("menu state unchanged")
+                    return target
+
+                with patch.dict(os.environ, {"LOCALAPPDATA": isolated}), redirect_stdout(out), \
+                        patch("sys.argv", ["jarvis", "--control", key, binding]), \
+                        patch("jarvis.windows_worker.desktop_effect_reservation",
+                              side_effect=lambda: nullcontext(True)), \
+                        patch("jarvis.__main__.WindowsDevice") as device:
+                    device.return_value.expand_foreground_menu.side_effect = expand
+                    self.assertEqual(main(), 0 if outcome == "verified" else 1)
+                    device.return_value.expand_foreground_menu.assert_called_once()
+                self.assertEqual(key + "; g\u00f6zlenen=True" in out.getvalue(), outcome == "verified")
+
+    def test_typed_checkbox_requires_live_admission_and_observed_state(self):
+        from jarvis.__main__ import main
+        from jarvis.windows_worker import WindowsWorker
+
+        key = "pc.check_foreground_box"
+        self.assertTrue({e.entry_id for e in WindowsWorker.catalog.cards()}.isdisjoint(
+            {key, "pc.identify_foreground_box"}))
+        binding = "1000." + "a" * 64 + ":fixture-box"
+        for verified in (True, False):
+            with self.subTest(key=key, verified=verified), tempfile.TemporaryDirectory() as isolated:
+                out = StringIO()
+
+                def check(value, *, admit):
+                    self.assertEqual(value, binding)
+                    target = "fixture:bound-checkbox"
+                    self.assertTrue(admit(target))
+                    self.assertFalse(admit(target))
+                    if not verified:
+                        raise OSError("checkbox state not observed")
+                    return target
+
+                with patch.dict(os.environ, {"LOCALAPPDATA": isolated}), redirect_stdout(out), \
+                        patch("sys.argv", ["jarvis", "--control", key, binding]), \
+                        patch("jarvis.windows_worker.desktop_effect_reservation",
+                              side_effect=lambda: nullcontext(True)), \
+                        patch("jarvis.__main__.WindowsDevice") as device:
+                    device.return_value.check_foreground_box.side_effect = check
+                    self.assertEqual(main(), 0 if verified else 1)
+                    device.return_value.check_foreground_box.assert_called_once()
+                self.assertEqual(key + "; g\u00f6zlenen=True" in out.getvalue(), verified)
+
+    def test_typed_form_never_reports_unverified_fields_or_persists_values(self):
+        from jarvis.__main__ import main
+        from jarvis.windows_worker import WindowsWorker
+
+        key = "pc.write_foreground_form"
+        values = ("Synthetic first 731", "Synthetic second 541")
+        self.assertNotIn(key, {e.entry_id for e in WindowsWorker.catalog.cards()})
+        binding = ("1000." + "a" * 64 + ":first", "1000." + "b" * 64 + ":second")
+
+        for verified in (True, False):
+            with self.subTest(verified=verified), tempfile.TemporaryDirectory() as isolated:
+                out = StringIO()
+
+                def fill(bindings, texts, *, admit):
+                    self.assertEqual(bindings, binding)
+                    self.assertEqual(texts, values)
+                    target = "fixture:two-fields"
+                    self.assertTrue(admit(target))
+                    if not verified:
+                        raise OSError("second field outcome unverified")
+                    return target
+
+                with patch.dict(os.environ, {"LOCALAPPDATA": isolated}), redirect_stdout(out), \
+                        patch("sys.stdin", StringIO("\n".join(values) + "\n")), \
+                        patch("sys.argv", ["jarvis", "--control", key, "|".join(binding)]), \
+                        patch("jarvis.windows_worker.desktop_effect_reservation",
+                              side_effect=lambda: nullcontext(True)), \
+                        patch("jarvis.__main__.WindowsDevice") as device:
+                    device.return_value.write_foreground_form.side_effect = fill
+                    self.assertEqual(main(), 0 if verified else 1)
+                self.assertEqual(key + "; g\u00f6zlenen=True" in out.getvalue(), verified)
+                for text in values:
+                    self.assertNotIn(text, out.getvalue())
+                    for file in Path(isolated).rglob("*"):
+                        if file.is_file():
+                            raw = file.read_bytes()
+                            self.assertNotIn(text.encode(), raw)
+                            self.assertNotIn(text.encode("utf-16-le"), raw)
+
+    def test_typed_field_copy_binds_both_endpoints_and_reports_only_verification(self):
+        from jarvis.__main__ import main
+        from jarvis.windows_worker import WindowsWorker
+
+        key = "pc.copy_foreground_field"
+        self.assertNotIn(key, {e.entry_id for e in WindowsWorker.catalog.cards()})
+        bindings = ("1000." + "a" * 64 + ":source", "1000." + "b" * 64 + ":destination")
+
+        for verified in (True, False):
+            with self.subTest(verified=verified), tempfile.TemporaryDirectory() as isolated:
+                out = StringIO()
+
+                def copy(endpoints, *, admit):
+                    self.assertEqual(endpoints, bindings)
+                    target = "fixture:copy-source-and-destination"
+                    self.assertTrue(admit(target))
+                    if not verified:
+                        raise OSError("destination not verified")
+                    return target
+
+                with patch.dict(os.environ, {"LOCALAPPDATA": isolated}), redirect_stdout(out), \
+                        patch("sys.stdin", StringIO()), \
+                        patch("sys.argv", ["jarvis", "--control", key, "|".join(bindings)]), \
+                        patch("jarvis.windows_worker.desktop_effect_reservation",
+                              side_effect=lambda: nullcontext(True)), \
+                        patch("jarvis.__main__.WindowsDevice") as device:
+                    device.return_value.copy_foreground_field.side_effect = copy
+                    self.assertEqual(main(), 0 if verified else 1)
+                self.assertEqual(key + "; g\u00f6zlenen=True" in out.getvalue(), verified)
+
+    def test_typed_button_only_succeeds_with_bound_verified_result(self):
+        from jarvis.__main__ import main
+        from jarvis.windows_worker import WindowsWorker
+
+        key = "pc.invoke_foreground_button"
+        bindings = ("1000." + "a" * 64 + ":button", "1000." + "b" * 64 + ":result")
+        self.assertNotIn(key, {entry.entry_id for entry in WindowsWorker.catalog.cards()})
+        for verified in (True, False):
+            with self.subTest(verified=verified), tempfile.TemporaryDirectory() as isolated:
+                out = StringIO()
+
+                def invoke(endpoints, expected, *, admit):
+                    self.assertEqual(endpoints, bindings)
+                    self.assertEqual(expected, "Synthetic 731")
+                    endpoint = "fixture:button-and-result"
+                    self.assertTrue(admit(endpoint))
+                    if not verified:
+                        raise OSError("no result change")
+                    return endpoint
+
+                with patch.dict(os.environ, {"LOCALAPPDATA": isolated}), redirect_stdout(out), \
+                        patch("sys.stdin", StringIO("Synthetic 731\n")), \
+                        patch("sys.argv", ["jarvis", "--control", key, "|".join(bindings)]), \
+                        patch("jarvis.windows_worker.desktop_effect_reservation",
+                              side_effect=lambda: nullcontext(True)), \
+                        patch("jarvis.__main__.WindowsDevice") as device:
+                    device.return_value.invoke_foreground_button.side_effect = invoke
+                    self.assertEqual(main(), 0 if verified else 1)
+                self.assertEqual(key + "; g\u00f6zlenen=True" in out.getvalue(), verified)
+                self.assertNotIn("Synthetic 731", out.getvalue())
+
+    @unittest.skipUnless(os.name == "nt", "Windows file API")
+    def test_typed_save_new_text_verifies_file_and_refuses_overwrite(self):
+        from jarvis.__main__ import main
+        from jarvis.windows_worker import WindowsWorker
+
+        capability = "pc.save_new_text"
+        text = "Sentetik \u00e7i\u00e7ek 731"
+        self.assertNotIn(capability, {item.entry_id for item in WindowsWorker.catalog.cards()})
+        with tempfile.TemporaryDirectory() as isolated:
+            dest = Path(isolated) / "controlled.txt"
+            with patch.dict(os.environ, {"LOCALAPPDATA": isolated}):
+                for value, status in ((text, 0), ("replacement", 1)):
+                    out = StringIO()
+                    with redirect_stdout(out), patch("sys.stdin", StringIO(value + "\n")), \
+                            patch("sys.argv", ["jarvis", "--control", capability, str(dest)]):
+                        self.assertEqual(main(), status)
+                    self.assertEqual(dest.read_bytes(), text.encode("utf-8"))
+                    self.assertNotIn(value, out.getvalue())
+            for record in Path(isolated).rglob("*"):
+                if record.is_file() and record != dest:
+                    self.assertNotIn(text.encode("utf-8"), record.read_bytes())
+
+    @unittest.skipUnless(os.name == "nt", "Windows file API")
+    def test_save_new_text_requires_live_admission_and_rejects_invalid_targets(self):
+        from jarvis.windows_device import WindowsDevice
+
+        device = WindowsDevice()
+        with tempfile.TemporaryDirectory() as isolated:
+            base = Path(isolated)
+            dest = base / "not-created.txt"
+            admitted = []
+            def deny(target):
+                admitted.append(target)
+                return False
+            try:
+                device.save_new_text(str(dest), "text", admit=deny)
+            except OSError:
+                # Preserve the native failing frame if path setup failed before admission.
+                if not admitted:
+                    raise
+            else:
+                self.fail("denied file creation must fail")
+            self.assertEqual(admitted, [str(dest)])
+            self.assertFalse(dest.exists())
+            for path in ("relative.txt", str(base / ".." / "escaped.txt"),
+                         str(base / "CON.txt"), str(base / "a:stream.txt"),
+                         str(base / "executable.exe"), str(base / "missing" / "leaf.txt")):
+                with self.subTest(path=path), self.assertRaises((ValueError, OSError)):
+                    device.save_new_text(path, "text", admit=deny)
+            self.assertEqual(admitted, [str(dest)])
+            self.assertEqual(list(base.iterdir()), [])
+
+    @unittest.skipUnless(os.name == "nt", "Windows file API")
+    def test_typed_existing_text_checks_expected_bytes_without_disclosing_read_content(self):
+        from jarvis.__main__ import main
+        from jarvis.windows_worker import WindowsWorker
+
+        action = "pc.verify_text_file"
+        text = "Deneme \u0131\u015f\u0131k 582"
+        self.assertNotIn(action, {item.entry_id for item in WindowsWorker.catalog.cards()})
+        with tempfile.TemporaryDirectory() as isolated:
+            root = Path(isolated)
+            dest, other = root / "selected.txt", root / "other.txt"
+            dest.write_bytes(text.encode("utf-8"))
+            other.write_bytes(b"unrelated")
+            for path, expected, status in ((dest, text, 0), (dest, "incorrect", 1),
+                                           (other, text, 1), (root / "absent.txt", text, 1)):
+                out = StringIO()
+                with patch.dict(os.environ, {"LOCALAPPDATA": isolated}), redirect_stdout(out), \
+                        patch("sys.stdin", StringIO(expected + "\n")), \
+                        patch("sys.argv", ["jarvis", "--control", action, str(path)]):
+                    try:
+                        observed = main()
+                    except SystemExit as error:
+                        observed = error.code
+                    self.assertEqual(observed, status)
+                self.assertNotIn(text, out.getvalue())
+                self.assertNotIn("unrelated", out.getvalue())
+            self.assertEqual(dest.read_bytes(), text.encode("utf-8"))
+            self.assertEqual(other.read_bytes(), b"unrelated")
+            for record in root.rglob("*"):
+                if record.is_file() and record not in (dest, other):
+                    self.assertNotIn(text.encode("utf-8"), record.read_bytes())
+
+    def test_typed_packaged_app_receipt_requires_verified_identity(self):
+        from jarvis.__main__ import main
+        from jarvis.windows_worker import WindowsWorker
+
+        capability = "pc.verify_foreground_app"
+        self.assertNotIn(capability, {entry.entry_id for entry in WindowsWorker.catalog.cards()})
+        for verified in (True, False):
+            with tempfile.TemporaryDirectory() as isolated, \
+                    patch.dict(os.environ, {"LOCALAPPDATA": isolated}), redirect_stdout(StringIO()), \
+                    patch("sys.argv", ["jarvis", "--control", capability, "notepad"]), \
+                    patch("jarvis.__main__.WindowsDevice") as cls:
+                device = cls.return_value
+                if verified:
+                    device.verify_packaged_foreground.return_value = True
+                else:
+                    device.verify_packaged_foreground.side_effect = OSError("mismatched application")
+                self.assertEqual(main(), 0 if verified else 1)
+                device.verify_packaged_foreground.assert_called_once_with("notepad")
+                device.launch.assert_not_called()
+
+    def test_typed_calculator_display_verifies_without_disclosing_label(self):
+        from jarvis.__main__ import main
+        from jarvis.windows_worker import WindowsWorker
+
+        capability = "pc.verify_calculator_display"
+        label = "Synthetic Calculator result forty-two"
+        self.assertNotIn(capability, {entry.entry_id for entry in WindowsWorker.catalog.cards()})
+        for match in (True, False):
+            with tempfile.TemporaryDirectory() as isolated, \
+                    patch.dict(os.environ, {"LOCALAPPDATA": isolated}), redirect_stdout(StringIO()) as out, \
+                    patch("sys.stdin", StringIO(label + "\n")), \
+                    patch("sys.argv", ["jarvis", "--control", capability, "foreground"]), \
+                    patch("jarvis.__main__.WindowsDevice") as cls:
+                device = cls.return_value
+                if match:
+                    device.verify_calculator_display.return_value = True
+                else:
+                    device.verify_calculator_display.side_effect = OSError("test mismatch")
+                self.assertEqual(main(), 0 if match else 1)
+                device.verify_calculator_display.assert_called_once_with(label)
+                self.assertNotIn(label, out.getvalue())
+                for path in Path(isolated).rglob("*"):
+                    if path.is_file():
+                        self.assertNotIn(label.encode(), path.read_bytes())
+
+    def test_typed_calculator_digit_uses_one_guarded_effect_without_model_or_result_text(self):
+        from contextlib import nullcontext
+        from jarvis.__main__ import main
+        from jarvis.windows_worker import WindowsWorker
+
+        key = "pc.invoke_calculator_digit"
+        binding = "1|1000.101." + "a" * 64
+        label = "Synthetic result 1"
+        self.assertNotIn(key, {card.entry_id for card in WindowsWorker.catalog.cards()})
+        for verified in (True, False):
+            with self.subTest(verified=verified), tempfile.TemporaryDirectory() as isolated:
+                def native(value, expected, *, admit):
+                    self.assertEqual((value, expected), (binding, label))
+                    self.assertTrue(admit("calculator fixture"))
+                    self.assertFalse(admit("calculator fixture"))
+                    if not verified:
+                        raise OSError("wrong observed display")
+                    return "calculator fixture"
+
+                out = StringIO()
+                with patch.dict(os.environ, {"LOCALAPPDATA": isolated}), redirect_stdout(out), \
+                        patch("sys.stdin", StringIO(label + "\n")), \
+                        patch("sys.argv", ["jarvis", "--control", key, binding]), \
+                        patch("jarvis.windows_worker.desktop_effect_reservation",
+                              side_effect=lambda: nullcontext(True)), \
+                        patch("jarvis.__main__.WindowsDevice") as device:
+                    device.return_value.invoke_calculator_digit.side_effect = native
+                    self.assertEqual(main(), 0 if verified else 1)
+                    device.return_value.invoke_calculator_digit.assert_called_once()
+                self.assertNotIn(label, out.getvalue())
+                self.assertFalse(any(label.encode() in f.read_bytes() for f in Path(isolated).rglob("*")
+                                     if f.is_file()))
+
+
+    def test_typed_window_switch_obeys_verification_and_stays_out_of_brain(self):
+        from contextlib import nullcontext
+        from jarvis.__main__ import main
+        from jarvis.windows_worker import WindowsWorker
+
+        identify, activate = "pc.identify_switch_window", "pc.activate_window"
+        token = "1000.101." + "a" * 64
+        self.assertTrue({identify, activate}.isdisjoint(
+            entry.entry_id for entry in WindowsWorker.catalog.cards()))
+        for allowed in (True, False):
+            with tempfile.TemporaryDirectory() as isolated, \
+                    patch.dict(os.environ, {"LOCALAPPDATA": isolated}), redirect_stdout(StringIO()), \
+                    patch("jarvis.windows_worker.desktop_effect_reservation",
+                          side_effect=lambda: nullcontext(True)), \
+                    patch("jarvis.__main__.WindowsDevice") as cls:
+                device = cls.return_value
+                device.packaged_switch_token.return_value = token
+                with patch("sys.argv", ["jarvis", "--control", identify, "notepad"]):
+                    self.assertEqual(main(), 0)
+                device.packaged_switch_token.assert_called_once_with("notepad")
+
+                def native(binding, *, admit):
+                    self.assertEqual(binding, "notepad|" + token)
+                    self.assertTrue(admit("observed-window"))
+                    if not allowed:
+                        raise OSError("Windows declined")
+                    return "observed-window"
+
+                device.activate_packaged_window.side_effect = native
+                with patch("sys.argv", ["jarvis", "--control", activate, "notepad|" + token]):
+                    self.assertEqual(main(), 0 if allowed else 1)
+                device.activate_packaged_window.assert_called_once()
+
+    def test_cancellation_during_desktop_admission_prevents_native_effect(self):
+        from contextlib import nullcontext
+        from jarvis.__main__ import main
+        from jarvis.windows_worker import WindowsWorker
+
+        key = "pc.invoke_calculator_digit"
+        original = WindowsWorker._perform
+        invokes = []
+
+        def perform(worker, authorization, cancelled, correlation, admit=None):
+            def cancel_while_admitting(target):
+                accepted = admit(target)
+                self.assertIs(accepted, True)
+                cancelled.set()
+                return accepted
+
+            return original(worker, authorization, cancelled, correlation, cancel_while_admitting)
+
+        def native(value, expected, *, admit):
+            if not admit("synthetic button"):
+                raise OSError("cancelled before native effect")
+            invokes.append((value, expected))
+            return "synthetic button"
+
+        with tempfile.TemporaryDirectory() as isolated, \
+                patch.dict(os.environ, {"LOCALAPPDATA": isolated}), redirect_stdout(StringIO()), \
+                patch("sys.argv", ["jarvis", "--control", key, "1|1000.101." + "0" * 64]), \
+                patch("sys.stdin", StringIO("Synthetic 1\n")), \
+                patch("jarvis.windows_worker.desktop_effect_reservation",
+                      side_effect=lambda: nullcontext(True)), \
+                patch.object(WindowsWorker, "_perform", perform), \
+                patch("jarvis.__main__.WindowsDevice") as fixture:
+            fixture.return_value.invoke_calculator_digit.side_effect = native
+            self.assertEqual(main(), 1)
+        self.assertEqual(invokes, [])
+
+
+    def test_typed_switch_distinguishes_windows_denial_from_uncertain_effect(self):
+        from contextlib import nullcontext
+        from jarvis import windows_device as desktop
+        from jarvis.__main__ import main
+
+        key = "pc.activate_window"
+        token = "1000.101." + "a" * 64
+        device = desktop.WindowsDevice()
+        for stable, expected in ((True, "Windows pencereyi öne almadı"), (False, "etki belirsiz")):
+            with self.subTest(stable=stable), tempfile.TemporaryDirectory() as isolated:
+                # Only Windows' explicit False with unchanged source is known not to have switched.
+                from test_desktop_observation import observation
+                from dataclasses import replace
+                frame = replace(observation(), application_model_id=desktop.PACKAGED_APPLICATIONS["notepad"])
+                digest = device._switch_window_digest(1000, frame, frame.identity)
+                token = "1000.101." + digest
+                with patch.dict(os.environ, {"LOCALAPPDATA": isolated}), redirect_stdout(StringIO()) as out, \
+                        patch("sys.argv", ["jarvis", "--control", key, "notepad|" + token]), \
+                        patch("jarvis.windows_worker.desktop_effect_reservation",
+                              side_effect=lambda: nullcontext(True)), \
+                        patch("jarvis.__main__.WindowsDevice", return_value=device), \
+                        patch.object(device, "_packaged_target", return_value=(frame, frame.identity)), \
+                        patch.object(desktop, "time", return_value=1001), \
+                        patch.object(desktop, "_foreground_handle", return_value=202,
+                                     side_effect=([202] * 3 + ([202] * 4 if stable else [303]))), \
+                        patch.object(desktop, "_activate_window_once", return_value=False) as native:
+                    self.assertEqual(main(), 1)
+                native.assert_called_once_with(101)
+                self.assertIn(expected, out.getvalue())
+                if stable:
+                    self.assertNotIn("etki belirsiz", out.getvalue())
+
+
+    def test_typed_window_effect_uses_one_admission_and_verified_receipt(self):
+        from contextlib import nullcontext
+        from jarvis.__main__ import main
+        from jarvis.windows_worker import WindowsWorker
+
+        token = "1000.101." + "a" * 64
+        actions = ("pc.identify_foreground_window", "pc.minimize_window", "pc.restore_window")
+        self.assertTrue(set(actions).isdisjoint({entry.entry_id for entry in WindowsWorker.catalog.cards()}))
+        for key, value, expected_status, expected_minimized in (
+                (actions[0], "notepad", 0, None),
+                (actions[1], "notepad|" + token, 0, True),
+                (actions[2], "notepad|" + token, 1, False)):
+            with tempfile.TemporaryDirectory() as isolated, \
+                    patch.dict(os.environ, {"LOCALAPPDATA": isolated}), redirect_stdout(StringIO()) as out, \
+                    patch("sys.argv", ["jarvis", "--control", key, value]), \
+                    patch("jarvis.windows_worker.desktop_effect_reservation",
+                          side_effect=lambda: nullcontext(True)), \
+                    patch("jarvis.__main__.WindowsDevice") as cls:
+                device = cls.return_value
+                device.packaged_window_token.return_value = token
+
+                def place(binding, minimized, *, admit):
+                    self.assertEqual(binding, value)
+                    self.assertIs(minimized, expected_minimized)
+                    self.assertTrue(admit("observed-fixture"))
+                    self.assertFalse(admit("observed-fixture"))
+                    if expected_status:
+                        raise OSError("not observed")
+                    return "observed-fixture"
+
+                device.set_packaged_window_state.side_effect = place
+                self.assertEqual(main(), expected_status)
+                if key == actions[0]:
+                    self.assertIn(token, out.getvalue())
+                    device.set_packaged_window_state.assert_not_called()
+                else:
+                    device.set_packaged_window_state.assert_called_once()
+                    self.assertEqual("g\u00f6zlenen=True" in out.getvalue(), expected_status == 0)
+
+    @unittest.skipUnless(os.name == "nt", "Windows handle rename")
+    def test_typed_text_rename_round_trips_same_file_without_overwrite(self):
+        from jarvis.__main__ import main
+        from jarvis.windows_worker import WindowsWorker
+
+        action = "pc.rename_text_file"
+        self.assertNotIn(action, {e.entry_id for e in WindowsWorker.catalog.cards()})
+        with tempfile.TemporaryDirectory() as isolated:
+            root = Path(isolated)
+            old, new, taken = (root / name for name in ("before.txt", "after.txt", "taken.txt"))
+            old.write_bytes(b"rename fixture")
+            taken.write_bytes(b"untouched")
+            original = old.stat()
+            for source, destination, want_exit in ((old, taken, 1), (old, new, 0),
+                                                    (new, old, 0), (old, root / "sub" / new.name, 1)):
+                out = StringIO()
+                with patch.dict(os.environ, {"LOCALAPPDATA": isolated}), redirect_stdout(out), \
+                        patch("sys.argv", ["jarvis", "--control", action,
+                                           str(source) + "|" + str(destination)]):
+                    try:
+                        code = main()
+                    except SystemExit as error:
+                        code = error.code
+                self.assertEqual(code, want_exit)
+                expected = destination if want_exit == 0 else source
+                self.assertTrue(os.path.samestat(original, expected.stat()))
+                self.assertEqual(expected.read_bytes(), b"rename fixture")
+                self.assertEqual(taken.read_bytes(), b"untouched")
+                if want_exit == 0:
+                    self.assertFalse(source.exists())
+                self.assertNotIn("rename fixture", out.getvalue())
+
+    @unittest.skipUnless(os.name == "nt", "Windows handle rename")
+    def test_text_rename_denies_late_destination_and_cannot_rename_unadmitted_source(self):
+        from jarvis.windows_device import WindowsDevice
+
+        with tempfile.TemporaryDirectory() as isolated:
+            root = Path(isolated)
+            source, destination = root / "original.txt", root / "target.txt"
+            source.write_bytes(b"original fixture")
+            original = source.stat()
+            binding = str(source) + "|" + str(destination)
+            worker = WindowsDevice()
+            with self.assertRaises(OSError):
+                worker.rename_text_file(binding, admit=lambda _: False)
+            self.assertFalse(destination.exists())
+            self.assertTrue(os.path.samestat(source.stat(), original))
+
+            def admit(_):
+                destination.write_bytes(b"created during admission")
+                return True
+
+            with self.assertRaises(OSError):
+                worker.rename_text_file(binding, admit=admit)
+            self.assertEqual(destination.read_bytes(), b"created during admission")
+            self.assertEqual(source.read_bytes(), b"original fixture")
+            self.assertTrue(os.path.samestat(source.stat(), original))
+
+    def test_foreground_control_summary_uses_local_receipt(self):
+        from jarvis.decision import ActionProposal, Argument, GoalRelation, TaskShape
+        from jarvis.windows_device import ControlObservation, ControlTree, Window, WindowObservation
+
+        window = Window(Path("C:/Synthetic/Fixture.exe"), 51, 100, 12345, 52)
+        observed = WindowObservation(window, "Fixture", "PRIVATE_WINDOW_TITLE")
+        root = ControlObservation((1,), "", "", "ControlType.Window", True, False, False, ())
+        button = ControlObservation((2,), "PRIVATE_ID", "PRIVATE_LABEL", "ControlType.Button",
+                                    True, False, False, ("invoke",))
+        for unchanged, complete, permitted in ((True, True, True), (False, True, True),
+                                               (True, False, True), (True, True, False)):
+            with self.subTest(unchanged=unchanged, complete=complete, permitted=permitted):
+                async def answer(hub, profile, context, catalog, *, route, **kwargs):
+                    action = ActionProposal("pc.read_foreground_controls",
+                                            (Argument("scope", "foreground" if permitted else "elsewhere"),))
+                    decision = BrainDecision(context.request, DecisionKind.TASK, "pc",
+                                             relation=GoalRelation.NEW, task_shape=TaskShape.DIRECT,
+                                             action=action, reply="PRIVATE_MODEL_ANSWER")
+                    return BrainTurn(decision, 5, route.provider_id, route.model_id)
+
+                stdout = StringIO()
+                route = SimpleNamespace(provider_id="fake", model_id="model")
+                handles = iter((100, 100, 100 if unchanged else 200))
+                with patch("sys.stdin", StringIO("On plandaki pencerenin kontrollerini say.\n")), \
+                        redirect_stdout(stdout), patch("jarvis.__main__.brain_decide", new=answer), \
+                        patch("jarvis.windows_device._foreground_handle", side_effect=lambda: next(handles)), \
+                        patch("jarvis.windows_device._inspect_window", return_value=observed) as inspect, \
+                        patch("jarvis.windows_device._observe_controls",
+                              return_value=ControlTree(window, (root, button), complete)) as read:
+                    self.assertEqual(text_session(ProfilePaths(self.root), 0, hub=None, route=route), 0)
+                out = stdout.getvalue()
+                self.assertEqual("pc.read_foreground_controls; g\u00f6zlenen=1" in out,
+                                 unchanged and complete and permitted, out)
+                self.assertNotIn("PRIVATE_", out)
+                if permitted:
+                    read.assert_called_once_with(window)
+                    self.assertTrue(all(call.kwargs == {"details": False} for call in inspect.call_args_list))
+                else:
+                    read.assert_not_called()
+                    inspect.assert_not_called()
+
 
     def test_natural_read_uses_worker_receipt_instead_of_model_claim(self):
         from jarvis.decision import ActionProposal, Argument, GoalRelation, TaskShape

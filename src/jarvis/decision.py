@@ -162,6 +162,7 @@ class BrainDecision:
     memory_question: bool = False
     recall_context: bool = False
     memory_target: MemoryTarget | None = field(default=None, repr=False)
+    plan_seed: ActionProposal | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.request, Request) or self.request.text is None:
@@ -219,6 +220,11 @@ class BrainDecision:
                 or self.missing_fields
                 or self.relation in (GoalRelation.PAUSE, GoalRelation.RESUME, GoalRelation.CANCEL)):
             raise ValueError("action requires a resolved direct task")
+        if self.plan_seed is not None and (
+                not isinstance(self.plan_seed, ActionProposal) or self.kind is not DecisionKind.TASK
+                or self.task_shape is not TaskShape.LONG or self.relation is not GoalRelation.NEW
+                or self.missing_fields or self.references or self.action is not None or self.local_effect is not None):
+            raise ValueError("plan seed requires a resolved new long task without a direct action")
         if self.local_effect is not None and (
                 not isinstance(self.local_effect, LocalEffect) or self.kind is not DecisionKind.TASK):
             raise ValueError("local effect requires a task")

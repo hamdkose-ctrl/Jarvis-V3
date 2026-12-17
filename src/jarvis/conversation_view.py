@@ -7,6 +7,15 @@ from enum import Enum
 from typing import Callable
 
 
+def choose_new_text_path(parent, title):
+    from tkinter import filedialog
+
+    return filedialog.asksaveasfilename(
+        parent=parent, title=title, defaultextension=".txt",
+        filetypes=[("Metin dosyas\u0131", "*.txt")], confirmoverwrite=False,
+    )
+
+
 class Activity(Enum):
     STARTING_CAPTURE = 'Mikrofon açılıyor'
     LISTENING = 'Dinliyor'
@@ -130,11 +139,18 @@ class ConversationView:
     Destroy/recreate binding on authenticated scope change.
     """
     def __init__(self, parent, *, profile_id: str, session_id: str,
-                 submit: Callable[[str], bool], control: Callable[[Control], None]):
+                 submit: Callable[[str], bool], control: Callable[[Control], None],
+                 return_to_notepad: Callable[[], bool] | None = None,
+                 save_new_text: Callable[[str, str], bool] | None = None,
+                 read_calculator_result: Callable[[], bool] | None = None,
+                 open_saved_notepad: Callable[[], bool] | None = None,
+                 inspect_target: Callable[[str], bool] | None = None,
+                 confirm_target: Callable[[], bool] | None = None,
+                 cancel_target: Callable[[], None] | None = None):
         import tkinter as tk
         from tkinter import ttk
         self.binding = ViewBinding(profile_id, session_id)
-        self._submit, self._control = submit, control
+        self._submit, self._control, self._save_new_text = submit, control, save_new_text
         self.frame = ttk.Frame(parent, padding=12)
         self.frame.columnconfigure(0, weight=1)
         self.frame.rowconfigure(2, weight=1)
@@ -167,6 +183,53 @@ class ConversationView:
         for button in (self.capture, self.stop, self.mute):
             button.pack(side='left', padx=(0, 6))
             button.state(['disabled'])
+        self.notepad = None
+        if return_to_notepad is not None:
+            self.notepad = ttk.Button(controls, text='Not Defteri\u2019ne d\u00f6n', command=return_to_notepad)
+            self.notepad.pack(side='left', padx=(0, 6))
+            self.notepad.state(['disabled'])
+        self.saved_notepad = None
+        self._saved_text_available = False
+        if open_saved_notepad is not None:
+            self.saved_notepad = ttk.Button(
+                controls, text='Kaydedileni aç', command=open_saved_notepad)
+            self.saved_notepad.pack(side='left', padx=(0, 6))
+            self.saved_notepad.state(['disabled'])
+        self.save_text = None
+        if save_new_text is not None:
+            self.save_text = ttk.Button(compose, text='Yeni dosyaya kaydet', command=self._save_entry)
+            self.save_text.grid(row=0, column=2, padx=(6, 0))
+            self.save_text.state(['disabled'])
+        self.calculator = None
+        self._local_result = None
+        if read_calculator_result is not None:
+            self.calculator = ttk.Button(controls, text='Hesap sonucunu al', command=read_calculator_result)
+            self.calculator.pack(side='left', padx=(0, 6))
+            self.calculator.state(['disabled'])
+            self.calculator_save = ttk.Button(
+                controls, text='Sonucu kaydet', command=lambda: self._save_entry(self._local_result))
+            self.calculator_save.pack(side='left', padx=(0, 6))
+            self.calculator_save.state(['disabled'])
+            self.calculator_preview = ttk.Label(self.frame)
+            self.calculator_preview.grid(row=5, column=0, sticky='w')
+        self.target = None
+        self._target_pending = False
+        if inspect_target is not None:
+            self._inspect_target = inspect_target
+            search = ttk.Frame(self.frame)
+            search.grid(row=6, column=0, sticky="ew", pady=(6, 0))
+            self.target = ttk.Button(search, text="Arama sonucu seç", command=self._search_name)
+            self.target_menu = ttk.Button(search, text="Menüyü aç", command=self._menu_name)
+            self.target_form = ttk.Button(search, text="İki alan doldur", command=self._form_fields)
+            self.target_read = ttk.Button(search, text="Ekranda metin bul", command=self._visible_text)
+            self.target_confirm = ttk.Button(search, text="Onayla", command=confirm_target)
+            self.target_cancel = ttk.Button(search, text="İptal", command=cancel_target)
+            for button in (self.target, self.target_menu, self.target_form, self.target_read,
+                           self.target_confirm, self.target_cancel):
+                button.pack(side="left", padx=(0, 6))
+                button.state(["disabled"])
+            self.target_preview = ttk.Label(self.frame, wraplength=540)
+            self.target_preview.grid(row=7, column=0, sticky="w")
         self.entry.state(['disabled'])
         self.send.state(['disabled'])
 
@@ -177,6 +240,92 @@ class ConversationView:
         if text.strip() and self._submit(text) is True:
             self.entry.delete(0, 'end')
         return 'break'
+
+    def _search_name(self):
+        from .windows_worker import FOREGROUND_SELECT
+
+        self._target_name(FOREGROUND_SELECT, "Dosya Gezgini", "Arama sonucunda görünen adı tam olarak gir:")
+
+    def _menu_name(self):
+        from .windows_worker import MENU_EXPAND
+
+        self._target_name(MENU_EXPAND, "Menüyü aç", "Açılacak menünün görünen adını tam olarak gir:")
+
+    def _visible_text(self):
+        from .desktop_session import FIND_VISIBLE_TEXT
+
+        self._target_name(FIND_VISIBLE_TEXT, "Ekranda metin bul",
+                          "Aranacak görünür satırı tam gir. Yalnızca seçtiğin pencere yerelde okunur.")
+
+    def _target_name(self, operation, title, prompt):
+        from tkinter import simpledialog
+
+        label = simpledialog.askstring(title, prompt, parent=self.frame)
+        if label:
+            self._inspect_target(operation, label)
+
+    def _form_fields(self):
+        from tkinter import simpledialog, ttk
+        from .windows_worker import FOREGROUND_FORM
+
+        class Fields(simpledialog.Dialog):
+            def body(self, parent):
+                self.entries = []
+                for row, label in enumerate(("İlk alanın etiketi", "Yazılacak metin",
+                                             "İkinci alanın etiketi", "Yazılacak metin")):
+                    ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", padx=6, pady=4)
+                    entry = ttk.Entry(parent, width=32)
+                    entry.grid(row=row, column=1, padx=6, pady=4)
+                    self.entries.append(entry)
+                self.error = ttk.Label(parent, text="")
+                self.error.grid(row=4, column=0, columnspan=2, sticky="w", padx=6)
+                return self.entries[0]
+
+            def validate(self):
+                first, first_text, second, second_text = (entry.get() for entry in self.entries)
+                if (first == second or any(not name.strip() or len(name) > 256 or not name.isprintable()
+                                          for name in (first, second))
+                        or any(not value or len(value) > 512 or not value.isprintable()
+                               for value in (first_text, second_text))):
+                    self.error.configure(text="İki farklı etiket ve her alan için bir satır metin gir.")
+                    return False
+                self.result = ((first, second), (first_text, second_text))
+                return True
+
+        dialog = Fields(self.frame, title="İki alan doldur")
+        if dialog.result is not None:
+            self._inspect_target(FOREGROUND_FORM, *dialog.result)
+
+    def offer_target(self, preview, *, cancellable):
+        self._target_pending = bool(preview)
+        self.target_preview.configure(text=preview)
+        snap = self.binding.snapshot
+        confirmable = self._target_pending and snap is not None and request_available(snap)
+        self.target_confirm.state(["!disabled"] if confirmable else ["disabled"])
+        self.target_cancel.state(["!disabled"] if cancellable else ["disabled"])
+
+    def _save_entry(self, text=None):
+        snapshot = self.binding.snapshot
+        if text is None:
+            text = self.entry.get()
+        if snapshot is None or not request_available(snapshot) or not text.strip() or len(text) > 512:
+            return
+        target = choose_new_text_path(self.frame, "Giri\u015fteki metni yeni dosyaya kaydet")
+        if target:
+            self._save_new_text(target, text)
+
+    def offer_saved_text(self, available: bool, *, verify_only=False):
+        self._saved_text_available = available
+        snap = self.binding.snapshot
+        if self.saved_notepad is not None:
+            self.saved_notepad.configure(text="Açılanı doğrula" if verify_only else "Kaydedileni aç")
+            enabled = available and snap is not None and request_available(snap)
+            self.saved_notepad.state(['!disabled'] if enabled else ['disabled'])
+
+    def offer_calculator_result(self, text):
+        # Keep independently acquired local data out of the conversational input.
+        self._local_result = text
+        self.calculator_preview.configure(text="" if text is None else text)
 
     def _dispatch(self, control: Control):
         snap = self.binding.snapshot
@@ -207,7 +356,23 @@ class ConversationView:
             self.history.configure(state='disabled')
             self.history.see('end')
         self.entry.state(['!disabled'])
-        self.send.state(['!disabled'] if request_available(snapshot) else ['disabled'])
+        availability = ['!disabled'] if request_available(snapshot) else ['disabled']
+        self.send.state(availability)
+        if self.target is not None:
+            self.target.state(availability)
+            self.target_menu.state(availability)
+            self.target_form.state(availability)
+            self.target_read.state(availability)
+            self.target_confirm.state(availability if self._target_pending else ["disabled"])
+        if self.save_text is not None:
+            self.save_text.state(availability)
+        if self.notepad is not None:
+            self.notepad.state(availability)
+        if self.saved_notepad is not None:
+            self.saved_notepad.state(availability if self._saved_text_available else ['disabled'])
+        if self.calculator is not None:
+            self.calculator.state(availability)
+            self.calculator_save.state(availability if self._local_result is not None else ['disabled'])
         self.capture.configure(text='Konuşmayı bitir' if snapshot.capture_open else 'Konuş')
         self.mute.configure(text='Sesi aç' if snapshot.muted else 'Sesi kapat')
         for button, control in (

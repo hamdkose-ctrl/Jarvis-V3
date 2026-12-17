@@ -1552,12 +1552,25 @@ class GoalCore:
         if any(progress[key].lifecycle is not GoalLifecycle.SUCCEEDED
                or progress[key].observed is None for key in dependencies):
             raise GoalConflict("plan_dependencies_incomplete")
-        action = step.bind_action({key: progress[key].observed for key in dependencies})
-        # Control references are never domain resource arguments.
-        check_references(tuple(arg.value for arg in action.arguments
+        # Model-authored literal references still require the original request scope.
+        check_references(tuple(arg.value for arg in step.action.arguments
                                if isinstance(arg.value, ContextReference)),
                          tuple(ref for ref in origin.available_references if ref.kind not in CONTROL_REFERENCES))
-        return action
+        outputs = {key: progress[key].observed for key in dependencies}
+        observed_inputs = []
+        for binding in step.inputs:
+            observed = outputs[binding.source_step_id]
+            if not isinstance(observed, ContextReference):
+                continue
+            source = progress[binding.source_step_id]
+            if (observed.kind in CONTROL_REFERENCES or not source.evidence
+                    or source.evidence[0].kind != "core_receipt"):
+                raise GoalConflict("unverified_plan_input")
+            observed_inputs.append(observed)
+        # A verified upstream object is visible only to this dependent step.
+        step_origin = replace(origin, available_references=tuple(dict.fromkeys(
+            origin.available_references + tuple(observed_inputs)))) if observed_inputs else origin
+        return step.bind_action(outputs), step_origin
 
     def authorize_plan_step(self, correlation: Correlation, request: Request, conversation_id: str,
                             *, origin: RequestOrigin, catalog, allow_local_change=False):
@@ -1567,9 +1580,9 @@ class GoalCore:
         registered adapter. External changes and durable reconciliation remain excluded.
         """
         state = self.assert_plan_current(correlation, conversation_id, request, origin=origin)
-        action = self._bound_plan_action(state, correlation, origin)
+        action, step_origin = self._bound_plan_action(state, correlation, origin)
         # Opt-in permits consideration, never substitutes for independent domain input.
-        verdict = self._plan_verdict(request, action, origin, catalog,
+        verdict = self._plan_verdict(request, action, step_origin, catalog,
                                      allow_local_change=allow_local_change)
         return replace(verdict, correlation=correlation) if isinstance(verdict, Authorization) else verdict
 
@@ -1579,13 +1592,13 @@ class GoalCore:
         request = auth.request
         self._scope(request, origin)
         self._check_plan_correlation(state, auth.correlation, conversation_id, request)
-        action = self._bound_plan_action(state, auth.correlation, origin, claimed=claimed)
+        action, step_origin = self._bound_plan_action(state, auth.correlation, origin, claimed=claimed)
         # Dataclass equality alone treats distinct scalar types as equal.
         if not action.matches_arguments(auth.proposal.arguments):
             raise GoalConflict("plan_authorization_mismatch")
         # Recompute the canonical verdict for the fresh bound action; correlation
         # alone cannot authorize a call, and the common Core validates it once.
-        verdict = self._plan_verdict(request, action, origin, catalog,
+        verdict = self._plan_verdict(request, action, step_origin, catalog,
                                      allow_local_change=auth.risk is Risk.LOCAL_CHANGE)
         if not isinstance(verdict, Authorization) or replace(verdict, correlation=auth.correlation) != auth:
             raise GoalConflict("plan_authorization_mismatch")
@@ -1773,7 +1786,7 @@ class GoalCore:
             raise GoalConflict("unknown_reservation")
         with self._transaction(write=True) as db:
             old, step = self._claimed_step(db, lease, request, conversation_id)
-            action = self._bound_plan_action(old, lease.correlation, origin, claimed=True)
+            action, _ = self._bound_plan_action(old, lease.correlation, origin, claimed=True)
             if catalog.hub.validate(action).effect_kind not in (EffectKind.READ_ONLY, EffectKind.LOCAL_CHANGE):
                 raise GoalConflict("effect_reconciliation_required")
             target = GoalLifecycle.UNKNOWN if step.local_effect and book.effect_started(lease) else GoalLifecycle.FAILED

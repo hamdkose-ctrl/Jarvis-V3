@@ -7,6 +7,8 @@ boundary. Expiry/revocation never proves that an underlying worker stopped.
 """
 
 import asyncio
+from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field, replace
 from math import isfinite
 from threading import Event, Lock, RLock, Thread
@@ -15,8 +17,9 @@ from uuid import uuid4
 
 from .core_goals import GoalConflict, GoalCore, GoalState, RUNNABLE, TERMINAL
 from .core import Instruction
-from .decision import TaskShape
-from .request import Request, RequestOrigin, RequestSource, require_text
+from .decision import ActionProposal, Argument, TaskShape
+from .planning import StepInput
+from .request import Request, RequestOrigin, RequestSource, require_identifier, require_text
 from .runtime import Correlation, GoalIdentity, GoalLifecycle
 
 
@@ -656,7 +659,9 @@ class _SessionPlan:
     request: Request
     conversation_id: str
     origin: RequestOrigin
-    instruction: Instruction | None
+    approve: Callable[[ActionProposal], bool] | None = field(repr=False)
+    open_input: Callable[[], AbstractContextManager] = field(repr=False)
+    on_terminal: Callable[[GoalState], None] | None = field(repr=False)
     revoked: Event = field(default_factory=Event)
 
 
@@ -759,14 +764,60 @@ class SchedulerSession:
 
     def submit_approved(self, state, request, conversation_id, *, origin, approved):
         """Accept the exact number returned by a trusted local desktop prompt."""
+        step = self._volume_step(state, request)
+        if step is None or type(approved) is not int or step.action.arguments[0].value != approved:
+            return False
+        return self._submit_approved_scope(
+            state, request, conversation_id, origin,
+            lambda action: action.capability_id == step.action.capability_id
+            and step.action.matches_arguments(action.arguments))
+
+    def submit_document(self, state, request, conversation_id, *, origin, approved_path, approved_text, document_token, on_terminal=None):
+        """Approve one exact new file and a dependent open in this session only."""
+        from .windows_worker import OPEN_SAVED_NOTEPAD, SAVE_NEW_TEXT
+        plan = state.current_plan
+        if (request.source is not RequestSource.TEXT or plan is None or plan.request_id != request.request_id
+                or state.lifecycle not in RUNNABLE or len(plan.steps) != 2
+                or type(approved_path) is not str or not approved_path or type(approved_text) is not str
+                or not 1 <= len(approved_text) <= 512 or not approved_text.isprintable()):
+            return False
+        try:
+            require_identifier(document_token, "local document token")
+        except ValueError:
+            return False
+        worker = self._workers.get(SAVE_NEW_TEXT)
+        if worker is not self._workers.get(OPEN_SAVED_NOTEPAD) or not callable(
+                getattr(worker, "bind_document_input", None)):
+            return False
+        save, opening = plan.steps
+        values = (Argument("path", approved_path), Argument("text", document_token))
+        if (save.action != ActionProposal(SAVE_NEW_TEXT, values)
+                or opening.action != ActionProposal(OPEN_SAVED_NOTEPAD, values)
+                or save.dependencies or save.inputs or opening.dependencies != (save.step_id,)
+                or opening.inputs != (StepInput("saved_identity", save.step_id),)):
+            return False
+
+        def approves(action):
+            if action.capability_id == SAVE_NEW_TEXT:
+                return save.action.matches_arguments(action.arguments)
+            if action.capability_id == OPEN_SAVED_NOTEPAD and len(action.arguments) == 3:
+                identity = action.arguments[-1]
+                return (opening.action.matches_arguments(action.arguments[:-1])
+                        and identity.name == "saved_identity" and type(identity.value) is str)
+            return False
+
+        def open_input():
+            return worker.bind_document_input(request, state.identity, state.plan_version,
+                                              document_token, approved_text)
+
+        return self._submit_approved_scope(state, request, conversation_id, origin, approves, open_input, on_terminal)
+
+    def _submit_approved_scope(self, state, request, conversation_id, origin, approve, open_input=nullcontext, on_terminal=None):
         with self._plan_lock:
-            step = self._volume_step(state, request)
             binding = self._bindings.get(state.identity)
-            if (self._closing or step is None or type(approved) is not int
-                    or step.action.arguments[0].value != approved
-                    or binding is not None and binding.key[1] >= state.plan_version):
+            if self._closing or binding is not None and binding.key[1] >= state.plan_version:
                 return False
-            self._submit(state, request, conversation_id, origin=origin, instruction=Instruction(request, step.action))
+            self._submit(state, request, conversation_id, origin=origin, approve=approve, open_input=open_input, on_terminal=on_terminal)
             return True
 
     def submit(self, state, request, conversation_id, *, origin, resumed=False):
@@ -774,7 +825,7 @@ class SchedulerSession:
             if not self._closing:
                 self._submit(state, request, conversation_id, origin=origin, resumed=resumed)
 
-    def _submit(self, state, request, conversation_id, *, origin, instruction=None, resumed=False):
+    def _submit(self, state, request, conversation_id, *, origin, approve=None, open_input=nullcontext, on_terminal=None, resumed=False):
         plan = state.current_plan
         binding = self._bindings.get(state.identity)
         if binding is not None and state.plan_version < binding.key[1]:
@@ -808,7 +859,7 @@ class SchedulerSession:
         if plan.request_id == request.request_id and (binding is None or binding.key != key):
             if binding is not None:
                 binding.revoked.set()
-            binding = _SessionPlan(key, request, conversation_id, origin, instruction)
+            binding = _SessionPlan(key, request, conversation_id, origin, approve, open_input, on_terminal)
             self._bindings[state.identity] = binding
         if binding is None or binding.key != key:
             return
@@ -842,7 +893,7 @@ class SchedulerSession:
     async def _drive(self, binding, submitted_version, previous):
         goal, plan_version = binding.key
         request, conversation_id, origin = binding.request, binding.conversation_id, binding.origin
-        instruction, revoked = binding.instruction, binding.revoked
+        approve, revoked = binding.approve, binding.revoked
         if previous is not None:
             # A resume can arrive after the old driver read PAUSED but before
             # it returned. Keep that wake, without running a second driver.
@@ -851,33 +902,36 @@ class SchedulerSession:
                                          or observed.version >= submitted_version):
                 return observed
         catalog = self._catalog
-        allowed = instruction is not None and not revoked.is_set()
+        allowed = approve is not None and not revoked.is_set()
         if allowed:
             original = catalog.bind_input
 
             def bind_input(candidate_request, action):
-                if (not revoked.is_set() and candidate_request == instruction.request
-                        and action.capability_id == instruction.action.capability_id
-                        and instruction.action.matches_arguments(action.arguments)):
-                    return instruction
+                if not revoked.is_set() and candidate_request == request and approve(action):
+                    return Instruction(request, action)
                 return original(candidate_request, action) if original is not None else None
 
             catalog = replace(catalog, bind_input=bind_input)
 
         def requirements(authorization):
-            if authorization.capability.capability_id == "pc.set_volume":
+            from .windows_worker import OPEN_SAVED_NOTEPAD, SAVE_NEW_TEXT
+            capability = authorization.capability.capability_id
+            if capability == "pc.set_volume":
                 return ("windows:output-volume",), ()
+            if capability in (SAVE_NEW_TEXT, OPEN_SAVED_NOTEPAD):
+                return ("windows:desktop",), ()
             return (), ()
 
         drive = self._scheduler.run_ready if allowed else self._scheduler.run_ready_reads
         try:
-            result = await drive(
-                goal, request, conversation_id, origin=origin, catalog=catalog,
-                workers=self._workers, verifiers=self._verifiers, requirements=requirements,
-                control_pending=lambda: not self._capture_released.is_set(),
-                wait_control=self._capture_released.wait, expected_plan_version=plan_version,
-                expected_version=submitted_version if allowed else None, allow_local_change=allowed,
-                reject_terminal_start=True)
+            with binding.open_input() if allowed else nullcontext():
+                result = await drive(
+                    goal, request, conversation_id, origin=origin, catalog=catalog,
+                    workers=self._workers, verifiers=self._verifiers, requirements=requirements,
+                    control_pending=lambda: not self._capture_released.is_set(),
+                    wait_control=self._capture_released.wait, expected_plan_version=plan_version,
+                    expected_version=submitted_version if allowed else None, allow_local_change=allowed,
+                    reject_terminal_start=True)
         except _PlanStartRejected as rejected:
             return rejected.state  # Retire the rejected binding without presenting a result.
         except GoalConflict:
@@ -887,6 +941,8 @@ class SchedulerSession:
             return
         if result.plan_version == plan_version and result.lifecycle in (
                 GoalLifecycle.SUCCEEDED, GoalLifecycle.PARTIAL, GoalLifecycle.FAILED, GoalLifecycle.UNKNOWN):
+            if binding.on_terminal is not None and not revoked.is_set():
+                binding.on_terminal(result)
             self._report(result)
         elif result.plan_version == plan_version and result.lifecycle in RUNNABLE and ready_candidates(result):
             self._report("Plan tamamlanmadı: sıradaki adım için izin, yürütücü veya kaynak sağlanamadı.")
