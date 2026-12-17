@@ -161,3 +161,30 @@ class ResearchSourcesTests(unittest.TestCase):
                     self.assertEqual(rows[0]["relation"], expected)
                     if expected == "updates":
                         self.assertIn("g\u00fcncelliyor", render_sources(json.dumps(rows), urls))
+
+    def test_topic_uses_explicit_alias_assignment_without_guessing_unbound_values(self):
+        from jarvis.research_sources import collect_sources
+        urls = ("https://example.com/paper", "https://example.org/paper")
+        now = datetime(2026, 12, 17, tzinfo=timezone.utc)
+        topic = "growth rate"
+        for text, expected in (
+            ("A1=88 before the definition. We discuss the growth rate (A1). The introduction spends many words explaining why the earlier survey design did not study this effect. "
+             "Another reading B1=18. Our baseline is A1=7.25 percent. "
+             "A sensitivity run gives A1=7.5 percent.", "A1=7.25"),
+            ("We discuss the growth rate. Another reading is A1=88 percent.", "growth rate"),
+            ("We discuss the growth rate (A1). Other results use XA1=88 percent.", "growth rate"),
+            ("We discuss the growth rate (A1). It is also called growth rate (B1). "
+             "Our baseline B1=88 percent.", "growth rate"),
+            ("We discuss the growth rate (A1). Another topic is A1 long after the introduction.", "growth rate"),
+        ):
+            with self.subTest(text=text):
+                def read(url):
+                    return PageObservation(url, url, now, text)
+                rows = collect_sources(urls, topic, read)
+                quote = rows[0]["quote"]
+                self.assertIn(expected, quote)
+                self.assertIn(quote, text)
+                self.assertLessEqual(len(quote.split()), 20)
+                if expected == "A1=7.25":
+                    self.assertNotIn("A1=88", quote)
+                    self.assertIn("baseline", quote)

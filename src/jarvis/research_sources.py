@@ -134,7 +134,24 @@ def _source_relation(first, second):
 def _topic_excerpt(observation, topic):
     text = observation.text
     pattern = r"(?<!\w)" + r"\s+".join(re.escape(word) for word in topic.split()) + r"(?!\w)"
-    for match in islice(re.finditer(pattern, text, re.IGNORECASE), 32):
+    definitions = tuple(islice(re.finditer(
+        pattern + r"[ \t]*\(([A-Z][A-Z0-9_]{1,9})\)", text, re.IGNORECASE), 33))
+    aliases = {match[1] for match in definitions}
+    if len(definitions) <= 32 and len(aliases) == 1:
+        alias = next(iter(aliases))
+        # A symbol explicitly defined by this document is not a general synonym.
+        if re.fullmatch(r"[A-Z][A-Z0-9_]{1,9}", alias):
+            assignment = re.compile(r"(?<!\w)" + re.escape(alias)
+                                    + r"[ \t]*=[ \t]*[+(\u2212-]?[ \t]*[0-9]+(?:[.,][0-9]+)?")
+            quote = _excerpt_at(observation, assignment.finditer(text, definitions[0].end()))
+            if quote is not None:
+                return quote
+    return _excerpt_at(observation, re.finditer(pattern, text, re.IGNORECASE))
+
+
+def _excerpt_at(observation, matches):
+    text = observation.text
+    for match in islice(matches, 32):
         window_start = max(0, match.start() - _MAX_QUOTE)
         prior = list(re.finditer(r"\S+", text[window_start:match.start()]))
         if prior and window_start and not text[window_start - 1].isspace():
