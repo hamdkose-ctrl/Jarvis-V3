@@ -23,6 +23,22 @@ class BrainMeasurementTests(unittest.TestCase):
         experiment = importlib.util.module_from_spec(spec)
         with patch.dict(sys.modules, {"measure_brain_holdout": measurement}):
             spec.loader.exec_module(experiment)
+        # Use the existing per-provider Windows credential store, not a second
+        # plaintext configuration or a key prompt during every measurement.
+        profile = object()
+        with patch.object(experiment, "development_profile", return_value=profile), \
+                patch.object(experiment, "ProfileSecrets") as store:
+            store.return_value.read.return_value = "nvapi-synthetic-test"
+            self.assertEqual(experiment.stored_key("nvidia"), "nvapi-synthetic-test")
+            store.assert_called_once_with(profile)
+            store.return_value.read.assert_called_once_with("nvidia")
+            store.return_value.read.return_value = None
+            with self.assertRaises(experiment.CredentialError):
+                experiment.stored_key("openrouter")
+        with patch.object(experiment, "development_profile", return_value=profile), \
+                patch("jarvis.__main__.configure_free", return_value=0) as configure:
+            self.assertEqual(asyncio.run(experiment.main(["--provider", "nvidia", "--configure-key"])), 0)
+            configure.assert_called_once_with(profile, "nvidia")
         case = next(c for c in measurement.load() if c["id"] == "quote-1")
         choices = {"kind": "report", "relation": "new", "shape": "none"}
         for provider, (url, model) in experiment.ROUTES.items():

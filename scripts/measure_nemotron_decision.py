@@ -1,14 +1,15 @@
 """Synthetic decision-only experiment; no runtime route or execution authority."""
 import argparse
 import asyncio
-from getpass import getpass, GetPassWarning
 import hashlib
 import json
 import math
 from statistics import median
 from time import perf_counter
-import warnings
+import sys
 
+from jarvis.credentials import CredentialError, ProfileSecrets
+from jarvis.paths import development_profile
 from jarvis.decision import DecisionKind, GoalRelation, TaskShape
 from jarvis.provider import ProviderError
 from jarvis.provider_http import post_json, valid_bearer
@@ -167,12 +168,29 @@ async def measure(case, key, provider):
     return {**row, "latency_ms": round((perf_counter() - started) * 1000)}
 
 
+def stored_key(provider):
+    key = ProfileSecrets(development_profile()).read(provider)
+    if key is None or not valid_bearer(key):
+        raise CredentialError("missing_or_invalid_experiment_key")
+    return key
+
+
 async def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--provider", choices=tuple(ROUTES), default="nvidia")
     parser.add_argument("--delay", type=float, default=30)
-    parser.add_argument("--case-id", action="append")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--case-id", action="append")
+    mode.add_argument("--configure-key", action="store_true",
+                      help="save or replace the provider key in the existing Windows profile store")
     args = parser.parse_args(argv)
+    if args.configure_key:
+        from jarvis.__main__ import configure_free
+        try:
+            return configure_free(development_profile(), args.provider)
+        except (CredentialError, RuntimeError):
+            print("Credential configuration failed.", file=sys.stderr)
+            return 1
     if not math.isfinite(args.delay) or args.delay < 4:
         parser.error("delay must be finite and at least four seconds")
     before = checkout_identity()
@@ -187,11 +205,12 @@ async def main(argv=None):
     if not selected <= ids or (args.case_id and len(selected) != len(args.case_id)):
         parser.error("unknown or repeated case ID")
     selected_cases = [case for case in cases if case["id"] in selected]
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", GetPassWarning)
-        key = getpass(f"{args.provider} API key (synthetic trial only): ")
-    if not valid_bearer(key):
-        parser.error("invalid API key format")
+    try:
+        key = stored_key(args.provider)
+    except (CredentialError, RuntimeError):
+        print(f"Saved provider key unavailable. Run with --provider {args.provider} --configure-key.",
+              file=sys.stderr)
+        return 1
     rows = []
     for index, case in enumerate(selected_cases):
         if index:
