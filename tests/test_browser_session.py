@@ -25,6 +25,19 @@ class OwnedBrowserTests(unittest.TestCase):
         self.assertFalse(_single_explicit_url("https://example.invalid/other", target))
         self.assertFalse(_single_explicit_url(f"Choose {target} or https://other.invalid/fixture", target))
 
+    def test_explicit_target_fields_must_match_complete_inventory(self):
+        from jarvis.browser_session import _exact_explicit_urls, _quoted_fields_match
+
+        left = "https://left.invalid/fixture"
+        right = "https://right.invalid/fixture"
+        self.assertTrue(_exact_explicit_urls(f"Compare {left} {right}", (left, right)))
+        self.assertFalse(_exact_explicit_urls(f"{left} {right}", (left,)))
+        self.assertFalse(_exact_explicit_urls(f"{left} {left}", (left, right)))
+        self.assertTrue(_quoted_fields_match('Read "Exact title"', ("Exact title",), (100,)))
+        self.assertFalse(_quoted_fields_match('Read Exact title', ("Exact title",), (100,)))
+        self.assertFalse(_quoted_fields_match('Options "Alpha" "Beta"', ("Alpha",), (100,)))
+        self.assertFalse(_quoted_fields_match('Read "Alpha" "', ("Alpha",), (100,)))
+
     def test_public_transport_pins_the_checked_address_and_keeps_tls_hostname(self):
         from jarvis import browser_session as reader
 

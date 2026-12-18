@@ -404,11 +404,24 @@ def _explicit_urls(text):
     return frozenset(token.strip('<>()"\'') for token in text.split() if "https://" in token)
 
 
+def _exact_explicit_urls(text, urls):
+    # Match the full literal inventory; do not let the proposed target pick
+    # a subset. Count adjacent, unsupported and repeated URL starts too.
+    return (len(re.findall(r"https?://", text, flags=re.IGNORECASE)) == len(urls)
+            and len(set(urls)) == len(urls)
+            and _explicit_urls(text) == set(urls))
+
+
 def _single_explicit_url(text, url):
-    # Bind single-target actions only when the current request supplies one URL.
-    # Count lexical URL starts too, so adjacent or unsupported candidates fail closed.
-    return (len(re.findall(r"https?://", text, flags=re.IGNORECASE)) == 1
-            and _explicit_urls(text) == {url})
+    return _exact_explicit_urls(text, (url,))
+
+
+def _quoted_fields_match(text, values, limits):
+    parts = text.split('"')
+    return (len(parts) == 2 * len(values) + 1
+            and tuple(parts[1::2]) == values
+            and all(_quoted_literal(text, value, limit)
+                    for value, limit in zip(values, limits, strict=True)))
 
 
 def _tab_request(request, proposal):
@@ -439,7 +452,8 @@ def _allowed_proposal(request, proposal):
         args = {arg.name: arg.value for arg in proposal.arguments}
         return (len(proposal.arguments) == 2 and args.keys() == {"url", "query"}
                 and args["url"] == YOUTUBE_SITE and _single_explicit_url(request.text, YOUTUBE_SITE)
-                and valid_public_query(args["query"]) and _quoted_literal(request.text, args["query"], 100))
+                and valid_public_query(args["query"])
+                and _quoted_fields_match(request.text, (args["query"],), (100,)))
     if proposal.capability_id in (YOUTUBE_IDENTIFY.capability_id, YOUTUBE_OPEN.capability_id,
                                   YOUTUBE_MEDIA.capability_id):
         args = {arg.name: arg.value for arg in proposal.arguments}
@@ -464,16 +478,15 @@ def _allowed_proposal(request, proposal):
             _public_url_parts(second)
         except ValueError:
             return False
-        return (first != second and {first, second} <= _explicit_urls(request.text)
-                and _quoted_literal(request.text, args["topic"], 100))
+        return (_exact_explicit_urls(request.text, (first, second))
+                and _quoted_fields_match(request.text, (args["topic"],), (100,)))
     if proposal.capability_id == BROWSER_TAB_READ.capability_id:
         return _tab_request(request, proposal)
     if proposal.capability_id == BROWSER_SEARCH_RESULT.capability_id:
         if len(proposal.arguments) != 1 or proposal.arguments[0].name != "title":
             return False
         title = proposal.arguments[0].value
-        return (_quoted_literal(request.text, title, 180)
-                and re.findall(r'"([^"\r\n]+)"', request.text) == [title])
+        return _quoted_fields_match(request.text, (title,), (180,))
     if proposal.capability_id == BROWSER_READ.capability_id:
         names = {"url"}
     elif proposal.capability_id in (BROWSER_LINK.capability_id, BROWSER_READ_LINK.capability_id):
@@ -489,15 +502,13 @@ def _allowed_proposal(request, proposal):
         return False
     if "form" in args:
         ordered = (args["form"], args["label"], args["text"])
-        if (any(not _quoted_literal(request.text, value, limit)
-                for value, limit in zip(ordered, (80, 100, 160), strict=True))
-                or tuple(re.findall(r'"([^"\r\n]+)"', request.text)) != ordered):
+        if not _quoted_fields_match(request.text, ordered, (80, 100, 160)):
             return False
-    elif "label" in args and not _quoted_literal(request.text, args["label"], 100):
+    elif "label" in args and not _quoted_fields_match(request.text, (args["label"],), (100,)):
         return False
     url = args["url"]
     if "query" in args and (url != _SEARCH_SITE or not valid_public_query(args["query"])
-                            or not _quoted_literal(request.text, args["query"], 100)):
+                            or not _quoted_fields_match(request.text, (args["query"],), (100,))):
         return False
     try:
         _public_url_parts(url)
