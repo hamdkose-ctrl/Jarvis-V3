@@ -11,6 +11,12 @@
 | Sıradaki entegrasyon | 15 — Dosya ve belge uzmanı; üretim kabulü henüz yok. |
 
 
+## Aktif kart - 14.2 YouTube işlem onayı
+
+- Taban `7d176c8`. Video açma ve YouTube araması, mevcut medya kontrolü gibi, geçerli hedef ve açık yerel işlem onayı olmadan yürütülmez. Arama onayı tam sorguyu da gösterir; varsayılan Hayır. Salt okunur video tanıma değişmez.
+- Sahiplik: tarayıcı kataloğunda doğrulama, DesktopSession’da mevcut onay penceresi, aynı Core ve Browser Worker. Giriş dosyası yalnız bağlantı ve sonucu iletir. Aşama 15, yeni izin mekanizması ve dil kuralları kapsam dışı.
+- Doğrulama: `test_text_session` içinde kontrollü onay/red, hedef doğrulaması ve tek yürütme; ardından PR başında Windows acceptance. Yerel kontrollü koşu canlı model veya cihaz kabulü sayılmaz.
+
 ## Birleşen denetim düzeltmesi — M02 Windows ses kaynağı sahipliği
 
 - Taban f7c0070. Tek Worker icinde planli ve dogrudan ses sirali; ayri Worker ornekleri ayni sentetik ses aygitina girisi cakisacak sekilde alabiliyor. M02 yerel kanit: 55 Scheduler testi ve iki kontrollu sinama; gercek ses degismedi.

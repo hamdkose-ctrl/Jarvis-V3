@@ -331,12 +331,16 @@ class DesktopSession:
         message = f"Bu planda Windows sesini %{level} yapmaya izin veriyor musun?"
         return self._request_confirmation("confirm_effect", message) is True
 
-    def confirm_youtube_media(self, url, operation):
-        labels = {"play": "Oynat", "pause": "Duraklat", "forward": "5 saniye ileri sar"}
+    def confirm_youtube_effect(self, url, operation, *, query=None):
+        labels = {
+            "open": "Video sayfasını aç", "play": "Oynat", "pause": "Duraklat",
+            "forward": "5 saniye ileri sar", "search": "YouTube’da ara",
+        }
         label = labels.get(operation)
-        if label is None:
+        if label is None or (operation == "search") != (query is not None):
             return False
-        message = f"YouTube işlemi: {label}\n\nVideo: {url}\n\nBu işlemi onaylıyor musun?"
+        target = f'Adres: {url}\nArama sorgusu: "{query}"' if query is not None else f"Video: {url}"
+        message = f"YouTube işlemi: {label}\n\n{target}\n\nBu işlemi onaylıyor musun?"
         return self._request_confirmation("confirm_effect", message) is True
 
     def choose_document_path(self):

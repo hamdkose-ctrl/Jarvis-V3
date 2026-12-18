@@ -671,14 +671,17 @@ class DesktopSessionTests(unittest.TestCase):
         source = "https://youtu.be/M7lc1UVf-VE"
         target = "https://www.youtube.com/watch?v=M7lc1UVf-VE"
         route = ModelRoute("fixture", "local-test", ModelAccess.LOCAL)
-        for proposed, returned in ((source, True), (source, None),
-                                   ("https://youtu.be/dQw4w9WgXcQ", True)):
-            with (self.subTest(proposed=proposed, returned=returned),
+        for proposed, approved, returned in ((source, True, True), (source, True, None),
+                                             (source, False, True),
+                                             ("https://youtu.be/dQw4w9WgXcQ", True, True)):
+            admitted = proposed == source and approved
+            with (self.subTest(proposed=proposed, approved=approved, returned=returned),
                   tempfile.TemporaryDirectory() as root, redirect_stdout(io.StringIO())):
                 text = "Open the video page " + source
                 profile = ProfilePaths(Path(root) / "fixture")
                 desktop = DesktopSession(Mock())
                 desktop.view = Mock()
+                desktop.confirm_youtube_effect = Mock(return_value=approved)
                 called = []
 
                 class Model:
@@ -709,15 +712,19 @@ class DesktopSessionTests(unittest.TestCase):
                 with patch("jarvis.browser_session.OwnedYouTubeWindow") as player:
                     player.return_value.show.side_effect = show
                     self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop, route=route), 0)
-                    self.assertEqual(player.return_value.close.call_count, int(proposed == source))
-                self.assertEqual(called, [source] if proposed == source else [])
+                    self.assertEqual(player.return_value.close.call_count, int(admitted))
+                if proposed == source:
+                    desktop.confirm_youtube_effect.assert_called_once_with(source, "open")
+                else:
+                    desktop.confirm_youtube_effect.assert_not_called()
+                self.assertEqual(called, [source] if admitted else [])
                 replies = []
                 while not desktop._events.empty():
                     kind, value = desktop._events.get_nowait()
                     if kind == "reply":
                         replies.append(value)
                 self.assertEqual(any("YouTube" in reply and "Oynatma" in reply for reply in replies),
-                                 proposed == source and returned is True)
+                                 admitted and returned is True)
 
 
     def test_youtube_confirmation_displays_exact_operation_and_url_and_defaults_to_no(self):
@@ -734,10 +741,19 @@ class DesktopSessionTests(unittest.TestCase):
 
         with (patch.object(desktop, "_request_confirmation", side_effect=open_dialog),
               patch("tkinter.messagebox.askyesno", return_value=False) as dialog):
-            self.assertFalse(desktop.confirm_youtube_media(url, "pause"))
-        self.assertEqual(dialog.call_args.kwargs["default"], "no")
-        self.assertIn("Duraklat", dialog.call_args.args[1])
-        self.assertIn(url, dialog.call_args.args[1])
+            for operation, target, query, label in (
+                    ("pause", url, None, "Duraklat"),
+                    ("open", url, None, "Video sayfasını aç"),
+                    ("search", "https://www.youtube.com/", "YouTube Developers", "YouTube’da ara")):
+                desktop._confirmation = Future()
+                decision = desktop._confirmation
+                kwargs = {"query": query} if query is not None else {}
+                self.assertFalse(desktop.confirm_youtube_effect(target, operation, **kwargs))
+                self.assertEqual(dialog.call_args.kwargs["default"], "no")
+                self.assertIn(label, dialog.call_args.args[1])
+                self.assertIn(target, dialog.call_args.args[1])
+                if query is not None:
+                    self.assertIn(query, dialog.call_args.args[1])
 
     def test_youtube_media_and_search_use_core_once_per_native_operation(self):
         from unittest.mock import Mock
@@ -752,7 +768,9 @@ class DesktopSessionTests(unittest.TestCase):
             ("web.control_youtube_video", f"Pause {url}", {"url": url, "operation": "pause"}, True, True),
             ("web.control_youtube_video", f"Seek forward {url}", {"url": url, "operation": "forward"}, True, True),
             ("web.open_youtube_search", f'Search {site} for "YouTube Developers"',
-             {"url": site, "query": "YouTube Developers"}, False, True),
+             {"url": site, "query": "YouTube Developers"}, True, True),
+            ("web.open_youtube_search", f'Search {site} for "YouTube Developers"',
+             {"url": site, "query": "YouTube Developers"}, False, False),
             ("web.open_youtube_search", f'Search {site} for "YouTube Developers"',
              {"url": site, "query": "Invented"}, False, False),
         )
@@ -762,7 +780,7 @@ class DesktopSessionTests(unittest.TestCase):
                   tempfile.TemporaryDirectory() as root, redirect_stdout(io.StringIO()) as out):
                 desktop = DesktopSession(Mock())
                 desktop.view = Mock()
-                desktop.confirm_youtube_media = Mock(return_value=approved)
+                desktop.confirm_youtube_effect = Mock(return_value=approved)
                 profile = ProfilePaths(Path(root) / "fixture")
                 admissions = []
 
@@ -800,9 +818,11 @@ class DesktopSessionTests(unittest.TestCase):
                     self.assertEqual(youtube.return_value.close.call_count, int(expected))
                 is_media = key.endswith("control_youtube_video")
                 if is_media and args["url"] == url:
-                    desktop.confirm_youtube_media.assert_called_once_with(url, args["operation"])
+                    desktop.confirm_youtube_effect.assert_called_once_with(url, args["operation"])
+                elif key == "web.open_youtube_search" and args["query"] == "YouTube Developers":
+                    desktop.confirm_youtube_effect.assert_called_once_with(site, "search", query=args["query"])
                 else:
-                    desktop.confirm_youtube_media.assert_not_called()
+                    desktop.confirm_youtube_effect.assert_not_called()
                 expected_args = (url, args["operation"]) if is_media else ("YouTube Developers",)
                 self.assertEqual(admissions, [expected_args] if expected else [])
                 replies, acknowledgements = [], []
