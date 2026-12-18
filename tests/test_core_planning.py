@@ -359,6 +359,12 @@ class CorePlanningTests(unittest.TestCase):
         self.assertEqual(result, proposal)
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0][0].output, OutputMode.JSON)
+        prompt = calls[0][0].messages[0].text
+        example = json.loads(prompt.split("Yalnız JSON döndür: ", 1)[1])
+        for step in example["payload"]["steps"]:
+            self.assertTrue({binding["source_step_id"] for binding in step["inputs"]}
+                            <= set(step["dependencies"]))
+        self.assertIn("source_step_id", prompt.split("Yalnız JSON döndür: ", 1)[0])
         self.assertEqual(calls[0][1]["provider_id"], route.provider_id)
         self.assertEqual(self.core.read(state.identity.goal_id, self.conv, request,
                                         origin=self.origin), state)
