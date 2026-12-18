@@ -50,9 +50,14 @@ def main():
             local_free(C.cast(sid_text, C.c_void_p))
         # Audit blocked connections on this disposable VM. Do not change firewall
         # rules, capabilities, connectivity exemptions, or success auditing.
-        subprocess.run([str(system/"auditpol.exe"), "/set",
-                        "/subcategory:{0CCE9226-69AE-11D9-BED3-505054503030}",
-                        "/failure:enable"], check=True, timeout=12)
+        for subcategory in ("{0CCE9226-69AE-11D9-BED3-505054503030}",
+                            "{0CCE9225-69AE-11D9-BED3-505054503030}"):
+            subprocess.run([str(system/"auditpol.exe"), "/set",
+                            "/subcategory:" + subcategory, "/failure:enable"],
+                           check=True, timeout=12)
+            subprocess.run([str(system/"auditpol.exe"), "/get",
+                            "/subcategory:" + subcategory, "/r"],
+                           check=True, timeout=12)
         with TemporaryDirectory(prefix="Jarvis15Hosted-", dir=os.environ["RUNNER_TEMP"]) as temp:
             root = Path(temp)
             runtime = root / "runtime"

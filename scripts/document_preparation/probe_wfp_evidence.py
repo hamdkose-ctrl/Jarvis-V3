@@ -1,4 +1,4 @@
-"""Developer-only correlation of a disposable TCP probe and Security event 5157."""
+"""Developer-only correlation of a disposable TCP probe and Security events 5157/5152."""
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from ipaddress import ip_address
@@ -38,7 +38,10 @@ def _number(value):
     return int(value, 16 if value.casefold().startswith("0x") else 10)
 
 
-def matching_block_records(events, attempt):
+def matching_block_records(events, attempt, *, event_id="5157"):
+    if event_id not in ("5157", "5152"):
+        raise ValueError("unrecognized_filtering_platform_event")
+    process_field = "ProcessID" if event_id == "5157" else "ProcessId"
     target_address = ip_address(attempt.address)
     matches = set()
     for raw in events:
@@ -49,7 +52,7 @@ def matching_block_records(events, attempt):
             if element.tag != _NS + "Event":
                 continue
             system = element.find(_NS + "System")
-            if (system is None or system.findtext(_NS + "EventID") != "5157"
+            if (system is None or system.findtext(_NS + "EventID") != event_id
                     or system.findtext(_NS + "Channel") != "Security"):
                 continue
             provider = system.find(_NS + "Provider")
@@ -65,7 +68,7 @@ def matching_block_records(events, attempt):
                 if name in fields:
                     raise ValueError("duplicate_event_field")
                 fields[name] = row.text
-            if (_number(fields.get("ProcessID")) != attempt.pid
+            if (_number(fields.get(process_field)) != attempt.pid
                     or (fields.get("Application") or "").casefold() != attempt.native_image.casefold()
                     or fields.get("Direction") != "%%14593"
                     or ip_address(fields.get("DestAddress")) != target_address
@@ -97,7 +100,7 @@ def read_matching_security_records(attempt):
     # named listener port and short time window. Never print event bodies.
     times = [value.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
              for value in (attempt.started - timedelta(milliseconds=1), attempt.finished + timedelta(milliseconds=1))]
-    xpath = ("*[System[(EventID=5157) and TimeCreated[@SystemTime >= '" + times[0]
+    xpath = ("*[System[(EventID=5157 or EventID=5152) and TimeCreated[@SystemTime >= '" + times[0]
              + "' and @SystemTime <= '" + times[1] + "']] and EventData[Data[@Name='DestPort']='"
              + str(attempt.port) + "']]")
     windows = C.create_unicode_buffer(32768)
@@ -119,5 +122,9 @@ def read_matching_security_records(attempt):
         tree = ET.fromstring(raw)
     except ET.ParseError:
         return ("no_matching_event", ()) if not raw.strip() else ("event_output_unreadable", ())
-    matches = matching_block_records((ET.tostring(node, encoding="unicode") for node in tree), attempt)
-    return ("matched_block" if matches else "no_matching_event"), matches
+    events = tuple(ET.tostring(node, encoding="unicode") for node in tree)
+    matches = matching_block_records(events, attempt)
+    if matches:
+        return "matched_connection_block_5157", matches
+    packets = matching_block_records(events, attempt, event_id="5152")
+    return ("matched_packet_drop_5152" if packets else "no_matching_event"), packets
