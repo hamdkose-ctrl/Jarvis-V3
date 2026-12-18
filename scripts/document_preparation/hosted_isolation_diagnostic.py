@@ -131,6 +131,23 @@ def appcontainer_external_control(executable, profile, allowed, address):
             "denied": external_denial(baseline_ok, result["outcome"], result["winerror"], records)}
 
 
+def stage_codec(runtime):
+    # Keep the pinned wheels and exact candidate sources together in the
+    # read/execute-only runtime, separate from mutable staging input/output.
+    here = Path(__file__).resolve().parent
+    snapshot = here.parent.parent / "codec-snapshot"
+    destination = runtime / "codec-snapshot"
+    shutil.copytree(snapshot, destination)
+    probes = destination / "scripts" / "document_preparation"
+    for name in ("windows_job_probe.py", "probe_staging.py"):
+        shutil.copy2(here / name, probes / name)
+    subprocess.run([sys.executable, "-I", "-m", "pip", "--isolated", "install",
+                    "--disable-pip-version-check", "--no-input", "--require-hashes",
+                    "--only-binary=:all:", "--target", str(runtime / "Lib" / "site-packages"),
+                    "-r", str(probes / "requirements-win314.txt")], check=True, timeout=150)
+    return probes / "hosted_codec_fixture.py"
+
+
 def main():
     if (sys.platform != "win32" or os.environ.get("GITHUB_ACTIONS") != "true"
             or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
@@ -175,6 +192,7 @@ def main():
             runtime = root / "runtime"
             shutil.copytree(Path(sys.base_prefix), runtime,
                             ignore=shutil.ignore_patterns("site-packages", "__pycache__", "test"))
+            codec_runner = stage_codec(runtime)
             allowed = root / "approved"
             private = root / "private"
             allowed.mkdir()
@@ -194,10 +212,17 @@ def main():
             external = appcontainer_external_control(runtime/"python.exe", name, allowed, address)
             print(json.dumps({"sha":os.environ["GITHUB_SHA"], "external_result":external},
                              sort_keys=True), flush=True)
+            # Here the scoped calibration block has been removed. The real
+            # parser tests use the same verified zero-capability launch profile.
+            codec = subprocess.run([str(runtime/"python.exe"), "-B", str(codec_runner),
+                                    name, str(allowed)], timeout=80, check=False)
+            print(json.dumps({"sha":os.environ["GITHUB_SHA"],
+                              "codec_candidate_sha":"6c9cc8e2b85d33b1deb301e26ab45cc65944766c",
+                              "codec_fixture_exit":codec.returncode}), flush=True)
             result = run_probe(name, runtime/"python.exe", allowed, private,
                                memory_bytes=256*1024*1024, timeout_ms=12000, audit_security_log=True)
             print(json.dumps({"sha":os.environ["GITHUB_SHA"], "fixture_result":result}, sort_keys=True))
-            return 0 if external["denied"] and all(result[k] is True for k in (
+            return 0 if codec.returncode == 0 and external["denied"] and all(result[k] is True for k in (
                 "approved_read", "private_read_denied", "private_write_denied",
                 "loopback_denied", "secret_environment_absent")) else 2
     finally:
