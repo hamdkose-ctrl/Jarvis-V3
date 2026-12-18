@@ -12,7 +12,6 @@ from contextlib import ExitStack, closing, contextmanager
 from datetime import datetime, timezone
 from hashlib import sha256
 from http.client import HTTPException, HTTPSConnection
-import ipaddress
 import json
 import re
 import socket
@@ -31,6 +30,7 @@ from .core import Instruction, effect_target
 from .datapolicy import contains_secret
 from .decision import ActionProposal
 from .request import ContextReference, RequestSource
+from .public_network import resolve_public_address
 from .research_sources import collect_sources, decode_sources
 from .runtime import EffectState, ResultStatus, RuntimeProblem, WorkerResult
 from .web_evidence import PageObservation, bind_excerpt, is_archive_abstract_url, valid_public_query
@@ -372,19 +372,9 @@ def _public_url_parts(url):
     return host, parsed.path
 
 
-def _public_ipv4(host):
-    # Resolve once and fail closed if any returned IPv4 address is not public.
-    addresses = tuple(dict.fromkeys(ipaddress.IPv4Address(row[4][0]) for row in socket.getaddrinfo(
-        host, 443, socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP)))
-    if (not addresses or any(not address.is_global or address.is_multicast or address.is_reserved
-                             for address in addresses)):
-        raise OSError("public destination unavailable")
-    return str(addresses[0])
-
-
 class _PublicHTTPS(HTTPSConnection):
     def connect(self):
-        address = _public_ipv4(self.host)
+        address = resolve_public_address(self.host)
         transport = socket.create_connection((address, 443), timeout=self.timeout)
         try:
             # Keep the original hostname for SNI and certificate validation.

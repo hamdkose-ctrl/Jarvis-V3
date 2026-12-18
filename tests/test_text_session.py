@@ -113,6 +113,16 @@ class PersonalLaunchTests(unittest.TestCase):
                 brain.assert_not_called()
             self.assertIn("--local-only", out.getvalue())
 
+    def test_explicit_model_pair_uses_the_catalog_and_rejects_mismatch(self):
+        args = self.launch("--provider", "groq", "--model", "openai/gpt-oss-120b")
+        self.assertEqual((args["route"].provider_id, args["route"].model_id),
+                         ("groq", "openai/gpt-oss-120b"))
+        for argv in (("--provider", "groq"), ("--model", "openai/gpt-oss-120b"),
+                     ("--provider", "gemini", "--model", "openai/gpt-oss-120b"),
+                     ("--provider", "groq", "--model", "openai/gpt-oss-120b", "--task-class", "vision")):
+            with self.subTest(argv=argv):
+                self.reject(*argv)
+
     def test_default_and_explicit_gemini_do_not_expand_direct_model_permission(self):
         route = ("--provider", "gemini", "--model", "gemini-3.5-flash-lite")
         self.assertFalse(self.launch(*route)["allow_direct_model"])

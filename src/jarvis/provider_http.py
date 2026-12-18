@@ -9,10 +9,12 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import subprocess
 from urllib.parse import urlsplit
 
 from .provider import ProviderError, ProviderProblem
+from .public_network import resolve_public_address
 
 
 def valid_bearer(value: str) -> bool:
@@ -121,6 +123,20 @@ async def _request_json(url, payload, *, timeout, credential=None):
                 r"https://api\.cloudflare\.com/client/v4/accounts/[0-9a-f]{32}/ai/v1/chat/completions",
                 url) is None)):
         raise ProviderError(ProviderProblem.UNAVAILABLE)
+    pin = ()
+    if custom:
+        # Do not let curl perform a second resolution after checking the destination.
+        try:
+            async with asyncio.timeout(3):
+                address = await asyncio.to_thread(resolve_public_address, target.hostname,
+                                                  family=socket.AF_UNSPEC)
+        except TimeoutError:
+            raise ProviderError(ProviderProblem.TIMEOUT) from None
+        except OSError:
+            raise ProviderError(ProviderProblem.UNAVAILABLE) from None
+        if ":" in address:
+            address = "[" + address + "]"
+        pin = ("--resolve", f"{target.hostname}:443:{address}")
     root = os.environ.get("SystemRoot")
     if not root:
         raise ProviderError(ProviderProblem.UNAVAILABLE)
@@ -142,7 +158,7 @@ async def _request_json(url, payload, *, timeout, credential=None):
         str(curl), "--disable", "--silent", "--show-error", "--noproxy", "*",
         "--proto", "=" + target.scheme, "--connect-timeout", "3",
         "--max-time", str(timeout), "--max-filesize", "4194304",
-        "--include", "--write-out", "\n%{http_code}", "--config", "-", url,
+        "--include", "--write-out", "\n%{http_code}", *pin, "--config", "-", url,
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW,
     )

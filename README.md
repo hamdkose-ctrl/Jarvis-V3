@@ -156,6 +156,10 @@ adres ve model yerine kendi sağlayıcının değerlerini gir:
 
     python -m jarvis --configure-custom-api code --api-base https://api.example.com/v1 --model model-id
 
+Gerekirse bağlantı için `--token-field max_completion_tokens` veya
+`--token-field max_tokens` seç; belirtilmezse mevcut sağlayıcı varsayılanı korunur.
+Adres/model alanına anahtar yazma. Özel API yalnız doğrulanmış genel IP'ye
+TLS adı korunarak bağlanır; özel IP ve yeniden çözümleme reddedilir.
 Anahtar ayrı, gizli girişte alınır ve Windows kullanıcı korumasıyla şifrelenir.
 Kaydetme, listeleme ve silme sağlayıcıya istek göndermez:
 
