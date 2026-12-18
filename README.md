@@ -113,20 +113,33 @@ uv run --locked --extra voice python -m jarvis --desktop --voice-model-dir 'C:\M
 Terminal kullanılıyorsa `--desktop` verilmez. Mikrofon Enter ile açılır ve sonraki Enter ile kapanır; `m` JARVIS'i sessize alır, `u` geri açar, `q` oturumu kapatır. `--microphone` ve `--speaker` ile yerel aygıt numarası seçilebilir. Konuşma ekranındaki **Sesi kes** düğmesi yalnız etkin JARVIS yanıtını durdurur. Sesli giriş sohbet ve desteklenen salt okunur işlemler içindir. Windows ayarları ve uygulama açma için yazılı giriş kullanılır. SEDA eğitim sesi: Ahenk TTS, CC BY 4.0.
 
 
-### İsteğe bağlı yerel model (Windows / NVIDIA)
+### İsteğe bağlı dinamik yerel model (Windows)
 
-Jarvis model veya motoru yüklemez ve bu rota varsayılan değildir. İstersen doğrulanmış
-[llama.cpp b13085 Windows CUDA 13.5 paketini](https://github.com/ggml-org/llama.cpp/releases/tag/b13085)
-manuel olarak ayrı bir dizine çıkar; resmî CUDA çalışma zamanı dosyaları aynı dizinde
-hazır olmalıdır. Arşivin SHA-256 değerini sürüm sayfasıyla karşılaştır. Ollama'nın
-program veya model dizinini değiştirme.
+Jarvis model veya motor indirmez; normal Gemini oturumu yerel modeli aramaz.
+`python -m jarvis --local-only` (veya `--desktop --local-only`) kurulu uyumlu
+GGUF dosyaları arasından oturum başında seçim yapar. Qwen ya da sabit bir model
+gerekmiyor. Uygun aday yoksa hata verir, buluta geçmez.
 
-- JARVIS_LLAMA_HOME: llama-fit-params.exe ve llama-server.exe ile DLL'lerin mutlak dizini.
-- JARVIS_LLAMA_MODEL: doğrulanmış Qwen2.5-Coder 7B GGUF dosyasının mutlak yolu.
-  Ollama'da dosya zaten varsa salt okunur kullanılır; doğrulanan model SHA-256'sı
-  60e05f2100071479f596b964f89f510f057ce397ea22f2833a0cfe029bfc2463.
-- Komut: python -m jarvis --local-only (eşdeğer açık seçim: --provider llama.cpp --model qwen2.5-coder:7b)
-- Bu sürüm Memory v9 kullanır. Önceki profil kayıtları korunur, fakat v8 kodu yükseltilen profili açamaz. Paralel eski PR testlerinde aynı profili kullanma. Eski konuşmaların yerel-only etiketi yoktur; özel eski konuşmayı yerel olarak tekrar açarak kalıcı daralt.
-- Desteklenen bu ilk profil: llama.cpp aa16847d7, tek CUDA0, 4096 bağlam. Uyum, kapasite
-  veya ses önceliği doğrulanamazsa işlem başlamaz. Model veya bağlam sessizce değiştirilmez;
-  ağ sağlayıcıya otomatik geçilmez. Diğer yerel modeller ve CPU-only bu profilde doğrulanmadı.
+- Motor: [llama.cpp b13085 Windows CUDA 13.5](https://github.com/ggml-org/llama.cpp/releases/tag/b13085)
+  paketi önceden kurulmuş olmalı. Arşiv SHA-256 değerini sürüm sayfasıyla karşılaştır.
+  `JARVIS_LLAMA_HOME`: doğrulanmış `llama-fit-params.exe`, `llama-server.exe` ve DLL'lerin mutlak yerel dizini.
+- Envanter: varsa `JARVIS_LLAMA_MODEL` mutlak GGUF yolu tercih edilir; alternatif dosyalar
+  için `JARVIS_LLAMA_MODELS` yerel dizin listesi (Windows'ta noktalı virgül).
+  Varsayılan LM Studio model dizinleri ve Ollama manifesti/ağırlık blob'ları
+  (`OLLAMA_MODELS` veya kullanıcı dizini) salt okunur aranır. Modeli kullanan
+  Ollama/LM Studio servisini çağırmaz; yalnız uyumlu tek GGUF ağırlığını kullanır.
+  Bölünmüş dosyalar, projektör/adaptör katmanları ve ağ sürücüleri desteklenmez.
+- Seçim: ölçülen RAM/VRAM/CPU/GPU kapasitesi; CUDA0 önce, doğrulanabilir CPU ölçümü
+  varsa CPU-only seçenek. Açıkça seçilen yol, ardından sığabilen büyük dosya tercih
+  edilir (boyut kalite ölçütü değildir). Seçim başında sınırlı ön ölçüm; her kullanımda
+  gerçek model ve kaynak lease'i tekrar doğrulanır. CPU/CUDA thread sayısı rezerve
+  edilen çekirdekleri aşmaz. Motor ve yapı ölçülemiyorsa işlem başlamaz.
+- Gerçek seçilen model kimliği ve çalışma profili ekranda gösterilir.
+  `--local-only --model <kimlik>` veya `--provider llama.cpp --model <kimlik>`
+  belirli kurulu modeli ister. Seçilen dosya değişirse oturum modeli sessizce değişmez.
+- Motor profili aa16847d7 ve bağlam 4096; CPU profili ve farklı GGUF mimarilerinin
+  gerçek Windows/kalite kabulü ayrı yapılır. JSON/Brain sözleşmesi hatası
+  başka model tarafından başarılı gösterilmez; uzak yedek yok.
+- Memory v9: Önceki profil kayıtları korunur, fakat v8 kodu yükseltilen profili açamaz.
+  Paralel eski PR testlerinde aynı profili kullanma. Eski konuşmaların yerel-only
+  etiketi yoktur; özel eski konuşmayı yerelde açarak kalıcı daralt.

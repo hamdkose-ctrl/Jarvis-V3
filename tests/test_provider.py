@@ -325,10 +325,14 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_typed_class_selection_and_unsupported_modalities(self):
         from jarvis.provider_catalog import provider_hub
-        hub = provider_hub()
+        from jarvis.llama_cpp_adapter import LocalModel, LocalSelection
+        model = self.profile.root.parent / "installed.gguf"
+        model.write_bytes(b"GGUF-fixture")
+        hub = provider_hub(local_selection=LocalSelection(
+            LocalModel("installed-fixture", model, model.stat().st_size), False))
         brain = hub.route_for(ModelClass.BRAIN)
         self.assertEqual((brain.provider_id, brain.model_id), ("gemini", "gemini-3.5-flash-lite"))
-        local = hub.route_for(ModelClass.BRAIN, provider_id="llama.cpp", model_id="qwen2.5-coder:7b")
+        local = hub.route_for(ModelClass.BRAIN, provider_id="llama.cpp", model_id="installed-fixture")
         self.assertIs(local.access, ModelAccess.LOCAL)
         self.assertEqual(hub.route_for(ModelClass.BRAIN, local_only=True), local)
         for task_class in (ModelClass.CODE, ModelClass.VISION):
@@ -364,13 +368,17 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             replace(self.call, task_class=ModelClass.BRAIN)
         with self.assertRaises(ProviderError):
-            hub.route_for(ModelClass.CODE, provider_id="llama.cpp", model_id="qwen2.5-coder:7b")
+            hub.route_for(ModelClass.CODE, provider_id="llama.cpp", model_id="installed-fixture")
         with self.assertRaises(ProviderError):
             hub.route_for(ModelClass.CODE, provider_id="groq")
 
     async def test_catalog_gemini_fallback_and_local_failure_do_not_cross_privacy_boundary(self):
         from jarvis.provider_catalog import provider_hub
-        hub = provider_hub()
+        from jarvis.llama_cpp_adapter import LocalModel, LocalSelection
+        model = self.profile.root.parent / "installed.gguf"
+        model.write_bytes(b"GGUF-fixture")
+        hub = provider_hub(local_selection=LocalSelection(
+            LocalModel("installed-fixture", model, model.stat().st_size), False))
         primary = hub.route_for(ModelClass.BRAIN)
         local = hub.route_for(ModelClass.BRAIN, local_only=True)
         backup, = hub.alternatives_for(primary, ModelClass.BRAIN)

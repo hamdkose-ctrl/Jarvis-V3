@@ -3,11 +3,11 @@
 from .cloudflare_adapter import CloudflareAdapter
 from .gemini_adapter import GeminiAdapter
 from .groq_adapter import GroqAdapter
-from .llama_cpp_adapter import LlamaCppAdapter, MODEL
+from .llama_cpp_adapter import LlamaCppAdapter
 from .provider import ModelAccess, ModelClass, ModelRoute, ProviderBinding, ProviderHub
 
 
-def provider_hub() -> ProviderHub:
+def provider_hub(*, local_selection=None) -> ProviderHub:
     groq_20 = ModelRoute("groq", "openai/gpt-oss-20b", ModelAccess.FREE_REMOTE)
     groq_120 = ModelRoute("groq", "openai/gpt-oss-120b", ModelAccess.FREE_REMOTE)
     groq = GroqAdapter()
@@ -17,10 +17,10 @@ def provider_hub() -> ProviderHub:
     general = (ModelClass.RESEARCH, ModelClass.TEACHER)
     technical = (ModelClass.MATH, ModelClass.CODE)
     text_classes = (ModelClass.BRAIN, *general, *technical)
-    return ProviderHub((
-        # Explicit local Brain candidate only; no default, remote fallback or quality claim.
-        ProviderBinding(ModelRoute("llama.cpp", MODEL, ModelAccess.LOCAL),
-                        LlamaCppAdapter(), (ModelClass.BRAIN,)),
+    local = () if local_selection is None else (
+        ProviderBinding(ModelRoute("llama.cpp", local_selection.model.model_id, ModelAccess.LOCAL),
+                        LlamaCppAdapter(local_selection), (ModelClass.BRAIN,)),)
+    return ProviderHub((*local,
         # Primary language understanding, not a grant of action permission.
         ProviderBinding(gemini, GeminiAdapter(), text_classes, preferred_for=(ModelClass.BRAIN,)),
         ProviderBinding(cloudflare, CloudflareAdapter(), text_classes),

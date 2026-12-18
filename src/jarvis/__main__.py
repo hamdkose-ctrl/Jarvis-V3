@@ -14,7 +14,7 @@ from datetime import date, datetime, time, timezone
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from time import perf_counter
+from time import perf_counter, sleep
 from uuid import uuid4
 
 from .paths import ProfilePaths, development_profile
@@ -43,7 +43,7 @@ from .windows_worker import (CALCULATOR_DOCUMENT_SCOPE, FOREGROUND_FORM, FOREGRO
 from .worker import describe as step_describe, execute
 from .permission import apply as permission_apply
 from .credentials import CredentialError, ProfileSecrets
-from .llama_cpp_adapter import LlamaCppAdapter
+from .llama_cpp_adapter import LlamaCppAdapter, select_local_model
 from .provider import ModelAccess, ModelClass, ProviderError, ProviderHub, ProviderProblem
 from .provider_catalog import provider_hub
 from .provider_http import valid_bearer, valid_cloudflare_account
@@ -973,8 +973,8 @@ def main() -> int:
     hub = provider_hub()
     routes = hub.routes()
     parser = argparse.ArgumentParser(description="JARVIS — model denemesi", allow_abbrev=False)
-    parser.add_argument("--provider", choices=sorted({route.provider_id for route in routes}))
-    parser.add_argument("--model", choices=sorted({route.model_id for route in routes}))
+    parser.add_argument("--provider", choices=sorted({"llama.cpp", *(route.provider_id for route in routes)}))
+    parser.add_argument("--model", help="Katalog modeli veya PC'de kurulmuş yerel model kimliği.")
     parser.add_argument("--task-class", choices=[item.value for item in ModelClass],
                         help="Geliştirme denemesi: güvenilir tipli model kullanım sınıfı; niyet çözmez.")
     parser.add_argument("--local-only", action="store_true",
@@ -1032,32 +1032,50 @@ def main() -> int:
         except ValueError:
             parser.error("Windows kontrolü veya değeri geçersiz.")
     route = None
-    if args.provider is not None or args.model is not None:
-        route = next((item for item in routes if item.provider_id == args.provider
-                      and item.model_id == args.model), None)
-        if route is None:
-            parser.error("Geçerli --provider ve --model çifti gerekli.")
     task_class = ModelClass(args.task_class) if args.task_class is not None else None
-    if task_class is not None:
-        try:
-            route = hub.route_for(task_class, provider_id=args.provider, model_id=args.model)
-        except ProviderError:
-            parser.error("Görev sınıfı için uygun model yok.")
     managing_memory = (args.list_conversations or args.show_conversation is not None
                        or args.set_preference is not None or args.list_preferences
                        or args.delete_preference is not None or args.list_knowledge
                        or args.set_knowledge or args.delete_knowledge or args.forget_knowledge_source
                        or args.forget_conversation or args.list_experiences
                        or args.record_experience or args.delete_experience)
-    if args.local_only:
-        if (args.provider is not None or args.model is not None or
-                args.allow_free_alternative or args.allow_remote_recall or managing_memory
+    wants_local = args.local_only or args.provider == "llama.cpp"
+    if wants_local:
+        if ((args.local_only and args.provider is not None)
+                or args.allow_free_alternative or args.allow_remote_recall or managing_memory
                 or control is not None or args.configure_free is not None):
             parser.error("Yerel oturum ayrı model seçimidir; uzak paylaşım veya yedek kullanılamaz.")
-        try:
-            route = hub.route_for(task_class or ModelClass.BRAIN, local_only=True)
-        except ProviderError:
+        if task_class not in (None, ModelClass.BRAIN):
             parser.error("Görev sınıfı için onaylı yerel model yok.")
+        try:
+            probe = WindowsResourceProbe()
+            snapshot = probe.sample()
+            if snapshot.cpu_available_millicores is None:
+                # First Windows CPU sample establishes only the counter baseline.
+                sleep(0.1)
+                snapshot = probe.sample()
+            selection = select_local_model(snapshot, model_id=args.model)
+            hub = provider_hub(local_selection=selection)
+            route = hub.route_for(ModelClass.BRAIN, local_only=True)
+        except (ProviderError, OSError, ValueError):
+            parser.error("Uygun kurulu yerel model veya ölçülen kapasite yok; buluta geçilmedi.")
+        print(f"JARVIS: Yerel model seçildi: {route.model_id} "
+              f"({'CPU' if selection.cpu_only else 'CUDA0'}).", flush=True)
+    elif args.provider is not None or args.model is not None:
+        route = next((item for item in routes if item.provider_id == args.provider
+                      and item.model_id == args.model), None)
+        if route is None:
+            parser.error("Geçerli --provider ve --model çifti gerekli.")
+        if task_class is not None:
+            try:
+                route = hub.route_for(task_class, provider_id=args.provider, model_id=args.model)
+            except ProviderError:
+                parser.error("Görev sınıfı için uygun model yok.")
+    elif task_class is not None:
+        try:
+            route = hub.route_for(task_class)
+        except ProviderError:
+            parser.error("Görev sınıfı için uygun model yok.")
     default_personal = (route is None and not managing_memory and control is None
                          and args.configure_free is None)
     if default_personal:

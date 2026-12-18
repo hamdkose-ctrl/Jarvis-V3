@@ -65,8 +65,17 @@ class PersonalLaunchTests(unittest.TestCase):
                     "--allow-remote-recall")
 
     def test_local_only_selects_local_without_egress_or_fallback(self):
-        args = self.launch("--local-only")
+        from jarvis.llama_cpp_adapter import LocalModel, LocalSelection
+        with tempfile.TemporaryDirectory() as root:
+            model = Path(root) / "installed.gguf"
+            model.write_bytes(b"GGUF-fixture")
+            selection = LocalSelection(LocalModel("installed-fixture", model, model.stat().st_size), True)
+            with (patch("jarvis.__main__.select_local_model", return_value=selection) as select,
+                  patch("jarvis.__main__.WindowsResourceProbe") as probe):
+                args = self.launch("--local-only")
+                select.assert_called_once_with(probe.return_value.sample.return_value, model_id=None)
         self.assertEqual(args["route"].provider_id, "llama.cpp")
+        self.assertEqual(args["route"].model_id, "installed-fixture")
         self.assertIs(args["route"].access, ModelAccess.LOCAL)
         self.assertFalse(args["allow_alternative"])
         self.assertFalse(args["allow_remote_recall"])
@@ -77,6 +86,19 @@ class PersonalLaunchTests(unittest.TestCase):
                 ("--configure-free", "gemini"), ("--control", "pc.set_volume", "30")):
             with self.subTest(other=other):
                 self.reject("--local-only", *other)
+
+    def test_missing_local_inventory_does_not_start_cloud_session(self):
+        with (patch("jarvis.__main__.WindowsResourceProbe"),
+              patch("jarvis.__main__.select_local_model",
+                    side_effect=ProviderError(ProviderProblem.UNAVAILABLE)) as select,
+              patch("jarvis.__main__.text_session") as session):
+            self.reject("--local-only")
+            select.assert_called_once()
+            session.assert_not_called()
+        # Ordinary cloud launches need not scan any installed model directories.
+        with patch("jarvis.__main__.select_local_model") as select:
+            self.assertEqual(self.launch()["route"].provider_id, "gemini")
+            select.assert_not_called()
 
     def test_remote_session_cannot_reopen_local_conversation(self):
         with tempfile.TemporaryDirectory() as root, redirect_stdout(io.StringIO()) as out:

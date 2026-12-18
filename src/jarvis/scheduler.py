@@ -686,10 +686,11 @@ class SchedulerSession:
         self._capture_active = False
         self._closing = False
 
-    async def acquire_model_load(self, request, timeout, *, working_bytes):
+    async def acquire_model_load(self, request, timeout, *, working_bytes, cpu_threads=1):
         """Admit a verified (RAM, VRAM) demand through the same resource book."""
         if (type(working_bytes) is not tuple or len(working_bytes) != 2
-                or any(type(size) is not int or size <= 0 for size in working_bytes)):
+                or any(type(size) is not int or size < 0 for size in working_bytes)
+                or working_bytes[0] == 0 or type(cpu_threads) is not int or cpu_threads <= 0):
             return None
         ram_bytes, vram_bytes = working_bytes
         with self._capture_lock:
@@ -697,9 +698,10 @@ class SchedulerSession:
                 return None
         try:
             demand = (CapacityDemand("ram_bytes", ram_bytes),
-                      CapacityDemand("vram_bytes", vram_bytes),
-                      CapacityDemand("cpu_millicores", 1000),  # one logical core of headroom
-                      CapacityDemand("gpu_millicores", 10))    # one NVML utilization quantum
+                      CapacityDemand("cpu_millicores", cpu_threads * 1000))
+            if vram_bytes:
+                demand += (CapacityDemand("vram_bytes", vram_bytes),
+                           CapacityDemand("gpu_millicores", 10))
             capacity = await self._scheduler.capacity_now(model_load=True)
         except (OSError, ValueError):
             return None
@@ -708,7 +710,7 @@ class SchedulerSession:
                 return None
             book = self._scheduler.reservations
             trace = Correlation.from_request(request, attempt_id=uuid4().hex)
-            lease = book.reserve_model(trace, endpoint="local-model:cuda0",
+            lease = book.reserve_model(trace, endpoint="local-model",
                                        demands=demand, capacity=capacity, duration=timeout)
             return None if lease is None else lambda: book.release_after_exit(lease)
 
