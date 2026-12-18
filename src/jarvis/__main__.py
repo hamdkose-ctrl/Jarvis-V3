@@ -21,7 +21,7 @@ from .analysis_worker import WEIGHTED_ANALYSIS, AnalysisWorker, render_analysis,
 from .browser_session import (
     BROWSER_CAPABILITY_IDS, BROWSER_CHECK, BROWSER_FORM_DRAFT, BROWSER_GUARDED_IDS, BROWSER_LINK, BROWSER_READ_LINK,
     BROWSER_RESEARCH_SOURCES, BROWSER_SEARCH, BROWSER_SEARCH_RESULT, BROWSER_TAB_READ,
-    BrowserWorker, YOUTUBE_IDENTIFY, YOUTUBE_MEDIA, YOUTUBE_OPEN, YOUTUBE_SEARCH,
+    BrowserWorker, YOUTUBE_EFFECT_IDS, YOUTUBE_IDENTIFY, YOUTUBE_MEDIA, YOUTUBE_OPEN, YOUTUBE_SEARCH,
     render_public_search, with_browser_check,
 )
 from .research_meaning import propose_meaning
@@ -341,7 +341,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
     worker = WindowsWorker(WindowsDevice())
     desktop_brain_catalog = (with_weighted_analysis(with_browser_check(
         worker.desktop_brain_catalog,
-        confirm_youtube_media=lambda url, operation: desktop.confirm_youtube_media(url, operation)))
+        confirm_youtube_effect=lambda url, operation, **details:
+            desktop.confirm_youtube_effect(url, operation, **details)))
                              if desktop is not None and catalog is None else None)
     catalog = worker.catalog if catalog is None else catalog
     registered_workers = worker.registry if workers is None else workers
@@ -949,8 +950,9 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         action_catalog = brain_catalog if local_display or browser_check or analysis_display else catalog
                         instruction = (action_catalog.bind_input(request, decision.action)
                                        if action_catalog.bind_input is not None else None)
-                        if browser_effect and decision.action.capability_id == YOUTUBE_MEDIA.capability_id and instruction is None:
-                            desktop.reply("Video işlemi onaylanmadı veya doğrulanamadı; işlem yapılmadı.", None)
+                        if (browser_effect and instruction is None
+                                and decision.action.capability_id in YOUTUBE_EFFECT_IDS):
+                            desktop.reply("YouTube işlemi onaylanmadı veya doğrulanamadı; işlem yapılmadı.", None)
                             continue
                         if (instruction is None and allow_direct_model
                                 and (turn.provider_id, turn.model_id) == _WINDOWS_DIRECT_ENGINE):

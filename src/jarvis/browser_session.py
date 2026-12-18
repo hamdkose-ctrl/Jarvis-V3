@@ -352,6 +352,7 @@ _BROWSER_CAPABILITIES = (
     BROWSER_CHECK, BROWSER_READ, BROWSER_LINK, BROWSER_READ_LINK, BROWSER_SEARCH, BROWSER_SEARCH_RESULT,
     BROWSER_TAB_READ, BROWSER_RESEARCH_SOURCES, YOUTUBE_IDENTIFY, *_BROWSER_GUARDED,
 )
+YOUTUBE_EFFECT_IDS = frozenset(cap.capability_id for cap in _YOUTUBE_GUARDED)
 BROWSER_GUARDED_IDS = tuple(cap.capability_id for cap in _BROWSER_GUARDED)
 BROWSER_CAPABILITY_IDS = tuple(capability.capability_id for capability in _BROWSER_CAPABILITIES)
 
@@ -507,17 +508,23 @@ def _allowed_proposal(request, proposal):
     return _single_explicit_url(request.text, url)
 
 
-def with_browser_check(catalog, *, confirm_youtube_media=None):
+def with_browser_check(catalog, *, confirm_youtube_effect=None):
     """Add desktop-only capabilities to the existing catalog, not the plan catalog."""
     entries = tuple(CatalogEntry(c.capability_id, c.capability_id, c.summary) for c in _BROWSER_CAPABILITIES)
 
     def bind_input(request, proposal):
-        if _allowed_proposal(request, proposal):
-            if proposal.capability_id == YOUTUBE_MEDIA.capability_id:
-                # A verified URL identifies the target, not the user's choice of operation.
-                args = {arg.name: arg.value for arg in proposal.arguments}
-                if confirm_youtube_media is None or confirm_youtube_media(args["url"], args["operation"]) is not True:
-                    return None
+        allowed = _allowed_proposal(request, proposal)
+        if proposal is not None and proposal.capability_id in YOUTUBE_EFFECT_IDS:
+            # Literal targets are not operation consent. Refusal must not fall back.
+            if not allowed or confirm_youtube_effect is None:
+                return None
+            args = {arg.name: arg.value for arg in proposal.arguments}
+            if proposal.capability_id == YOUTUBE_SEARCH.capability_id:
+                approved = confirm_youtube_effect(args["url"], "search", query=args["query"])
+            else:
+                approved = confirm_youtube_effect(args["url"], args.get("operation", "open"))
+            return Instruction(request, proposal) if approved is True else None
+        if allowed:
             return Instruction(request, proposal)
         return catalog.bind_input(request, proposal) if catalog.bind_input is not None else None
 
