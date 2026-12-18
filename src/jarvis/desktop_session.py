@@ -328,7 +328,16 @@ class DesktopSession:
             Thread(target=audio_control, daemon=True).start()
 
     def confirm_plan_volume(self, level):
-        return self._request_confirmation("confirm_volume", level) is True
+        message = f"Bu planda Windows sesini %{level} yapmaya izin veriyor musun?"
+        return self._request_confirmation("confirm_effect", message) is True
+
+    def confirm_youtube_media(self, url, operation):
+        labels = {"play": "Oynat", "pause": "Duraklat", "forward": "5 saniye ileri sar"}
+        label = labels.get(operation)
+        if label is None:
+            return False
+        message = f"YouTube işlemi: {label}\n\nVideo: {url}\n\nBu işlemi onaylıyor musun?"
+        return self._request_confirmation("confirm_effect", message) is True
 
     def choose_document_path(self):
         """Ask Tk for a local destination, never write or issue a request."""
@@ -444,14 +453,13 @@ class DesktopSession:
                 self._status = ""
                 self._busy = True
                 self._requests.put(value)
-        elif code == "confirm_volume":
+        elif code == "confirm_effect":
             from tkinter import TclError, messagebox
-            level, decision = value
+            message, decision = value
             approved = False
             try:
                 if not self._closed.is_set():
-                    approved = messagebox.askyesno("JARVIS", f"Bu planda Windows sesini %{level} yapmaya izin veriyor musun?",
-                                                   default="no", parent=self.root)
+                    approved = messagebox.askyesno("JARVIS", message, default="no", parent=self.root)
             except TclError:
                 pass  # A closed window cannot grant permission.
             finally:

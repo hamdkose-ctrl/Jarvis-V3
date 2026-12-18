@@ -11,6 +11,14 @@
 | Sıradaki entegrasyon | 14 — Web, YouTube, araştırma ve analiz; #52 ana dala alındıktan sonra |
 
 
+## Aktif kart - 14.2 M01 denetim duzeltmesi
+
+- Taban 0d3cf5f. Oynat/duraklat/ileri sar icin onay penceresi kesin video adresini ve islem turunu birlikte gosterir. Onaysiz Worker veya kalici etki yok.
+- Mevcut DesktopSession onayi -> tarayici girdisi -> Core -> Browser Worker. Ikinci yetki, semantik anahtar sozcuk kurali veya yeni pencere yoneticisi yok. Arama, salt okunur tani ve diger denetim bulgulari kapsam disi.
+- Windows: normal metin oturumunda sentetik onay/red ve adres uyumsuzlugu; gercek oynatici veya dis ag kullanilmaz. Ayri PR, main'e dogrudan yazma yok.
+
+- Yerel Windows 671 test: 670 basarili, 1 beklenen atlama; 4 hedefli YouTube testi gecti. Gercek oynatici veya fiziksel onay olculmedi. Windows CI ve inceleme bekleniyor.
+
 ## Aktif kart - Cok turlu yazili gorev (yerel deney dali)
 
 - Taban 7319ba5. 15'in dali ayri. Ilk kapsam sadece zaten deneysel olarak izinli yerel yazili ses/ekran seviyesidir; dosya, hatirlatici, sesli giris ve varsayilan model yetkisi degismez.

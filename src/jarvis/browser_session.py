@@ -507,12 +507,17 @@ def _allowed_proposal(request, proposal):
     return _single_explicit_url(request.text, url)
 
 
-def with_browser_check(catalog):
-    """Add desktop-only reads to the existing catalog, not the plan catalog."""
+def with_browser_check(catalog, *, confirm_youtube_media=None):
+    """Add desktop-only capabilities to the existing catalog, not the plan catalog."""
     entries = tuple(CatalogEntry(c.capability_id, c.capability_id, c.summary) for c in _BROWSER_CAPABILITIES)
 
     def bind_input(request, proposal):
         if _allowed_proposal(request, proposal):
+            if proposal.capability_id == YOUTUBE_MEDIA.capability_id:
+                # A verified URL identifies the target, not the user's choice of operation.
+                args = {arg.name: arg.value for arg in proposal.arguments}
+                if confirm_youtube_media is None or confirm_youtube_media(args["url"], args["operation"]) is not True:
+                    return None
             return Instruction(request, proposal)
         return catalog.bind_input(request, proposal) if catalog.bind_input is not None else None
 
