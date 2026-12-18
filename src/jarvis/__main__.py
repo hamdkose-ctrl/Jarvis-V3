@@ -341,7 +341,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
     worker = WindowsWorker(WindowsDevice())
     desktop_brain_catalog = (with_weighted_analysis(with_browser_check(
         worker.desktop_brain_catalog,
-        confirm_youtube_effect=desktop.confirm_youtube_effect))
+        confirm_youtube_effect=lambda url, operation, **details:
+            desktop.confirm_youtube_effect(url, operation, **details)))
                              if desktop is not None and catalog is None else None)
     catalog = worker.catalog if catalog is None else catalog
     registered_workers = worker.registry if workers is None else workers
