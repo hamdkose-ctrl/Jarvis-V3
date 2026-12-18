@@ -17,6 +17,7 @@ from uuid import uuid4
 
 from probe_appcontainer import explicit_policy_denial, run_probe
 from windows_job_probe import run_job
+from hosted_wfp_trace import capture, check_archive
 from probe_wfp_evidence import native_image_path, read_matching_security_records
 
 
@@ -219,8 +220,16 @@ def main():
             print(json.dumps({"sha":os.environ["GITHUB_SHA"],
                               "codec_candidate_sha":"6c9cc8e2b85d33b1deb301e26ab45cc65944766c",
                               "codec_fixture_exit":codec.returncode}), flush=True)
-            result = run_probe(name, runtime/"python.exe", allowed, private,
-                               memory_bytes=256*1024*1024, timeout_ms=12000, audit_security_log=True)
+            trace = root / "wfp"
+            trace.mkdir()
+            attempts = []
+            with capture(system, trace):
+                result = run_probe(name, runtime/"python.exe", allowed, private,
+                                   memory_bytes=256*1024*1024, timeout_ms=12000, audit_security_log=True,
+                                   observe_attempt=attempts.append)
+            evidence = check_archive(system, trace, principal[1:], attempts[0] if len(attempts) == 1 else None)
+            print(json.dumps({"sha":os.environ["GITHUB_SHA"], "loopback_trace":evidence}, sort_keys=True))
+            result["loopback_denied"] |= bool(evidence["filters"])
             print(json.dumps({"sha":os.environ["GITHUB_SHA"], "fixture_result":result}, sort_keys=True))
             return 0 if codec.returncode == 0 and external["denied"] and all(result[k] is True for k in (
                 "approved_read", "private_read_denied", "private_write_denied",

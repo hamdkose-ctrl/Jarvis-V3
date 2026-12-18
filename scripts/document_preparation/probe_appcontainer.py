@@ -58,7 +58,8 @@ Path("result.json").write_text(json.dumps(result), encoding="utf-8")
 """
 
 
-def run_probe(profile, executable, approved_root, private_root, *, memory_bytes, timeout_ms, audit_security_log=False):
+def run_probe(profile, executable, approved_root, private_root, *, memory_bytes, timeout_ms, audit_security_log=False,
+              observe_attempt=None):
     if sys.platform != "win32":
         raise JobFailure("real Windows AppContainer required")
     approved_root, private_root = Path(approved_root), Path(private_root)
@@ -115,6 +116,8 @@ def run_probe(profile, executable, approved_root, private_root, *, memory_bytes,
         if audit_security_log and baseline_reached and loopback["outcome"] != "connected":
             try:
                 attempt = ConnectionAttempt(pid, native_image_path(executable), "127.0.0.1", port, started, finished)
+                if observe_attempt is not None:
+                    observe_attempt(attempt)
                 status, records = read_matching_security_records(attempt)
             except (OSError, ValueError, TimeoutError, TimeoutExpired):
                 status, records = "security_log_unavailable", ()
