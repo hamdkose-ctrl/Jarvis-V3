@@ -11,7 +11,6 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
-from urllib.parse import urlsplit
 
 from .request import require_text
 from .web_evidence import PageObservation, require_web_url

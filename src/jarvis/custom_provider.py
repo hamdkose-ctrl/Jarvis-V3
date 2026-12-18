@@ -15,7 +15,7 @@ from .brain import BrainContractError, decide
 from .capability import CapabilityHub
 from .catalog import Catalog
 from .context import ConversationContext
-from .credentials import CredentialError, ProfileSecrets
+from .credentials import ProfileSecrets
 from .openai_chat import chat_payload, chat_reply
 from .provider import (MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage,
                        ModelRoute, OutputMode, ProviderError, ProviderProblem)
