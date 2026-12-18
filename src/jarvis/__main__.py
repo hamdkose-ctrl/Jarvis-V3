@@ -303,11 +303,20 @@ def desktop_history(history, pending_results, delivered=None):
 def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                  allow_alternative=False, task_class=None, conversation_id=None,
                  voice_model_dir=None, microphone=None, speech_model_dir=None, speaker=None,
-                 allow_remote_recall=False, desktop=None, catalog=None, workers=None, verifiers=None) -> int:
+                 allow_remote_recall=False, desktop=None, catalog=None, workers=None, verifiers=None,
+                 allow_direct_model=False) -> int:
     memory = Memory(profile)
     goal_core = GoalCore(profile)
+    local_only = route is not None and route.access is ModelAccess.LOCAL
     if conversation_id is not None:
-        memory.require_conversation(conversation_id)
+        if route is None:
+            memory.require_conversation(conversation_id)
+        elif not memory.prepare_model_conversation(conversation_id, local_only=local_only):
+            notice = "Bu konuşma yalnız yerel modelle açılabilir; --local-only kullan."
+            print("JARVIS: " + notice, flush=True)
+            if desktop is not None:
+                desktop.notice(notice)
+            return 1
     profile.log_dir.mkdir(parents=True, exist_ok=True)
     session_id = uuid4().hex
     # The local OS user's actual profile and text adapter define ingress scope.
@@ -477,11 +486,28 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                  "Yalnız doğrulanabilen yerel işlemler yürütülür."), flush=True)
         if conversation_id is not None:
             print(f"JARVIS: Konuşma: {conversation_id}", flush=True)
+        if route is not None:
+            if route.access is ModelAccess.LOCAL:
+                privacy_notice = ("Yerel model oturumu; model isteği uzak sağlayıcıya aktarılmaz. "
+                                  "Bu konuşma yalnız yerel modelle tekrar açılabilir.")
+            else:
+                privacy_notice = (f"İstek ve etkin konuşma bağlamı {route.provider_id} sağlayıcısına "
+                                  "gönderilebilir. Özel veri için --local-only ile ayrı oturum aç.")
+                if conversation_id is not None:
+                    privacy_notice += " Açılan konuşmanın hedef bağlamı da modele gidebilir."
+                if allow_remote_recall:
+                    privacy_notice += " Geniş kayıtlı hafıza paylaşımına izin verdin."
+            print("JARVIS: " + privacy_notice, flush=True)
+            if desktop is not None:
+                desktop.notice(privacy_notice)
         if allow_alternative:
             alternatives = hub.alternatives_for(route, task_class)
             names = ", ".join(f"{item.provider_id}/{item.model_id}" for item in alternatives)
-            print(f"JARVIS: Ücretsiz alternatifler sırayla izinli: {names}. "
-                  "İstek içeriği bu sağlayıcıya gönderilebilir; özel veri kullanma.", flush=True)
+            notice = (f"Ücretsiz alternatifler sırayla izinli: {names}. "
+                      "İstek içeriği bu sağlayıcıya gönderilebilir; özel veri kullanma.")
+            print("JARVIS: " + notice, flush=True)
+            if desktop is not None:
+                desktop.notice(notice)
         try:
             for pending_result, message in pending_results:
                 show_notice(message, pending_result)
@@ -557,7 +583,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 request_origin = (ui_origin if desktop_control else
                                   voice_origin if request.source is RequestSource.VOICE else text_origin)
                 if conversation_id is None:
-                    conversation_id = memory.create_conversation(request.created_at)
+                    conversation_id = memory.create_conversation(request.created_at, local_only=local_only)
                     print(f"JARVIS: Konuşma: {conversation_id}", flush=True)
                 if not memory.record_request(conversation_id, request, origin=request_origin):
                     record(log, session_id, "request.replayed", "not_processed", received,
@@ -695,7 +721,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         allow_alternative=allow_alternative, allow_remote_recall=allow_remote_recall,
                         lookup_record=lambda target: memory.match_record(
                             conversation_id, request, label=target.label, mention=target.mention),
-                        load_recall=lambda: with_recall(memory, context),
+                        load_recall=lambda: with_recall(memory, context, include_local_only=local_only),
                         on_event=lambda event: write_event(log, event)))
                 except ProviderError as error:
                     record(log, session_id, "model.failed", "error", received,
@@ -854,7 +880,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         action_catalog = brain_catalog if local_display else catalog
                         instruction = (action_catalog.bind_input(request, decision.action)
                                        if action_catalog.bind_input is not None else None)
-                        if instruction is None and (turn.provider_id, turn.model_id) == _WINDOWS_DIRECT_ENGINE:
+                        if (instruction is None and allow_direct_model
+                                and (turn.provider_id, turn.model_id) == _WINDOWS_DIRECT_ENGINE):
                             instruction = ingress
                         response, receipt, recorded = report_core_verdict(
                             log, decision, action_catalog, scoped, received,
@@ -950,6 +977,8 @@ def main() -> int:
     parser.add_argument("--model", choices=sorted({route.model_id for route in routes}))
     parser.add_argument("--task-class", choices=[item.value for item in ModelClass],
                         help="Geliştirme denemesi: güvenilir tipli model kullanım sınıfı; niyet çözmez.")
+    parser.add_argument("--local-only", action="store_true",
+                        help="Özel veya çevrimdışı Brain oturumu: yalnız kayıtlı yerel model, bulut yedeği yok.")
     parser.add_argument("--allow-free-alternative", action="store_true",
                         help="Kota veya geçici hata durumunda aynı isteğin katalogdaki ücretsiz "
                              "alternatiflere sırayla gönderilmesine izin ver. Özel veri kullanma.")
@@ -996,7 +1025,7 @@ def main() -> int:
             parser.error("Hesap sonucu yaln\u0131z yerel masa\u00fcst\u00fc ekran\u0131ndan al\u0131nabilir.")
         if any(value is not None for value in (args.provider, args.model, args.task_class,
                                                args.resume_conversation, args.configure_free)
-               ) or args.allow_free_alternative:
+               ) or args.allow_free_alternative or args.local_only:
             parser.error("Tipli Windows kontrolü ayrı işlemdir.")
         try:
             control = control_proposal(*args.control)
@@ -1020,16 +1049,30 @@ def main() -> int:
                        or args.set_knowledge or args.delete_knowledge or args.forget_knowledge_source
                        or args.forget_conversation or args.list_experiences
                        or args.record_experience or args.delete_experience)
+    if args.local_only:
+        if (args.provider is not None or args.model is not None or
+                args.allow_free_alternative or args.allow_remote_recall or managing_memory
+                or control is not None or args.configure_free is not None):
+            parser.error("Yerel oturum ayrı model seçimidir; uzak paylaşım veya yedek kullanılamaz.")
+        try:
+            route = hub.route_for(task_class or ModelClass.BRAIN, local_only=True)
+        except ProviderError:
+            parser.error("Görev sınıfı için onaylı yerel model yok.")
     default_personal = (route is None and not managing_memory and control is None
-                        and args.configure_free is None)
+                         and args.configure_free is None)
     if default_personal:
         route = hub.route_for(ModelClass.BRAIN)
-    if route is not None and route.provider_id == "gemini" and (
-            task_class is None or args.desktop or args.voice_model_dir is not None
-            or args.resume_conversation is not None or args.allow_remote_recall):
-        parser.error("Gemini kişisel JARVIS rotası değildir; yalnız açık geliştirici denemesi.")
-    # Regular personal prompts may use Cloudflare. A user explicitly sharing saved
-    # memory must separately choose to allow the alternate destination as well.
+    if route is not None and route.provider_id == "gemini" and args.allow_remote_recall:
+        parser.error("Gemini geniş kayıtlı hafıza paylaşımına açık değildir; --local-only kullan.")
+    # The previous explicit text-only developer experiment retains its existing
+    # direct-effect authorization; a preferred provider is not an authorization.
+    allow_direct_model = (
+        route is not None and (args.provider, args.model) == _WINDOWS_DIRECT_ENGINE
+        and task_class is ModelClass.BRAIN and not args.desktop and args.voice_model_dir is None
+        and args.resume_conversation is None and not args.allow_remote_recall
+    )
+    # Ordinary default prompts may use Cloudflare on retryable failure. Do not
+    # infer expanded recall or consent to additional destinations from role selection.
     allow_alternative = args.allow_free_alternative or (default_personal and not args.allow_remote_recall)
     if args.allow_remote_recall and (route is None or managing_memory or args.configure_free is not None):
         parser.error("Uzak hafıza izni yalnız model oturumunda geçerli.")
@@ -1175,6 +1218,7 @@ def main() -> int:
                 conversation_id=args.resume_conversation, voice_model_dir=args.voice_model_dir,
                 microphone=args.microphone, speech_model_dir=args.speech_model_dir,
                 speaker=args.speaker, allow_remote_recall=args.allow_remote_recall,
+                allow_direct_model=allow_direct_model,
             )
             if args.desktop:
                 import tkinter as tk

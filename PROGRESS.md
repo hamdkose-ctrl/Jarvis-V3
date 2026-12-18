@@ -9,6 +9,15 @@
 | Kabulü tamamlanan son aşama | 13 — Windows masaüstü uzmanı |
 | Sıradaki entegrasyon | 14 — Web, YouTube, araştırma ve analiz; #52 ana dala alındıktan sonra |
 
+## Aktif kart — 02.4 model görevleri (18 Aralık 2026, ayrı PR)
+
+- Amaç: kullanıcı kararıyla tek ProviderHub'da Brain için Gemini, mevcut tipli araştırma/Hoca ve kod/matematik için Groq; özel/çevrimdışı oturum için yalnız yerel llama.cpp, izinli ücretsiz yedek için Cloudflare. NVIDIA deney kanıtı var ancak Decision 8B 24/35, 32/33 aday ve 2/5 hedef kısa liste ile kabul dışı; Lightning metin/JSON adayı ölçülmemiştir. Bu modeller çalışan runtime yedeği sayılmaz. Önceki #50 ölçümleri yeniden yapılmadı.
+- Taban: `45cb12831040465dc14878465fc0b7d86f88b22f`; #50 Brain deneyi ve #53 entegrasyonu kapsam dışı. ROADMAP 02.4; mevcut #4/#18 erişim kanıtı kaliteden ayrılır.
+- Sorumlu: provider kataloğu / mevcut ProviderHub / CLI oturumu / Memory tek veri sahibi; Brain, Core, Scheduler, Worker ve hafıza otoritesi tek kalır. Yetki genişlemez. Görev sınıfı güvenilir çağırandan gelir; otomatik kişisel metin sınıflandırıcısı, yeni model adaptörü, model indirme veya ücretli rota yok.
+- Yapılan: görev kataloğu ve izinli yedek sırası; explicit local-only seçim; Gemini geniş recall kapalı; Memory v9 tek daraltıcı konuşma işareti, v1–v8 göçleri, uzak açılış ve olay/deneyim/konuşma veya turn kaynaklı bilgi filtresi; mevcut deneysel Windows etki izni varsayılan rotaya taşınmadı.
+- Yerel kanıt: Python 3.13 Linux, 27 provider + gerçek SQLite testleri (23 Memory dahil), 6 CLI (Windows platform/OS kilidi taklit), 3 doğrudan Core/Worker sınaması (cihaz ve kaynak probe kontrollü), 43 Brain/oturum testi (DPAPI ve kaynak probe kontrollü). Toplam 79 geçti. Windows DPAPI/cihaz veya canlı model kanıtı değildir. Bağımsız denetimde özel konuşma açılışı ve turn kaynaklı bilgi yolu bulguları giderildi.
+- Açık kabul: güncel SHA Windows acceptance, gerçek Gemini normal başlatma; NVIDIA Decision API’si metin/JSON yedeği değildir; uygun modelin ayrı yeterlilik kanıtı gerekir. Memory v9 yükselmiş profil eski #50/v8 kodunda açılmaz; gerçek PC denemeleri izole profil veya entegrasyon sonrasında. Eski konuşmalar işaretsiz gelir, özel olanı yerel açarak kalıcı daralt. Kullanıcı birleştirme yetkisi saklı. Sonraki adım: ayrı PR ve aynı SHA Windows + gerçek PC kabulü.
+
 ## 13 — kapanış kabulü
 
 - [#52](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/52), #51'in tipli Windows temelini normal yazılı Jarvis isteğine bağlar. Denetlenen kod SHA'sı: `733cff15004b5e076e0c7be2946f3a568dc9d21c`. [Bu SHA'nın Windows raporu](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/50093724887/job/154446518865): 542 başarılı, 1 beklenen atlama, 0 hata; 8/8 doğrulama ve iki çıkış kodu 0. Bağımsız izole sınama 18/18; 13.1–13.5 kabulü 5/5. D13-004 kapandı; eski dosyanın doğrulama teklifi yeni aktarımda geçersizdir.

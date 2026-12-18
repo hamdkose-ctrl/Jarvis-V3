@@ -53,6 +53,60 @@ class MemoryTests(unittest.TestCase):
         with closing(sqlite3.connect(self.profile.data_dir / "memory.sqlite3")) as db:
             self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0], "delete")
 
+    def test_local_conversation_stays_local_after_reopen_and_remote_recall(self):
+        private = self.memory.create_conversation(self.now, local_only=True)
+        self.memory.record_request(private, self.request, origin=self.origin)
+        ordinary = self.memory.create_conversation(self.now)
+        public = self.origin.create(uuid4().hex, self.now + timedelta(seconds=1), text="özel örnek")
+        self.memory.record_request(ordinary, public, origin=self.origin)
+        private_fact = self.memory.set_knowledge("özel kayıt", "gizli", source=private, updated_at=self.now)
+        private_turn_fact = self.memory.set_knowledge("özel satır", "gizli", source=self.request.request_id,
+                                                      updated_at=self.now)
+        public_fact = self.memory.set_knowledge("örnek bilgi", "açık", source=ordinary, updated_at=self.now)
+        current = self.origin.create(uuid4().hex, self.now + timedelta(seconds=2), text="özel")
+        self.memory.record_request(ordinary, current, origin=self.origin)
+        # Persisted synthetic experience rows test the recall boundary, not Core evidence.
+        with closing(sqlite3.connect(self.memory._path)) as db:
+            for conv, request, feedback in ((private, self.request, "özel deneyim"),
+                                             (ordinary, public, "açık deneyim")):
+                db.execute("INSERT INTO experiences (attempt_id, goal_id, conversation_id, "
+                           "execution_request_id, capability_id, useful, feedback, updated_at) "
+                           "VALUES (?, ?, ?, ?, ?, 1, ?, ?)",
+                           (uuid4().hex, uuid4().hex, conv, request.request_id, "clock.read",
+                            feedback, self.now.isoformat()))
+            db.commit()
+        reopened = Memory(self.profile)
+        self.assertFalse(reopened.prepare_model_conversation(private, local_only=False))
+        self.assertTrue(reopened.prepare_model_conversation(private, local_only=True))
+        self.assertTrue(reopened.prepare_model_conversation(ordinary, local_only=False))
+        local_facts, local_events, local_experiences = reopened.recall(ordinary, current, semantic_candidates=True)
+        remote_facts, remote_events, remote_experiences = reopened.recall(
+            ordinary, current, semantic_candidates=True, include_local_only=False)
+        self.assertIn(self.request.request_id, {item.request.request_id for item in local_events})
+        self.assertEqual({item.request.request_id for item in remote_events}, {public.request_id})
+        self.assertIn(private_fact, local_facts)
+        self.assertIn(private_turn_fact, local_facts)
+        self.assertEqual(remote_facts, (public_fact,))
+        self.assertEqual({item.conversation_id for item in local_experiences}, {private, ordinary})
+        self.assertEqual({item.conversation_id for item in remote_experiences}, {ordinary})
+        self.assertTrue(reopened.prepare_model_conversation(ordinary, local_only=True))
+        self.assertFalse(Memory(self.profile).prepare_model_conversation(ordinary, local_only=False))
+        with self.assertRaises(ValueError):
+            reopened.prepare_model_conversation("f" * 32, local_only=False)
+
+    def test_v8_migration_and_local_conversation_lock(self):
+        conv = self.memory.create_conversation(self.now)
+        self.memory.record_request(conv, self.request, origin=self.origin)
+        with closing(sqlite3.connect(self.memory._path)) as db:
+            db.execute("ALTER TABLE conversations DROP COLUMN local_only")
+            db.execute("PRAGMA user_version=8")
+            db.commit()
+        reopened = Memory(self.profile)
+        self.assertTrue(reopened.prepare_model_conversation(conv, local_only=False))
+        self.assertEqual(reopened.history(conv)[0].request, self.request)
+        self.assertTrue(reopened.prepare_model_conversation(conv, local_only=True))
+        self.assertFalse(Memory(self.profile).prepare_model_conversation(conv, local_only=False))
+
     def test_wrong_scope_unknown_reference_and_conflicting_reply_rejected(self):
         conv = self.memory.create_conversation(self.now)
         other = Memory(self.other)
@@ -114,6 +168,7 @@ class MemoryTests(unittest.TestCase):
             db.execute("DROP TABLE questions")
             db.execute("ALTER TABLE scope DROP COLUMN preference_serial")
             db.execute("ALTER TABLE turns DROP COLUMN original_reply")
+            db.execute("ALTER TABLE conversations DROP COLUMN local_only")
             db.execute("PRAGMA user_version = 1")
             db.commit()
         migrated = Memory(self.profile)
@@ -127,7 +182,7 @@ class MemoryTests(unittest.TestCase):
         reopened.answer_question(conv, self.request.request_id, answered_by=answer.request_id)
         self.assertIsNone(Memory(self.profile).open_question(conv))
         with closing(sqlite3.connect(migrated._path)) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 8)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 9)
 
     def test_explicit_preference_update_delete_and_profile_isolation(self):
         first = self.memory.set_preference("yanıt_uzunluğu", "kısa", updated_at=self.now)
@@ -174,6 +229,7 @@ class MemoryTests(unittest.TestCase):
             db.execute("DROP TABLE knowledge")
             db.execute("ALTER TABLE scope DROP COLUMN preference_serial")
             db.execute("ALTER TABLE turns DROP COLUMN original_reply")
+            db.execute("ALTER TABLE conversations DROP COLUMN local_only")
             db.execute("PRAGMA user_version = 2")
             db.commit()
         reopened = Memory(self.profile)
@@ -181,7 +237,7 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(reopened.preferences(), (preference,))
         self.assertEqual(reopened.history(conv)[0].request, self.request)
         with closing(sqlite3.connect(self.memory._path)) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 8)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 9)
 
     def test_recall_older_relevant_events_and_facts_and_forget_sources(self):
         old_conv = self.memory.create_conversation(self.now)
@@ -338,11 +394,12 @@ class MemoryTests(unittest.TestCase):
             db.execute("DROP TABLE reply_sources")
             db.execute("ALTER TABLE scope DROP COLUMN preference_serial")
             db.execute("ALTER TABLE turns DROP COLUMN original_reply")
+            db.execute("ALTER TABLE conversations DROP COLUMN local_only")
             db.execute("PRAGMA user_version = 3")
             db.commit()
         self.assertEqual(Memory(self.profile).knowledge(), (fact,))
         with closing(sqlite3.connect(self.memory._path)) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 8)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 9)
 
     def test_original_reply_keeps_its_own_source_and_loses_removed_derivatives(self):
         from jarvis.memory import OriginalReply
@@ -390,6 +447,7 @@ class MemoryTests(unittest.TestCase):
             db.execute("CREATE INDEX reply_sources_origin ON reply_sources(kind, source_id)")
             db.execute("ALTER TABLE scope DROP COLUMN preference_serial")
             db.execute("ALTER TABLE turns DROP COLUMN original_reply")
+            db.execute("ALTER TABLE conversations DROP COLUMN local_only")
             db.execute("PRAGMA user_version=4")
             db.commit()
         reopened = Memory(self.profile)

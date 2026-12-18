@@ -101,7 +101,7 @@ Etkileşimli Windows terminalinde desteklenen Brain rotasındaki serbest «Ekran
 
 ## 07 — Tek konuşma ekranı ve ses
 
-Yerel konuşma ekranı aynı JARVIS oturumunu kullanır. Yazı, açık mikrofon turu, geçmiş ve doğrulanan sonuçlar aynı oturumdan geçer; arayüz kendi görevi veya izni üretmez. Yalnız yazılı ekran için `python -m jarvis --desktop` kullanılabilir. Kişisel JARVIS metin ve ses için önce Groq'u, kota veya geçici erişim engelinde Cloudflare'ı kullanır. Gemini otomatik rotaya girmez. Yerel Brain yalnız açıkça seçildiğinde kullanılır. Kayıtlı tercihler ve geniş hafızanın uzak modele paylaşımı varsayılan kapalıdır. Önceki oturumun metni de bu izin olmadan uzak modele gönderilmez. Kayıt sorularında doğrulanmış değer PC'de okunur. Açıkça geniş hafıza paylaşımı seçilse de alternatif sağlayıcı için ayrıca izin gerekir. Sesli giriş için yerel ses modellerini seç:
+Yerel konuşma ekranı aynı JARVIS oturumunu kullanır. Yazı, açık mikrofon turu, geçmiş ve doğrulanan sonuçlar aynı oturumdan geçer; arayüz kendi görevi veya izni üretmez. Yalnız yazılı ekran için `python -m jarvis --desktop` kullanılabilir. Kişisel JARVIS yazı ve ses için Gemini 3.5 Flash-Lite Brain rotasını, kota veya geçici erişim hatasında izinli Cloudflare rotasını kullanır. Tipli araştırma/Hoca sınıfında Groq GPT-OSS 20B, kod/matematikte GPT-OSS 120B katalog tercihidir; bu sınıflar ayrı uzman uygulandığında onun tarafından seçilir. Özel istek veya çevrimdışı kullanım için baştan `python -m jarvis --local-only` (masaüstünde `--desktop --local-only`) kullan. Yerel model çalışmazsa buluta geçmez. Yerel modelle açılan konuşma daha sonra yalnız yerel rotayla açılır. Uzak oturumda etkin konuşma ve açıkça yeniden açılan konuşmanın hedef bağlamı sağlayıcıya gönderilebilir; serbest metindeki bütün kişisel verileri otomatik saptadığımız iddia edilmez. Kayıt sorularında doğrulanmış değer PC'de okunur; Gemini geniş kayıtlı hafızayı almaz. Diğer açık uzak rotalarda geniş hafıza ve alternatif paylaşım izinleri ayrıdır; yerel-only konuşma verileri ve ona bağlı kayıtlar uzak geri çağırmaya girmez. Sesli giriş için yerel ses modellerini seç:
 
 ```powershell
 uv sync --locked --extra voice
@@ -125,7 +125,8 @@ program veya model dizinini değiştirme.
 - JARVIS_LLAMA_MODEL: doğrulanmış Qwen2.5-Coder 7B GGUF dosyasının mutlak yolu.
   Ollama'da dosya zaten varsa salt okunur kullanılır; doğrulanan model SHA-256'sı
   60e05f2100071479f596b964f89f510f057ce397ea22f2833a0cfe029bfc2463.
-- Komut: python -m jarvis --provider llama.cpp --model qwen2.5-coder:7b
+- Komut: python -m jarvis --local-only (eşdeğer açık seçim: --provider llama.cpp --model qwen2.5-coder:7b)
+- Bu sürüm Memory v9 kullanır. Önceki profil kayıtları korunur, fakat v8 kodu yükseltilen profili açamaz. Paralel eski PR testlerinde aynı profili kullanma. Eski konuşmaların yerel-only etiketi yoktur; özel eski konuşmayı yerel olarak tekrar açarak kalıcı daralt.
 - Desteklenen bu ilk profil: llama.cpp aa16847d7, tek CUDA0, 4096 bağlam. Uyum, kapasite
   veya ses önceliği doğrulanamazsa işlem başlamaz. Model veya bağlam sessizce değiştirilmez;
   ağ sağlayıcıya otomatik geçilmez. Diğer yerel modeller ve CPU-only bu profilde doğrulanmadı.

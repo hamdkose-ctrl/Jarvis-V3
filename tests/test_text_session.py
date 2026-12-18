@@ -26,39 +26,76 @@ from jarvis.windows_worker import FOREGROUND_FORM, FOREGROUND_SELECT, MENU_EXPAN
 
 
 class PersonalLaunchTests(unittest.TestCase):
-    def test_personal_launch_uses_groq_then_cloudflare_without_expanded_recall(self):
+    def launch(self, *argv):
         with tempfile.TemporaryDirectory() as root:
             profile = ProfilePaths(Path(root) / "fixture")
-            with (patch("jarvis.__main__.sys.argv", ["jarvis"]),
+            with (patch("jarvis.__main__.sys.argv", ["jarvis", *argv]),
                   patch("jarvis.__main__.development_profile", return_value=profile),
                   patch("jarvis.__main__.text_session", return_value=0) as session):
                 self.assertEqual(main(), 0)
-            args = session.call_args.kwargs
-            self.assertEqual(args["route"].provider_id, "groq")
-            self.assertEqual(tuple(route.provider_id for route in args["hub"].alternatives_for(args["route"])),
-                             ("cloudflare",))
-            self.assertTrue(args["allow_alternative"])
-            self.assertFalse(args["allow_remote_recall"])
+            return session.call_args.kwargs
 
-    def test_personal_memory_permission_does_not_enable_alternate_by_itself(self):
-        with tempfile.TemporaryDirectory() as root:
-            profile = ProfilePaths(Path(root) / "fixture")
-            with (patch("jarvis.__main__.sys.argv", ["jarvis", "--allow-remote-recall"]),
-                  patch("jarvis.__main__.development_profile", return_value=profile),
-                  patch("jarvis.__main__.text_session", return_value=0) as session):
-                self.assertEqual(main(), 0)
-            args = session.call_args.kwargs
-            self.assertTrue(args["allow_remote_recall"])
-            self.assertFalse(args["allow_alternative"])
-
-    def test_personal_launch_rejects_explicit_gemini_before_opening_profile(self):
-        with (patch("jarvis.__main__.sys.argv", ["jarvis", "--provider", "gemini",
-                                                  "--model", "gemini-3.5-flash-lite"]),
+    def reject(self, *argv):
+        with (patch("jarvis.__main__.sys.argv", ["jarvis", *argv]),
               patch("jarvis.__main__.development_profile") as profile,
               patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as error):
             main()
         self.assertEqual(error.exception.code, 2)
         profile.assert_not_called()
+
+    def test_personal_launch_uses_gemini_then_cloudflare_without_expanded_recall(self):
+        args = self.launch()
+        self.assertEqual((args["route"].provider_id, args["route"].model_id),
+                         ("gemini", "gemini-3.5-flash-lite"))
+        self.assertEqual(tuple(route.provider_id for route in args["hub"].alternatives_for(args["route"])),
+                         ("cloudflare",))
+        self.assertTrue(args["allow_alternative"])
+        self.assertFalse(args["allow_remote_recall"])
+        self.assertFalse(args["allow_direct_model"])
+
+    def test_personal_memory_permission_does_not_enable_alternate_by_itself(self):
+        args = self.launch("--provider", "groq", "--model", "openai/gpt-oss-20b",
+                           "--allow-remote-recall")
+        self.assertTrue(args["allow_remote_recall"])
+        self.assertFalse(args["allow_alternative"])
+
+    def test_gemini_rejects_expanded_recall_before_opening_profile(self):
+        self.reject("--allow-remote-recall")
+        self.reject("--provider", "gemini", "--model", "gemini-3.5-flash-lite",
+                    "--allow-remote-recall")
+
+    def test_local_only_selects_local_without_egress_or_fallback(self):
+        args = self.launch("--local-only")
+        self.assertEqual(args["route"].provider_id, "llama.cpp")
+        self.assertIs(args["route"].access, ModelAccess.LOCAL)
+        self.assertFalse(args["allow_alternative"])
+        self.assertFalse(args["allow_remote_recall"])
+        for other in (
+                ("--allow-free-alternative",), ("--allow-remote-recall",),
+                ("--provider", "gemini", "--model", "gemini-3.5-flash-lite"),
+                ("--task-class", "vision"), ("--list-preferences",),
+                ("--configure-free", "gemini"), ("--control", "pc.set_volume", "30")):
+            with self.subTest(other=other):
+                self.reject("--local-only", *other)
+
+    def test_remote_session_cannot_reopen_local_conversation(self):
+        with tempfile.TemporaryDirectory() as root, redirect_stdout(io.StringIO()) as out:
+            profile = ProfilePaths(Path(root) / "fixture")
+            conversation = Memory(profile).create_conversation(datetime.now(timezone.utc), local_only=True)
+            route = ModelRoute("gemini", "gemini-3.5-flash-lite", ModelAccess.FREE_REMOTE)
+            with (patch("jarvis.__main__.WindowsDevice") as device,
+                  patch("jarvis.__main__.brain_decide") as brain):
+                self.assertEqual(text_session(profile, perf_counter(), hub=None, route=route,
+                                              conversation_id=conversation), 1)
+                device.assert_not_called()
+                brain.assert_not_called()
+            self.assertIn("--local-only", out.getvalue())
+
+    def test_default_and_explicit_gemini_do_not_expand_direct_model_permission(self):
+        route = ("--provider", "gemini", "--model", "gemini-3.5-flash-lite")
+        self.assertFalse(self.launch(*route)["allow_direct_model"])
+        self.assertFalse(self.launch("--task-class", "brain")["allow_direct_model"])
+        self.assertTrue(self.launch(*route, "--task-class", "brain")["allow_direct_model"])
 
 
 class DesktopSessionTests(unittest.TestCase):

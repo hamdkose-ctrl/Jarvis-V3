@@ -270,17 +270,27 @@ class ProviderHub:
         return tuple(rows)
 
     def route_for(self, task_class: ModelClass, *, provider_id: str | None = None,
-                  model_id: str | None = None) -> ModelRoute:
+                  model_id: str | None = None, local_only: bool = False) -> ModelRoute:
         """Select from the same catalog; never interpret request text or infer intent."""
-        if not isinstance(task_class, ModelClass) or ((provider_id is None) != (model_id is None)):
+        if (not isinstance(task_class, ModelClass) or type(local_only) is not bool
+                or ((provider_id is None) != (model_id is None))):
             raise ProviderError(ProviderProblem.CLASS_UNSUPPORTED)
+        local_candidates = []
         for binding in self.bindings:
             if task_class not in binding.task_classes:
                 continue
-            if provider_id is None and task_class in binding.preferred_for:
+            if local_only and binding.route.access is not ModelAccess.LOCAL:
+                continue
+            if provider_id is None:
+                if local_only:
+                    local_candidates.append(binding.route)
+                elif task_class in binding.preferred_for:
+                    return binding.route
+            elif (binding.route.provider_id, binding.route.model_id) == (provider_id, model_id):
                 return binding.route
-            if provider_id is not None and (binding.route.provider_id, binding.route.model_id) == (provider_id, model_id):
-                return binding.route
+        # No silent remote route or arbitrary choice between several local models.
+        if len(local_candidates) == 1:
+            return local_candidates[0]
         raise ProviderError(ProviderProblem.CLASS_UNSUPPORTED)
 
     def alternatives_for(self, route: ModelRoute, task_class: ModelClass | None = None) -> tuple[ModelRoute, ...]:

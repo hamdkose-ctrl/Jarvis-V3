@@ -174,7 +174,7 @@ class Memory:
                     db.execute("""CREATE TABLE preferences (
                         key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL,
                         version INTEGER NOT NULL CHECK(version > 0), updated_at TEXT NOT NULL)""")
-                elif version not in (1, 2, 3, 4, 5, 6, 7, 8):
+                elif version not in (1, 2, 3, 4, 5, 6, 7, 8, 9):
                     raise ValueError("unsupported memory schema version")
                 if version in (0, 1):
                     db.execute("""CREATE TABLE questions (
@@ -226,6 +226,10 @@ class Memory:
                     db.execute("ALTER TABLE reply_sources ADD COLUMN is_original INTEGER "
                                "NOT NULL DEFAULT 1 CHECK(is_original IN (0,1))")
                     db.execute("PRAGMA user_version = 8")
+                if version < 9:
+                    db.execute("ALTER TABLE conversations ADD COLUMN local_only INTEGER "
+                               "NOT NULL DEFAULT 0 CHECK(local_only IN (0,1))")
+                    db.execute("PRAGMA user_version = 9")
                 yield db
                 db.commit()
             except BaseException:
@@ -244,12 +248,28 @@ class Memory:
         if db.execute("SELECT 1 FROM conversations WHERE id=?", (conversation_id,)).fetchone() is None:
             raise ValueError("unknown conversation")
 
-    def create_conversation(self, created_at: datetime) -> str:
+    def create_conversation(self, created_at: datetime, *, local_only: bool = False) -> str:
         require_utc(created_at)
+        if type(local_only) is not bool:
+            raise ValueError("invalid conversation data policy")
         conversation_id = uuid4().hex
         with self._transaction(write=True) as db:
-            db.execute("INSERT INTO conversations VALUES (?, ?)", (conversation_id, created_at.isoformat()))
+            db.execute("INSERT INTO conversations (id, created_at, local_only) VALUES (?, ?, ?)",
+                       (conversation_id, created_at.isoformat(), int(local_only)))
         return conversation_id
+
+    def prepare_model_conversation(self, conversation_id: str, *, local_only: bool) -> bool:
+        """A trusted local session may narrow, never widen, conversation disclosure."""
+        require_identifier(conversation_id, "conversation id")
+        if type(local_only) is not bool:
+            raise ValueError("invalid conversation data policy")
+        with self._transaction(write=local_only) as db:
+            row = db.execute("SELECT local_only FROM conversations WHERE id=?", (conversation_id,)).fetchone()
+            if row is None:
+                raise ValueError("unknown conversation")
+            if local_only and not row[0]:
+                db.execute("UPDATE conversations SET local_only=1 WHERE id=?", (conversation_id,))
+            return local_only or not bool(row[0])
 
     def conversations(self, *, limit=100) -> tuple[str, ...]:
         limit = self._limit(limit)
@@ -683,7 +703,7 @@ class Memory:
 
 
     def recall(self, conversation_id: str, request: Request, *, exclude=(), limit=4,
-               semantic_candidates=False):
+               semantic_candidates=False, include_local_only=True):
         """Relevant literal candidates across this profile, strictly as historical data.
 
         The caller must decide whether this data can leave the device. No
@@ -692,7 +712,7 @@ class Memory:
         limit = self._limit(limit)
         if not isinstance(request, Request) or (request.owner_id, request.profile_id) != ("local", self._profile_id):
             raise ValueError("memory request scope mismatch")
-        if type(semantic_candidates) is not bool:
+        if type(semantic_candidates) is not bool or type(include_local_only) is not bool:
             raise ValueError("invalid candidate mode")
         with self._transaction() as db:
             self._conversation(db, conversation_id)
@@ -700,14 +720,18 @@ class Memory:
                                  (conversation_id, request.request_id)).fetchone()
             if current is None or self._turn(current).request != request:
                 raise ValueError("unknown or conflicting recall request")
-            return self._recall(db, current, request, exclude, limit, semantic_candidates)
+            return self._recall(db, current, request, exclude, limit, semantic_candidates, include_local_only)
 
-    def _recall(self, db, current, request, exclude, limit, semantic_candidates):
+    def _recall(self, db, current, request, exclude, limit, semantic_candidates, include_local_only):
         query = terms(request.text or "")
         if not request.text or (not query and not semantic_candidates):
             return (), (), ()
         def facts():
-            for row in db.execute("SELECT * FROM knowledge"):
+            for row in db.execute(
+                    "SELECT k.* FROM knowledge k WHERE ? OR NOT EXISTS ("
+                    "SELECT 1 FROM conversations c WHERE c.local_only=1 AND "
+                    "(c.id=k.source OR c.id=(SELECT t.conversation_id FROM turns t "
+                    "WHERE t.request_id=k.source)))", (int(include_local_only),)):
                 entry = self._knowledge(row)
                 if entry.updated_at > request.created_at or contains_secret(" ".join(
                         (entry.key, entry.value, entry.source))):
@@ -716,8 +740,10 @@ class Memory:
                 if score or semantic_candidates:
                     yield score, entry.updated_at, entry.version, entry
         def events():
-            for row in db.execute("SELECT * FROM turns WHERE sequence<? AND text IS NOT NULL",
-                                  (current["sequence"],)):
+            for row in db.execute(
+                    "SELECT t.* FROM turns t JOIN conversations c ON c.id=t.conversation_id "
+                    "WHERE t.sequence<? AND t.text IS NOT NULL AND (c.local_only=0 OR ?)",
+                    (current["sequence"], int(include_local_only))):
                 turn = self._turn(row)
                 past = turn.request
                 if (past.request_id in exclude or past.created_at >= request.created_at
@@ -728,7 +754,9 @@ class Memory:
                     # Only the user's historical words; no model assertion or attachments.
                     yield score, past.created_at, row["sequence"], HistoryTurn(past)
         def experiences():
-            for row in db.execute("SELECT * FROM experiences"):
+            for row in db.execute(
+                    "SELECT e.* FROM experiences e JOIN conversations c ON c.id=e.conversation_id "
+                    "WHERE c.local_only=0 OR ?", (int(include_local_only),)):
                 entry = self._experience(row)
                 if entry.updated_at > request.created_at or contains_secret(entry.feedback):
                     continue

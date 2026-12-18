@@ -14,16 +14,16 @@ def provider_hub() -> ProviderHub:
     gemini = ModelRoute("gemini", "gemini-3.5-flash-lite", ModelAccess.FREE_REMOTE)
     cloudflare = ModelRoute("cloudflare", "@cf/openai/gpt-oss-20b", ModelAccess.FREE_REMOTE)
     # Initial text/JSON candidates, not a claim of domain quality. No image or embedding adapter yet.
-    general = (ModelClass.BRAIN, ModelClass.RESEARCH, ModelClass.TEACHER)
+    general = (ModelClass.RESEARCH, ModelClass.TEACHER)
     technical = (ModelClass.MATH, ModelClass.CODE)
-    text_classes = (*general, *technical)
+    text_classes = (ModelClass.BRAIN, *general, *technical)
     return ProviderHub((
         # Explicit local Brain candidate only; no default, remote fallback or quality claim.
         ProviderBinding(ModelRoute("llama.cpp", MODEL, ModelAccess.LOCAL),
                         LlamaCppAdapter(), (ModelClass.BRAIN,)),
-        # Explicit developer diagnostics only; neither default nor fallback.
-        ProviderBinding(gemini, GeminiAdapter(), text_classes),
+        # Primary language understanding, not a grant of action permission.
+        ProviderBinding(gemini, GeminiAdapter(), text_classes, preferred_for=(ModelClass.BRAIN,)),
         ProviderBinding(cloudflare, CloudflareAdapter(), text_classes),
         ProviderBinding(groq_20, groq, text_classes, preferred_for=general),
         ProviderBinding(groq_120, groq, text_classes, preferred_for=technical),
-    ), alternatives=((groq_20, cloudflare), (groq_120, cloudflare)))
+    ), alternatives=((gemini, cloudflare), (groq_20, cloudflare), (groq_120, cloudflare)))
