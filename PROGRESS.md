@@ -1,16 +1,25 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
 
-**Güncelleme:** 17 Aralık 2026 · Aşama 13 kabulü 5/5. Ana dala geçiş #52'nin son Windows doğrulamasına bağlı.
+**Güncelleme:** 18 Aralık 2026 · Aşama 14 kabulü tamamlandı; #53 ana dalda.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
 | Alan | Değer |
 |---|---|
-| Kabulü tamamlanan son aşama | 13 — Windows masaüstü uzmanı |
-| Sıradaki entegrasyon | 14 — Web, YouTube, araştırma ve analiz; #52 ana dala alındıktan sonra |
+| Kabulü tamamlanan son aşama | 14 — Web, YouTube, araştırma ve analiz |
+| Sıradaki entegrasyon | 15 — Dosya ve belge uzmanı; bu kayıtla üretim entegrasyonu başlatılmadı |
 
-## Aktif kart — 02.4 model görevleri (18 Aralık 2026, ayrı PR)
+## 14 — kapanış kabulü
+
+- [PR #53](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/53) kullanıcı onayıyla ana dala alındı. Test edilen tam aday `b3684518791f78336fc12b5ea0b51ced0244c611`; birleştirme `37e5aa5b929b24ba9a4cc878e7342d4534f5d31f`. Dosya ağaçları birebir eşleşiyor. [Windows ham raporu](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/50318259963/job/155213974275): 657 koştu, 656 başarılı, 1 beklenen atlama, 0 hata/başarısızlık, 8/8 ve iki çıkış kodu 0.
+- **14.1 Tarayıcı:** Geçici Windows profili ve ayrı Chrome’da iki sekmeden yalnız açıkça seçilen okundu; yanlış ve belirsiz hedefler regresyonda reddedildi. Arama ve sonuç seçimi Vikipedi ile sınırlı; form yalnız ağsız kopyada, canlı gönderim yok.
+- **14.2 YouTube:** Varsayılan Gemini ile açma, oynatma, 5 saniye ileri sarma ve duraklatma 4/4. Gerçek Chrome’da tamponlamalı erken sarma 2/2; aynı oynatıcı hazır olana kadar gözlendi, komut tekrarlanmadı. Yanlış video ve doğal akan süre başarı sayılmıyor.
+- **14.3 Araştırma:** İki ayrı araştırma ekibinin Planck ve SH0ES çalışmaları okundu; iki ölçüm (67.4 ve 73.04), arşiv tarihleri ve URL’ler ayrı teslim edildi. Aynı arşiv ikinci bağımsız yayıncı teyidi sayılmadı. Kapsam iki açık kullanıcı URL’si; genel kaynak keşfi, yayıncı doğrulaması veya hakemlik iddiası yok. Olumsuz veya değişmiş hedefte kaynak çağrısı yapılmadı.
+- **14.4 Analiz:** Doğrulanabilir tablodan %70/%40 kodla hesaplandı. Kaynak ve hesap ayrı; eksik veri ve kaynak hatası regresyonları geçti. İsteğe bağlı yerel model açıklaması kontrollü testte ölçüldü, bu adayda gerçek yerel model kullanılmadı. Rapor dosyası 15’e ait.
+- **14.5** yol haritası gereği 17’ye devredildi. Tek Brain, Core ve Scheduler korunuyor. Kanıt, otomatik sürülen yazılı girişten gerçek Gemini ve Chrome ile elde edildi; insanın ekrandaki her adımı elle uyguladığı bir test değil.
+
+## Tarihî kart — 02.4 model görevleri (18 Aralık 2026, #55 hazırlığı)
 
 - Amaç: kullanıcı kararıyla tek ProviderHub'da Brain için Gemini, mevcut tipli araştırma/Hoca ve kod/matematik için Groq; özel/çevrimdışı oturum için yalnız yerel llama.cpp, izinli ücretsiz yedek için Cloudflare. NVIDIA deney kanıtı var ancak Decision 8B 24/35, 32/33 aday ve 2/5 hedef kısa liste ile kabul dışı; Lightning metin/JSON adayı ölçülmemiştir. Bu modeller çalışan runtime yedeği sayılmaz. Önceki #50 ölçümleri yeniden yapılmadı.
 - Taban: `45cb12831040465dc14878465fc0b7d86f88b22f`; #50 Brain deneyi ve #53 entegrasyonu kapsam dışı. ROADMAP 02.4; mevcut #4/#18 erişim kanıtı kaliteden ayrılır.
@@ -21,7 +30,7 @@
 
 - **18 Aralık ek kullanıcı kararı / #55 güncellemesi:** sabit Qwen model adı/tek SHA kaldırıldı. Yerel GGUF dosyası, dizin, Ollama manifesti ve LM Studio standart depoları salt okunur keşif; Ollama digest, alias, dosya kimliği ve değiştirilmiş dosya ret. Sınırlı (45s) kapalı ön seçim; gerçek RAM/VRAM/CPU/GPU ölçümünden CUDA0/CPU-only, CPU thread sayısı ile aynı Scheduler lease. Başlatmada ve çağrıda gerçek model kimliği; uygun aday bulunmadığında buluta geçiş yok. CPU profili gerçek Windows'ta ölçülmeden başarı iddiası yok. Bağımsız denetimin dosya kimliği, alias, süre, CPU rezervasyon bulguları işlendi. Linux kontrollü: yerel engine + Scheduler + Provider 72 koştu (69 başarılı, 3 Windows beklenen atlama; Windows-only gerçek süreç crash deneyi çalıştırılmadı), CLI 7/7, Core goal 33/33. Eski test fixture'ları gerçek tipli ModelRoute ve önceki deneysel etki izin sınırıyla güncellendi; beklenen Core davranışı değiştirilmedi. Güncel SHA Windows CI ve gerçek PC'deki envanter/CPU/GPU/model kalitesi kabulü açık.
 
-## 14 — birleşik aday kabulü bekliyor
+## 14 — tarihî birleşik aday notu
 
 Aşama 14 açık. #53 önceki birleşik aday ae4d6cc: aynı SHA’da Windows CI 655 başarılı, 1 beklenen atlama, 0 hata, 8/8; varsayılan Gemini ile gerçek YouTube 4/4, doğru sekme ve %70/%40 kanıtı PR’da. Ek denetimde iki açık kaynağa ait ölçüm ve tarih isteyen doğal istek eylemsiz kaldı. Düzeltme yalnız görünür araştırma kartının Brain talimatını netleştirir; Core doğrulaması aynı. Son adayda canlı pozitif/karşıt, yayın ve olay tarihi sınırları ile CI yeniden doğrulanacak. 14.5 Aşama 17’ye devredilir.
 
@@ -42,7 +51,7 @@ Aşama 14 açık. #53 önceki birleşik aday ae4d6cc: aynı SHA’da Windows CI 
 - Sekme secimi: iki acik adres ayni yalitilmis Chrome oturumunda, yalniz tirnakli hedef okunur. Gercek IANA akisi PASS; degistirilmis secim ve iki tirnakli hedef baslatilmadi. Ayni URL'de yeni yukleme, baglam ve acik sayfa hedefi yerel testlerde reddedildi. Tarayici bagimliligi kilitli, istege bagli web ekinde.
 - Yerel kapanis: aday e6861cf temiz Windows kabulunde 8/8, 617 basarili, 1 beklenen atlama, iki cikis kodu 0. Kilitli web kurulumu ve gercek iki IANA sekmesinin dogru secimi ayri temiz ortamda tekrar PASS. GitHub ve canli model kabulu degil.
 
-## #53 — Kapanış denetimi düzeltme adayı
+## #53 — Tarihî kapanış denetimi düzeltmeleri
 
 - D14-001: YouTube ve çevrimdışı formun kalıcı sonuçları yalnız görünür teslimden sonra mevcut teslim onayıyla kapatılır. İşlem yeniden yürütülmez.
 - D14-002: Tek hedefli tarayıcı isteği tek açık URL'ye veya geçerli sonuç listesindeki tek tam başlığa bağlanır; çok kaynaklı araştırma ve seçili sekme için mevcut ayrı sözleşmeler korunur.

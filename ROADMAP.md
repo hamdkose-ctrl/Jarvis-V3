@@ -412,7 +412,7 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. 21.6 deney hedefleri: konuşma bit
 
 ### 14 — Web, YouTube, araştırma ve analiz
 
-**Durum:** KABUL SÜRÜYOR — [#53](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/53)
+**Durum:** TAMAMLANDI — [#53](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/53), ana dal `37e5aa5`. 14.5 planlandığı gibi 17’ye devredildi.
 
 **Bağımlılık:** 10–13  
 **Kazanım:** Araştıran ve web kullanan asistan.
@@ -427,7 +427,7 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. 21.6 deney hedefleri: konuşma bit
 
 **Gerçek kabul:** Bir konuyu birden fazla bağımsız kaynaktan araştırır, tarih/URL doğrular; bir gerçek video kontrolü, yeniden hesaplanabilir analiz. Sahte kaynak veya başarılı görünen boş sonuç yok.
 
-**Kanıt / SHA:** Güncel CI ve cihaz kayıtları [PR #53](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/53) üzerinde. 14.5 Aşama 17’ye devredilir; 14.1–14.4 nihai kabul ve birleştirme ayrı kaydedilir.
+**Kanıt / SHA:** Test edilen ürün adayı `b3684518791f78336fc12b5ea0b51ced0244c611`, ana dal squash `37e5aa5b929b24ba9a4cc878e7342d4534f5d31f` (aynı dosya ağacı). [Windows CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/50318259963/job/155213974275): 656 başarılı, 1 beklenen atlama, 0 hata, 8/8. Gerçek Windows ve varsayılan Gemini kabulü ile sınırları PROGRESS.md ve #53’te.
 
 ### 15 — Dosya ve belge uzmanı
 
