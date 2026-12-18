@@ -95,10 +95,8 @@ def requested_percent(text: str, *, for_device: str | None = None, capabilities=
     return value
 
 
-def clarified_percent(text: str, original_text: str, *, for_device: str, capabilities) -> int | None:
-    """Only a literal standalone answer and one explicit original device; no inferred target."""
-    answer = _normalized(text).strip()
-    # No surrounding prose, negation, alternatives, signs or relative values.
+def _standalone_percent(answer: str) -> int | None:
+    """An exact quantity field, not a command or a relative amount."""
     if re.fullmatch(r"%?\s*\d{1,3}", answer) is None:
         marker = _PERCENT_WORD.match(answer)
         if marker is None:
@@ -108,18 +106,43 @@ def clarified_percent(text: str, original_text: str, *, for_device: str, capabil
             spelled = _spelled_percent(answer, marker.end())
             if spelled is None or spelled[1] != len(answer):
                 return None
-    value = requested_percent(answer)
+    return requested_percent(answer)
+
+
+def clarified_percent(text: str, original_text: str, *, for_device: str, capabilities,
+                      answers=()) -> int | None:
+    """Bind exact device/quantity fields from one Core-accepted clarification chain."""
     previous = _normalized(original_text)
-    if (value is None or _QUOTE.search(previous) or _DIGIT.search(previous)
-            or any(word[1] in _MORE_NUMBER_WORDS for word in _WORD.finditer(previous))
-            or not _matches_device(previous, 0, for_device, capabilities)):
+    if _QUOTE.search(previous) or _DIGIT.search(previous):
         return None
-    return value
+    labels = _device_labels(capabilities)
+    devices = {labels[word[1]] for word in _WORD.finditer(previous) if word[1] in labels}
+    # An original request with no device supplies neither field. Both must be
+    # proven by exact later user inputs; do not interpret its prose as a quantity.
+    if devices and any(word[1] in _MORE_NUMBER_WORDS for word in _WORD.finditer(previous)):
+        return None
+    levels = set()
+    for raw in (*answers, text):
+        answer = _normalized(raw).strip()
+        if answer in labels:
+            devices.add(labels[answer])
+        else:
+            value = _standalone_percent(answer)
+            if value is None:
+                return None
+            levels.add(value)
+    if devices != {for_device} or len(levels) != 1:
+        return None
+    return levels.pop()
+
+
+def _device_labels(capabilities):
+    return {label: cap.capability_id for cap in capabilities for label in cap.local_level_labels}
 
 
 def _matches_device(normalized, value_start, proposal_id, capabilities) -> bool:
     """Check device labels as data, never to detect intent or choose a tool."""
-    labels = {label: cap.capability_id for cap in capabilities for label in cap.local_level_labels}
+    labels = _device_labels(capabilities)
     mentions = [(labels[word[1]], word.end()) for word in _WORD.finditer(normalized) if word[1] in labels]
     subjects = {key for key, _ in mentions}
     if len(subjects) <= 1:

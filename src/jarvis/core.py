@@ -79,6 +79,7 @@ class Instruction:
     argument_payloads: tuple[tuple[str, Payload], ...] = field(default=(), repr=False)
     local_direct: bool = False
     clarification_origin: Request | None = field(default=None, repr=False)
+    clarification_answers: tuple[Request, ...] = field(default=(), repr=False)
 
     def __post_init__(self):
         if not isinstance(self.request, Request) or (
@@ -91,11 +92,21 @@ class Instruction:
                 or self.action is not None or self.missing or self.argument_payloads)):
             raise ValueError("invalid direct local input attestation")
         prior = self.clarification_origin
-        if prior is not None and (not self.local_direct or not isinstance(prior, Request)
-                or prior.source is not RequestSource.TEXT or prior.text is None or prior.context
-                or (prior.owner_id, prior.profile_id) != (self.request.owner_id, self.request.profile_id)
-                or prior.request_id == self.request.request_id or prior.created_at >= self.request.created_at):
+        if (type(self.clarification_answers) is not tuple
+                or (self.clarification_answers and prior is None)):
             raise ValueError("invalid clarification input evidence")
+        evidence = () if prior is None else (prior, *self.clarification_answers)
+        seen_requests = {self.request.request_id}
+        previous = None
+        for item in evidence:
+            if (not self.local_direct or not isinstance(item, Request)
+                    or item.source is not RequestSource.TEXT or item.text is None or item.context
+                    or (item.owner_id, item.profile_id) != (self.request.owner_id, self.request.profile_id)
+                    or item.request_id in seen_requests or item.created_at >= self.request.created_at
+                    or (previous is not None and item.created_at <= previous)):
+                raise ValueError("invalid clarification input evidence")
+            seen_requests.add(item.request_id)
+            previous = item.created_at
         for name in self.missing:
             require_text(name, "instruction gap")
         if len(set(self.missing)) != len(self.missing):
@@ -130,6 +141,7 @@ class Authorization:
     correlation: Correlation | None = field(default=None, repr=False)
     goal_reference: ContextReference | None = field(default=None, repr=False)
     clarification_origin_id: str | None = field(default=None, repr=False)
+    clarification_answer_ids: tuple[str, ...] = field(default=(), repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -329,7 +341,8 @@ def authorize(decision: BrainDecision | ExpertProposal | Instruction, catalog, s
                                           capabilities=catalog.hub.capabilities)
                 if level is None and prior is not None and device is not None:
                     level = clarified_percent(request.text, prior.text, for_device=device,
-                                              capabilities=catalog.hub.capabilities)
+                                               capabilities=catalog.hub.capabilities,
+                                               answers=tuple(item.text for item in instruction.clarification_answers))
             else:
                 level = None
             if level is None or not 0 <= level <= 100 or level != value:
@@ -390,7 +403,9 @@ def authorize(decision: BrainDecision | ExpertProposal | Instruction, catalog, s
         return Refused(Refusal.UNVERIFIED_ACTION, "İşlem ve hedef güvenilir alan girdisiyle doğrulanmadı.", proposal)
     return Authorization(capability, proposal, request, scope, risk, arguments,
                          goal_reference=goal_refs[0] if continuation else None,
-                         clarification_origin_id=prior.request_id if prior is not None else None)
+                         clarification_origin_id=prior.request_id if prior is not None else None,
+                         clarification_answer_ids=(() if prior is None else
+                             tuple(item.request_id for item in instruction.clarification_answers)))
 
 
 def describe(verdict: Verdict) -> str:

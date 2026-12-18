@@ -256,6 +256,8 @@ class GoalState:
     last_request_id: str | None = field(default=None, repr=False)
     # Missing input keeps the canonical goal waiting, with no runnable plan or permit.
     missing_fields: tuple[str, ...] = field(default=(), repr=False)
+    # Only accepted partial direct answers, not arbitrary conversation history.
+    clarification_answers: tuple[str, ...] = field(default=(), repr=False)
 
     def __post_init__(self):
         if not isinstance(self.identity, GoalIdentity):
@@ -272,6 +274,15 @@ class GoalState:
         if self.plan_version > self.version:
             raise ValueError("invalid plan version")
         require_missing_fields(self.missing_fields)
+        if (type(self.clarification_answers) is not tuple
+                or any(type(item) is not str for item in self.clarification_answers)
+                or len(set(self.clarification_answers)) != len(self.clarification_answers)
+                or self.original_request_id in self.clarification_answers
+                or (self.clarification_answers and (not self.missing_fields
+                    or self.task_shape is not TaskShape.DIRECT))):
+            raise ValueError("invalid clarification answer provenance")
+        for item in self.clarification_answers:
+            require_identifier(item, "clarification answer request")
         if type(self.steps) is not tuple or not all(isinstance(s, GoalStep) for s in self.steps):
             raise ValueError("invalid goal steps")
         if len({s.step_id for s in self.steps}) != len(self.steps):
@@ -431,6 +442,7 @@ class GoalResolution:
     # A direct answer remains waiting until a fresh Core authorization is admitted.
     direct_goal: GoalCard | None = None
     direct_origin_request_id: str | None = None
+    direct_answer_request_ids: tuple[str, ...] = ()
 
     def __post_init__(self):
         if type(self.resumed) is not bool or (self.resumed and self.state is None):
@@ -444,8 +456,10 @@ class GoalResolution:
             raise ValueError("invalid direct clarification continuation")
         if self.direct_goal is not None:
             require_identifier(self.direct_origin_request_id, "original clarification request")
-        elif self.direct_origin_request_id is not None:
-            raise ValueError("original clarification request requires a pending goal")
+            for item in self.direct_answer_request_ids:
+                require_identifier(item, "clarification answer request")
+        elif self.direct_origin_request_id is not None or self.direct_answer_request_ids:
+            raise ValueError("clarification requests require a pending goal")
         if self.source_answered_by is not None:
             require_identifier(self.source_answered_by, "source answer request")
             if self.state is None:
@@ -476,11 +490,17 @@ def _decode(raw):
         data = json.loads(raw, object_pairs_hook=unique, parse_constant=invalid_constant)
         from dataclasses import fields
         expected = {f.name for f in fields(GoalState)}
-        old_expected = expected - {"missing_fields"}
+        before_answers = expected - {"clarification_answers"}
+        old_expected = before_answers - {"missing_fields"}
         if type(data) is not dict or set(data) not in (
-                expected, old_expected, old_expected - {"plan", "last_request_id"},
+                expected, before_answers, old_expected, old_expected - {"plan", "last_request_id"},
+                before_answers - {"plan", "last_request_id"},
                 expected - {"plan", "last_request_id"}):
             raise ValueError("invalid state schema")
+        answers = data.get("clarification_answers", [])
+        if type(answers) is not list:
+            raise ValueError("invalid stored clarification answers")
+        data["clarification_answers"] = tuple(answers)
         gaps = data.get("missing_fields", [])
         if type(gaps) is not list:
             raise ValueError("invalid stored missing fields")
@@ -537,7 +557,7 @@ def _reduce(state: GoalState, relation: GoalRelation, intent: str, sources=()) -
     if state.missing_fields:
         if relation is GoalRelation.CANCEL:
             return replace(state, lifecycle=GoalLifecycle.CANCELLED, missing_fields=(),
-                           version=state.version + 1)
+                           clarification_answers=(), version=state.version + 1)
         if relation is GoalRelation.PAUSE:
             return replace(state, lifecycle=GoalLifecycle.PAUSED, version=state.version + 1)
         if relation is GoalRelation.RESUME:
@@ -1297,8 +1317,14 @@ class GoalCore:
                     if decision.action is None:
                         return self._feedback(request, "missing_action", ("action",))
                     # The waiting goal changes only when fresh permission reaches begin_direct.
-                    return GoalResolution(direct_goal=card, direct_origin_request_id=old.original_request_id)
-                updated = replace(old, intent=decision.intent,
+                    return GoalResolution(direct_goal=card, direct_origin_request_id=old.original_request_id,
+                                          direct_answer_request_ids=old.clarification_answers)
+                answers = old.clarification_answers
+                if old.task_shape is TaskShape.DIRECT:
+                    if decision.relation is GoalRelation.CHANGE:
+                        answers = ()  # A scope correction cannot inherit an earlier partial answer.
+                    answers += (request.request_id,)
+                updated = replace(old, intent=decision.intent, clarification_answers=answers,
                                   missing_fields=decision.missing_fields,
                                   lifecycle=(GoalLifecycle.WAITING if decision.missing_fields
                                              else GoalLifecycle.CREATED),
@@ -1825,7 +1851,9 @@ class GoalCore:
                     old = self._read(db, pending_goal.identity.goal_id)
                     if (old.card != pending_goal or old.lifecycle is not GoalLifecycle.WAITING
                             or (auth.clarification_origin_id is not None
-                            and auth.clarification_origin_id != old.original_request_id)):
+                                and (auth.clarification_origin_id != old.original_request_id
+                                     or auth.clarification_answer_ids != old.clarification_answers))
+                            or (auth.clarification_origin_id is None and auth.clarification_answer_ids)):
                         raise GoalConflict("stale_clarification")
                     self._no_duplicate(db, request.request_id)
                 except GoalConflict:
@@ -1847,7 +1875,7 @@ class GoalCore:
             else:
                 state = replace(old, intent=auth.capability.capability_id,
                                 lifecycle=GoalLifecycle.RUNNING, steps=(step,), missing_fields=(),
-                                source_references=tuple(dict.fromkeys(old.source_references + sources)),
+                                clarification_answers=(), source_references=tuple(dict.fromkeys(old.source_references + sources)),
                                 last_request_id=request.request_id, version=old.version + 1)
                 self._cas(db, old, state, request.request_id)
             self._start_record(db, trace, auth.capability.capability_id,

@@ -882,11 +882,16 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         if instruction is None and (turn.provider_id, turn.model_id) == _WINDOWS_DIRECT_ENGINE:
                             instruction = ingress
                             if ingress is not None and continuation is not None:
-                                original = memory.request_at(conversation_id, goal_resolution.direct_origin_request_id)
-                                if (original is not None and original.source is RequestSource.TEXT
-                                        and not original.context and original.text is not None
-                                        and original.created_at < request.created_at):
-                                    instruction = replace(ingress, clarification_origin=original)
+                                evidence = memory.requests_at(conversation_id, (
+                                    goal_resolution.direct_origin_request_id,
+                                    *goal_resolution.direct_answer_request_ids))
+                                if evidence:
+                                    try:
+                                        instruction = replace(ingress, clarification_origin=evidence[0],
+                                                              clarification_answers=evidence[1:])
+                                    except ValueError:
+                                        # Invalid or unavailable history is not a permission source.
+                                        pass
                         response, receipt, recorded = report_core_verdict(
                             log, decision, action_catalog, scoped, received,
                             workers=registered_workers, verifiers=registered_verifiers,

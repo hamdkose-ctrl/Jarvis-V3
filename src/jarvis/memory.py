@@ -273,14 +273,20 @@ class Memory:
         return HistoryTurn(request, row["reply"], row["reply_provider"], row["reply_model"],
                            None if row["reply_at"] is None else datetime.fromisoformat(row["reply_at"]))
 
-    def request_at(self, conversation_id: str, request_id: str) -> Request | None:
-        """Read exactly one local original user input; never reconstruct it from model text."""
-        require_identifier(request_id, "request id")
+    def requests_at(self, conversation_id: str, request_ids: tuple[str, ...]) -> tuple[Request, ...]:
+        """Read exact local user inputs in one snapshot; a forgotten input invalidates the set."""
+        for request_id in request_ids:
+            require_identifier(request_id, "request id")
         with self._transaction() as db:
             self._conversation(db, conversation_id)
-            row = db.execute("SELECT * FROM turns WHERE conversation_id=? AND request_id=?",
-                             (conversation_id, request_id)).fetchone()
-            return None if row is None else self._turn(row).request
+            requests = []
+            for request_id in request_ids:
+                row = db.execute("SELECT * FROM turns WHERE conversation_id=? AND request_id=?",
+                                 (conversation_id, request_id)).fetchone()
+                if row is None:
+                    return ()
+                requests.append(self._turn(row).request)
+            return tuple(requests)
 
     def record_request(self, conversation_id: str, request: Request, *, origin: RequestOrigin) -> bool:
         """Atomically record first delivery; exact replays may not enter the session again."""

@@ -330,6 +330,8 @@ REQUIRED_TESTS = frozenset({
     "test_text_session.TextSessionTests.test_invalid_model_decision_is_not_a_user_clarification",
     "test_core_goals.GoalTests.test_pending_task_input_reuses_goal_and_rejects_stale_or_cancelled_answers",
     "test_core_goals.GoalTests.test_direct_clarification_requires_fresh_authorization_and_one_claim",
+    "test_core_goals.GoalTests.test_multi_turn_device_clarification_uses_only_committed_user_inputs",
+    "test_core_goals.GoalTests.test_direct_clarification_rejects_uncommitted_or_stale_answer_identity",
     "test_core_goals.GoalTests.test_source_answer_with_remaining_input_is_committed_once",
     "test_core_goals.GoalTests.test_existing_unstarted_goal_parks_missing_input_without_second_goal",
     "test_core_goals.GoalTests.test_waiting_goal_pause_resume_retains_gaps_and_blocks_answer_while_paused",

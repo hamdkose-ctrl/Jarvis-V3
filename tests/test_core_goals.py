@@ -1093,6 +1093,132 @@ class GoalTests(unittest.TestCase):
             self.assertEqual(self.core.questions(self.conv, self.request(), origin=self.origin), ())
 
 
+    def test_multi_turn_device_clarification_uses_only_committed_user_inputs(self):
+        from jarvis.__main__ import text_session
+        from jarvis.decision import LocalEffect
+        from jarvis.resource_probe import ResourceSnapshot
+        from jarvis.windows_device import Level
+
+        class Interactive(io.StringIO):
+            def isatty(self):
+                return True
+
+        for label, final, accepted, expected in (
+                ("Ses", "%35", True, True),
+                ("%35", "Ses", True, True),
+                ("Ekran", "%35", True, False),
+                ("Ses", "%35", False, False),
+                ("Ses değil", "%35", True, False)):
+            with self.subTest(label=label, final=final, accepted=accepted):
+                memory = Memory(self.profile)
+                conv = memory.create_conversation(datetime.now(timezone.utc))
+                selected_id = []
+                writes = []
+                current = 20
+
+                async def decide(_hub, _profile, context, _catalog, **kwargs):
+                    request = context.request
+                    if request.text == "Bir cihazın seviyesini değiştirmek istiyorum.":
+                        decision = self.decision(request, intent="Cihaz seviyesi değişikliği",
+                            shape=TaskShape.DIRECT, missing=("level", "device"))
+                    elif request.text == "Merhaba" or (request.text == label and not accepted):
+                        decision = BrainDecision(request, DecisionKind.CHAT, "Sohbet", reply="Tamam.")
+                    else:
+                        card, = context.goal_cards
+                        selected_id.append(card.identity.goal_id)
+                        if request.text == label:
+                            # Even if the model still calls both fields missing, the
+                            # committed user answer is available as local evidence.
+                            decision = self.decision(request, GoalRelation.CONTINUE,
+                                intent="Cihaz seviyesi değişikliği", shape=TaskShape.DIRECT,
+                                refs=(card.reference,), missing=("level", "device"))
+                        else:
+                            decision = BrainDecision(request, DecisionKind.TASK, "Sesi yüzde 35 yap",
+                                GoalRelation.CONTINUE, domain_id="pc", task_shape=TaskShape.DIRECT,
+                                references=(card.reference,),
+                                action=ActionProposal("pc.set_volume", (Argument("level", 35),)),
+                                local_effect=LocalEffect("audio", "set", 35))
+                    return BrainTurn(decision, 0, "gemini", "gemini-3.5-flash-lite")
+
+                def read_level(capability):
+                    self.assertEqual(capability, "pc.set_volume")
+                    return Level("fixture-audio", current)
+
+                def write_level(capability, target, value):
+                    nonlocal current
+                    writes.append((capability, target, value))
+                    current = value
+
+                output = io.StringIO()
+                with patch("sys.stdin", Interactive(
+                        f"Bir cihazın seviyesini değiştirmek istiyorum.\n{label}\nMerhaba\n{final}\n")), \
+                        patch("jarvis.__main__.WindowsDevice") as device, \
+                        patch("jarvis.__main__.WindowsResourceProbe") as resources, \
+                        patch("jarvis.__main__.brain_decide", decide), redirect_stdout(output):
+                    resources.return_value.sample.return_value = ResourceSnapshot(None, None)
+                    device.return_value.read_level.side_effect = read_level
+                    device.return_value.write_level.side_effect = write_level
+                    self.assertEqual(text_session(
+                        self.profile, perf_counter(), hub=object(), conversation_id=conv,
+                        route=SimpleNamespace(provider_id="gemini", model_id="gemini-3.5-flash-lite")), 0)
+                card, = self.core.cards(conv, self.request(), origin=self.origin)
+                self.assertEqual(set(selected_id), {card.identity.goal_id})
+                if expected:
+                    self.assertEqual(writes, [("pc.set_volume", "fixture-audio", 35)])
+                    self.assertEqual(card.lifecycle, GoalLifecycle.SUCCEEDED)
+                    self.assertIn("gözlenen=35", output.getvalue())
+                else:
+                    self.assertEqual(writes, [])
+                    self.assertEqual(card.lifecycle, GoalLifecycle.WAITING)
+                    self.assertEqual(current, 20)
+
+    def test_direct_clarification_rejects_uncommitted_or_stale_answer_identity(self):
+        from jarvis.core import Authorization
+        from jarvis.decision import LocalEffect
+        from jarvis.windows_worker import WindowsWorker
+
+        memory = Memory(self.profile)
+        conv = memory.create_conversation(datetime.now(timezone.utc))
+        initial = self.request("Cihaz seviyesini değiştir")
+        memory.record_request(conv, initial, origin=self.origin)
+        waiting = self.core.resolve(self.decision(initial, shape=TaskShape.DIRECT,
+            missing=("device", "level")), conv, origin=self.origin, cards=()).state
+        origin = replace(self.origin, available_references=(waiting.card.reference,))
+        label = self.request("Ses", origin=origin)
+        memory.record_request(conv, label, origin=origin)
+        partial = self.core.resolve(self.decision(label, GoalRelation.CONTINUE,
+            refs=(waiting.card.reference,), shape=TaskShape.DIRECT, missing=("level",)),
+            conv, origin=origin, cards=(waiting.card,)).state
+        independent = self.request("Ses", origin=origin)
+        memory.record_request(conv, independent, origin=origin)
+        # The same literal answer from a different turn is not interchangeable.
+        origin = replace(origin, available_references=(partial.card.reference,))
+        answer = self.request("%35", origin=origin)
+        self.core = GoalCore(self.profile)
+        decision = BrainDecision(answer, DecisionKind.TASK, "Ses seviyesi 35", GoalRelation.CONTINUE,
+            domain_id="pc", task_shape=TaskShape.DIRECT, references=(partial.card.reference,),
+            action=ActionProposal("pc.set_volume", (Argument("level", 35),)),
+            local_effect=LocalEffect("audio", "set", 35))
+        result = self.core.resolve(decision, conv, origin=origin, cards=(partial.card,))
+        scope = TrustedScope(answer.profile_id, answer.session_id, request_id=answer.request_id,
+                             available_references=(partial.card.reference,))
+        evidence = memory.requests_at(conv, (result.direct_origin_request_id,
+                                              *result.direct_answer_request_ids))
+        self.assertEqual(evidence, (initial, label))
+        instruction = Instruction(answer, local_direct=True, clarification_origin=evidence[0],
+                                  clarification_answers=evidence[1:])
+        auth = apply(decision, WindowsWorker.catalog, scope, instruction=instruction)
+        self.assertIsInstance(auth, Authorization)
+        for invalid in (replace(auth, clarification_answer_ids=()),
+                        replace(auth, clarification_answer_ids=(independent.request_id,))):
+            with self.assertRaisesRegex(GoalConflict, "stale_clarification"):
+                self.core.begin_direct(invalid, conv, origin=origin, pending_goal=result.direct_goal)
+        self.assertEqual(self.core.read(partial.identity.goal_id, conv, answer, origin=origin), partial)
+        unrelated_conv = memory.create_conversation(datetime.now(timezone.utc))
+        self.assertEqual(memory.requests_at(unrelated_conv, (initial.request_id, label.request_id)), ())
+        memory.forget_conversation(conv)
+        self.assertEqual(memory.requests_at(conv, (initial.request_id, label.request_id)), ())
+
     def test_replayed_short_request_reaches_worker_only_once(self):
         from unittest.mock import Mock
         from jarvis.__main__ import text_session
