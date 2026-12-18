@@ -15,7 +15,8 @@ from time import sleep
 from types import SimpleNamespace
 from uuid import uuid4
 
-from probe_appcontainer import run_probe
+from probe_appcontainer import explicit_policy_denial, run_probe
+from windows_job_probe import run_job
 from probe_wfp_evidence import native_image_path, read_matching_security_records
 
 
@@ -34,17 +35,24 @@ except TimeoutError:
     response = {"outcome":"timeout","winerror":None}
 except OSError as exc:
     response = {"outcome":"os_error","winerror":getattr(exc,"winerror",None)}
-print(json.dumps(response))
+if len(sys.argv) == 3:
+    from pathlib import Path
+    response['pid'] = os.getpid()
+    Path(sys.argv[2]).write_text(json.dumps(response), encoding='utf-8')
+else:
+    print(json.dumps(response))
 """
 
 
-def firewall_positive_control(runtime, system):
+def control_address():
+    # Fixed GitHub endpoint from a GitHub runner; TCP handshake only.
+    return next((row[4][0] for row in socket.getaddrinfo(
+        "github.com", 443, socket.AF_INET, socket.SOCK_STREAM)
+        if ip_address(row[4][0]).is_global), None)
+
+
+def firewall_positive_control(runtime, system, address):
     """Calibrate logging with a known block. This is NOT AppContainer evidence."""
-    host = "github.com"  # GitHub-hosted runner, TCP handshake only; no HTTP or user data.
-    address = next((row[4][0] for row in socket.getaddrinfo(
-        host, 443, socket.AF_INET, socket.SOCK_STREAM) if ip_address(row[4][0]).is_global), None)
-    if address is None:
-        raise RuntimeError("fixed_runner_control_endpoint_unavailable")
     executable = runtime / "python.exe"
     command = [str(executable), "-I", "-B", "-c", _TCP_ONLY, address]
     baseline = json.loads(subprocess.run(command, capture_output=True, timeout=8, check=True).stdout)
@@ -89,6 +97,38 @@ def firewall_positive_control(runtime, system):
     return {"baseline":True, "outcome":result["outcome"], "winerror":result["winerror"],
             "security_audit":state, "matched_records":records,
             "known_block_verified":result["outcome"]!="connected" and bool(records)}
+
+
+def external_denial(baseline, outcome, winerror, records):
+    return (baseline is True and outcome in ("os_error", "timeout")
+            and (explicit_policy_denial(outcome, winerror, baseline) or bool(records)))
+
+
+def appcontainer_external_control(executable, profile, allowed, address):
+    args = ("-I", "-B", "-c", _TCP_ONLY, address)
+    baseline = json.loads(subprocess.run([str(executable), *args], capture_output=True,
+                                        timeout=8, check=True).stdout)
+    if baseline["outcome"] != "connected":
+        return {"baseline": False, "denied": False}
+    result_file = allowed / "external.json"
+    started = datetime.now(timezone.utc)
+    child_exit = run_job(executable, (*args, result_file.name), cwd=allowed,
+                         memory_bytes=256*1024*1024, timeout_ms=12000, appcontainer_profile=profile)
+    finished = datetime.now(timezone.utc)
+    if child_exit != 0 or not result_file.is_file() or result_file.stat().st_size > 4096:
+        raise RuntimeError("appcontainer_external_result_unavailable")
+    result = json.loads(result_file.read_bytes())
+    baseline_ok = baseline["outcome"] == "connected"
+    records = ()
+    state = "not_checked_connected"
+    if result["outcome"] != "connected":
+        attempt = SimpleNamespace(pid=result["pid"], native_image=native_image_path(executable),
+                                  address=address, port=443, started=started, finished=finished)
+        sleep(1)
+        state, records = read_matching_security_records(attempt)
+    return {"baseline": baseline_ok, "outcome": result["outcome"], "winerror": result["winerror"],
+            "security_audit": state, "matched_records": records,
+            "denied": external_denial(baseline_ok, result["outcome"], result["winerror"], records)}
 
 
 def main():
@@ -143,15 +183,21 @@ def main():
                 subprocess.run([str(system/"icacls.exe"), str(where), "/grant",
                                 principal + f":(OI)(CI)({rights})", "/T", "/Q"],
                                check=True, timeout=50, stdout=subprocess.DEVNULL)
-            control = firewall_positive_control(runtime, system)
+            address = control_address()
+            if address is None:
+                raise RuntimeError("fixed_runner_control_endpoint_unavailable")
+            control = firewall_positive_control(runtime, system, address)
             print(json.dumps({"sha":os.environ["GITHUB_SHA"],
                               "known_firewall_control":control}, sort_keys=True), flush=True)
             if not control["known_block_verified"]:
                 return 3
+            external = appcontainer_external_control(runtime/"python.exe", name, allowed, address)
+            print(json.dumps({"sha":os.environ["GITHUB_SHA"], "external_result":external},
+                             sort_keys=True), flush=True)
             result = run_probe(name, runtime/"python.exe", allowed, private,
                                memory_bytes=256*1024*1024, timeout_ms=12000, audit_security_log=True)
             print(json.dumps({"sha":os.environ["GITHUB_SHA"], "fixture_result":result}, sort_keys=True))
-            return 0 if all(result[k] is True for k in (
+            return 0 if external["denied"] and all(result[k] is True for k in (
                 "approved_read", "private_read_denied", "private_write_denied",
                 "loopback_denied", "secret_environment_absent")) else 2
     finally:
