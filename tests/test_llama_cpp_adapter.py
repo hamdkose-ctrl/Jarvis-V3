@@ -88,11 +88,12 @@ class LocalEngineTests(unittest.IsolatedAsyncioTestCase):
     async def test_cpu_only_admission_uses_same_reservations_without_gpu(self):
         self.probe.sample = lambda: ResourceSnapshot(600, 3000, None, None)
         self.assertIsNone(await self.session.acquire_model_load(
-            self.call.request, 90, working_bytes=(120, 0), cpu_threads=4))
-        release = await self.session.acquire_model_load(self.call.request, 90, working_bytes=(120, 0), cpu_threads=3)
-        self.assertTrue(callable(release))
+            self.call.request, 90, working_bytes=(120, 1), cpu_threads=4))
+        admission = await self.session.acquire_model_load(
+            self.call.request, 90, working_bytes=(120, 0), cpu_threads=4)
+        self.assertEqual(admission.cpu_threads, 3)
         self.assertIsNone(await self.session.acquire_model_load(self.call.request, 90, working_bytes=(120, 0)))
-        release()
+        admission.release()
 
     def test_budget_includes_context_compute_and_host_mapped_weights(self):
         mib = 1 << 20
@@ -237,6 +238,35 @@ class LocalEngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(command[command.index("--threads-batch") + 1], "3")
         self.assertEqual(result.model_id, self.route.model_id)
         self.assertEqual(self.http.await_args.args[2]["model"], self.route.model_id)
+
+    async def test_cpu_capacity_drop_reduces_threads_before_launch(self):
+        self.probe.sample = lambda: ResourceSnapshot(600, 2300, None, None)
+        stat = self.model.stat()
+        self.measure.return_value = ((stat.st_size, stat.st_mtime_ns), (120, 0))
+        selection = LocalSelection(self.selection.model, True, 8)
+        self.adapter = LlamaCppAdapter(selection).with_admission(self.session.acquire_model_load)
+        result = await self.invoke()
+        command = self.spawn.call_args.args[0]
+        self.assertEqual(command[command.index("--threads") + 1], "2")
+        self.assertEqual(command[command.index("--threads-batch") + 1], "2")
+        self.assertEqual(self.measure.call_args.kwargs["cpu_threads"], 2)
+        self.assertEqual(result.model_id, self.route.model_id)
+
+    async def test_cpu_refit_cannot_exceed_reserved_memory(self):
+        self.probe.sample = lambda: ResourceSnapshot(600, 2300, None, None)
+        stat = self.model.stat()
+        fingerprint = (stat.st_size, stat.st_mtime_ns)
+        self.measure.side_effect = [(fingerprint, (120, 0)), (fingerprint, (121, 0))]
+        selection = LocalSelection(self.selection.model, True, 8)
+        self.adapter = LlamaCppAdapter(selection).with_admission(self.session.acquire_model_load)
+        with self.assertRaises(ProviderError) as error:
+            await self.invoke()
+        self.assertIs(error.exception.problem, ProviderProblem.LOCAL_CAPACITY)
+        self.spawn.assert_not_called()
+        self.http.assert_not_awaited()
+        admission = await self.session.acquire_model_load(self.call.request, 90, working_bytes=(120, 0))
+        self.assertIsNotNone(admission)
+        admission.release()
 
     async def test_no_measurement_never_starts_or_sends_prompt(self):
         self.measure.side_effect = ProviderError(ProviderProblem.LOCAL_CAPACITY)

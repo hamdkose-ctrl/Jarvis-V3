@@ -396,17 +396,26 @@ class LlamaCppAdapter:
                     cpu_threads=selected.cpu_threads, deadline=monotonic() + 45)
                 if not _same_candidate(selected.model, fingerprint):
                     raise ProviderError(ProviderProblem.UNAVAILABLE)
-                release = await self._admission(call.request, 90, working_bytes=budget,
-                                                cpu_threads=selected.cpu_threads)
-                if not callable(release):
+                admission = await self._admission(call.request, 90, working_bytes=budget,
+                                                  cpu_threads=selected.cpu_threads)
+                if admission is None:
                     raise ProviderError(ProviderProblem.LOCAL_CAPACITY)
+                release = admission.release
+                if admission.cpu_threads != selected.cpu_threads:
+                    measured, actual_budget = await asyncio.to_thread(
+                        _measure, fitter, server, model, env, cpu_only=selected.cpu_only,
+                        cpu_threads=admission.cpu_threads, deadline=monotonic() + 15)
+                    if measured != fingerprint:
+                        raise ProviderError(ProviderProblem.UNAVAILABLE)
+                    if any(actual > reserved for actual, reserved in zip(actual_budget, budget)):
+                        raise ProviderError(ProviderProblem.LOCAL_CAPACITY)
                 stat = model.stat()
                 if (stat.st_size, stat.st_mtime_ns) != fingerprint:
                     raise ProviderError(ProviderProblem.UNAVAILABLE)
                 with socket.socket() as reserved:
                     reserved.bind(("127.0.0.1", 0))
                     port = reserved.getsockname()[1]
-                flags = _flags(selected.cpu_only, selected.cpu_threads)
+                flags = _flags(selected.cpu_only, admission.cpu_threads)
                 process = subprocess.Popen([str(server), "-m", str(model), *flags, "--offline",
                     "--host", "127.0.0.1", "--port", str(port), "--no-webui", "--no-context-shift",
                     "--alias", route.model_id, "--api-key", key], env=env, stdin=subprocess.DEVNULL,
