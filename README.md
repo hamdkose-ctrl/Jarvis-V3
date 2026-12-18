@@ -40,6 +40,10 @@ $LASTEXITCODE
 
 Model seçmeden `Saat kaç?` veya `Tarih ne?` ile başlayabilirsin. Bazı açık komutlar gerçek Windows ayarını değiştirir; örneğin `Sesi 20 yap` varsayılan ses çıkışını ayarlar. Ctrl+C ile çık (130); stdin EOF normal çıkış (0). Aynı profil açıkken ikinci süreç 2 döndürür; hata 1. Yerel `logs/events.jsonl` yapılandırılmış olayları içerir, ham istek metnini içermez.
 
+## İsteğe bağlı masaüstü web kurulumu
+
+Windows'ta kurulu Google Chrome gerekir. `uv sync --locked --extra web --no-python-downloads` ile sabitlenmiş yerel tarayıcı desteği kurulur. Ses de kullanılacaksa `--extra voice` eklenir. Jarvis Chrome'u veya kullanıcı profilini değiştirmez; açık kaynak okumaları ayrı çevrimdışı sekmelerde incelenir. Form taslağı siteye gönderilmez.
+
 ## 05.1 tek Core yetki sınırı (tarihsel geliştirme notu)
 
 `core.authorize(decision, catalog, TrustedScope)` tek yetki girişidir; yalnız `Authorization`, `PendingConfirmation` veya `Refused` döner, hiçbir etki yürütmez.

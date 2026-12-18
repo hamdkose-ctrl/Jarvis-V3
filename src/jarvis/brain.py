@@ -124,6 +124,7 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
             "Yerel effect ile seçilen action aynı işlem ve hedef değilse action=null."
         )
     lines.append("Katalog:")
+    research_card_shown = False
     for item in catalog.cards()[:MAX_CARDS]:
         cap = capabilities.get(item.entry_id)
         description = _clip(item.title + " " + item.summary)
@@ -135,6 +136,7 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
         schema = _action_schema(cap)
         if len(schema) <= MAX_LINE:
             lines.append(f"- {schema} | {description}")
+            research_card_shown |= cap.capability_id == "web.compare_public_sources"
         else:
             lines.append(f"- {description} (şema sığmadı, action=null)")
     if catalog.entries:
@@ -148,6 +150,18 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
             "tam sayıyı intent içinde rakamla belirt ve aynı değeri aktar. ? isteğe bağlı alan. "
             "Kartlar references listesine girmez.",
         ))
+    if "analysis.weighted_compare" in capabilities:
+        lines.append(
+            "A\u00e7\u0131k a\u011f\u0131rl\u0131kl\u0131 kar\u015f\u0131la\u015ft\u0131rmada kullan\u0131c\u0131 tablo JSON'unu "
+            "bu mesajda verdiyse analysis.weighted_compare i\u00e7in arguments=[]. "
+            "Yaln\u0131z d\u00fcz yaz\u0131 verdiyse draft arg\u00fcman\u0131n\u0131 JSON metni yap: "
+            '{"criteria":[{"name":"Cost","basis":"lower is better","weight":2}],'
+            '"alternatives":[{"name":"A","scores":{"Cost":0.7}},{"name":"B","scores":{"Cost":0.4}}]}. '
+            "Bu \u00f6rnek de\u011ferleri kullanma. Son mesajdaki adlar\u0131 ve \u00f6l\u00e7ek ifadesini aynen kopyala; "
+            "yaln\u0131z a\u00e7\u0131k yaz\u0131lan say\u0131lar\u0131 al, virg\u00fcl ondal\u0131\u011f\u0131n\u0131 JSON noktas\u0131yla yaz. "
+            "Taslakta research, hesap veya sonu\u00e7 yok. Eksik ya da belirsiz girdi varsa "
+            "action=null ve tek net soru; eski mesajdan veya kaynaktan de\u011fer tamamlama."
+        )
     if "pc.preview_menu" in capabilities:
         lines.append("Menü veya form önizlemesinde etiketleri ve değerleri son kullanıcı cümlesinden "
                      "aynen kopyala; eksikse sor. Önizleme izin veya yürütme değildir.")
@@ -249,6 +263,15 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
                      "öncesindeki ilgili referansı seç. İlgisiz yeni istek bu soruyu yanıtlamaz. "
                      "Soru öncesi yanıt kimlikleri: " +
                      json.dumps([ref.reference_id for ref in context.question_outputs]))
+    if research_card_shown:
+        lines.append(
+            "Araştırma kartı: İki açık kaynak URL’si ve tırnaklı tek konu verilmişse, "
+            "bu kaynakları karşılaştırıp mevcut ölçüm, tarih, URL veya alıntıyı göstermek "
+            "tek kaynak incelemesidir. Bu durumda yeni ve doğrudan task için "
+            "web.compare_public_sources kartını seç; first, second ve topic alanlarını "
+            "son istekten aynen al. Bu kural başka işlem, açıkça olumsuzlanmış kaynak "
+            "veya belirsiz hedef için izin değildir."
+        )
     return "\n".join(lines)
 
 

@@ -19,7 +19,7 @@ def provider_hub(*, local_selection=None, custom_selection=None) -> ProviderHub:
     text_classes = (ModelClass.BRAIN, *general, *technical)
     local = () if local_selection is None else (
         ProviderBinding(ModelRoute("llama.cpp", local_selection.model.model_id, ModelAccess.LOCAL),
-                        LlamaCppAdapter(local_selection), (ModelClass.BRAIN,)),)
+                        LlamaCppAdapter(local_selection), (ModelClass.BRAIN, ModelClass.RESEARCH)),)
     custom = () if custom_selection is None else (
         ProviderBinding(custom_selection.route, custom_selection, (custom_selection.role,)),)
     return ProviderHub((*local, *custom,

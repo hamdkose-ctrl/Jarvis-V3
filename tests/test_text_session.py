@@ -250,6 +250,903 @@ class DesktopSessionTests(unittest.TestCase):
                                 "short_lived_binding", "second_binding", "Private synthetic window"):
                     self.assertNotIn(private, repr(turn) + out.getvalue())
 
+    def test_written_public_read_requires_exact_url_and_keeps_excerpt_local(self):
+        from unittest.mock import Mock
+
+        url = "https://www.iana.org/help/example-domains"
+        key = "web.read_public_page"
+        quote = "Synthetic page text is local only."
+        route = ModelRoute("fixture", "local-test", ModelAccess.LOCAL)
+        label = "Reserved Domains"
+        link_key = "web.find_public_link"
+        follow_key = "web.read_public_link"
+        target = "https://www.iana.org/domains/reserved"
+        request = f'Find link "{label}" on {url}'
+        cases = (
+            (key, "Read " + url, url, None, quote, True),
+            (key, "Read https://www.w3.org/Consortium/", "https://www.w3.org/Consortium/", None, quote, True),
+            (key, "Read https://127.0.0.1/read", "https://127.0.0.1/read", None, quote, False),
+            (key, "Read https://router.local/read", "https://router.local/read", None, quote, False),
+            (key, "Read this page.", url, None, quote, False),
+            (key, "Read " + url + "?token=fixture", url, None, quote, False),
+            (key, "Read " + url, "https://other.invalid/", None, quote, False),
+            (key, "Read " + url, url, None, OSError("fixture error"), True),
+            (link_key, request, url, label, target, True),
+            (link_key, request, url, "Other Link", target, False),
+            (link_key, request.replace('"', ''), url, label, target, False),
+            (link_key, request, "https://www.w3.org/about/", label, target, False),
+            (link_key, request, url, label, ValueError("ambiguous"), True),
+            (follow_key, request.replace("Find", "Read"), url, label, (target, quote), True),
+            (follow_key, request, url, label, ("https://www.w3.org/about/", quote), True),
+            (follow_key, request, url, "Invented", (target, quote), False),
+        )
+        for capability, request_text, proposed_url, proposed_label, response, called in cases:
+            secret_output = quote if proposed_label is None else target
+            with self.subTest(request_text=request_text, proposed_url=proposed_url, response=response), \
+                    tempfile.TemporaryDirectory() as root, redirect_stdout(io.StringIO()) as out:
+                profile = ProfilePaths(Path(root) / "fixture")
+                desktop = DesktopSession(Mock())
+                desktop.view = Mock()
+                memory = Memory(profile)
+                conversation = memory.create_conversation(datetime.now(timezone.utc))
+                calls = []
+
+                class Model:
+                    async def generate(self, route, call, *, credential):
+                        calls.append("\n".join(part.text for part in call.messages))
+                        decision = dict(kind="task", intent=request_text, relation="new", task_shape="direct",
+                                        domain_id="web", expert_id="web", references=[], missing_fields=[],
+                                        memory_question=False, reply="Do not use model text as evidence",
+                                        action=dict(capability_id=capability, arguments=(
+                                            [dict(name="label", value=proposed_label)] if proposed_label is not None else []
+                                        ) + [dict(name="url", value=proposed_url)]))
+                        return ModelReply(route.model_id, json.dumps(dict(
+                            schema_version=1, kind="brain_decision", payload=decision)))
+
+                def configure(text_origin, *_):
+                    desktop._text_origin = text_origin
+
+                def requests():
+                    self.assertTrue(desktop._submit(request_text))
+                    yield desktop._requests.get_nowait()
+
+                desktop.configure = configure
+                desktop.requests = requests
+                hub = ProviderHub((ProviderBinding(route, Model(), (ModelClass.BRAIN,)),))
+                from contextlib import contextmanager
+                from jarvis import browser_session
+                read = Mock(side_effect=response) if isinstance(response, Exception) else Mock(return_value=response)
+
+                @contextmanager
+                def snapshot(source):
+                    self.assertEqual(source, url)
+                    yield type("Snapshot", (), {"public_link": read})()
+
+                if capability == follow_key:
+                    mock = patch.object(browser_session, "_read_linked_excerpt", new=read)
+                elif proposed_label is None:
+                    mock = patch.object(browser_session, "_read_public_excerpt", new=read)
+                else:
+                    mock = patch.object(browser_session, "_open_public_snapshot", side_effect=snapshot)
+                with mock:
+                    self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop,
+                                                  route=route, conversation_id=conversation), 0)
+                self.assertEqual(read.call_count, int(called))
+                if called:
+                    if capability == follow_key:
+                        read.assert_called_once_with(proposed_url, proposed_label)
+                    else:
+                        read.assert_called_once_with(proposed_label if proposed_label is not None else proposed_url)
+                self.assertEqual(len(calls), 1)
+                observed = []
+                while not desktop._events.empty():
+                    kind, value = desktop._events.get_nowait()
+                    if kind == "reply":
+                        observed.append(value)
+                if capability == follow_key:
+                    self.assertEqual(any(quote in value and target in value and url not in value
+                                         for value in observed), called and response == (target, quote))
+                    self.assertFalse(any("https://www.w3.org/about/" in value for value in observed))
+                else:
+                    self.assertEqual(any(secret_output in value and proposed_url in value for value in observed),
+                                     called and response == secret_output)
+                private_context = repr(memory.history(conversation)) + out.getvalue() + calls[0]
+                self.assertNotIn(quote, private_context)
+                self.assertNotIn(target, private_context)
+
+
+    def test_public_search_requires_exact_user_query_and_keeps_results_local(self):
+        from unittest.mock import Mock
+
+        site = "https://tr.wikipedia.org/"
+        target = site + "wiki/Ankara"
+        result = '[["Ankara","Ankara",77658]]'
+        question = f'Search {site} for "Ankara".'
+        route = ModelRoute("fixture", "local-test", ModelAccess.LOCAL)
+        for request_text, url, query, returned, accepted, shown in (
+            (question, site, "Ankara", result, True, True),
+            (question, site, "Izmir", result, False, False),
+            ('Search for "Ankara".', site, "Ankara", result, False, False),
+            (question, "https://en.wikipedia.org/", "Ankara", result, False, False),
+            (question, site, "Ankara", '[["Ankara","Special:Random",77658]]', True, False),
+            (question, site, "Ankara", '[]', True, False),
+        ):
+            with (self.subTest(url=url, query=query, returned=returned),
+                  tempfile.TemporaryDirectory() as root, redirect_stdout(io.StringIO()) as out):
+                profile = ProfilePaths(Path(root) / "fixture")
+                desktop = DesktopSession(Mock())
+                desktop.view = Mock()
+                memory = Memory(profile)
+                conversation = memory.create_conversation(datetime.now(timezone.utc))
+                calls = []
+
+                class Model:
+                    async def generate(self, route, call, *, credential):
+                        calls.append(repr(call.messages))
+                        payload = dict(kind="task", intent=request_text, relation="new", task_shape="direct",
+                                       domain_id="web", expert_id="web", references=[], missing_fields=[],
+                                       memory_question=False, reply="fixture",
+                                       action=dict(capability_id="web.search_turkish_wikipedia", arguments=[
+                                           dict(name="query", value=query), dict(name="url", value=url)]))
+                        return ModelReply(route.model_id, json.dumps(dict(
+                            schema_version=1, kind="brain_decision", payload=payload)))
+
+                def configure(text_origin, *_):
+                    desktop._text_origin = text_origin
+
+                def requests():
+                    self.assertTrue(desktop._submit(request_text))
+                    yield desktop._requests.get_nowait()
+
+                desktop.configure = configure
+                desktop.requests = requests
+                hub = ProviderHub((ProviderBinding(route, Model(), (ModelClass.BRAIN,)),))
+                with patch("jarvis.browser_session._search_turkish_wikipedia", return_value=returned) as search:
+                    self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop,
+                                                  route=route, conversation_id=conversation), 0)
+                self.assertEqual(search.call_count, int(accepted))
+                if accepted:
+                    search.assert_called_once_with(query)
+                replies = []
+                while not desktop._events.empty():
+                    kind, value = desktop._events.get_nowait()
+                    if kind == "reply":
+                        replies.append(value)
+                self.assertEqual(any(target in value for value in replies), shown)
+                self.assertEqual(len(calls), 1)
+                self.assertNotIn(target, repr(memory.history(conversation)) + out.getvalue() + calls[0])
+
+
+    def test_public_search_choice_only_reads_one_current_bound_result(self):
+        from unittest.mock import Mock
+
+        site="https://tr.wikipedia.org/"
+        target=site+"wiki/Ankara"
+        calls=[]
+        entries=[
+            (f'{site} sitesinde "Ankara" ara.', "web.search_turkish_wikipedia",
+             [dict(name="url",value=site),dict(name="query",value="Ankara")]),
+            ('Sonuclar arasindan "Olmayan Sonuc" sayfasini oku.',"web.read_turkish_wikipedia_result",
+             [dict(name="title",value="Olmayan Sonuc")]),
+            ('Sonuclar arasindan "Ankara" sayfasini oku.',"web.read_turkish_wikipedia_result",
+             [dict(name="title",value="Ankara")]),
+            ('Sonuclar arasindan "Ankara" sayfasini tekrar oku.',"web.read_turkish_wikipedia_result",
+             [dict(name="title",value="Ankara")]),
+        ]
+        route=ModelRoute("fixture","local-test",ModelAccess.LOCAL)
+        class Model:
+            async def generate(self,route,call,*,credential):
+                request,key,args=entries[len(calls)]
+                calls.append(repr(call.messages))
+                payload=dict(kind="task",intent=request,relation="new",task_shape="direct",domain_id="web",
+                             expert_id="web",references=[],missing_fields=[],memory_question=False,reply="fixture",
+                             action=dict(capability_id=key,arguments=args))
+                return ModelReply(route.model_id,json.dumps(dict(schema_version=1,kind="brain_decision",payload=payload)))
+        with tempfile.TemporaryDirectory() as root:
+            profile=ProfilePaths(Path(root)/"fixture")
+            memory=Memory(profile)
+            conversation=memory.create_conversation(datetime.now(timezone.utc))
+            desktop=DesktopSession(Mock())
+            desktop.view=Mock()
+            def config(origin,*_):
+                desktop._text_origin=origin
+            def requests():
+                for text,*_ in entries:
+                    desktop._busy=False
+                    self.assertTrue(desktop._submit(text))
+                    yield desktop._requests.get_nowait()
+            desktop.configure,desktop.requests=config,requests
+            hub=ProviderHub((ProviderBinding(route,Model(),(ModelClass.BRAIN,)),))
+            pages = {"pages":[{"id":77658,"key":"Ankara","title":"Ankara"}]}
+            extract = {"query":{"pages":[{"pageid":77658,"ns":0,"title":"Ankara","extract":"Public fixture."}]}}
+            with redirect_stdout(io.StringIO()) as out, patch("jarvis.browser_session._wiki_json",
+                                                              side_effect=(pages, extract)) as fetch:
+                self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop, route=route,
+                                              conversation_id=conversation), 0)
+                self.assertEqual(fetch.call_count, 2)
+                self.assertIn("pageids=77658", fetch.call_args.args[0])
+            replies=[]
+            while not desktop._events.empty():
+                kind,value=desktop._events.get_nowait()
+                if kind=="reply":
+                    replies.append(value)
+            self.assertEqual(sum(target in value for value in replies), 2)
+            self.assertEqual(sum("Kaynak: " + target in value for value in replies), 1)
+            self.assertEqual(len(calls),4)
+            self.assertNotIn(target, repr(memory.history(conversation)) + out.getvalue() + "".join(calls))
+
+    def test_offline_form_fill_uses_core_intent_and_rejects_changed_value(self):
+        from contextlib import contextmanager
+        from unittest.mock import Mock
+
+        source = "https://www.iana.org/help/example-domains"
+        text = f'{source} fill offline "demo" "Search" "Ankara".'
+        route = ModelRoute("fixture", "local-test", ModelAccess.LOCAL)
+        for proposed, closed, verified in (("Ankara", False, True), ("Izmir", False, False),
+                                          ("Ankara", True, False)):
+            with (self.subTest(proposed=proposed, closed=closed),
+                  tempfile.TemporaryDirectory() as root, redirect_stdout(io.StringIO())):
+                profile = ProfilePaths(Path(root) / "fixture")
+                desktop = DesktopSession(Mock())
+                desktop.view = Mock()
+                desktop.local_effect_allowed = lambda: not closed
+                changes = []
+
+                class Model:
+                    async def generate(self, route, call, *, credential):
+                        payload = dict(kind="task", intent=text, relation="new", task_shape="direct",
+                                       domain_id="web", expert_id="web", references=[], missing_fields=[],
+                                       memory_question=False, reply="fixture",
+                                       action=dict(capability_id="web.fill_offline_public_form", arguments=[
+                                           dict(name=name, value=value) for name, value in (
+                                               ("url", source), ("form", "demo"), ("label", "Search"), ("text", proposed))]))
+                        return ModelReply(route.model_id, json.dumps(dict(
+                            schema_version=1, kind="brain_decision", payload=payload)))
+
+                class Page:
+                    def fill_public_form(self, form, label, value, admit):
+                        if not admit("observed_native_target"):
+                            raise ValueError("closed")
+                        changes.append((form, label, value))
+                        self.assert_no_second_effect(admit)
+                        return True
+
+                    @staticmethod
+                    def assert_no_second_effect(admit):
+                        if admit("second_target"):
+                            raise AssertionError("second effect admitted for the same attempt")
+
+                @contextmanager
+                def snapshot(url):
+                    self.assertEqual(url, source)
+                    yield Page()
+
+                def configure(origin, *_):
+                    desktop._text_origin = origin
+
+                def requests():
+                    self.assertTrue(desktop._submit(text))
+                    yield desktop._requests.get_nowait()
+
+                desktop.configure, desktop.requests = configure, requests
+                hub = ProviderHub((ProviderBinding(route, Model(), (ModelClass.BRAIN,)),))
+                with patch("jarvis.browser_session._open_public_snapshot", side_effect=snapshot) as opened:
+                    self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop, route=route), 0)
+                self.assertEqual(opened.call_count, int(proposed == "Ankara"))
+                self.assertEqual(changes, [("demo", "Search", "Ankara")] if verified else [])
+                replies, acknowledgements = [], []
+                while not desktop._events.empty():
+                    kind, value = desktop._events.get_nowait()
+                    if kind == "reply":
+                        replies.append(value)
+                    elif kind == "after_render":
+                        acknowledgements.append(value)
+                if verified:
+                    goals = GoalCore(profile)
+                    self.assertEqual(len(goals.pending_results()), 1)
+                    self.assertEqual(len(acknowledgements), 1)
+                    acknowledgements[0]()
+                    self.assertEqual(goals.pending_results(), ())
+                self.assertEqual(any("dolduruldu" in reply for reply in replies), verified)
+
+
+    def test_written_tab_read_uses_only_explicit_selected_public_url(self):
+        from unittest.mock import Mock
+
+        first="https://www.iana.org/help/example-domains"
+        second="https://www.iana.org/help/abuse-answers"
+        cases=[
+            (first,second,second,f'Open {first} and "{second}"; read the quoted tab.',True),
+            (first,second,first,f'Open {first} and "{second}"; read the quoted tab.',False),
+            (first,second,second,f'Open "{first}" and "{second}"; read a tab.',False),
+        ]
+        route=ModelRoute("fixture","local-test",ModelAccess.LOCAL)
+        for a,b,choice,request,accepted in cases:
+            calls=[]
+            class Model:
+                async def generate(self,route,call,*,credential):
+                    calls.append(repr(call.messages))
+                    payload=dict(kind="task",intent=request,relation="new",task_shape="direct",domain_id="web",
+                                 expert_id="web",references=[],missing_fields=[],memory_question=False,reply="fixture",
+                                 action=dict(capability_id="web.read_selected_public_tab",arguments=[
+                                     dict(name="first",value=a),dict(name="second",value=b),dict(name="selected",value=choice)]))
+                    return ModelReply(route.model_id,json.dumps(dict(schema_version=1,kind="brain_decision",payload=payload)))
+            with tempfile.TemporaryDirectory() as root:
+                profile=ProfilePaths(Path(root)/"fixture")
+                memory=Memory(profile)
+                conversation=memory.create_conversation(datetime.now(timezone.utc))
+                desktop=DesktopSession(Mock())
+                desktop.view=Mock()
+                def config(origin,*_):
+                    desktop._text_origin=origin
+                def requests():
+                    self.assertTrue(desktop._submit(request))
+                    yield desktop._requests.get_nowait()
+                desktop.configure,desktop.requests=config,requests
+                hub=ProviderHub((ProviderBinding(route,Model(),(ModelClass.BRAIN,)),))
+                with redirect_stdout(io.StringIO()) as output, patch("jarvis.browser_session._read_public_tab", return_value="Selected public excerpt.") as read:
+                    self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop,
+                                                  route=route, conversation_id=conversation), 0)
+                    self.assertEqual(read.call_count, int(accepted))
+                    if accepted:
+                        read.assert_called_once_with(first, second, second)
+                replies=[]
+                while not desktop._events.empty():
+                    kind,value=desktop._events.get_nowait()
+                    if kind=="reply":
+                        replies.append(value)
+                self.assertEqual(any("Kaynak: " + second in message and first not in message
+                                     for message in replies), accepted)
+                self.assertFalse(any("Kaynak: " + first in message for message in replies))
+                self.assertEqual(len(calls), 1)
+                self.assertNotIn("Selected public excerpt.", repr(memory.history(conversation)) + output.getvalue() + calls[0])
+
+    def test_written_youtube_identity_rejects_an_unrequested_video_and_never_plays(self):
+        from unittest.mock import Mock
+
+        source = "https://youtu.be/M7lc1UVf-VE"
+        title = "Public video title"
+        route = ModelRoute("fixture", "local-test", ModelAccess.LOCAL)
+        for proposed in (source, "https://youtu.be/dQw4w9WgXcQ"):
+            with (self.subTest(proposed=proposed),
+                  tempfile.TemporaryDirectory() as root, redirect_stdout(io.StringIO()) as output):
+                text = "Identify the video " + source
+                profile = ProfilePaths(Path(root) / "fixture")
+                desktop = DesktopSession(Mock())
+                desktop.view = Mock()
+                memory = Memory(profile)
+                conversation = memory.create_conversation(datetime.now(timezone.utc))
+                calls = []
+
+                class Model:
+                    async def generate(self, route, call, *, credential):
+                        calls.append(repr(call.messages))
+                        payload = dict(kind="task", intent=text, relation="new", task_shape="direct",
+                                       domain_id="web", expert_id="web", references=[], missing_fields=[],
+                                       memory_question=False, reply="fixture",
+                                       action=dict(capability_id="web.identify_youtube_video", arguments=[
+                                           dict(name="url", value=proposed)]))
+                        return ModelReply(route.model_id, json.dumps(dict(
+                            schema_version=1, kind="brain_decision", payload=payload)))
+
+                def configure(origin, *_):
+                    desktop._text_origin = origin
+
+                def requests():
+                    self.assertTrue(desktop._submit(text))
+                    yield desktop._requests.get_nowait()
+
+                desktop.configure, desktop.requests = configure, requests
+                hub = ProviderHub((ProviderBinding(route, Model(), (ModelClass.BRAIN,)),))
+                with (patch("jarvis.browser_session._read_youtube_identity", return_value=title) as read,
+                      patch("jarvis.browser_session.open_isolated_browser") as browser):
+                    self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop,
+                                                  route=route, conversation_id=conversation), 0)
+                self.assertEqual(read.call_count, int(proposed == source))
+                browser.assert_not_called()
+                replies = []
+                while not desktop._events.empty():
+                    kind, value = desktop._events.get_nowait()
+                    if kind == "reply":
+                        replies.append(value)
+                self.assertEqual(any(title in value and "https://www.youtube.com/watch?v=M7lc1UVf-VE" in value
+                                     for value in replies), proposed == source)
+                self.assertEqual(len(calls), 1)
+                self.assertNotIn(title, repr(memory.history(conversation)) + output.getvalue() + calls[0])
+
+
+    def test_youtube_window_requires_one_core_admission_and_closes_with_session(self):
+        from unittest.mock import Mock
+
+        source = "https://youtu.be/M7lc1UVf-VE"
+        target = "https://www.youtube.com/watch?v=M7lc1UVf-VE"
+        route = ModelRoute("fixture", "local-test", ModelAccess.LOCAL)
+        for proposed, returned in ((source, True), (source, None),
+                                   ("https://youtu.be/dQw4w9WgXcQ", True)):
+            with (self.subTest(proposed=proposed, returned=returned),
+                  tempfile.TemporaryDirectory() as root, redirect_stdout(io.StringIO())):
+                text = "Open the video page " + source
+                profile = ProfilePaths(Path(root) / "fixture")
+                desktop = DesktopSession(Mock())
+                desktop.view = Mock()
+                called = []
+
+                class Model:
+                    async def generate(self, route, call, *, credential):
+                        payload = dict(kind="task", intent=text, relation="new", task_shape="direct",
+                                       domain_id="web", expert_id="web", references=[], missing_fields=[],
+                                       memory_question=False, reply="fixture",
+                                       action=dict(capability_id="web.open_youtube_window", arguments=[
+                                           dict(name="url", value=proposed)]))
+                        return ModelReply(route.model_id, json.dumps(dict(
+                            schema_version=1, kind="brain_decision", payload=payload)))
+
+                def configure(origin, *_):
+                    desktop._text_origin = origin
+
+                def requests():
+                    self.assertTrue(desktop._submit(text))
+                    yield desktop._requests.get_nowait()
+
+                def show(url, admit):
+                    called.append(url)
+                    if not admit(target) or admit(target):
+                        return None
+                    return returned
+
+                desktop.configure, desktop.requests = configure, requests
+                hub = ProviderHub((ProviderBinding(route, Model(), (ModelClass.BRAIN,)),))
+                with patch("jarvis.browser_session.OwnedYouTubeWindow") as player:
+                    player.return_value.show.side_effect = show
+                    self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop, route=route), 0)
+                    self.assertEqual(player.return_value.close.call_count, int(proposed == source))
+                self.assertEqual(called, [source] if proposed == source else [])
+                replies = []
+                while not desktop._events.empty():
+                    kind, value = desktop._events.get_nowait()
+                    if kind == "reply":
+                        replies.append(value)
+                self.assertEqual(any("YouTube" in reply and "Oynatma" in reply for reply in replies),
+                                 proposed == source and returned is True)
+
+
+    def test_youtube_media_and_search_use_core_once_per_native_operation(self):
+        from unittest.mock import Mock
+
+        url = "https://youtu.be/M7lc1UVf-VE"
+        site = "https://www.youtube.com/"
+        cases = (
+            ("web.control_youtube_video", f"Play {url}", {"url": url, "operation": "play"}, True),
+            ("web.control_youtube_video", f"Play {url}",
+             {"url": "https://youtu.be/dQw4w9WgXcQ", "operation": "play"}, False),
+            ("web.open_youtube_search", f'Search {site} for "YouTube Developers"',
+             {"url": site, "query": "YouTube Developers"}, True),
+            ("web.open_youtube_search", f'Search {site} for "YouTube Developers"',
+             {"url": site, "query": "Invented"}, False),
+        )
+        route = ModelRoute("fixture", "local-test", ModelAccess.LOCAL)
+        for key, request_text, args, expected in cases:
+            with (self.subTest(key=key, expected=expected),
+                  tempfile.TemporaryDirectory() as root, redirect_stdout(io.StringIO()) as out):
+                desktop = DesktopSession(Mock())
+                desktop.view = Mock()
+                profile = ProfilePaths(Path(root) / "fixture")
+                admissions = []
+
+                class Model:
+                    async def generate(self, route, call, *, credential):
+                        payload = dict(kind="task", intent=request_text, relation="new", task_shape="direct",
+                                       domain_id="web", expert_id="web", references=[], missing_fields=[],
+                                       memory_question=False, reply="fixture",
+                                       action=dict(capability_id=key, arguments=[
+                                           dict(name=name, value=value) for name, value in args.items()]))
+                        return ModelReply(route.model_id, json.dumps(dict(
+                            schema_version=1, kind="brain_decision", payload=payload)))
+
+                def configure(origin, *_):
+                    desktop._text_origin = origin
+
+                def requests():
+                    self.assertTrue(desktop._submit(request_text))
+                    yield desktop._requests.get_nowait()
+
+                def guarded(*items):
+                    admit = items[-1]
+                    self.assertTrue(admit("exact_test_target"))
+                    self.assertFalse(admit("second_test_target"))
+                    admissions.append(items[:-1])
+                    return True
+
+                desktop.configure, desktop.requests = configure, requests
+                hub = ProviderHub((ProviderBinding(route, Model(), (ModelClass.BRAIN,)),))
+                with patch("jarvis.browser_session.OwnedYouTubeWindow") as youtube:
+                    youtube.return_value.control.side_effect = guarded
+                    youtube.return_value.search.side_effect = guarded
+                    self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop, route=route), 0)
+                    youtube.return_value.show.assert_not_called()
+                    self.assertEqual(youtube.return_value.close.call_count, int(expected))
+                expected_args = (url, "play") if key.endswith("control_youtube_video") else ("YouTube Developers",)
+                self.assertEqual(admissions, [expected_args] if expected else [])
+                replies, acknowledgements = [], []
+                while not desktop._events.empty():
+                    kind, value = desktop._events.get_nowait()
+                    if kind == "reply":
+                        replies.append(value)
+                    elif kind == "after_render":
+                        acknowledgements.append(value)
+                self.assertEqual(any("Video oynuyor." in reply or "Hiçbir video" in reply for reply in replies),
+                                 expected)
+                if expected:
+                    goals = GoalCore(profile)
+                    self.assertEqual(len(goals.pending_results()), 1)
+                    self.assertEqual(len(acknowledgements), 1)
+                    acknowledgements[0]()
+                    self.assertEqual(goals.pending_results(), ())
+                self.assertNotIn("exact_test_target", out.getvalue())
+
+
+    def test_written_research_reads_only_two_user_sources_and_keeps_evidence_local(self):
+        from unittest.mock import Mock
+        from jarvis.web_evidence import PageObservation
+
+        first = "https://www.iana.org/help/example-domains"
+        second = "https://www.rfc-editor.org/rfc/rfc2606.txt"
+        topic = "example.com"
+        title = "Synthetic evidence: example.com is reserved."
+        text = f'Compare {first} and {second} for "{topic}".'
+        route = ModelRoute("fixture", "local-test", ModelAccess.LOCAL)
+        for proposed in (second, "https://www.w3.org/about/"):
+            with (self.subTest(proposed=proposed),
+                  tempfile.TemporaryDirectory() as root, redirect_stdout(io.StringIO()) as output):
+                profile = ProfilePaths(Path(root) / "fixture")
+                memory = Memory(profile)
+                conv = memory.create_conversation(datetime.now(timezone.utc))
+                desktop = DesktopSession(Mock())
+                desktop.view = Mock()
+                calls = []
+
+                class Model:
+                    async def generate(self, route, call, *, credential):
+                        calls.append(repr(call.messages))
+                        payload = dict(kind="task", intent=text, relation="new", task_shape="direct",
+                                       domain_id="web", expert_id="web", references=[], missing_fields=[],
+                                       memory_question=False, reply="fixture",
+                                       action=dict(capability_id="web.compare_public_sources", arguments=[
+                                           dict(name="first", value=first), dict(name="second", value=proposed),
+                                           dict(name="topic", value=topic)]))
+                        return ModelReply(route.model_id, json.dumps(dict(
+                            schema_version=1, kind="brain_decision", payload=payload)))
+
+                def configure(origin, *_):
+                    desktop._text_origin = origin
+
+                def requests():
+                    self.assertTrue(desktop._submit(text))
+                    yield desktop._requests.get_nowait()
+
+                def read(url):
+                    if url == second:
+                        raise ValueError("unavailable")
+                    return PageObservation(url, "fixture", datetime.now(timezone.utc), title)
+
+                desktop.configure, desktop.requests = configure, requests
+                hub = ProviderHub((ProviderBinding(route, Model(), (ModelClass.BRAIN,)),))
+                with patch("jarvis.browser_session._read_research_observation", side_effect=read) as fetch:
+                    self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop,
+                                                  route=route, conversation_id=conv), 0)
+                self.assertEqual(fetch.call_count, 2 if proposed == second else 0)
+                replies = []
+                while not desktop._events.empty():
+                    kind, value = desktop._events.get_nowait()
+                    if kind == "reply":
+                        replies.append(value)
+                self.assertEqual(any("1/2" in reply and "eksik" in reply for reply in replies), proposed == second)
+                self.assertEqual(len(calls), 1)
+                self.assertNotIn("Synthetic evidence", repr(memory.history(conv)) + output.getvalue() + calls[0])
+
+
+    def test_written_research_can_show_only_a_local_evidence_bound_suggestion(self):
+        from unittest.mock import Mock
+        from jarvis.web_evidence import PageObservation
+
+        first = "https://www.iana.org/help/example-domains"
+        second = "https://www.rfc-editor.org/rfc/rfc2606.txt"
+        topic = "example.com"
+        quotes = ("At noon example.com was reachable.", "At noon example.com could not be reached.")
+        text = f'Compare {first} and {second} for "{topic}".'
+        route = ModelRoute("fixture", "local-test", ModelAccess.LOCAL)
+        for verdict in ("possible_conflict", "fabricated"):
+            with (self.subTest(verdict=verdict),
+                  tempfile.TemporaryDirectory() as root, redirect_stdout(io.StringIO()) as output):
+                profile = ProfilePaths(Path(root) / "fixture")
+                memory = Memory(profile)
+                conv = memory.create_conversation(datetime.now(timezone.utc))
+                desktop = DesktopSession(Mock())
+                desktop.view = Mock()
+                calls = []
+
+                class Model:
+                    async def generate(self, route, call, *, credential):
+                        calls.append(call)
+                        if call.task_class is ModelClass.RESEARCH:
+                            reported = quotes if verdict == "possible_conflict" else (quotes[0], "fabricated")
+                            return ModelReply(route.model_id, json.dumps(dict(
+                                verdict="possible_conflict", quotes=reported)))
+                        payload = dict(kind="task", intent=text, relation="new", task_shape="direct",
+                                       domain_id="web", expert_id="web", references=[], missing_fields=[],
+                                       memory_question=False, reply="fixture",
+                                       action=dict(capability_id="web.compare_public_sources", arguments=[
+                                           dict(name="first", value=first), dict(name="second", value=second),
+                                           dict(name="topic", value=topic)]))
+                        return ModelReply(route.model_id, json.dumps(dict(
+                            schema_version=1, kind="brain_decision", payload=payload)))
+
+                def configure(origin, *_):
+                    desktop._text_origin = origin
+
+                def requests():
+                    self.assertTrue(desktop._submit(text))
+                    yield desktop._requests.get_nowait()
+
+                def read(url):
+                    return PageObservation(url, "fixture", datetime.now(timezone.utc),
+                                           quotes[0 if url == first else 1])
+
+                desktop.configure, desktop.requests = configure, requests
+                hub = ProviderHub((ProviderBinding(route, Model(), (ModelClass.BRAIN, ModelClass.RESEARCH)),))
+                with patch("jarvis.browser_session._read_research_observation", side_effect=read) as fetch:
+                    self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop,
+                                                  route=route, conversation_id=conv), 0)
+                self.assertEqual(fetch.call_count, 2)
+                replies = []
+                while not desktop._events.empty():
+                    kind, value = desktop._events.get_nowait()
+                    if kind == "reply":
+                        replies.append(value)
+                self.assertEqual(any("Olas\u0131 \u00e7eli\u015fki" in reply for reply in replies),
+                                 verdict == "possible_conflict")
+                self.assertEqual([call.task_class for call in calls], [ModelClass.BRAIN, ModelClass.RESEARCH])
+                for quote in quotes:
+                    self.assertNotIn(quote, repr(memory.history(conv)) + output.getvalue()
+                                     + "".join(message.text for message in calls[0].messages))
+
+
+
+    def test_written_weighted_analysis_uses_only_user_table(self):
+        from unittest.mock import Mock
+        from jarvis.web_evidence import PageObservation
+
+        capability = "analysis.weighted_compare"
+        route = ModelRoute("fixture", "local-test", ModelAccess.LOCAL)
+        table = {
+            "criteria": [{"name": "cost", "basis": "lower is better", "weight": 3},
+                         {"name": "runtime", "basis": "longer is better", "weight": 2}],
+            "alternatives": [{"name": "A", "scores": {"cost": 0.7, "runtime": 0.4}},
+                             {"name": "B", "scores": {"cost": 0.4, "runtime": 0.9}}],
+        }
+        urls = ("https://example.com/a", "https://example.org/b")
+        evidence = ("Quoted battery evidence 7000.", "Battery testing used room temperature.")
+        annotated = ("explain", "forged", "remote", "one_source")
+        fetched = ("sources", "missing_source", *annotated)
+        for mode in ("valid", "missing", "injected", "bad_source", *fetched):
+            with (self.subTest(mode=mode), tempfile.TemporaryDirectory() as root,
+                  redirect_stdout(io.StringIO()) as stdout):
+                profile = ProfilePaths(Path(root) / "fixture")
+                desktop = DesktopSession(Mock())
+                desktop.view = Mock()
+                memory = Memory(profile)
+                conv = memory.create_conversation(datetime.now(timezone.utc))
+                body = dict(table)
+                if mode in (*fetched, "bad_source"):
+                    body["research"] = dict(topic="battery", urls=list(urls if mode != "bad_source"
+                                                                      else (urls[0], "https://localhost/")))
+                if mode in annotated:
+                    body["research"]["explain"] = True
+                payload = json.dumps(body)
+                if mode == "missing":
+                    payload = payload.replace(', "runtime": 0.9', "")
+                text = "A ve B'yi bu agirliklarla karsilastir: " + payload
+                calls = []
+
+                case = self
+
+                class BrainModel:
+                    async def generate(self, route, call, *, credential):
+                        calls.append(call)
+                        if call.task_class is ModelClass.RESEARCH:
+                            data = json.loads(call.messages[-1].text)
+                            case.assertEqual(data["sources"], list(evidence))
+                            case.assertNotIn("lower is better", call.messages[-1].text)
+                            case.assertNotIn("29/50", call.messages[-1].text)
+                            first = "Made up 99." if mode == "forged" else evidence[0]
+                            return ModelReply(route.model_id, json.dumps({
+                                "focus": "different_scope", "quotes": [first, evidence[1]],
+                            }))
+                        arguments = [] if mode != "injected" else [dict(name="score", value="99")]
+                        proposal = dict(kind="task", intent="A ve B", relation="new", task_shape="direct",
+                                        domain_id="analysis", expert_id="analysis", references=[], missing_fields=[],
+                                        memory_question=False, reply="Model guessed 99",
+                                        action=dict(capability_id=capability, arguments=arguments))
+                        return ModelReply(route.model_id, json.dumps(dict(
+                            schema_version=1, kind="brain_decision", payload=proposal)))
+
+                def configure(origin, *_):
+                    desktop._text_origin = origin
+
+                def requests():
+                    self.assertTrue(desktop._submit(text))
+                    yield desktop._requests.get_nowait()
+
+                desktop.configure, desktop.requests = configure, requests
+                selected = (ModelRoute(route.provider_id, route.model_id, ModelAccess.FREE_REMOTE)
+                            if mode == "remote" else route)
+                if mode == "remote":
+                    ProfileSecrets(profile).write(selected.provider_id, "synthetic")
+                hub = ProviderHub((ProviderBinding(selected, BrainModel(), (ModelClass.BRAIN, ModelClass.RESEARCH)),))
+                def read(url):
+                    if url == urls[1] and mode in ("missing_source", "one_source"):
+                        raise OSError("offline")
+                    return PageObservation(url, url, datetime.now(timezone.utc), evidence[urls.index(url)])
+                with patch("jarvis.browser_session._read_research_observation", side_effect=read) as fetch:
+                    self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop,
+                                                  route=selected, conversation_id=conv), 0)
+                self.assertEqual([call.args[0] for call in fetch.call_args_list],
+                                 list(urls) if mode in fetched else [])
+                replies = []
+                while not desktop._events.empty():
+                    kind, value = desktop._events.get_nowait()
+                    if kind == "reply":
+                        replies.append(value)
+                output = "\n".join(replies)
+                self.assertEqual("29/50" in output and "3/5" in output,
+                                 mode in ("valid", *fetched))
+                if mode in fetched:
+                    self.assertIn("Quoted battery evidence 7000.", output)
+                    self.assertIn("varsay", output.lower())
+                    self.assertIn("1/2" if mode in ("missing_source", "one_source") else "2/2", output)
+                self.assertNotIn("Quoted battery evidence 7000.", repr(memory.history(conv)) + stdout.getvalue())
+                self.assertEqual("Yerel model yorumu (kesin" in output, mode == "explain")
+                self.assertEqual("Yerel model yorumu do\u011frulanamad\u0131." in output,
+                                 mode in ("forged", "remote", "one_source"))
+                self.assertNotIn("Made up 99.", output)
+                self.assertEqual(len(calls), 2 if mode in ("injected", "explain", "forged") else 1)
+                self.assertNotIn("29/50", repr(memory.history(conv)) + stdout.getvalue())
+                self.assertNotIn("Model guessed 99", "\n".join(replies))
+
+    def test_written_prose_analysis_only_offers_a_draft_until_table_is_submitted(self):
+        from unittest.mock import Mock
+
+        route = ModelRoute("fixture", "local-test", ModelAccess.LOCAL)
+        prose = ("Kavak ile Meseyi karsilastir. Ucret olcutu ucuz olan yuksek, agirligi 3. "
+                 "Kavak icin 0,7 ve Mese icin 0,4 yaz.")
+        table = {
+            "criteria": [{"name": "Ucret", "basis": "ucuz olan yuksek", "weight": 3}],
+            "alternatives": [{"name": "Kavak", "scores": {"Ucret": 0.7}},
+                             {"name": "Mese", "scores": {"Ucret": 0.4}}],
+        }
+        for mode in ("draft", "submitted", "bare_yes", "invented", "missing", "swapped_label", "web", "payload"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as root, redirect_stdout(io.StringIO()):
+                profile = ProfilePaths(Path(root) / "fixture")
+                desktop = DesktopSession(Mock())
+                desktop.view = Mock()
+                calls = []
+                candidate = json.loads(json.dumps(table))
+                if mode in ("invented", "missing"):
+                    candidate["alternatives"][1]["scores"]["Ucret"] = 0.9 if mode == "invented" else 0.7
+                if mode == "swapped_label":
+                    candidate["alternatives"][1]["name"] = "Kayin"
+                if mode == "web":
+                    candidate["research"] = {"urls": ["https://example.com/a", "https://example.org/b"], "topic": "x"}
+                body = ("Evet." if mode == "bare_yes"
+                        else prose.replace(" ve Mese icin 0,4", "") if mode == "missing"
+                        else json.dumps(table) if mode in ("submitted", "payload") else prose)
+                args = [] if mode == "submitted" else [{"name": "draft", "value": json.dumps(candidate)}]
+
+                class Model:
+                    async def generate(self, route, call, *, credential):
+                        calls.append(call)
+                        proposal = dict(kind="task", intent="karsilastir", relation="new", task_shape="direct",
+                                        domain_id="analysis", expert_id="analysis", references=[], missing_fields=[],
+                                        memory_question=False, reply="guvenilmez cevap",
+                                        action={"capability_id": "analysis.weighted_compare", "arguments": args})
+                        return ModelReply(route.model_id, json.dumps(dict(
+                            schema_version=1, kind="brain_decision", payload=proposal)))
+
+                def configure(origin, *_):
+                    desktop._text_origin = origin
+
+                def requests():
+                    self.assertTrue(desktop._submit(body))
+                    yield desktop._requests.get_nowait()
+
+                desktop.configure, desktop.requests = configure, requests
+                hub = ProviderHub((ProviderBinding(route, Model(), (ModelClass.BRAIN,)),))
+                conv = Memory(profile).create_conversation(datetime.now(timezone.utc))
+                with patch("jarvis.analysis_worker.read_public_research") as fetch:
+                    self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop,
+                                                  route=route, conversation_id=conv), 0)
+                    fetch.assert_not_called()
+                replies = []
+                while not desktop._events.empty():
+                    event, value = desktop._events.get_nowait()
+                    if event == "reply":
+                        replies.append(value)
+                output = "\n".join(replies)
+                self.assertEqual("Tablo tasla" in output, mode == "draft")
+                self.assertEqual("Kavak: (" in output, mode == "submitted")
+                self.assertNotIn("guvenilmez cevap", output)
+                self.assertEqual(len(calls), 1)
+                prompt = calls[0].messages[0].text
+                self.assertIn("analysis.weighted_compare | (draft:text?)", prompt)
+                self.assertIn('"alternatives":[{"name":"A","scores":', prompt)
+                if mode == "draft":
+                    self.assertIn('"Mese"', output)
+                    self.assertNotIn(" = 7/10", output)
+
+    def test_written_browser_check_verifies_only_an_isolated_blank_page(self):
+        from contextlib import contextmanager
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        key = "web.check_isolated_browser"
+        route = ModelRoute("fixture", "local-test", ModelAccess.LOCAL)
+        question = "Jarvis'in yalıtılmış çevrimdışı Chrome oturumunu denetle."
+        for mode in ("ready", "unavailable", "unexpected_page", "report"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as root, redirect_stdout(io.StringIO()) as out:
+                profile = ProfilePaths(Path(root) / "fixture")
+                desktop = DesktopSession(Mock())
+                desktop.view = Mock()
+                calls, leases = [], []
+
+                class Model:
+                    async def generate(self, route, call, *, credential):
+                        calls.append("\n".join(part.text for part in call.messages))
+                        decision = dict(kind="task", intent=question, relation="new", task_shape="direct",
+                                        domain_id="web", expert_id="web", references=[], missing_fields=[], memory_question=False,
+                                        reply="Model iddiası", action=dict(capability_id=key, arguments=[]))
+                        if mode == "report":
+                            decision.update(kind="explanation", task_shape=None, domain_id=None,
+                                            expert_id=None, action=None)
+                        return ModelReply(route.model_id, json.dumps(dict(
+                            schema_version=1, kind="brain_decision", payload=decision)))
+
+                @contextmanager
+                def browser():
+                    leases.append("opened")
+                    if mode == "unavailable":
+                        raise OSError("synthetic internal path")
+                    try:
+                        yield SimpleNamespace(document=lambda: SimpleNamespace(
+                            url="https://private.invalid" if mode == "unexpected_page" else "about:blank",
+                            ready_state="complete"))
+                    finally:
+                        leases.append("closed")
+
+                def configure(text_origin, *_):
+                    desktop._text_origin = text_origin
+
+                def requests():
+                    self.assertTrue(desktop._submit(question))
+                    item = desktop._requests.get_nowait()
+                    yield item
+                    yield item
+
+                desktop.configure = configure
+                desktop.requests = requests
+                hub = ProviderHub((ProviderBinding(route, Model(), (ModelClass.BRAIN,)),))
+                with patch("jarvis.browser_session.open_isolated_browser", new=browser):
+                    self.assertEqual(text_session(profile, perf_counter(), hub=hub,
+                                                  desktop=desktop, route=route), 0)
+                self.assertEqual(len(calls), 1)
+                self.assertIn(key, calls[0])
+                self.assertEqual(leases, [] if mode == "report" else ["opened"] if mode == "unavailable"
+                                 else ["opened", "closed"])
+                self.assertEqual("Çevrimdışı Chrome oturumu doğrulandı ve kapatıldı." in out.getvalue(),
+                                 mode == "ready")
+                self.assertNotIn("private.invalid", out.getvalue())
+                self.assertNotIn("synthetic internal path", out.getvalue())
+
+
     def test_written_menu_and_form_wait_for_verified_local_target_and_confirmation(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
