@@ -95,6 +95,24 @@ def requested_percent(text: str, *, for_device: str | None = None, capabilities=
     return value
 
 
+def level_device_label(text: str) -> str:
+    """Normalize a data-only label for comparison with the catalog."""
+    return _normalized(text).strip().removesuffix(".").strip()
+
+
+def level_slot_answer(text: str) -> int | None:
+    """A complete data-only response to an already scoped question."""
+    text = _normalized(text).strip().removesuffix(".").strip()
+    if re.fullmatch(r"%?\s*[0-9]{1,3}", text):
+        return requested_percent(text)
+    marker = _PERCENT_WORD.match(text)
+    if marker is not None:
+        spelled = _spelled_percent(text, marker.end())
+        if spelled is not None and spelled[1] == len(text):
+            return spelled[0]
+    return None
+
+
 def _matches_device(normalized, value_start, proposal_id, capabilities) -> bool:
     """Check device labels as data, never to detect intent or choose a tool."""
     labels = {label: cap.capability_id for cap in capabilities for label in cap.local_level_labels}

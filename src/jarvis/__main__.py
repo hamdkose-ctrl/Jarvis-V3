@@ -122,7 +122,8 @@ def core_reason(verdict) -> str:
     return "core.pending_confirmation"
 
 
-async def run_windows_step(verdict, workers, verifiers, scope, *, direct=None, request_only=False, can_apply=None):
+async def run_windows_step(verdict, workers, verifiers, scope, *, direct=None, request_only=False,
+                           can_apply=None, level_card=None):
     # This timer only presents progress. It neither retries nor changes the effect.
     timer = asyncio.get_running_loop().call_later(
         _WINDOWS_WAIT_NOTICE_SECONDS,
@@ -135,7 +136,8 @@ async def run_windows_step(verdict, workers, verifiers, scope, *, direct=None, r
             step = await execute(verdict, workers, scope, verifiers=verifiers)
             return step, started, perf_counter(), None
         core, conversation_id, origin = direct
-        bound = core.begin_direct(verdict, conversation_id, origin=origin, request_only=request_only)
+        bound = core.begin_direct(verdict, conversation_id, origin=origin, request_only=request_only,
+                                  level_card=level_card)
         def admit(target):
             return ((can_apply is None or can_apply())
                     and core.admit_direct(bound, conversation_id, target)
@@ -151,7 +153,7 @@ async def run_windows_step(verdict, workers, verifiers, scope, *, direct=None, r
 
 
 def report_core_verdict(log, decision, catalog, scope, received, *, workers, verifiers, instruction=None,
-                        on_working=None, direct=None, can_apply=None, request_only=False):
+                        on_working=None, direct=None, can_apply=None, request_only=False, level_card=None):
     verdict = permission_apply(decision, catalog, scope, instruction=instruction)
     record(log, decision.request.session_id, "core.verdict", "ok", received,
            request=decision.request, error_code=core_reason(verdict))
@@ -165,7 +167,7 @@ def report_core_verdict(log, decision, catalog, scope, received, *, workers, ver
                 on_working(True)
             step, started, finished, state = asyncio.run(run_windows_step(
                 verdict, workers, verifiers, scope, direct=direct, request_only=request_only or isinstance(decision, Instruction),
-                can_apply=can_apply))
+                can_apply=can_apply, level_card=level_card))
         except KeyboardInterrupt:
             record(log, decision.request.session_id, "worker.cancelled", "cancelled",
                    waiting_started, request=decision.request)
@@ -739,10 +741,13 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     continue
                 brain_catalog = (desktop_brain_catalog if desktop_brain_catalog is not None
                                  and request.source is RequestSource.TEXT else catalog)
+                level_experiment = (ingress is not None and allow_direct_model
+                                    and (route.provider_id, route.model_id) == _WINDOWS_DIRECT_ENGINE)
                 try:
                     turn = asyncio.run(brain_decide(
                         hub, profile, context, brain_catalog, route=route,
                         allow_alternative=allow_alternative, allow_remote_recall=allow_remote_recall,
+                        **({"allow_level_slots": True} if level_experiment else {}),
                         lookup_record=lambda target: memory.match_record(
                             conversation_id, request, label=target.label, mention=target.mention),
                         load_recall=lambda: with_recall(memory, context, include_local_only=local_only),
@@ -792,10 +797,28 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             source_selection_valid=source_valid,
                             source_question_id=pending.request_id if source_answer else None,
                             observation=goal_observation,
+                            local_level_catalog=(catalog if level_experiment
+                                and (turn.provider_id, turn.model_id) == _WINDOWS_DIRECT_ENGINE else None),
                         )
                     except GoalStorageError:
                         goal_resolution = GoalResolution(feedback=BrainFeedback(
                             request.request_id, "goal_store_unavailable", ("goal",)))
+                    if goal_resolution.level_instruction is not None:
+                        scoped = TrustedScope(profile.root.name, session_id, request_id=request.request_id,
+                                              available_references=goal_origin.available_references)
+                        try:
+                            response, receipt, completed = report_core_verdict(
+                                log, goal_resolution.level_instruction, catalog, scoped, received,
+                                workers=registered_workers, verifiers=registered_verifiers,
+                                direct=(goal_core, conversation_id, goal_origin), on_working=on_working,
+                                can_apply=None if desktop is None else desktop.local_effect_allowed,
+                                level_card=goal_resolution.state.card)
+                        except (GoalConflict, GoalStorageError):
+                            response, receipt, completed = "Hedef do\u011frulanamad\u0131; i\u015flem tekrarlanmad\u0131.", None, None
+                        publish(request, response, turn=turn)
+                        if completed is not None:
+                            acknowledge(completed)
+                        continue
                     if goal_resolution.handled:
                         if (goal_resolution.state is not None and source_answer and source_valid
                                 and not decision.missing_fields):
@@ -846,6 +869,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         if state is not None:
                             if state.lifecycle in TERMINAL:
                                 acknowledge(state)
+                            if state.level_draft is not None:
+                                continue
                             level = plans.volume_to_confirm(state, request) if installed and desktop is not None else None
                             approved = level is not None and desktop.confirm_plan_volume(level) is True
                             if not approved or not plans.submit_approved(
