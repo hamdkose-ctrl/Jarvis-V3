@@ -17,6 +17,16 @@ from pathlib import Path
 from time import perf_counter, sleep
 from uuid import uuid4
 
+from .analysis_worker import WEIGHTED_ANALYSIS, AnalysisWorker, render_analysis, with_weighted_analysis
+from .browser_session import (
+    BROWSER_CAPABILITY_IDS, BROWSER_CHECK, BROWSER_FORM_DRAFT, BROWSER_GUARDED_IDS, BROWSER_LINK, BROWSER_READ_LINK,
+    BROWSER_RESEARCH_SOURCES, BROWSER_SEARCH, BROWSER_SEARCH_RESULT, BROWSER_TAB_READ,
+    BrowserWorker, YOUTUBE_IDENTIFY, YOUTUBE_MEDIA, YOUTUBE_OPEN, YOUTUBE_SEARCH,
+    render_public_search, with_browser_check,
+)
+from .research_meaning import propose_meaning
+from .research_sources import render_sources
+from .youtube import canonical_video_url
 from .paths import ProfilePaths, development_profile
 from .memory import HistoryTurn, Memory
 from .brain import BrainContractError, decide as brain_decide, recall_allowed, task_preview
@@ -141,7 +151,7 @@ async def run_windows_step(verdict, workers, verifiers, scope, *, direct=None, r
 
 
 def report_core_verdict(log, decision, catalog, scope, received, *, workers, verifiers, instruction=None,
-                        on_working=None, direct=None, can_apply=None):
+                        on_working=None, direct=None, can_apply=None, request_only=False):
     verdict = permission_apply(decision, catalog, scope, instruction=instruction)
     record(log, decision.request.session_id, "core.verdict", "ok", received,
            request=decision.request, error_code=core_reason(verdict))
@@ -154,7 +164,7 @@ def report_core_verdict(log, decision, catalog, scope, received, *, workers, ver
             if on_working is not None:
                 on_working(True)
             step, started, finished, state = asyncio.run(run_windows_step(
-                verdict, workers, verifiers, scope, direct=direct, request_only=isinstance(decision, Instruction),
+                verdict, workers, verifiers, scope, direct=direct, request_only=request_only or isinstance(decision, Instruction),
                 can_apply=can_apply))
         except KeyboardInterrupt:
             record(log, decision.request.session_id, "worker.cancelled", "cancelled",
@@ -327,10 +337,19 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
     origin = voice_origin if source is RequestSource.VOICE else text_origin
     scope = TrustedScope(origin.profile_id, origin.session_id, origin.owner_id)
     worker = WindowsWorker(WindowsDevice())
-    desktop_brain_catalog = worker.desktop_brain_catalog if desktop is not None and catalog is None else None
+    desktop_brain_catalog = (with_weighted_analysis(with_browser_check(worker.desktop_brain_catalog))
+                             if desktop is not None and catalog is None else None)
     catalog = worker.catalog if catalog is None else catalog
     registered_workers = worker.registry if workers is None else workers
     registered_verifiers = (worker.verifiers if workers is None else {}) if verifiers is None else verifiers
+    browser_worker = None
+    if desktop_brain_catalog is not None and workers is None and verifiers is None:
+        browser_worker = BrowserWorker()
+        analysis_worker = AnalysisWorker()
+        registered_workers = {**registered_workers, **dict.fromkeys(BROWSER_CAPABILITY_IDS, browser_worker),
+                              WEIGHTED_ANALYSIS.capability_id: analysis_worker}
+        registered_verifiers = {**registered_verifiers, **dict.fromkeys(BROWSER_CAPABILITY_IDS, browser_worker.verify),
+                                WEIGHTED_ANALYSIS.capability_id: analysis_worker.verify}
     interactive = desktop is None and source is RequestSource.TEXT and sys.stdin is not None and sys.stdin.isatty()
     output = None
     if speech_model_dir is not None:
@@ -369,6 +388,11 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
             goal_core.presented(state)
         else:
             desktop.after_render(lambda: goal_core.presented(state))
+
+    def present_browser_effect(message, state):
+        desktop.reply(message, None)
+        if state is not None:
+            acknowledge(state)
 
     def publish_direct(log, request, proposal, direct_catalog, request_origin, received, *, speak=True,
                        can_apply=None, success=None):
@@ -876,7 +900,26 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                          and decision.relation is GoalRelation.NEW
                                          and decision.task_shape is TaskShape.DIRECT
                                          and not decision.references and not request.context)
-                        action_catalog = brain_catalog if local_display else catalog
+                        browser_check = (brain_catalog is desktop_brain_catalog
+                                         and decision.action is not None
+                                         and decision.action.capability_id in BROWSER_CAPABILITY_IDS
+                                         and decision.relation is GoalRelation.NEW
+                                         and decision.task_shape is TaskShape.DIRECT
+                                         and not decision.references and not request.context
+                                         and decision.local_effect is None)
+                        if (browser_worker is not None and browser_check
+                                and decision.action.capability_id == BROWSER_SEARCH.capability_id):
+                            browser_worker.clear_search_results()
+                        browser_effect = (browser_check
+                                          and decision.action.capability_id in BROWSER_GUARDED_IDS)
+                        analysis_display = (brain_catalog is desktop_brain_catalog
+                                            and decision.action is not None
+                                            and decision.action.capability_id == WEIGHTED_ANALYSIS.capability_id
+                                            and decision.relation is GoalRelation.NEW
+                                            and decision.task_shape is TaskShape.DIRECT
+                                            and not decision.references and not request.context
+                                            and decision.local_effect is None)
+                        action_catalog = brain_catalog if local_display or browser_check or analysis_display else catalog
                         instruction = (action_catalog.bind_input(request, decision.action)
                                        if action_catalog.bind_input is not None else None)
                         if (instruction is None and allow_direct_model
@@ -886,8 +929,18 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             log, decision, action_catalog, scoped, received,
                             workers=registered_workers, verifiers=registered_verifiers,
                             instruction=instruction, on_working=on_working,
-                            direct=None if local_display else (goal_core, conversation_id, goal_origin),
+                            direct=(None if local_display or analysis_display or (browser_check and not browser_effect)
+                                    else (goal_core, conversation_id, goal_origin)),
+                            can_apply=desktop.local_effect_allowed if browser_effect else None,
+                            request_only=browser_effect,
                         )
+                        if analysis_display:
+                            message = "Hesap için tüm ölçütleri, ağırlıkları ve her seçeneğin puanlarını yaz."
+                            if receipt is not None:
+                                message = asyncio.run(render_analysis(receipt.authorization, receipt.observed,
+                                                                      hub=hub, profile=profile, route=route))
+                            desktop.reply(message, None)
+                            continue
                         if local_display:
                             # This display is session-local, never a persisted or model-visible result.
                             if calculator_document:
@@ -895,6 +948,94 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             else:
                                 desktop.calculator_result(None if receipt is None else receipt.observed)
                             continue
+                        if browser_check and decision.action.capability_id != BROWSER_CHECK.capability_id:
+                            # Page contents stay outside memory, logs and Brain. Research can use an explicit local route.
+                            if decision.action.capability_id == BROWSER_RESEARCH_SOURCES.capability_id:
+                                if receipt is None:
+                                    message = "Kaynak incelemesi doğrulanamadı."
+                                else:
+                                    args = {arg.name: arg.value for arg in receipt.authorization.proposal.arguments}
+                                    urls = (args["first"], args["second"])
+                                    message = render_sources(receipt.observed, urls)
+                                    suggestion = asyncio.run(propose_meaning(
+                                        hub, profile, receipt.authorization.request, route=route,
+                                        topic=args["topic"], observed=receipt.observed, urls=urls))
+                                    if suggestion == "possible_conflict":
+                                        message = ("Olası çelişki (yerel model yorumu; kesin değil).\n" + message)
+                                desktop.reply(message, None)
+                                continue
+                            if decision.action.capability_id in (
+                                    YOUTUBE_MEDIA.capability_id, YOUTUBE_SEARCH.capability_id):
+                                if receipt is None:
+                                    message = "YouTube sonucu doğrulanamadı. İşlem tekrarlanmadı."
+                                elif decision.action.capability_id == YOUTUBE_SEARCH.capability_id:
+                                    message = "YouTube arama sonuçları açıldı. Hiçbir video seçilmedi."
+                                else:
+                                    args = {arg.name: arg.value for arg in receipt.authorization.proposal.arguments}
+                                    message = {"play": "Video oynuyor.", "pause": "Video duraklatıldı.",
+                                               "forward": "Video 5 saniye ileri alındı."}[args["operation"]]
+                                present_browser_effect(message, recorded)
+                                continue
+                            if decision.action.capability_id == YOUTUBE_OPEN.capability_id:
+                                message = ("YouTube sayfası ayrı Chrome penceresinde açıldı. Oynatma doğrulanmadı."
+                                           if receipt is not None else
+                                           "YouTube sayfasının açıldığı doğrulanamadı. Yeniden denenmedi.")
+                                present_browser_effect(message, recorded)
+                                continue
+                            if decision.action.capability_id == YOUTUBE_IDENTIFY.capability_id:
+                                if receipt is None:
+                                    message = "YouTube videosu doğrulanamadı. Oynatma başlatılmadı."
+                                else:
+                                    url = receipt.authorization.proposal.arguments[0].value
+                                    message = ("YouTube videosu doğrulandı: " + receipt.observed
+                                               + "\nKaynak: " + canonical_video_url(url) + "\nOynatılmadı.")
+                                desktop.reply(message, None)
+                                continue
+                            if decision.action.capability_id == BROWSER_FORM_DRAFT.capability_id:
+                                message = ("Alan yalnızca çevrimdışı kopyada dolduruldu ve doğrulandı. Form gönderilmedi."
+                                           if receipt is not None else
+                                           "Form alanı doğrulanamadı. Siteye form gönderilmedi.")
+                                present_browser_effect(message, recorded)
+                                continue
+                            if decision.action.capability_id == BROWSER_SEARCH.capability_id:
+                                if receipt is None:
+                                    message = "Arama doğrulanamadı."
+                                else:
+                                    rows = render_public_search(receipt.observed)
+                                    if browser_worker is not None and rows:
+                                        browser_worker.offer_search_results(request, receipt.observed)
+                                    message = ("Türkçe Vikipedi sonuçları (açılmadı):\n" + "\n".join(rows)
+                                               if rows else "Türkçe Vikipedi sonuç döndürmedi.")
+                                desktop.reply(message, None)
+                                continue
+                            if decision.action.capability_id == BROWSER_SEARCH_RESULT.capability_id:
+                                if receipt is None:
+                                    message = "Sonuç doğrulanamadı. Son listede gördüğün tam başlığı çift tırnakla yaz."
+                                else:
+                                    destination, _, excerpt = receipt.observed.partition("\n")
+                                    message = "Sayfadan alıntı: " + excerpt + "\nKaynak: " + destination
+                                desktop.reply(message, None)
+                                continue
+                            link = decision.action.capability_id == BROWSER_LINK.capability_id
+                            follow = decision.action.capability_id == BROWSER_READ_LINK.capability_id
+                            if receipt is not None:
+                                args = {arg.name: arg.value for arg in receipt.authorization.proposal.arguments}
+                                heading = ("Bağlantı adresi (açılmadı): " if link else "Sayfadan alıntı: ")
+                                if follow:
+                                    destination, _, excerpt = receipt.observed.partition("\n")
+                                    message = heading + excerpt + "\nKaynak: " + destination
+                                else:
+                                    source_key = ("selected" if decision.action.capability_id == BROWSER_TAB_READ.capability_id
+                                                  else "url")
+                                    message = heading + receipt.observed + "\nKaynak: " + args[source_key]
+                            else:
+                                message = ("Bağlantı doğrulanamadı. Tam etiketi çift tırnakla ve kaynak adresini yaz."
+                                           if link or follow else "Sayfa doğrulanamadı. Yalnız istekteki desteklenen açık adres okunabilir.")
+                            desktop.reply(message, None)
+                            continue
+                        if browser_check:
+                            response = ("Çevrimdışı Chrome oturumu doğrulandı ve kapatıldı." if receipt is not None
+                                        else "Çevrimdışı Chrome oturumu doğrulanamadı.")
                         if recorded is not None:
                             record(log, session_id, "goal.receipt", "ok" if receipt else "error",
                                    received, request=request, goal=recorded,
@@ -922,8 +1063,12 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
             try:
                 plans.close()
             finally:
-                if output is not None:
-                    output.stop()
+                try:
+                    if browser_worker is not None:
+                        browser_worker.close()
+                finally:
+                    if output is not None:
+                        output.stop()
         record(log, session_id, "application.stopped", "ok", started)
         print("JARVIS: Kapatıldı.", flush=True)
         return 0
