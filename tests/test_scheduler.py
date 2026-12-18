@@ -762,6 +762,65 @@ with profile_owner(profile):
         request, state = self.plan("fixture.local")
         return request, state
 
+    async def test_direct_volume_waits_for_plan_in_another_worker_instance(self):
+        from jarvis.__main__ import run_windows_step
+        from jarvis.core import authorize, TrustedScope
+        from jarvis.decision import Argument
+        from jarvis.windows_device import Level
+        from jarvis.windows_worker import WindowsWorker
+
+        observed, release, direct_started, direct_read=Event(),Event(),Event(),Event()
+        class Device:
+            value=25
+            writes=[]
+            reads=0
+            def read_level(self,cap):
+                self.reads+=1
+                if self.reads==1:
+                    observed.set()
+                    if not release.wait(6): raise RuntimeError("fixture timed out")
+                if self.reads>=3: direct_read.set()
+                return Level("fixture-output",self.value)
+            def write_level(self,cap,target,val):
+                self.writes.append(val)
+                self.value=val
+        dev=Device()
+        worker=WindowsWorker(dev)
+        direct_worker=WindowsWorker(dev)
+        cap="pc.set_volume"
+        req=self.origin.create(uuid4().hex,datetime.now(timezone.utc),text="Sesi %26 yap")
+        other=self.origin.create(uuid4().hex,datetime.now(timezone.utc),text="Sesi %27 yap")
+        prior=direct_worker.run_guarded
+        async def traced(authorization,admit):
+            if authorization.request==other: direct_started.set()
+            return await prior(authorization,admit)
+        direct_worker.run_guarded=traced
+        state=self.core.resolve(BrainDecision(req,DecisionKind.TASK,"Ses",GoalRelation.NEW,
+                        task_shape=TaskShape.LONG),self.conv,origin=self.origin,cards=()).state
+        act=ActionProposal(cap,(Argument("level",26),))
+        plan=PlanProposal(state.identity,state.version,TaskShape.LONG,req.request_id,
+                          steps=(PlanStep(uuid4().hex,act,"Ses","observed"),))
+        state=self.core.install_plan(plan,req,self.conv,origin=self.origin,catalog=worker.catalog)
+        direct_ins=Instruction(other,ActionProposal(cap,(Argument("level",27),)))
+        scope=TrustedScope(other.profile_id,other.session_id,other.owner_id,request_id=other.request_id)
+        verdict=authorize(direct_ins,worker.catalog,scope)
+        sched=SchedulerSession(self.core,catalog=worker.catalog,workers=worker.registry,
+                              verifiers=worker.verifiers,report=lambda _:None)
+        task=None
+        try:
+            sched.submit_approved(state,req,self.conv,origin=self.origin,approved=26)
+            self.assertTrue(await asyncio.to_thread(observed.wait,4))
+            task=asyncio.create_task(run_windows_step(verdict,direct_worker.registry,direct_worker.verifiers,scope,
+                                                      direct=(self.core,self.conv,self.origin)))
+            self.assertTrue(await asyncio.to_thread(direct_started.wait,3))
+            self.assertFalse(await asyncio.to_thread(direct_read.wait,.18))
+            self.assertEqual(dev.writes,[])
+        finally:
+            release.set()
+            if task: await task
+            await asyncio.to_thread(sched.close)
+        self.assertEqual(dev.writes,[26,27])
+        self.assertEqual(self.current(req,state).lifecycle.value,"succeeded")
     async def test_windows_volume_uses_live_effect_fence_after_reading_target(self):
         from jarvis.decision import Argument
         from jarvis.windows_device import Level

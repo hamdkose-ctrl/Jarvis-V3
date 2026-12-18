@@ -11,7 +11,7 @@ from pathlib import Path
 import stat
 from queue import Empty, Queue
 import subprocess
-from threading import Thread
+from threading import Lock, Thread
 from time import monotonic, sleep, time
 from unicodedata import normalize
 
@@ -1229,24 +1229,50 @@ def _observe_controls(window):
     return result
 
 
+_VOLUME_WAIT_MS = 2500
+_portable_volume_lock = Lock()
+
+
 @contextmanager
 def desktop_effect_reservation():
-    """Serialize real Windows window/GUI effects across Jarvis processes in one desktop session."""
+    """Keep the existing fail-fast reservation for desktop effects."""
     if not hasattr(ct, "windll"):
-        # The product entry rejects non-Windows; portable unit doubles have no physical desktop.
         yield True
         return
+    with _windows_effect_reservation(r"LocalJarvisV3.ActiveDesktopEffect", wait_ms=0) as acquired:
+        yield acquired
+
+
+@contextmanager
+def volume_effect_reservation():
+    """Serialize read, write and readback on the default output across Windows Workers."""
+    if hasattr(ct, "windll"):
+        with _windows_effect_reservation(r"Local\JarvisV3.ActiveOutputVolumeEffect",
+                                         wait_ms=_VOLUME_WAIT_MS) as acquired:
+            yield acquired
+        return
+    # The product runs on Windows; preserve thread serialization for portable fixtures.
+    acquired = _portable_volume_lock.acquire(timeout=_VOLUME_WAIT_MS / 1000)
+    try:
+        yield acquired
+    finally:
+        if acquired:
+            _portable_volume_lock.release()
+
+
+@contextmanager
+def _windows_effect_reservation(name, *, wait_ms):
     kernel = ct.windll.kernel32
     create = _signature(kernel, "CreateMutexW", wt.HANDLE, wt.LPVOID, wt.BOOL, wt.LPCWSTR)
     wait = _signature(kernel, "WaitForSingleObject", wt.DWORD, wt.HANDLE, wt.DWORD)
     release = _signature(kernel, "ReleaseMutex", wt.BOOL, wt.HANDLE)
     close = _signature(kernel, "CloseHandle", wt.BOOL, wt.HANDLE)
-    handle = create(None, False, r"LocalJarvisV3.ActiveDesktopEffect")
+    handle = create(None, False, name)
     if not handle:
         yield False
         return
     try:
-        status = wait(handle, 0)
+        status = wait(handle, wait_ms)
         try:
             yield status == 0
         finally:

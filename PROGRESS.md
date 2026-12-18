@@ -11,6 +11,13 @@
 | Sıradaki entegrasyon | 14 — Web, YouTube, araştırma ve analiz; #52 ana dala alındıktan sonra |
 
 
+## Aktif kart - M02 Windows ses kaynagi sahipligi
+
+- Taban f7c0070. Tek Worker icinde planli ve dogrudan ses sirali; ayri Worker ornekleri ayni sentetik ses aygitina girisi cakisacak sekilde alabiliyor. M02 yerel kanit: 55 Scheduler testi ve iki kontrollu sinama; gercek ses degismedi.
+- Kabul: mevcut Windows yerel etkilesim sinirinda ses uc noktasi sahipligi Worker'lar arasi paylasilir; bekleyen is ya sirayla uygulanir ya da zaman asiminda etki yapmaz. Core ve Scheduler yetki/lease yolu ayni kalir. Yeni Scheduler, masaustu kilidiyle birlestirme veya fiziksel ses testi yok.
+
+- Sonuc: ayri iki Worker red/green; Windows alt sureci kilit doluyken reddedildi, sahibi cikinca aldi. 56 Scheduler testi ve yerel Windows tam paket 672 test: 671 basarili, 1 beklenen atlama. Gercek ses degismedi. CI ve merge onayi bekleniyor.
+
 ## Aktif kart - 14.2 M01 denetim duzeltmesi
 
 - Taban 0d3cf5f. Oynat/duraklat/ileri sar icin onay penceresi kesin video adresini ve islem turunu birlikte gosterir. Onaysiz Worker veya kalici etki yok.

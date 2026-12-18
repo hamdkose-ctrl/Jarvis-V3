@@ -16,7 +16,8 @@ from .request import ContextReference, RequestSource
 from .runtime import Correlation, EffectState, ResultStatus, RuntimeProblem, WorkerResult
 from .windows_device import (APPLICATIONS, PACKAGED_APPLICATIONS, ForegroundSwitchDeclined,
                              Level, Window, WindowsDevice,
-                             desktop_effect_reservation, installation_paths, parse_window_token, valid_calculator_display)
+                             desktop_effect_reservation, installation_paths, parse_window_token,
+                             valid_calculator_display, volume_effect_reservation)
 
 WINDOW_WAIT = 5.0
 _FOREGROUND_READ = "pc.read_foreground_controls"
@@ -259,7 +260,6 @@ class WindowsWorker:
 
     def __init__(self, device: WindowsDevice):
         self.device = device
-        self._volume_lock = Lock()
         self._document_lock = Lock()
         self._document_inputs = {}
         self.registry = {c.capability_id: self for c in self.typed_catalog.hub.capabilities}
@@ -318,9 +318,13 @@ class WindowsWorker:
                                             arguments=authorization.proposal.arguments)
                     return self._perform(authorization, cancelled, correlation, admit)
             if key == "pc.set_volume":
-                # Share physical access with direct volume controls. The live
-                # Core check then occurs after acquiring this lock and target.
-                with self._volume_lock:
+                # Do not observe or admit a write until this Windows session
+                # owns the endpoint for the duration of execution and readback.
+                with volume_effect_reservation() as acquired:
+                    if not acquired or cancelled.is_set():
+                        return WorkerResult(correlation, key, ResultStatus.FAILED, EffectState.NONE,
+                                            problem=RuntimeProblem("windows_volume_unavailable"),
+                                            arguments=authorization.proposal.arguments)
                     return self._perform(authorization, cancelled, correlation, admit)
             return self._perform(authorization, cancelled, correlation, admit)
 
