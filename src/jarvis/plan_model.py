@@ -49,14 +49,15 @@ async def propose_plan(provider, profile, state, decision: BrainDecision, catalo
         "Batch için sırayla düz adımlar, dependencies ve inputs boş; long için yalnız gerekli "
         "bağımlılıklar, bağımsız adımlar bağımsız kalsın. Her adım benzersiz 32 küçük hexadecimal "
         "karakterli UUID kimliği taşır. Değişmeyen adımın mevcut kimliğini koru. "
-        "Girdi bağlaması upstream adımın tek çıktısını bir argüman adına bağlar; "
-        "aynı argüman literal olarak tekrar verilmez. Gözlenmeyen veri uydurma. "
+        "Yalnız long bir planda, başka adımdan girdi gerekiyorsa önce o adımın kimliğini "
+        "dependencies listesine ekle, sonra inputs içinde aynı kimliği source_step_id olarak "
+        "ve hedef argümanı argument_name olarak yaz. Bağlanan argümanı arguments içinde "
+        "tekrar verme. Bağlama gerekmiyorsa inputs boş kalsın. Gözlenmeyen veri uydurma. "
         "Kabul ölçütü gözlenebilir olmalı. Kaynak listesi yalnız adaydır, izin değildir. "
         "retry_limit varsayılan 0, wait_limit_s pozitif. Yalnız JSON döndür: "
         '{"schema_version":1,"kind":"plan_proposal","payload":{"steps":['
         '{"step_id":"<32 hex>","action":{"capability_id":"<id>","arguments":[]},'
-        '"description":"kısa adım","acceptance":"gözlenebilir sonuç","dependencies":[],'
-        '"inputs":[{"argument_name":"alan","source_step_id":"<upstream id>"}],'
+        '"description":"kısa adım","acceptance":"gözlenebilir sonuç","dependencies":[],"inputs":[],'
         '"resources":[],"retry_limit":0,"wait_limit_s":60}]}}'
     )
     references = tuple(ref for ref in decision.request.context + tuple(available_references)
