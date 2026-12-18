@@ -23,9 +23,9 @@
 
 ## 14 — birleşik aday kabulü bekliyor
 
-Aşama 14 açık. #53 ile #55 ve #56 aynı adayda hazırlanıyor. Önceki CI ve cihaz kanıtları yeni aday için kabul değildir; varsayılan Gemini ile gerçek Windows doğrulaması bekleniyor.
+Aşama 14 açık. #53 önceki birleşik aday ae4d6cc: aynı SHA’da Windows CI 655 başarılı, 1 beklenen atlama, 0 hata, 8/8; varsayılan Gemini ile gerçek YouTube 4/4, doğru sekme ve %70/%40 kanıtı PR’da. Ek denetimde iki açık kaynağa ait ölçüm ve tarih isteyen doğal istek eylemsiz kaldı. Düzeltme yalnız görünür araştırma kartının Brain talimatını netleştirir; Core doğrulaması aynı. Son adayda canlı pozitif/karşıt, yayın ve olay tarihi sınırları ile CI yeniden doğrulanacak. 14.5 Aşama 17’ye devredilir.
 
-## 14.1 - Etkin kart (yerel)
+## 14.1 - Tarihî geliştirme kaydı
 
 - Temel: #52 ana dalda. Yalitilmis Chrome, kullanicinin acik HTTPS adresini salt okunur gosteriyor; hazirlik #49 zorlanmadi.
 - Yeni dilim: yazili istekteki kaynak ve cift tirnak icindeki tam etiketle tek baglanti adresi gosteriliyor. Hedef acilmiyor. Ayni etiket birden fazla bulunursa, liste tam degilse veya adres desteklenmiyorsa sonuc dogrulanamadi. Mevcut Brain, Core ve Worker yolu kullaniliyor; hedef yalniz oturum ekraninda.
@@ -50,7 +50,7 @@ Aşama 14 açık. #53 ile #55 ve #56 aynı adayda hazırlanıyor. Önceki CI ve 
 - D14-005: Üretimden çağrılmayan eski gezinme, medya ve sekme açma yardımcıları ve yalnız bunlara ait testler çıkarıldı. Üretim hedef doğrulaması, çevrimdışı form yolu ve YouTube denetimi korunur; arama sorgusu doğrulaması tek yerde.
 - Bu aday için Windows CI ve bağımsız yeniden denetim bekleniyor. Genel kaynak keşfi ve fiziksel Windows/canlı model yeniden kabulü bu düzeltme testlerinden çıkarılmaz. Merge yok.
 
-## 14.2 - Etkin kart (yerel)
+## 14.2 - Tarihî geliştirme kaydı
 
 - Ilk adim: yazili istekte birebir YouTube video adresini guvenilir kimlige bagla ve acik basligini dogrula. Tek sabit YouTube HTTPS istegi; HTML oynatici calistirilmaz, hesap veya oynatma yok.
 - Kaynak: [YouTube IFrame Player API](https://developers.google.com/youtube/iframe_api_reference), [YouTube arama API](https://developers.google.com/youtube/data/reference/rest/v3/search/list). Sonraki adim: yalitimli gorunur oynatici ve dogru video kimligine bagli gercek durum. Platform engelinde basari/atlatma yok.
@@ -59,7 +59,7 @@ Aşama 14 açık. #53 ile #55 ve #56 aynı adayda hazırlanıyor. Önceki CI ve 
 - Toplu yerel aday: ayni video ve ayni yuklu sayfa dogrulanarak YouTube'un kendi gorunur oynatma/duraklatma dugmesi ve [5 saniyelik ileri tusu](https://support.google.com/youtube/answer/7631406) kullaniliyor. Reklam, degisen hedef, gizli oynatici veya belirsiz sonuc otomatik tekrar edilmez. Ayrica acik istekteki tam sorguyla yerel YouTube sonuc ekrani acilir; video secilmez.
 - Toplu yerel kapanis: a078e64, 5/5 gercek YouTube akisi (kontrollu Brain), temiz Windows 8/8, 628 basarili, 1 beklenen atlama; iki cikis kodu 0. GitHub CI degil.
 
-## 14.3 - Etkin kaynak arastirmasi (yerel)
+## 14.3 - Tarihî geliştirme kaydı
 
 - Yazili istekteki iki acik kaynak adresi ve tam tirnakli konu kullaniliyor. HTML icin mevcut yalitilmis okuyucu; acik TXT icin ayni HTTPS guvenlik siniri. Iki kaynakta ayri tam alinti ve kaynak URL'si. Eksik veya okunamayan kaynak acik; dis veri modele, kalici gecmise ya da yeni arama istegine donusmez.
 - Gercek kabul dilimi: example.com icin [IANA](https://www.iana.org/help/example-domains) ve [RFC 2606](https://www.rfc-editor.org/rfc/rfc2606.txt) normal yazili yoldan okundu. 2/2 kanit; IANA guncelleme 2026-09-27, RFC yayin Haziran 1999. Kontrollu Brain, canli HTTPS ve gercek izole Chrome; 193 ilgili yerel Windows testi. GitHub ve canli model kabulu yok.

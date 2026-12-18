@@ -75,6 +75,20 @@ class BrainPromptTests(BrainCase):
         self.assertIn("bitmiş metnin veya açıklamanın kendisi", prompt)
         self.assertIn("yapılmamış işlemi olmuş gibi anlatma", prompt)
 
+    def test_research_card_treats_source_evidence_and_dates_as_one_read(self):
+        from jarvis.browser_session import with_browser_check
+
+        context = self.ask('Compare two sources and show the measurements and dates.')
+        prompt = system_prompt(with_browser_check(self.catalog), context)
+        guidance = next((line for line in prompt.splitlines()
+                         if line.startswith("Araştırma kartı:")), None)
+        self.assertIsNotNone(guidance)
+        self.assertIn("tek kaynak incelemesidir", guidance)
+        self.assertIn("web.compare_public_sources", guidance)
+        self.assertIn("first, second ve topic", guidance)
+        self.assertIn("olumsuzlanmış kaynak", guidance)
+        self.assertNotIn("Araştırma kartı:", system_prompt(self.catalog, context))
+
     def test_action_schema_comes_from_the_catalog(self):
         context = self.ask("Merhaba")
         prompt = system_prompt(self.catalog, context)

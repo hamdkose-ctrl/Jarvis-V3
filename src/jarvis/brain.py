@@ -124,6 +124,7 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
             "Yerel effect ile seçilen action aynı işlem ve hedef değilse action=null."
         )
     lines.append("Katalog:")
+    research_card_shown = False
     for item in catalog.cards()[:MAX_CARDS]:
         cap = capabilities.get(item.entry_id)
         description = _clip(item.title + " " + item.summary)
@@ -135,6 +136,7 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
         schema = _action_schema(cap)
         if len(schema) <= MAX_LINE:
             lines.append(f"- {schema} | {description}")
+            research_card_shown |= cap.capability_id == "web.compare_public_sources"
         else:
             lines.append(f"- {description} (şema sığmadı, action=null)")
     if catalog.entries:
@@ -261,6 +263,15 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
                      "öncesindeki ilgili referansı seç. İlgisiz yeni istek bu soruyu yanıtlamaz. "
                      "Soru öncesi yanıt kimlikleri: " +
                      json.dumps([ref.reference_id for ref in context.question_outputs]))
+    if research_card_shown:
+        lines.append(
+            "Araştırma kartı: İki açık kaynak URL’si ve tırnaklı tek konu verilmişse, "
+            "bu kaynakları karşılaştırıp mevcut ölçüm, tarih, URL veya alıntıyı göstermek "
+            "tek kaynak incelemesidir. Bu durumda yeni ve doğrudan task için "
+            "web.compare_public_sources kartını seç; first, second ve topic alanlarını "
+            "son istekten aynen al. Bu kural başka işlem, açıkça olumsuzlanmış kaynak "
+            "veya belirsiz hedef için izin değildir."
+        )
     return "\n".join(lines)
 
 

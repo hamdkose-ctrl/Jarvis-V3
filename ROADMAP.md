@@ -412,7 +412,8 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. 21.6 deney hedefleri: konuşma bit
 
 ### 14 — Web, YouTube, araştırma ve analiz
 
-**Durum:** BAŞLANMADI  
+**Durum:** KABUL SÜRÜYOR — [#53](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/53)
+
 **Bağımlılık:** 10–13  
 **Kazanım:** Araştıran ve web kullanan asistan.
 
@@ -426,7 +427,7 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. 21.6 deney hedefleri: konuşma bit
 
 **Gerçek kabul:** Bir konuyu birden fazla bağımsız kaynaktan araştırır, tarih/URL doğrular; bir gerçek video kontrolü, yeniden hesaplanabilir analiz. Sahte kaynak veya başarılı görünen boş sonuç yok.
 
-**Kanıt / SHA:** Henüz yok.
+**Kanıt / SHA:** Güncel CI ve cihaz kayıtları [PR #53](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/53) üzerinde. 14.5 Aşama 17’ye devredilir; 14.1–14.4 nihai kabul ve birleştirme ayrı kaydedilir.
 
 ### 15 — Dosya ve belge uzmanı
 
