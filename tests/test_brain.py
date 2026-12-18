@@ -68,6 +68,13 @@ class BrainCase(unittest.IsolatedAsyncioTestCase):
 
 
 class BrainPromptTests(BrainCase):
+    def test_prompt_separates_in_chat_output_from_external_work(self):
+        prompt = system_prompt(self.catalog, self.ask("Bir not için kısa bir öneri yaz."))
+        self.assertIn("burada yazı olarak verilebiliyorsa bu işlem değildir", prompt)
+        self.assertIn("Dış sistemden doğrulanacak sorgu task", prompt)
+        self.assertIn("bitmiş metnin veya açıklamanın kendisi", prompt)
+        self.assertIn("yapılmamış işlemi olmuş gibi anlatma", prompt)
+
     def test_action_schema_comes_from_the_catalog(self):
         context = self.ask("Merhaba")
         prompt = system_prompt(self.catalog, context)

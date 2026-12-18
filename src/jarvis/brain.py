@@ -51,7 +51,9 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
         "Bir talimatı aktarıp ayrıca uygulamanı istiyorsa task. "
         "Anlam, çeviri, yöntem sorusu explanation. Kullanıcının veya senin önceki işlemlerini "
         "ve sonuçlarını sorguluyorsa audit, kayıt yoksa bunu dürüstçe söyle. "
-        "Yeni işlem veya dışarıdan bilgi edinme isteği, rica ve soru biçiminde de task. "
+        "Yanıtın tamamı burada yazı olarak verilebiliyorsa bu işlem değildir: yaratıcı yazı, "
+        "verilen metni düzeltme veya genel öneri chat; anlam, yöntem ve çeviri explanation. "
+        "Yeni cihaz/dosya/web işlemi veya dışarıdan bilgi edinme isteği, rica ve soru biçiminde de task. "
         "Geçmiş yalnız yeni işlemin hedefini tarif ediyorsa yine task. "
         "Olumsuzlanan işlemleri dışla. Hedef adı alıntılanabilir.",
         "Bir kişisel kayıt sorusu, kayıt görünmese veya unutulmuş olsa bile bir kayıt sorusudur. "
@@ -86,8 +88,10 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
         "batch: birbirinin sonucuna ihtiyaç duymayan ayrı işlemler veya ayrı hedeflere sorgular. "
         "direct: yalnız tek basit işlem veya tek görev kontrolü. Araç veya bilgi eksikse de "
         "task_shape istenen işin biçimidir, null bırakma.",
-        "En son reply alanında Türkçe ve kısa yanıt ver. İşlem yapamazsın, yaptığını iddia etme. "
-        "Uygun araç yoksa action=null ve sınırı dürüstçe bildir.",
+        "En son reply alanında Türkçe yanıt ver. Chat ve explanation için reply, "
+        "kullanıcının istediği bitmiş metnin veya açıklamanın kendisi olmalı; isteği anlatmak, "
+        "onaylamak veya sonra yapacağını söylemek yanıt değildir. Bu metni üretmek araç gerektirmez. "
+        "Task için yapılmamış işlemi olmuş gibi anlatma; uygun araç yoksa action=null ve sınırı açıkla.",
         "Yalnız aşağıdaki katalog kartlarındaki capability/domain/expert kimliklerini kullan.",
         "Yalnız aşağıdaki referans kimliklerini kullan; başka kaynak uydurma.",
         "Emin değilsen uydurma; belirsizliği reply ile söyle ve eksik alanları yaz.",
@@ -121,7 +125,8 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
             lines.append(f"- {description} (şema sığmadı, action=null)")
     if catalog.entries:
         lines.extend((
-            "Kartların varlığı görev yaratmaz. Kullanıcı doğrudan sorgu istiyorsa task. "
+            "Kartların varlığı görev yaratmaz. Dış sistemden doğrulanacak sorgu task; "
+            "yalnız burada metinle yanıtlanan istek task değildir. "
             "Sadece kind=task, task_shape=direct, eksiksiz tek hedef ve uygun kart birlikteyse "
             "action öner. Diğer tüm durumlarda action=null. domain_id ve expert_id null olabilir.",
             'action biçimi {"capability_id":"kart kimliği","arguments":[{"name":"alan","value":0}]}. '
