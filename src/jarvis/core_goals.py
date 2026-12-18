@@ -14,10 +14,11 @@ import sqlite3
 from uuid import uuid4
 
 from .capability import Capability, EffectKind
-from .core import (ArtifactEvidence, Authorization, Receipt, Refusal, Refused, Risk, TrustedScope,
+from .core import (ArtifactEvidence, Authorization, Instruction, Receipt, Refusal, Refused, Risk, TrustedScope,
                    authorize, effect_target)
-from .decision import (ActionProposal, BrainDecision, ContractValue, DecisionKind, ExpertProposal, GoalRelation,
+from .decision import (ActionProposal, Argument, BrainDecision, ContractValue, DecisionKind, ExpertProposal, GoalRelation,
                        TaskShape, require_value)
+from .level_evidence import _normalized, level_slot_answer
 from .paths import ProfilePaths
 from .planning import PlanProposal, describe_plan, reusable_step_candidates, validate_catalog
 from .retrieval import terms as literal_terms
@@ -238,6 +239,22 @@ class GoalStep:
 
 
 @dataclass(frozen=True, slots=True)
+class LevelDraft:
+    """Verified slot evidence, not permission to execute a device operation."""
+    session_id: str
+    capability_id: str | None = None
+    device_request_id: str | None = None
+
+    def __post_init__(self):
+        require_identifier(self.session_id, "slot session")
+        if (self.capability_id is None) != (self.device_request_id is None):
+            raise ValueError("incomplete device evidence")
+        if self.capability_id is not None:
+            require_text(self.capability_id, "device capability")
+            require_identifier(self.device_request_id, "device source request")
+
+
+@dataclass(frozen=True, slots=True)
 class GoalState:
     identity: GoalIdentity
     conversation_id: str
@@ -254,6 +271,7 @@ class GoalState:
     source_references: tuple[ContextReference, ...] = field(default=(), repr=False)
     plan: PlanProposal | None = field(default=None, repr=False)
     last_request_id: str | None = field(default=None, repr=False)
+    level_draft: LevelDraft | None = field(default=None, repr=False)
 
     def __post_init__(self):
         if not isinstance(self.identity, GoalIdentity):
@@ -265,6 +283,9 @@ class GoalState:
         require_text(self.intent, "goal intent")
         if not isinstance(self.task_shape, TaskShape) or not isinstance(self.lifecycle, GoalLifecycle):
             raise ValueError("invalid goal type or lifecycle")
+        if self.level_draft is not None and (not isinstance(self.level_draft, LevelDraft)
+                or self.task_shape is not TaskShape.DIRECT or self.plan is not None):
+            raise ValueError("invalid local level draft")
         if any(type(v) is not int or v < 1 for v in (self.version, self.plan_version)):
             raise ValueError("invalid goal version")
         if self.plan_version > self.version:
@@ -314,7 +335,8 @@ class GoalState:
     @property
     def card(self) -> "GoalCard":
         return GoalCard(self.identity, self.conversation_id, self.intent,
-                        self.lifecycle, self.version, self.plan_version)
+                        self.lifecycle, self.version, self.plan_version,
+                        self.level_draft is not None and self.lifecycle is GoalLifecycle.WAITING)
 
 
 @dataclass(frozen=True, slots=True)
@@ -326,9 +348,10 @@ class GoalCard:
     lifecycle: GoalLifecycle
     version: int
     plan_version: int
+    needs_level_slots: bool = False
 
     def __post_init__(self):
-        if not isinstance(self.identity, GoalIdentity):
+        if type(self.needs_level_slots) is not bool or not isinstance(self.identity, GoalIdentity):
             raise ValueError("invalid card identity")
         require_identifier(self.conversation_id, "conversation id")
         require_text(self.intent, "card intent")
@@ -405,8 +428,12 @@ class GoalResolution:
     feedback: BrainFeedback | None = None
     source_answered_by: str | None = None
     resumed: bool = False
+    level_instruction: Instruction | None = field(default=None, repr=False)
 
     def __post_init__(self):
+        if self.level_instruction is not None and (not isinstance(self.level_instruction, Instruction)
+                or self.state is None or self.state.level_draft is None):
+            raise ValueError("slot instruction requires its goal")
         if type(self.resumed) is not bool or (self.resumed and self.state is None):
             raise ValueError("resume requires a committed goal state")
         if self.state is not None and self.feedback is not None:
@@ -422,7 +449,10 @@ class GoalResolution:
 
 
 def _encode(state):
-    return json.dumps(asdict(state), ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+    data = asdict(state)
+    if state.level_draft is None:
+        data.pop("level_draft")
+    return json.dumps(data, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
 
 
 def _decode(raw):
@@ -441,8 +471,11 @@ def _decode(raw):
         data = json.loads(raw, object_pairs_hook=unique, parse_constant=invalid_constant)
         from dataclasses import fields
         expected = {f.name for f in fields(GoalState)}
-        if type(data) is not dict or set(data) not in (expected, expected - {"plan", "last_request_id"}):
+        if type(data) is not dict or set(data) not in (
+                expected, expected - {"level_draft"}, expected - {"plan", "last_request_id", "level_draft"}):
             raise ValueError("invalid state schema")
+        draft = data.get("level_draft")
+        data["level_draft"] = None if draft is None else LevelDraft(**draft)
         data["plan"] = None if data.get("plan") is None else decode_plan_record(data["plan"])
         data.setdefault("last_request_id", None)
         data["identity"] = GoalIdentity(**data["identity"])
@@ -697,7 +730,8 @@ class GoalCore:
         state = self._read(db, trace.goal.goal_id)
         if (state.identity != trace.goal or state.plan_version != trace.plan_version
                 or state.lifecycle not in RUNNABLE
-                or (state.task_shape is TaskShape.DIRECT and state.original_request_id != trace.request_id)
+                or (state.task_shape is TaskShape.DIRECT and
+                    (state.last_request_id or state.original_request_id) != trace.request_id)
                 or (state.task_shape is not TaskShape.DIRECT and (
                     state.current_plan is None or state.current_plan.request_id != trace.request_id))
                 or not any(s.step_id == trace.step_id and s.attempt_id == trace.attempt_id
@@ -1073,7 +1107,8 @@ class GoalCore:
 
     def resolve(self, decision: BrainDecision, conversation_id, *, origin: RequestOrigin,
                 cards: tuple[GoalCard, ...], source_selection_valid=True,
-                source_question_id=None, observation: GoalObservation | None = None) -> GoalResolution:
+                source_question_id=None, observation: GoalObservation | None = None,
+                local_level_catalog=None) -> GoalResolution:
         """Consume an already-decoded decision exactly once; never reclassify it."""
         if not isinstance(decision, BrainDecision):
             raise ValueError("trusted decision envelope required")
@@ -1112,6 +1147,35 @@ class GoalCore:
         selected = tuple(ref for ref in request.context if ref.kind == GOAL_REFERENCE)
         if selected and (len(selected) != 1 or refs != selected):
             return self._feedback(request, "goal_selection_required")
+        level_cards = tuple(c for c in cards if c.needs_level_slots)
+        matching_level = next((c for c in level_cards if refs == (c.reference,)), None)
+        if matching_level is not None and relation is not GoalRelation.CANCEL:
+            if local_level_catalog is None or question_refs or sources:
+                return self._feedback(request, "level_scope_required", ("goal",))
+            return self._continue_level(decision, matching_level, local_level_catalog)
+        if (local_level_catalog is not None and request.source is RequestSource.TEXT
+                and relation is GoalRelation.NEW and decision.task_shape is TaskShape.DIRECT
+                and decision.domain_id == "pc" and decision.action is None
+                and decision.local_effect is None and not decision.references and not request.context
+                and set(decision.missing_fields) == {"level_device", "level"}):
+            try:
+                with self._transaction(write=True) as db:
+                    existing = db.execute(
+                        "SELECT 1 FROM goals WHERE conversation=? AND "
+                        "json_extract(state,'$.lifecycle')=? AND "
+                        "json_type(state,'$.level_draft')='object' AND "
+                        "json_extract(state,'$.level_draft.session_id')=? LIMIT 1",
+                        (conversation_id, GoalLifecycle.WAITING, request.session_id)).fetchone()
+                    if existing:
+                        raise GoalConflict("level_draft_already_open")
+                    state = GoalState(GoalIdentity(uuid4().hex, self._owner_id, self._profile_id),
+                        conversation_id, request.request_id, "Cihaz seviyesi: cihaz ve y\u00fczde bekleniyor",
+                        TaskShape.DIRECT, lifecycle=GoalLifecycle.WAITING,
+                        level_draft=LevelDraft(request.session_id))
+                    self._insert(db, state, request.request_id)
+                return GoalResolution(state=state)
+            except GoalConflict as error:
+                return self._feedback(request, str(error))
         if ("reference" in decision.missing_fields and not refs and not question_refs):
             return GoalResolution()  # 03 owns observed source clarification.
         if (not refs and not question_refs and (relation is GoalRelation.NEW or
@@ -1166,12 +1230,54 @@ class GoalCore:
         return self._apply_card(request, card, relation, decision.intent, sources=sources,
                                 question_id=question_refs[0].reference_id if question_refs else None)
 
+    def _continue_level(self, decision, card, catalog):
+        request = decision.request
+        try:
+            with self._transaction(write=True) as db:
+                old = self._read(db, card.identity.goal_id)
+                draft = old.level_draft
+                if (old.card != card or draft is None or old.lifecycle is not GoalLifecycle.WAITING
+                        or draft.session_id != request.session_id or request.source is not RequestSource.TEXT
+                        or decision.relation is not GoalRelation.CONTINUE
+                        or decision.task_shape is not TaskShape.DIRECT
+                        or decision.domain_id not in (None, "pc")):
+                    raise GoalConflict("stale_goal")
+                caps = {c.capability_id: c for c in catalog.hub.capabilities
+                        if c.allow_direct_local_text and c.local_level_subject is not None}
+                if draft.capability_id is None:
+                    label = _normalized(request.text).strip().removesuffix(".").strip()
+                    matches = [c for c in caps.values() if label in c.local_level_labels]
+                    if (len(matches) != 1 or decision.action is not None or decision.local_effect is not None
+                            or decision.missing_fields != ("level",)):
+                        return self._feedback(request, "missing_data", ("cihaz",))
+                    cap = matches[0]
+                    title = "Ses" if cap.local_level_subject == "audio" else "Ekran parlakl\u0131\u011f\u0131"
+                    new = replace(old, version=old.version + 1, last_request_id=request.request_id,
+                                  intent=title + ": y\u00fczde bekleniyor",
+                                  level_draft=LevelDraft(request.session_id, cap.capability_id, request.request_id))
+                    self._cas(db, old, new, request.request_id)
+                    return GoalResolution(state=new)
+                cap = caps.get(draft.capability_id)
+                value = level_slot_answer(request.text)
+                if cap is None or value is None:
+                    return self._feedback(request, "missing_data", ("y\u00fczde",))
+                proposal = ActionProposal(cap.capability_id, (Argument(cap.arguments[0].name, value),))
+                effect = decision.local_effect
+                if (decision.missing_fields or decision.action != proposal or effect is None
+                        or (effect.target, effect.operation, effect.value) != (cap.local_level_subject, "set", value)):
+                    return self._feedback(request, "level_scope_required", ("cihaz", "y\u00fczde"))
+                return GoalResolution(state=old, level_instruction=Instruction(request, proposal))
+        except GoalConflict as error:
+            return self._feedback(request, str(error))
+
     def _apply_card(self, request, card, relation, intent, *, sources=(), question_id=None):
         try:
             with self._transaction(write=True) as db:
                 old = self._read(db, card.identity.goal_id)
                 if old.card != card:
                     raise GoalConflict("stale_goal")
+                if old.level_draft is not None and relation is not GoalRelation.CANCEL:
+                    raise GoalConflict("level_scope_required")
                 if question_id is not None:
                     row = db.execute("SELECT request_id, conversation, relation, intent, sources, candidates "
                                      "FROM goal_questions WHERE request_id=? AND conversation=? "
@@ -1653,7 +1759,7 @@ class GoalCore:
                           if s.step_id == step.step_id else s for s in old.steps)
             return self._commit_steps(db, old, steps)
 
-    def begin_direct(self, auth, conversation_id, *, origin, request_only=False):
+    def begin_direct(self, auth, conversation_id, *, origin, request_only=False, level_card=None):
         """Bind a short call to its Request before dispatch, without creating a plan."""
         if (not isinstance(auth, Authorization) or auth.correlation is not None
                 or not auth.scope.matches(auth.request) or auth.risk not in (Risk.READ, Risk.LOCAL_CHANGE)
@@ -1664,9 +1770,12 @@ class GoalCore:
         request = auth.request
         self._scope(request, origin)
         require_identifier(conversation_id, "conversation id")
+        if level_card is not None and (not isinstance(level_card, GoalCard) or not level_card.needs_level_slots):
+            raise GoalConflict("invalid_level_goal")
         # Typed/reflex mutations need recovery evidence but must never become Brain cards.
-        identity = GoalIdentity(request.request_id if request_only else uuid4().hex,
-                                self._owner_id, self._profile_id)
+        identity = (level_card.identity if level_card is not None else
+                    GoalIdentity(request.request_id if request_only else uuid4().hex,
+                                 self._owner_id, self._profile_id))
         trace = Correlation.from_request(request, goal=identity, plan_version=1,
                                          step_id=uuid4().hex, attempt_id=uuid4().hex)
         step = GoalStep(trace.step_id, GoalLifecycle.RUNNING, attempt_id=trace.attempt_id,
@@ -1676,7 +1785,24 @@ class GoalCore:
                           source_references=tuple(ref for ref in request.context
                                                   if ref.kind not in CONTROL_REFERENCES))
         with self._transaction(write=True) as db:
-            self._insert(db, state, request.request_id, request_only=request_only)
+            if level_card is None:
+                self._insert(db, state, request.request_id, request_only=request_only)
+            else:
+                old = self._read(db, identity.goal_id)
+                draft = old.level_draft
+                if (old.card != level_card or old.conversation_id != conversation_id
+                        or old.lifecycle is not GoalLifecycle.WAITING
+                        or level_card.reference not in origin.available_references
+                        or old.plan_version != trace.plan_version or draft is None
+                        or draft.capability_id != auth.capability.capability_id
+                        or draft.session_id != request.session_id or request.source is not RequestSource.TEXT
+                        or auth.risk is not Risk.LOCAL_CHANGE
+                        or level_slot_answer(request.text) != auth.proposal.arguments[0].value):
+                    raise GoalConflict("stale_goal")
+                new = replace(old, version=old.version + 1, lifecycle=GoalLifecycle.RUNNING,
+                              intent=auth.capability.capability_id, last_request_id=request.request_id,
+                              steps=(step,))
+                self._cas(db, old, new, request.request_id)
             self._start_record(db, trace, auth.capability.capability_id,
                                direct_binding=effect_target(auth.proposal, trace.session_id).reference_id)
         return replace(auth, correlation=trace)
@@ -1693,7 +1819,8 @@ class GoalCore:
                 or binding != (effect_target(auth.proposal, trace.session_id).reference_id,)
                 or old.task_shape is not TaskShape.DIRECT or old.lifecycle is not GoalLifecycle.RUNNING
                 or old.identity != trace.goal or old.conversation_id != conversation_id
-                or old.original_request_id != trace.request_id or old.plan_version != trace.plan_version
+                or (old.last_request_id or old.original_request_id) != trace.request_id
+                or old.plan_version != trace.plan_version
                 or old.intent != auth.capability.capability_id or old.steps[0].step_id != trace.step_id
                 or old.steps[0].attempt_id != trace.attempt_id):
             raise GoalConflict("stale_direct_attempt")
@@ -1867,6 +1994,8 @@ def describe_resolution(resolution: GoalResolution) -> str:
             "stale_question": "Bu hedef sorusu artık açık değil; işlem yapılmadı.",
             "question_relation_mismatch": "Yanıt bekleyen hedef işlemiyle uyuşmadı; işlem yapılmadı.",
             "question_candidate_changed": "Bu hedef önceki sorunun güncel adayı değil; yeni talimat ver.",
+            "level_scope_required": "Cihaz veya seviye bekleyen hedefle do\u011frulanmad\u0131; i\u015flem yap\u0131lmad\u0131.",
+            "level_draft_already_open": "\u00d6nce a\u00e7\u0131k cihaz iste\u011fini tamamla ya da iptal et.",
             "invalid_source_answer": "Kaynak yanıtı doğrulanmadı; işlem yapılmadı.",
             "goal_store_unavailable": "Hedef kayıtlarına erişilemiyor; hiçbir görev değiştirilmedi.",
         }
@@ -1877,6 +2006,10 @@ def describe_resolution(resolution: GoalResolution) -> str:
     if resolution.state is None:
         raise ValueError("not a goal resolution")
     state = resolution.state
+    if state.level_draft is not None and state.lifecycle is GoalLifecycle.WAITING:
+        if state.level_draft.capability_id is None:
+            return "Hangi cihaz\u0131n seviyesini de\u011fi\u015ftireyim: ses mi, ekran parlakl\u0131\u011f\u0131 m\u0131?"
+        return state.intent + ". Y\u00fczde ka\u00e7 olsun?"
     labels = {
         GoalLifecycle.CREATED: "kayıtlı, yürütme henüz başlamadı",
         GoalLifecycle.RUNNING: "çalışıyor",

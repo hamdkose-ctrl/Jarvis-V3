@@ -10,7 +10,16 @@
 | Kabulü tamamlanan son aşama | 13 — Windows masaüstü uzmanı |
 | Sıradaki entegrasyon | 14 — Web, YouTube, araştırma ve analiz; #52 ana dala alındıktan sonra |
 
-## Aktif kart — 02.4 model görevleri (18 Aralık 2026, ayrı PR)
+
+## Aktif kart - Cok turlu yazili gorev (yerel deney dali)
+
+- Taban 7319ba5. 15'in dali ayri. Ilk kapsam sadece zaten deneysel olarak izinli yerel yazili ses/ekran seviyesidir; dosya, hatirlatici, sesli giris ve varsayilan model yetkisi degismez.
+- Kabul: hedef ve deger ayri kullanici isteklerinden, ayni konusma ve surumlu GoalState icinde baglanir. Olumlu son adimda tek dogrulanmis Worker etkisi. Alinti/olumsuz, yanlis cihaz, eski secim, iptal, profil/oturum ayirimi ve tekrar etkisiz. Gercek ses ayari degistirmeyen test.
+- Brain iliski ve niyeti onerir; Core yalniz kullanicidan gozlenen tipli alanlari baglar. Var olan GoalCore ve dogrudan islem kaydi korunacak; ikinci hafiza/yurutucu/kelime kalibi yok.
+- Ilk RED: ayni yazili oturumda uc tur, sabit model onerisi ve kontrollu Windows aygiti. Sonra GoalState alan kaniti ve mevcut dogrudan izin/sonuc yolunun SURUM kontrolu.
+- Sonuc: ilk iki tur ayni GoalState'e cihaz alani ve kaynak istegiyle baglaniyor; son yalın yuzde yaniti ayni oturum/surumde tek dogrudan islem kaydina donusuyor. Alinti/karisik deger, cakisan cihaz, iptal, eski kart, tekrar ve varsayilan rota erisim vermiyor. Kapsam mevcut deneysel yazili Gemini kapisi; konusma yeniden acilinca onceki oturumun taslagi yetki vermez. Windows: 669 test, 668 basarili, 1 beklenen atlama; bes yeni senaryo. Canli Gemini ile son 3 turlu kosumda kontrollu Windows aygitina bir kez ses 35 gitti (oturum 0); fiziksel cihaz degismedi. Onceki canli iki denemede sirasiyla gecici saglayici hatasi ve cihaz yanitini yeni is sanma gozlendi; ikisinde de etki yok. Varsayilan acilis, dosya/hatirlatici genellemesi, bagimsiz denetim ve fiziksel PC kabul edilmedi; push ve PR yok.
+
+## Onceki aktif kart — 02.4 model görevleri (18 Aralık 2026, ayrı PR)
 
 - 18 Aralık, ayrı denetim düzeltmesi (taban 37e5aa5b929b24ba9a4cc878e7342d4534f5d31f): kullanıcı onayıyla mevcut özel API için ortak genel DNS/IP doğrulaması ve TLS hedef sabitleme, seçilen anahtarın açık model/adres ve istek/yanıt verisinde tekrarına karşı koruma, açık token alanı seçimi, mükerrer CLI katalog seçimini temizleme. #55/#56 özel tek istek, ücretli retry/fallback yasağı ve aşama 14 tarayıcı IPv4/TLS davranışı korunacak. Scope: provider_http, custom_provider, mevcut browser public-IP yardımcısı, giriş seçimi; yeni router, geniş hafıza veya canlı ücretli çağrı yok. Karşıt RED: 4 özel/transition DNS sonucu HTTP katmanına ulaşıyordu, anahtarın açık alanlara/yanıta taşınması kabul ediliyordu; token alanı seçilemiyordu. GREEN: Linux Python 3.12'de 41/41 provider/özel API/CLI (DPAPI, Windows kilidi ve HTTP süreçleri kontrollü) + 2/2 tarayıcı taşıma regresyonu (sentetik adres ve TLS/redirect kontrollü). Tarayıcı regresyonu Linux platformunu Windows olarak taklit eden ilk koşuda Windows sertifika API'si bulunmadığından çalışmadı; yerel platformda geçti; üretim/test kuralı değiştirilmedi. Bağımsız salt-okunur denetim: kritik bulgu yok; 11 yerel özel API testi PASS, 3 Windows-only skip; tarayıcı pin testi yerel Linux'ta PASS. Kısa anahtarın açık alan/metinle rastlantısal eşleşmesi güvenli ret olabilir. Gerçek Windows DPAPI, CI ve cihaz/sağlayıcı doğrulaması açık; hiçbir canlı ücretli çağrı yok. Yeni SHA Windows acceptance ve kullanıcı birleştirme onayı gerekli.
 

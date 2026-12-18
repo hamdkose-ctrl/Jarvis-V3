@@ -52,7 +52,7 @@ def _repair_prompt(error: ValueError) -> str:
     return prompt
 
 
-def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
+def system_prompt(catalog: Catalog, context: ConversationContext, *, allow_level_slots=False) -> str:
     """Compact, stable instruction block: no keyword table, no hidden routing."""
     lines = [
         "Sen JARVIS'sin: tek beyin, tek kişilik. Kullanıcıya Türkçe konuşursun.",
@@ -122,6 +122,18 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
             "Birinin ne dediği, olumsuz talimat, yöntem, örnek, koşullu/sonraki iş veya belirsiz hedefte "
             "local_effect null. Korunacak ayar hedef değildir. Soru biçimindeki gerçek rica işlem olabilir. "
             "Yerel effect ile seçilen action aynı işlem ve hedef değilse action=null."
+        )
+    if allow_level_slots and any(cap.local_level_subject is not None for cap in capabilities.values()):
+        lines.append(
+            "Yaln\u0131z yerel cihaz seviyesini a\u00e7\u0131k\u00e7a de\u011fi\u015ftirme iste\u011finde hedef ve de\u011fer birlikte eksikse "
+            'kind=task, relation=new, task_shape=direct, domain_id="pc", '
+            'missing_fields=["level_device","level"] ver; action ve local_effect null. '
+            "A\u015fa\u011f\u0131da 'cihaz seviyesi tasla\u011f\u0131' olarak i\u015faretli tek hedefin sorusuna verilen a\u00e7\u0131k yan\u0131tta "
+            "relation=continue, task_shape=direct ve ayn\u0131 goal referans\u0131. Sadece cihaz yan\u0131t\u0131nda "
+            'missing_fields=["level"], action=null ve local_effect=null. '
+            "Cihaz \u00f6nceden do\u011frulanm\u0131\u015fsa yal\u0131n bir y\u00fczde yan\u0131t\u0131nda o cihaz\u0131n ara\u00e7 ve "
+            'local_effect alanlar\u0131n\u0131 \u00f6ner; references i\u00e7inde goal olsun, missing_fields=[]. '
+            "Al\u0131nt\u0131, olumsuzluk, ba\u011f\u0131ms\u0131z sohbet ve birden fazla olas\u0131 hedefi bu tasla\u011fa ba\u011flama."
         )
     lines.append("Katalog:")
     research_card_shown = False
@@ -208,7 +220,18 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
             reference = json.dumps(asdict(card.reference), ensure_ascii=False)
             description = json.dumps({"intent": _clip(card.intent), "state": card.lifecycle.value,
                                       "plan_version": card.plan_version}, ensure_ascii=False)
-            lines.append(f"- {reference} | {description}")
+            kind = " | cihaz seviyesi tasla\u011f\u0131" if allow_level_slots and card.needs_level_slots else ""
+            lines.append(f"- {reference} | {description}{kind}")
+        level_cards = tuple(card for card in context.goal_cards if card.needs_level_slots)
+        if allow_level_slots and len(level_cards) == 1:
+            link = json.dumps({"relation": "continue", "references": [asdict(level_cards[0].reference)]},
+                              ensure_ascii=False, separators=(",", ":"))
+            lines.append(
+                "Cihaz seviyesi sorusu h\u00e2l\u00e2 a\u00e7\u0131k. Son iletide yaln\u0131zca sorulan alan\u0131n cevab\u0131 varsa yeni "
+                "bir talimat de\u011fildir. Bu durumda payload i\u00e7inde iki alan\u0131 aynen kullan: " + link +
+                ". Cihaz ad\u0131 tek ba\u015f\u0131na yeni seviye g\u00f6revi say\u0131lmaz. Ayr\u0131 istek, sohbet, ko\u015ful veya "
+                "belirsiz ba\u011f i\u00e7in bu referans\u0131 kullanma."
+            )
     if context.more_goal_cards:
         lines.append("Başka hedefler de var; görünmeyen hedefi tahmin etme. "
                      "Gerekirse hedefin adını veya gösterilen kimliğini iste.")
@@ -395,7 +418,8 @@ async def decide(hub: ProviderHub, profile: ProfilePaths, context: ConversationC
                  catalog: Catalog, *, route, allow_alternative: bool = False,
                  on_event=None, allow_remote_recall: bool = False,
                  lookup_record: Callable[[MemoryTarget], Knowledge | Preference | None] | None = None,
-                 load_recall: Callable[[], ConversationContext] | None = None) -> BrainTurn:
+                 load_recall: Callable[[], ConversationContext] | None = None,
+                 allow_level_slots: bool = False) -> BrainTurn:
     """One authoritative decision; optional relevance and reply-only model calls."""
     custom = getattr(route, "access", None) is ModelAccess.CUSTOM_REMOTE
     allow_recall = not custom and recall_allowed(route, allow_remote_recall, allow_alternative)
@@ -404,7 +428,7 @@ async def decide(hub: ProviderHub, profile: ProfilePaths, context: ConversationC
     context = context.without_private_replies()
     if not allow_recall:
         context = context.current_session_model_view()
-    prompt = system_prompt(catalog, context)
+    prompt = system_prompt(catalog, context, allow_level_slots=allow_level_slots)
     messages = [
         ModelMessage(MessageRole.SYSTEM, prompt),
         ModelMessage(MessageRole.USER, json.dumps(
