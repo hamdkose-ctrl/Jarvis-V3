@@ -18,6 +18,7 @@ from jarvis.core_goals import GoalCore, GoalState, GoalStep
 from jarvis.capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
 from jarvis.catalog import Catalog, CatalogEntry
 from jarvis.paths import ProfilePaths
+from jarvis.provider import ModelAccess, ModelRoute
 from jarvis.worker import WorkerResult
 from jarvis.decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape
 from jarvis.planning import PlanProposal, PlanStep, StepInput
@@ -1012,7 +1013,7 @@ with profile_owner(profile):
                     patch("jarvis.__main__.brain_decide", change):
                 self.assertEqual(await asyncio.to_thread(
                     text_session, profile, perf_counter(), hub=object(), conversation_id=self.conv,
-                    route=SimpleNamespace(provider_id="test", model_id="controlled"),
+                    route=ModelRoute("test", "controlled", ModelAccess.FREE_REMOTE),
                     workers=workers, catalog=self.catalog), 0)
             self.assertEqual(output.getvalue().count("eşleşen güncel durum"), 1)
             self.assertNotIn("kanıtla tamamlandı", output.getvalue())

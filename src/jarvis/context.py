@@ -255,11 +255,11 @@ def build_context(memory: Memory, conversation_id: str, request: Request, *,
     return with_recall(memory, context) if include_recall else context
 
 
-def with_recall(memory: Memory, context: ConversationContext) -> ConversationContext:
+def with_recall(memory: Memory, context: ConversationContext, *, include_local_only=True) -> ConversationContext:
     """Read current, bounded recall candidates without changing the decision view."""
     recent = tuple(turn.request.request_id for turn in context.history[-MAX_HISTORY:])
     facts, events, experiences = memory.recall(
         context.conversation_id, context.request, exclude=recent,
-        limit=RECALL_CANDIDATE_LIMIT, semantic_candidates=True)
+        limit=RECALL_CANDIDATE_LIMIT, semantic_candidates=True, include_local_only=include_local_only)
     return replace(context, recalled_knowledge=facts, recalled_events=events,
                    recalled_experiences=experiences)

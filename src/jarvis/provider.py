@@ -34,6 +34,7 @@ def remaining_seconds(wait: float) -> int:
 class ModelAccess(StrEnum):
     LOCAL = "local"
     FREE_REMOTE = "free_remote"
+    CUSTOM_REMOTE = "custom_remote"
 
 
 class MessageRole(StrEnum):
@@ -99,7 +100,7 @@ class ModelRoute:
         require_text(self.provider_id, "provider id")
         require_text(self.model_id, "model id")
         if not isinstance(self.access, ModelAccess):
-            raise ValueError("only local or approved free remote access is permitted")
+            raise ValueError("invalid model access")
 
 
 @dataclass(frozen=True, slots=True)
@@ -270,17 +271,27 @@ class ProviderHub:
         return tuple(rows)
 
     def route_for(self, task_class: ModelClass, *, provider_id: str | None = None,
-                  model_id: str | None = None) -> ModelRoute:
+                  model_id: str | None = None, local_only: bool = False) -> ModelRoute:
         """Select from the same catalog; never interpret request text or infer intent."""
-        if not isinstance(task_class, ModelClass) or ((provider_id is None) != (model_id is None)):
+        if (not isinstance(task_class, ModelClass) or type(local_only) is not bool
+                or ((provider_id is None) != (model_id is None))):
             raise ProviderError(ProviderProblem.CLASS_UNSUPPORTED)
+        local_candidates = []
         for binding in self.bindings:
             if task_class not in binding.task_classes:
                 continue
-            if provider_id is None and task_class in binding.preferred_for:
+            if local_only and binding.route.access is not ModelAccess.LOCAL:
+                continue
+            if provider_id is None:
+                if local_only:
+                    local_candidates.append(binding.route)
+                elif task_class in binding.preferred_for:
+                    return binding.route
+            elif (binding.route.provider_id, binding.route.model_id) == (provider_id, model_id):
                 return binding.route
-            if provider_id is not None and (binding.route.provider_id, binding.route.model_id) == (provider_id, model_id):
-                return binding.route
+        # No silent remote route or arbitrary choice between several local models.
+        if len(local_candidates) == 1:
+            return local_candidates[0]
         raise ProviderError(ProviderProblem.CLASS_UNSUPPORTED)
 
     def alternatives_for(self, route: ModelRoute, task_class: ModelClass | None = None) -> tuple[ModelRoute, ...]:
@@ -357,7 +368,7 @@ class ProviderHub:
 
         credential = None
         preflight = perf_counter()
-        if route.access is ModelAccess.FREE_REMOTE:
+        if route.access is not ModelAccess.LOCAL:
             if any(contains_secret(message.text) for message in call.messages):
                 error = ProviderError(ProviderProblem.SENSITIVE_INPUT)
                 emit(preflight, error=error)
@@ -377,7 +388,7 @@ class ProviderHub:
         deadline = monotonic() + 100
         try:
             async with asyncio.timeout(100) as route_timeout:
-                for attempt in range(2):
+                for attempt in range(1 if route.access is ModelAccess.CUSTOM_REMOTE else 2):
                     pending = self._cooldowns.get(key)
                     now = monotonic()
                     if pending is not None:
@@ -423,12 +434,14 @@ class ProviderHub:
                             self._cooldowns[key] = (until, problem)
                             blocked = ProviderError(problem, retry_after=remaining_seconds(wait))
                             emit(started, attempt_id=attempt_id, error=blocked)
-                            if attempt or wait > 2 or now + wait >= deadline:
+                            if (route.access is ModelAccess.CUSTOM_REMOTE or attempt
+                                    or wait > 2 or now + wait >= deadline):
                                 raise blocked from None
                             await sleep(wait)
                             continue
                         emit(started, attempt_id=attempt_id, error=error)
-                        if (error.problem is ProviderProblem.TIMEOUT and not attempt
+                        if (route.access is not ModelAccess.CUSTOM_REMOTE
+                                and error.problem is ProviderProblem.TIMEOUT and not attempt
                                 and monotonic() + 1 < deadline):
                             await sleep(1)
                             continue

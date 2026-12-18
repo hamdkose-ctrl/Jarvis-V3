@@ -101,7 +101,7 @@ Etkileşimli Windows terminalinde desteklenen Brain rotasındaki serbest «Ekran
 
 ## 07 — Tek konuşma ekranı ve ses
 
-Yerel konuşma ekranı aynı JARVIS oturumunu kullanır. Yazı, açık mikrofon turu, geçmiş ve doğrulanan sonuçlar aynı oturumdan geçer; arayüz kendi görevi veya izni üretmez. Yalnız yazılı ekran için `python -m jarvis --desktop` kullanılabilir. Kişisel JARVIS metin ve ses için önce Groq'u, kota veya geçici erişim engelinde Cloudflare'ı kullanır. Gemini otomatik rotaya girmez. Yerel Brain yalnız açıkça seçildiğinde kullanılır. Kayıtlı tercihler ve geniş hafızanın uzak modele paylaşımı varsayılan kapalıdır. Önceki oturumun metni de bu izin olmadan uzak modele gönderilmez. Kayıt sorularında doğrulanmış değer PC'de okunur. Açıkça geniş hafıza paylaşımı seçilse de alternatif sağlayıcı için ayrıca izin gerekir. Sesli giriş için yerel ses modellerini seç:
+Yerel konuşma ekranı aynı JARVIS oturumunu kullanır. Yazı, açık mikrofon turu, geçmiş ve doğrulanan sonuçlar aynı oturumdan geçer; arayüz kendi görevi veya izni üretmez. Yalnız yazılı ekran için `python -m jarvis --desktop` kullanılabilir. Kişisel JARVIS yazı ve ses için Gemini 3.5 Flash-Lite Brain rotasını, kota veya geçici erişim hatasında izinli Cloudflare rotasını kullanır. Tipli araştırma/Hoca sınıfında Groq GPT-OSS 20B, kod/matematikte GPT-OSS 120B katalog tercihidir; bu sınıflar ayrı uzman uygulandığında onun tarafından seçilir. Özel istek veya çevrimdışı kullanım için baştan `python -m jarvis --local-only` (masaüstünde `--desktop --local-only`) kullan. Yerel model çalışmazsa buluta geçmez. Yerel modelle açılan konuşma daha sonra yalnız yerel rotayla açılır. Uzak oturumda etkin konuşma ve açıkça yeniden açılan konuşmanın hedef bağlamı sağlayıcıya gönderilebilir; serbest metindeki bütün kişisel verileri otomatik saptadığımız iddia edilmez. Kayıt sorularında doğrulanmış değer PC'de okunur; Gemini geniş kayıtlı hafızayı almaz. Diğer açık uzak rotalarda geniş hafıza ve alternatif paylaşım izinleri ayrıdır; yerel-only konuşma verileri ve ona bağlı kayıtlar uzak geri çağırmaya girmez. Sesli giriş için yerel ses modellerini seç:
 
 ```powershell
 uv sync --locked --extra voice
@@ -113,19 +113,54 @@ uv run --locked --extra voice python -m jarvis --desktop --voice-model-dir 'C:\M
 Terminal kullanılıyorsa `--desktop` verilmez. Mikrofon Enter ile açılır ve sonraki Enter ile kapanır; `m` JARVIS'i sessize alır, `u` geri açar, `q` oturumu kapatır. `--microphone` ve `--speaker` ile yerel aygıt numarası seçilebilir. Konuşma ekranındaki **Sesi kes** düğmesi yalnız etkin JARVIS yanıtını durdurur. Sesli giriş sohbet ve desteklenen salt okunur işlemler içindir. Windows ayarları ve uygulama açma için yazılı giriş kullanılır. SEDA eğitim sesi: Ahenk TTS, CC BY 4.0.
 
 
-### İsteğe bağlı yerel model (Windows / NVIDIA)
+### İsteğe bağlı dinamik yerel model (Windows)
 
-Jarvis model veya motoru yüklemez ve bu rota varsayılan değildir. İstersen doğrulanmış
-[llama.cpp b13085 Windows CUDA 13.5 paketini](https://github.com/ggml-org/llama.cpp/releases/tag/b13085)
-manuel olarak ayrı bir dizine çıkar; resmî CUDA çalışma zamanı dosyaları aynı dizinde
-hazır olmalıdır. Arşivin SHA-256 değerini sürüm sayfasıyla karşılaştır. Ollama'nın
-program veya model dizinini değiştirme.
+Jarvis model veya motor indirmez; normal Gemini oturumu yerel modeli aramaz.
+`python -m jarvis --local-only` (veya `--desktop --local-only`) kurulu uyumlu
+GGUF dosyaları arasından oturum başında seçim yapar. Qwen ya da sabit bir model
+gerekmiyor. Uygun aday yoksa hata verir, buluta geçmez.
 
-- JARVIS_LLAMA_HOME: llama-fit-params.exe ve llama-server.exe ile DLL'lerin mutlak dizini.
-- JARVIS_LLAMA_MODEL: doğrulanmış Qwen2.5-Coder 7B GGUF dosyasının mutlak yolu.
-  Ollama'da dosya zaten varsa salt okunur kullanılır; doğrulanan model SHA-256'sı
-  60e05f2100071479f596b964f89f510f057ce397ea22f2833a0cfe029bfc2463.
-- Komut: python -m jarvis --provider llama.cpp --model qwen2.5-coder:7b
-- Desteklenen bu ilk profil: llama.cpp aa16847d7, tek CUDA0, 4096 bağlam. Uyum, kapasite
-  veya ses önceliği doğrulanamazsa işlem başlamaz. Model veya bağlam sessizce değiştirilmez;
-  ağ sağlayıcıya otomatik geçilmez. Diğer yerel modeller ve CPU-only bu profilde doğrulanmadı.
+- Motor: [llama.cpp b13085 Windows CUDA 13.5](https://github.com/ggml-org/llama.cpp/releases/tag/b13085)
+  paketi önceden kurulmuş olmalı. Arşiv SHA-256 değerini sürüm sayfasıyla karşılaştır.
+  `JARVIS_LLAMA_HOME`: doğrulanmış `llama-fit-params.exe`, `llama-server.exe` ve DLL'lerin mutlak yerel dizini.
+- Envanter: varsa `JARVIS_LLAMA_MODEL` mutlak GGUF yolu tercih edilir; alternatif dosyalar
+  için `JARVIS_LLAMA_MODELS` yerel dizin listesi (Windows'ta noktalı virgül).
+  Varsayılan LM Studio model dizinleri ve Ollama manifesti/ağırlık blob'ları
+  (`OLLAMA_MODELS` veya kullanıcı dizini) salt okunur aranır. Modeli kullanan
+  Ollama/LM Studio servisini çağırmaz; yalnız uyumlu tek GGUF ağırlığını kullanır.
+  Bölünmüş dosyalar, projektör/adaptör katmanları ve ağ sürücüleri desteklenmez.
+- Seçim: ölçülen RAM/VRAM/CPU/GPU kapasitesi; CUDA0 önce, doğrulanabilir CPU ölçümü
+  varsa CPU-only seçenek. Açıkça seçilen yol, ardından sığabilen büyük dosya tercih
+  edilir (boyut kalite ölçütü değildir). Seçim başında sınırlı ön ölçüm; her kullanımda
+  gerçek model ve kaynak lease'i tekrar doğrulanır. CPU/CUDA thread sayısı rezerve
+  edilen çekirdekleri aşmaz. Motor ve yapı ölçülemiyorsa işlem başlamaz.
+- Gerçek seçilen model kimliği ve çalışma profili ekranda gösterilir.
+  `--local-only --model <kimlik>` veya `--provider llama.cpp --model <kimlik>`
+  belirli kurulu modeli ister. Seçilen dosya değişirse oturum modeli sessizce değişmez.
+- Motor profili aa16847d7 ve bağlam 4096; CPU profili ve farklı GGUF mimarilerinin
+  gerçek Windows/kalite kabulü ayrı yapılır. JSON/Brain sözleşmesi hatası
+  başka model tarafından başarılı gösterilmez; uzak yedek yok.
+- Memory v9: Önceki profil kayıtları korunur, fakat v8 kodu yükseltilen profili açamaz.
+  Paralel eski PR testlerinde aynı profili kullanma. Eski konuşmaların yerel-only
+  etiketi yoktur; özel eski konuşmayı yerelde açarak kalıcı daralt.
+
+
+### Kullanıcının özel API'si (isteğe bağlı, tek yazılı istek)
+
+İlk bağlantı türü HTTPS OpenAI uyumlu Chat Completions. Aşağıdaki temsili
+adres ve model yerine kendi sağlayıcının değerlerini gir:
+
+    python -m jarvis --configure-custom-api code --api-base https://api.example.com/v1 --model model-id
+
+Anahtar ayrı, gizli girişte alınır ve Windows kullanıcı korumasıyla şifrelenir.
+Kaydetme, listeleme ve silme sağlayıcıya istek göndermez:
+
+    python -m jarvis --list-custom-apis
+    python -m jarvis --remove-custom-api code
+
+Açık kullanım: python -m jarvis --use-custom-api code, sonra bir yazılı istek.
+Görev seçenekleri brain, research, teacher, math ve code. Brain önizlemesi
+araç çalıştırmaz; kayıtlı hafıza gönderilmez. Ücret doğabilir. Ücretsiz varsayılan,
+bulut yedeği ve yerel-only değişmez. Hatalı yanıtta ücretli istek otomatik
+tekrarlanmaz. Görsel/embedding, native Claude, masaüstü ayar ekranı ve otomatik
+uzman çağrısı bu teslimde yoktur.

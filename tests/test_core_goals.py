@@ -4,7 +4,6 @@ import asyncio
 from contextlib import closing, redirect_stdout
 import io
 from time import perf_counter
-from types import SimpleNamespace
 from unittest.mock import patch
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -26,7 +25,7 @@ from jarvis.decision import ActionProposal, Argument, BrainDecision, DecisionKin
 from jarvis.memory import Memory
 from jarvis.paths import ProfilePaths
 from jarvis.permission import apply
-from jarvis.provider import ModelAccess
+from jarvis.provider import ModelAccess, ModelRoute
 from jarvis.request import ContextReference, RequestOrigin, RequestSource, UIInput
 from jarvis.runtime import EffectState, GoalLifecycle, ResultStatus, WorkerResult
 from jarvis.wire import decode_brain_decision, encode_message
@@ -388,7 +387,7 @@ class GoalTests(unittest.TestCase):
                 patch("jarvis.__main__.propose_plan", side_effect=PlanUnavailable("fixture_no_planner")), \
                 patch("jarvis.__main__.run_windows_step") as worker, redirect_stdout(output):
             code = text_session(self.profile, perf_counter(), hub=object(),
-                                route=SimpleNamespace(provider_id="test", model_id="test", access=ModelAccess.LOCAL))
+                                route=ModelRoute("test", "test", ModelAccess.LOCAL))
         self.assertEqual(code, 0)
         worker.assert_not_called()
         self.assertEqual(len(calls), 6)
@@ -592,7 +591,7 @@ class GoalTests(unittest.TestCase):
             with patch("sys.stdin", io.StringIO(utterances)), \
                     patch("jarvis.__main__.brain_decide", decide), redirect_stdout(output):
                 code = text_session(self.profile, perf_counter(), hub=object(),
-                                    route=SimpleNamespace(provider_id="test", model_id="test"),
+                                    route=ModelRoute("test", "test", ModelAccess.FREE_REMOTE),
                                     conversation_id=self.conv)
             self.assertEqual(code, 0)
         self.assertEqual(len(calls), 3)
@@ -622,7 +621,7 @@ class GoalTests(unittest.TestCase):
         with patch("sys.stdin", io.StringIO("Yeni iş\nSelam\n")), \
                 patch("jarvis.__main__.brain_decide", decide), redirect_stdout(output):
             code = text_session(self.profile, perf_counter(), hub=object(),
-                                route=SimpleNamespace(provider_id="test", model_id="test"),
+                                route=ModelRoute("test", "test", ModelAccess.FREE_REMOTE),
                                 conversation_id=self.conv)
         self.assertEqual(code, 0)
         self.assertIn("Hedef kayıtlarına erişilemiyor", output.getvalue())
@@ -719,7 +718,7 @@ class GoalTests(unittest.TestCase):
                 patch("jarvis.__main__.brain_decide", decide), redirect_stdout(io.StringIO()):
             self.assertEqual(text_session(
                 self.profile, perf_counter(), hub=object(), conversation_id=self.conv,
-                route=SimpleNamespace(provider_id="test", model_id="test")), 0)
+                route=ModelRoute("test", "test", ModelAccess.FREE_REMOTE)), 0)
         self.assertEqual(self.core.read(target.identity.goal_id, self.conv, self.request(),
                                        origin=self.origin).lifecycle, GoalLifecycle.CANCELLED)
         for other in others:
@@ -758,7 +757,7 @@ class GoalTests(unittest.TestCase):
                     patch("jarvis.__main__.brain_decide", decide), redirect_stdout(out):
                 self.assertEqual(text_session(
                     self.profile, perf_counter(), hub=object(), conversation_id=self.conv,
-                    route=SimpleNamespace(provider_id="test", model_id="test")), 0)
+                    route=ModelRoute("test", "test", ModelAccess.FREE_REMOTE)), 0)
         self.assertEqual(len(calls), 2)
         self.assertEqual(self.core.questions(self.conv, self.request(), origin=self.origin), ())
         self.assertEqual(self.core.read(target.identity.goal_id, self.conv, self.request(),
@@ -795,7 +794,7 @@ class GoalTests(unittest.TestCase):
                     patch("jarvis.__main__.brain_decide", decide), redirect_stdout(out):
                 self.assertEqual(text_session(
                     self.profile, perf_counter(), hub=object(), conversation_id=self.conv,
-                    route=SimpleNamespace(provider_id="test", model_id="test")), 0)
+                    route=ModelRoute("test", "test", ModelAccess.FREE_REMOTE)), 0)
             self.assertIn("İptal edilecek açık hedef yok.", out.getvalue())
             self.assertEqual(self.core.questions(self.conv, self.request(), origin=self.origin), ())
 
@@ -833,7 +832,8 @@ class GoalTests(unittest.TestCase):
             try:
                 result = text_session(
                     self.profile, perf_counter(), hub=object(), desktop=desktop,
-                    route=SimpleNamespace(provider_id="gemini", model_id="gemini-3.5-flash-lite"))
+                    route=ModelRoute("gemini", "gemini-3.5-flash-lite", ModelAccess.FREE_REMOTE),
+                    allow_direct_model=True)
             except ValueError as error:
                 failed = error
         instance.write_level.assert_called_once_with("pc.set_brightness", "test-screen", 48)
@@ -876,7 +876,7 @@ class GoalTests(unittest.TestCase):
                 patch("jarvis.__main__.brain_decide", decide), redirect_stdout(out):
             self.assertEqual(text_session(
                 self.profile, perf_counter(), hub=object(), conversation_id=self.conv,
-                route=SimpleNamespace(provider_id="test", model_id="test")), 0)
+                route=ModelRoute("test", "test", ModelAccess.FREE_REMOTE)), 0)
         revised, = during
         self.assertEqual(self.core.read(first.identity.goal_id, self.conv, self.request(),
                                        origin=self.origin), revised)
@@ -930,7 +930,7 @@ class GoalTests(unittest.TestCase):
         with patch("sys.stdin", io.StringIO("Selam\n")), \
                 patch("jarvis.__main__.brain_decide", decide), redirect_stdout(output):
             code = text_session(self.profile, perf_counter(), hub=object(),
-                                route=SimpleNamespace(provider_id="test", model_id="test"),
+                                route=ModelRoute("test", "test", ModelAccess.FREE_REMOTE),
                                 conversation_id=self.conv)
         self.assertEqual(code, 0)
         self.assertEqual(len(calls), 1)

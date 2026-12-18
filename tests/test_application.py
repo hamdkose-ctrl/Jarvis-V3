@@ -24,6 +24,7 @@ from jarvis.decision import BrainDecision, DecisionKind
 
 from jarvis.memory import Memory
 from jarvis.paths import ProfilePaths
+from jarvis.provider import ModelAccess, ModelRoute
 
 
 @unittest.skipUnless(sys.platform == "win32", "Real Windows application tests")
@@ -206,12 +207,17 @@ raise SystemExit(app.main())
                                                              level=level, shape=shape)
                 self.assertEqual(writes, [])
 
-    def _exercise_natural_level(self, *, terminal, provider="gemini", level=45, shape="direct"):
+    def test_preferred_gemini_does_not_grant_experimental_direct_effect(self):
+        _, writes, _ = self._exercise_natural_level(terminal=True, allow_direct_model=False)
+        self.assertEqual(writes, [])
+
+    def _exercise_natural_level(self, *, terminal, provider="gemini", level=45, shape="direct",
+                                allow_direct_model=True):
         from jarvis.decision import ActionProposal, Argument, GoalRelation, LocalEffect, TaskShape
         from jarvis.windows_device import Level
 
         phrase = "Ekranı 45 yap ama sesi değiştirme."
-        route = SimpleNamespace(provider_id=provider, model_id="gemini-3.5-flash-lite")
+        route = ModelRoute(provider, "gemini-3.5-flash-lite", ModelAccess.FREE_REMOTE)
         stdin = StringIO(phrase + "\n")
         stdin.isatty = lambda: terminal
         stdout = StringIO()
@@ -242,7 +248,7 @@ raise SystemExit(app.main())
             canonical.return_value.read_level.side_effect = lambda _: current
             canonical.return_value.write_level.side_effect = change
             self.assertEqual(text_session(ProfilePaths(Path(root) / "local"), 0,
-                                          hub=None, route=route), 0)
+                                          hub=None, route=route, allow_direct_model=allow_direct_model), 0)
         return stdout.getvalue(), writes, calls
 
     def test_empty_input_closes_cleanly(self):
@@ -439,7 +445,7 @@ raise SystemExit(app.main())
                              route.provider_id, route.model_id)
 
         stdout = StringIO()
-        route = SimpleNamespace(provider_id="fake", model_id="model")
+        route = ModelRoute("fake", "model", ModelAccess.FREE_REMOTE)
         with patch("sys.stdin", StringIO("Sus\nSesi kapatma\n")), redirect_stdout(stdout), \
                 patch("jarvis.__main__.brain_decide", new=answer):
             result = text_session(ProfilePaths(self.root), 0, hub=None, route=route)
@@ -1066,7 +1072,7 @@ raise SystemExit(app.main())
                     return BrainTurn(decision, 5, route.provider_id, route.model_id)
 
                 stdout = StringIO()
-                route = SimpleNamespace(provider_id="fake", model_id="model")
+                route = ModelRoute("fake", "model", ModelAccess.FREE_REMOTE)
                 handles = iter((100, 100, 100 if unchanged else 200))
                 with patch("sys.stdin", StringIO("On plandaki pencerenin kontrollerini say.\n")), \
                         redirect_stdout(stdout), patch("jarvis.__main__.brain_decide", new=answer), \
@@ -1098,7 +1104,7 @@ raise SystemExit(app.main())
             return BrainTurn(decision, 5, route.provider_id, route.model_id)
 
         stdout = StringIO()
-        route = SimpleNamespace(provider_id="fake", model_id="model")
+        route = ModelRoute("fake", "model", ModelAccess.FREE_REMOTE)
         with patch("sys.stdin", StringIO("Şu anda yerel saat nedir?\n")), redirect_stdout(stdout), \
                 patch("jarvis.__main__.brain_decide", new=answer):
             self.assertEqual(text_session(ProfilePaths(self.root), 0, hub=None, route=route), 0)
@@ -1137,7 +1143,7 @@ raise SystemExit(app.main())
             return BrainTurn(decision, 5, route.provider_id, route.model_id)
 
         stdout = StringIO()
-        route = SimpleNamespace(provider_id="gemini", model_id="gemini-3.5-flash-lite")
+        route = ModelRoute("gemini", "gemini-3.5-flash-lite", ModelAccess.FREE_REMOTE)
         with redirect_stdout(stdout), patch("jarvis.__main__.microphone_finals", new=microphone), \
                 patch("jarvis.__main__.brain_decide", new=answer), \
                 patch("jarvis.__main__.VoiceOutput.open") as open_voice, \
@@ -1205,7 +1211,7 @@ raise SystemExit(app.main())
             return BrainTurn(result, 5, route.provider_id, route.model_id)
 
         stdout = StringIO()
-        route = SimpleNamespace(provider_id="gemini", model_id="gemini-3.5-flash-lite")
+        route = ModelRoute("gemini", "gemini-3.5-flash-lite", ModelAccess.FREE_REMOTE)
         with redirect_stdout(stdout), patch("jarvis.__main__.microphone_finals", new=incoming), \
                 patch("jarvis.__main__.brain_decide", new=answer), \
                 patch("jarvis.__main__.VoiceOutput.open") as speech, \
@@ -1260,7 +1266,7 @@ raise SystemExit(app.main())
             return BrainTurn(decision, 5, route.provider_id, route.model_id)
 
         stdout = StringIO()
-        route = SimpleNamespace(provider_id="fake", model_id="model")
+        route = ModelRoute("fake", "model", ModelAccess.FREE_REMOTE)
         text = "Kardeşim ekranı yüzde 48 yap demiş galiba.\n"
         with patch("sys.stdin", StringIO(text)), redirect_stdout(stdout), \
                 patch("jarvis.__main__.brain_decide", new=answer), \
@@ -1301,7 +1307,7 @@ raise SystemExit(app.main())
             return BrainTurn(next(outputs)(context.request), 5, route.provider_id, route.model_id)
 
         stdout = StringIO()
-        route = SimpleNamespace(provider_id="fake", model_id="model")
+        route = ModelRoute("fake", "model", ModelAccess.FREE_REMOTE)
         text = ("Selam.\nBunu özetler misin?\n"
                 "Şu an yerel saat nedir?\nBugünün tam tarihini söyler misin?\n")
         with patch("sys.stdin", StringIO(text)), redirect_stdout(stdout), \
@@ -1443,19 +1449,26 @@ raise SystemExit(app.main())
                                 input="Merhaba\n", capture_output=True, text=True,
                                 encoding="utf-8", timeout=20, env=self.env)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("groq/openai/gpt-oss-20b", result.stdout)
+        self.assertIn("gemini/gemini-3.5-flash-lite", result.stdout)
         self.assertIn("credential_missing", result.stdout)
 
-    def test_alternative_rejects_local_and_diagnostic_primary(self):
-        for args in (["--provider", "gemini", "--model", "gemini-3.5-flash-lite",
-                      "--task-class", "brain", "--allow-free-alternative"],
+    def test_alternative_rejects_local_primary(self):
+        for args in (["--local-only", "--allow-free-alternative"],
                      ["--provider", "llama.cpp", "--model", "qwen2.5-coder:7b",
                       "--allow-free-alternative"]):
             result = subprocess.run([*self.command, *args], capture_output=True,
                                     text=True, encoding="utf-8", timeout=20, env=self.env)
             self.assertEqual(result.returncode, 2)
-            self.assertIn("doğrulanmış ücretsiz alternatif yok", result.stderr)
             self.assertFalse(self.root.exists())
+
+    def test_gemini_accepts_approved_cloudflare_alternative(self):
+        result = subprocess.run([*self.command, "--provider", "gemini", "--model",
+                                 "gemini-3.5-flash-lite", "--task-class", "brain",
+                                 "--allow-free-alternative"], input="",
+                                capture_output=True, text=True, encoding="utf-8",
+                                timeout=20, env=self.env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("cloudflare/@cf/openai/gpt-oss-20b", result.stdout)
 
     def test_profile_lock_rejects_second_process_and_releases_on_termination(self):
         first = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,

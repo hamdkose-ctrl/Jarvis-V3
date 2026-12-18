@@ -190,6 +190,7 @@ class DesktopFlowTests(unittest.TestCase):
         from types import SimpleNamespace
         from unittest.mock import patch
         from jarvis.__main__ import text_session
+        from jarvis.provider import ModelAccess, ModelRoute
         from jarvis.brain import BrainTurn
         from jarvis.decision import (
             ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape,
@@ -227,7 +228,7 @@ class DesktopFlowTests(unittest.TestCase):
             root = tk.Tk()
             root.withdraw()
             desktop = DesktopSession(root)
-            route = SimpleNamespace(provider_id="gemini", model_id="gemini-3.5-flash-lite")
+            route = ModelRoute("gemini", "gemini-3.5-flash-lite", ModelAccess.FREE_REMOTE)
             driver = SimpleNamespace(PortAudioError=OSError)
 
             def interact():
@@ -279,6 +280,7 @@ class DesktopFlowTests(unittest.TestCase):
         from types import SimpleNamespace
         from unittest.mock import patch
         from jarvis.__main__ import text_session
+        from jarvis.provider import ModelAccess, ModelRoute
         from jarvis.brain import BrainTurn
         from jarvis.decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape
         from jarvis.desktop_session import DesktopSession
@@ -317,7 +319,7 @@ class DesktopFlowTests(unittest.TestCase):
             root.after(25, interact)
             root.after(4000, desktop.close)
             with patch("jarvis.__main__.brain_decide", new=answer):
-                route = SimpleNamespace(provider_id="test", model_id="test")
+                route = ModelRoute("test", "test", ModelAccess.FREE_REMOTE)
                 self.assertEqual(desktop.run(lambda ui: text_session(
                     profile, 0, hub=None, route=route, desktop=ui)), 0)
             self.assertEqual(len(observed), 2)

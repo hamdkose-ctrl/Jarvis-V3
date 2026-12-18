@@ -1,6 +1,7 @@
 """Single cancellable JSON transport using the Windows system HTTP client."""
 
 import asyncio
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 import math
@@ -68,7 +69,28 @@ def split_http_response(raw: bytes, status: bytes) -> tuple[bytes, int | None]:
         return body, max(delays, default=None)
 
 
-async def post_json(url: str, payload: dict, *, timeout: float,
+@dataclass(frozen=True, slots=True, init=False)
+class CustomChatEndpoint:
+    """HTTPS Chat Completions target explicitly enrolled by the local owner."""
+
+    url: str
+
+    def __init__(self, base: str):
+        if type(base) is not str or len(base) > 400 or not re.fullmatch(
+                r"https://(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}"
+                r"(?:/[A-Za-z0-9._~-]+)*/?", base):
+            raise ValueError("invalid custom HTTPS address")
+        parsed = urlsplit(base)
+        if (any(part in (".", "..") for part in parsed.path.split("/"))
+                or parsed.hostname.endswith((".localhost", ".local", ".internal"))):
+            raise ValueError("invalid custom HTTPS address")
+        path = parsed.path.rstrip("/")
+        if not path.endswith("/chat/completions"):
+            path = (path or "/v1") + "/chat/completions"
+        object.__setattr__(self, "url", "https://" + parsed.hostname + path)
+
+
+async def post_json(url: str | CustomChatEndpoint, payload: dict, *, timeout: float,
                     credential: str | None = None) -> dict:
     if type(payload) is not dict:
         raise ProviderError(ProviderProblem.INVALID_RESPONSE)
@@ -82,14 +104,17 @@ async def local_engine_health(port: int, *, timeout: float) -> dict:
 
 
 async def _request_json(url, payload, *, timeout, credential=None):
+    custom = type(url) is CustomChatEndpoint
+    if custom:
+        url = url.url
     target = urlsplit(url)
     if target.username is not None or target.password is not None or target.fragment:
         raise ProviderError(ProviderProblem.UNAVAILABLE)
     if credential is None:
-        if target.scheme != "http" or target.hostname != "127.0.0.1":
+        if custom or target.scheme != "http" or target.hostname != "127.0.0.1":
             raise ProviderError(ProviderProblem.UNAVAILABLE)
     elif (target.scheme != "https" or not valid_bearer(credential)
-            or (url not in (
+            or (not custom and url not in (
                 "https://api.groq.com/openai/v1/chat/completions",
                 "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
             ) and re.fullmatch(
@@ -104,7 +129,7 @@ async def _request_json(url, payload, *, timeout, credential=None):
         raise ProviderError(ProviderProblem.UNAVAILABLE)
     config = ['header = "Content-Type: application/json"']
     if credential is not None:
-        header = ("x-goog-api-key: " if target.hostname == "generativelanguage.googleapis.com"
+        header = ("x-goog-api-key: " if not custom and target.hostname == "generativelanguage.googleapis.com"
                   else "Authorization: Bearer ")
         config.append("header = " + _quoted(header + credential))
     if payload is not None:

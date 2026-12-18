@@ -85,6 +85,13 @@ class ProfileSecrets:
         except (UnicodeError, ValueError):
             raise CredentialError("credential_invalid") from None
 
+    def delete(self, provider_id: str) -> None:
+        path, _ = self._location(provider_id)
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            raise CredentialError("credential_delete_failed") from None
+
     def write(self, provider_id: str, secret: str) -> None:
         """Explicit local configuration; no automatic enrollment."""
         require_text(secret, "credential")

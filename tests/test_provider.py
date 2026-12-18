@@ -325,11 +325,22 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_typed_class_selection_and_unsupported_modalities(self):
         from jarvis.provider_catalog import provider_hub
-        hub = provider_hub()
+        from jarvis.llama_cpp_adapter import LocalModel, LocalSelection
+        model = self.profile.root.parent / "installed.gguf"
+        model.write_bytes(b"GGUF-fixture")
+        hub = provider_hub(local_selection=LocalSelection(
+            LocalModel("installed-fixture", model, model.stat().st_size), False))
         brain = hub.route_for(ModelClass.BRAIN)
-        self.assertEqual(brain.provider_id, "groq")
-        local = hub.route_for(ModelClass.BRAIN, provider_id="llama.cpp", model_id="qwen2.5-coder:7b")
+        self.assertEqual((brain.provider_id, brain.model_id), ("gemini", "gemini-3.5-flash-lite"))
+        local = hub.route_for(ModelClass.BRAIN, provider_id="llama.cpp", model_id="installed-fixture")
         self.assertIs(local.access, ModelAccess.LOCAL)
+        self.assertEqual(hub.route_for(ModelClass.BRAIN, local_only=True), local)
+        for task_class in (ModelClass.CODE, ModelClass.VISION):
+            with self.assertRaises(ProviderError):
+                hub.route_for(task_class, local_only=True)
+        with self.assertRaises(ProviderError):
+            hub.route_for(ModelClass.BRAIN, provider_id=brain.provider_id,
+                          model_id=brain.model_id, local_only=True)
         self.assertEqual(hub.alternatives_for(local, ModelClass.BRAIN), ())
         self.assertNotIn(local, hub.alternatives_for(brain, ModelClass.BRAIN))
         self.assertEqual(tuple(item.provider_id for item in hub.alternatives_for(brain, ModelClass.BRAIN)),
@@ -357,9 +368,43 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             replace(self.call, task_class=ModelClass.BRAIN)
         with self.assertRaises(ProviderError):
-            hub.route_for(ModelClass.CODE, provider_id="llama.cpp", model_id="qwen2.5-coder:7b")
+            hub.route_for(ModelClass.CODE, provider_id="llama.cpp", model_id="installed-fixture")
         with self.assertRaises(ProviderError):
             hub.route_for(ModelClass.CODE, provider_id="groq")
+
+    async def test_catalog_gemini_fallback_and_local_failure_do_not_cross_privacy_boundary(self):
+        from jarvis.provider_catalog import provider_hub
+        from jarvis.llama_cpp_adapter import LocalModel, LocalSelection
+        model = self.profile.root.parent / "installed.gguf"
+        model.write_bytes(b"GGUF-fixture")
+        hub = provider_hub(local_selection=LocalSelection(
+            LocalModel("installed-fixture", model, model.stat().st_size), False))
+        primary = hub.route_for(ModelClass.BRAIN)
+        local = hub.route_for(ModelClass.BRAIN, local_only=True)
+        backup, = hub.alternatives_for(primary, ModelClass.BRAIN)
+        call = replace(self.call, task_class=ModelClass.BRAIN, output=OutputMode.JSON)
+        adapters = {b.route: AsyncMock() for b in hub.bindings}
+        hub = replace(hub, bindings=tuple(replace(b, adapter=adapters[b.route])
+                                          for b in hub.bindings))
+        adapters[primary].generate.side_effect = ProviderError(ProviderProblem.RATE_LIMITED, retry_after=60)
+        adapters[backup].generate.return_value = ModelReply(backup.model_id, "{}")
+        adapters[local].generate.side_effect = ProviderError(ProviderProblem.UNAVAILABLE)
+        with patch.object(ProfileSecrets, "read", return_value="fixture-key") as read:
+            result = await hub.generate(call, profile=self.profile, allow_alternative=True)
+            self.assertEqual(result.provider_id, "cloudflare")
+            self.assertEqual([item.args[0] for item in read.call_args_list], ["gemini", "cloudflare"])
+            read.reset_mock()
+            for allow in (False, True):
+                with self.assertRaises(ProviderError):
+                    await hub.generate(call, profile=self.profile, provider_id=local.provider_id,
+                                       model_id=local.model_id, allow_alternative=allow)
+            read.assert_not_called()
+        self.assertEqual(adapters[local].generate.await_count, 1)
+        self.assertEqual(adapters[primary].generate.await_count, 1)
+        self.assertEqual(adapters[backup].generate.await_count, 1)
+        for route, adapter in adapters.items():
+            if route not in (primary, backup, local):
+                adapter.generate.assert_not_awaited()
 
     async def test_typed_class_uses_single_hub_and_limits_alternative(self):
         alternate = ModelRoute("alternate", "alternate-model", ModelAccess.FREE_REMOTE)
