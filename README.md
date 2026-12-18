@@ -143,3 +143,24 @@ gerekmiyor. Uygun aday yoksa hata verir, buluta geçmez.
 - Memory v9: Önceki profil kayıtları korunur, fakat v8 kodu yükseltilen profili açamaz.
   Paralel eski PR testlerinde aynı profili kullanma. Eski konuşmaların yerel-only
   etiketi yoktur; özel eski konuşmayı yerelde açarak kalıcı daralt.
+
+
+### Kullanıcının özel API'si (isteğe bağlı, tek yazılı istek)
+
+İlk bağlantı türü HTTPS OpenAI uyumlu Chat Completions. Örnek: RunComputer ile
+kod görevini kaydet:
+
+    python -m jarvis --configure-custom-api code --api-base https://api.runcomputer.id/v1 --model deepseek-v4-pro
+
+Anahtar ayrı, gizli girişte alınır ve Windows kullanıcı korumasıyla şifrelenir.
+Kaydetme, listeleme ve silme sağlayıcıya istek göndermez:
+
+    python -m jarvis --list-custom-apis
+    python -m jarvis --remove-custom-api code
+
+Açık kullanım: python -m jarvis --use-custom-api code, sonra bir yazılı istek.
+Görev seçenekleri brain, research, teacher, math ve code. Brain önizlemesi
+araç çalıştırmaz; kayıtlı hafıza gönderilmez. Ücret doğabilir. Ücretsiz varsayılan,
+bulut yedeği ve yerel-only değişmez. Hatalı yanıtta ücretli istek otomatik
+tekrarlanmaz. Görsel/embedding, native Claude, masaüstü ayar ekranı ve otomatik
+uzman çağrısı bu teslimde yoktur.

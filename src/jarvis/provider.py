@@ -34,6 +34,7 @@ def remaining_seconds(wait: float) -> int:
 class ModelAccess(StrEnum):
     LOCAL = "local"
     FREE_REMOTE = "free_remote"
+    CUSTOM_REMOTE = "custom_remote"
 
 
 class MessageRole(StrEnum):
@@ -99,7 +100,7 @@ class ModelRoute:
         require_text(self.provider_id, "provider id")
         require_text(self.model_id, "model id")
         if not isinstance(self.access, ModelAccess):
-            raise ValueError("only local or approved free remote access is permitted")
+            raise ValueError("invalid model access")
 
 
 @dataclass(frozen=True, slots=True)
@@ -367,7 +368,7 @@ class ProviderHub:
 
         credential = None
         preflight = perf_counter()
-        if route.access is ModelAccess.FREE_REMOTE:
+        if route.access is not ModelAccess.LOCAL:
             if any(contains_secret(message.text) for message in call.messages):
                 error = ProviderError(ProviderProblem.SENSITIVE_INPUT)
                 emit(preflight, error=error)
@@ -387,7 +388,7 @@ class ProviderHub:
         deadline = monotonic() + 100
         try:
             async with asyncio.timeout(100) as route_timeout:
-                for attempt in range(2):
+                for attempt in range(1 if route.access is ModelAccess.CUSTOM_REMOTE else 2):
                     pending = self._cooldowns.get(key)
                     now = monotonic()
                     if pending is not None:
@@ -433,12 +434,14 @@ class ProviderHub:
                             self._cooldowns[key] = (until, problem)
                             blocked = ProviderError(problem, retry_after=remaining_seconds(wait))
                             emit(started, attempt_id=attempt_id, error=blocked)
-                            if attempt or wait > 2 or now + wait >= deadline:
+                            if (route.access is ModelAccess.CUSTOM_REMOTE or attempt
+                                    or wait > 2 or now + wait >= deadline):
                                 raise blocked from None
                             await sleep(wait)
                             continue
                         emit(started, attempt_id=attempt_id, error=error)
-                        if (error.problem is ProviderProblem.TIMEOUT and not attempt
+                        if (route.access is not ModelAccess.CUSTOM_REMOTE
+                                and error.problem is ProviderProblem.TIMEOUT and not attempt
                                 and monotonic() + 1 < deadline):
                             await sleep(1)
                             continue

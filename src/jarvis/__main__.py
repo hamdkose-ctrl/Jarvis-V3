@@ -970,6 +970,22 @@ def main() -> int:
     if sys.platform != "win32":
         print("JARVIS: Bu uygulama Windows gerektiriyor.", file=sys.stderr, flush=True)
         return 1
+    from .custom_provider import FLAGS, GetPassWarning, custom_args, custom_cli
+
+    if any(arg.split("=", 1)[0] in FLAGS for arg in sys.argv[1:]):
+        args = custom_args(sys.argv[1:])
+        try:
+            profile = development_profile()
+            with profile_owner(profile):
+                return custom_cli(profile, args)
+        except ProfileInUse:
+            print("JARVIS: Bu profil zaten açık.", file=sys.stderr, flush=True)
+            return 2
+        except KeyboardInterrupt:
+            return 130
+        except (CredentialError, OSError, ValueError, RuntimeError, EOFError, GetPassWarning):
+            print("JARVIS: Özel API ayarı veya yerel profil kullanılamadı.", file=sys.stderr, flush=True)
+            return 1
     hub = provider_hub()
     routes = hub.routes()
     parser = argparse.ArgumentParser(description="JARVIS — model denemesi", allow_abbrev=False)
@@ -1016,6 +1032,8 @@ def main() -> int:
                                help="stdin JSON: source. Bu kaynaktan türetilen bilgileri sil.")
     memory_action.add_argument("--control", nargs=2, metavar=("YETENEK", "DEGER"),
                                help="Açık Windows kontrolü; model veya doğal komut kullanmaz.")
+    parser.epilog = ("Özel/ücretli API: --configure-custom-api veya --use-custom-api seçeneğinin "
+                     "yanında --help çalıştır. Varsayılan ve yerel oturumlar değişmez.")
     args = parser.parse_args()
     control = None
     if args.control is not None:
