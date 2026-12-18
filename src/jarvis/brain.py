@@ -15,6 +15,7 @@ from .memory import Knowledge, OriginalReply, Preference
 from .context import (ConversationContext, RECALL_SELECTED_LIMIT, SHORT_FIELD_LIMIT as MAX_LINE,
                       clip_model_field as _clip)
 from .decision import BrainDecision, DecisionKind, MemoryTarget
+from .level_evidence import level_device_label, level_slot_answer
 from .paths import ProfilePaths
 from .provider import (MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage,
                        OutputMode, ProviderError, ProviderHub)
@@ -114,7 +115,13 @@ def system_prompt(catalog: Catalog, context: ConversationContext, *, allow_level
     ]
     capabilities = {cap.capability_id: cap for cap in catalog.hub.capabilities}
     if any(cap.allow_direct_local_text for cap in capabilities.values()):
+        effect_scope = (
+            "Tek istisna: a\u015fa\u011f\u0131daki a\u00e7\u0131k cihaz tasla\u011f\u0131n\u0131n yal\u0131n de\u011fer cevab\u0131nda "
+            "cihaz\u0131 taslaktan, de\u011feri son iletiden al. "
+            if allow_level_slots and any(card.needs_level_slots for card in context.goal_cards) else ""
+        )
         lines.append(
+            effect_scope +
             'Önce local_effect alanını yalnız kullanıcının bütün son cümlesinden çıkar, henüz kart seçme. '
             'Kullanıcı bir cihaz işini sana şimdi yaptırıyorsa tek açık etkiyi '
             '{"target":"screen|audio|chrome|edge","operation":"set|open","value":null} ile belirt. '
@@ -232,6 +239,29 @@ def system_prompt(catalog: Catalog, context: ConversationContext, *, allow_level
                 ". Cihaz ad\u0131 tek ba\u015f\u0131na yeni seviye g\u00f6revi say\u0131lmaz. Ayr\u0131 istek, sohbet, ko\u015ful veya "
                 "belirsiz ba\u011f i\u00e7in bu referans\u0131 kullanma."
             )
+            # Literal data from this utterance only, never permission or tool selection.
+            label = level_device_label(context.request.text)
+            if any(label in cap.local_level_labels for cap in capabilities.values()):
+                data = json.dumps({"literal_device": label}, ensure_ascii=False, separators=(",", ":"))
+                lines.append(
+                    "Son iletideki tek literal cihaz verisi: " + data +
+                    ". Beklenen alan cihaz ise bu tasla\u011f\u0131n cevab\u0131d\u0131r: "
+                    'kind=task, task_shape=direct, missing_fields=["level"], action=null, local_effect=null.'
+                )
+            else:
+                level = level_slot_answer(context.request.text)
+                if level is not None:
+                    data = json.dumps({"literal_level": level}, separators=(",", ":"))
+                    effect = json.dumps({"target": "screen|audio", "operation": "set", "value": level},
+                                        separators=(",", ":"))
+                    lines.append(
+                        "Son iletideki tek literal y\u00fczde verisi: " + data +
+                        ". Taslakta cihaz do\u011frulanm\u0131\u015fsa kind=task, task_shape=direct, missing_fields=[]; "
+                        "action ile local_effect ikisi de dolu olmal\u0131. local_effect bi\u00e7imi: " + effect +
+                        ". target yaln\u0131z taslaktaki cihaz: ekran i\u00e7in screen, ses i\u00e7in audio. "
+                        "Ayn\u0131 tam say\u0131y\u0131 action.arguments i\u00e7indeki level alan\u0131na yaz. "
+                        "Cihaz h\u00e2l\u00e2 eksikse tahmin etme."
+                    )
     if context.more_goal_cards:
         lines.append("Başka hedefler de var; görünmeyen hedefi tahmin etme. "
                      "Gerekirse hedefin adını veya gösterilen kimliğini iste.")

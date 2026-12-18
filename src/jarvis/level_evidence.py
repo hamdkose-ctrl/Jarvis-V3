@@ -95,6 +95,11 @@ def requested_percent(text: str, *, for_device: str | None = None, capabilities=
     return value
 
 
+def level_device_label(text: str) -> str:
+    """Normalize a data-only label for comparison with the catalog."""
+    return _normalized(text).strip().removesuffix(".").strip()
+
+
 def level_slot_answer(text: str) -> int | None:
     """A complete data-only response to an already scoped question."""
     text = _normalized(text).strip().removesuffix(".").strip()

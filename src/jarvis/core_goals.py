@@ -18,7 +18,7 @@ from .core import (ArtifactEvidence, Authorization, Instruction, Receipt, Refusa
                    authorize, effect_target)
 from .decision import (ActionProposal, Argument, BrainDecision, ContractValue, DecisionKind, ExpertProposal, GoalRelation,
                        TaskShape, require_value)
-from .level_evidence import _normalized, level_slot_answer
+from .level_evidence import level_device_label, level_slot_answer
 from .paths import ProfilePaths
 from .planning import PlanProposal, describe_plan, reusable_step_candidates, validate_catalog
 from .retrieval import terms as literal_terms
@@ -1245,7 +1245,7 @@ class GoalCore:
                 caps = {c.capability_id: c for c in catalog.hub.capabilities
                         if c.allow_direct_local_text and c.local_level_subject is not None}
                 if draft.capability_id is None:
-                    label = _normalized(request.text).strip().removesuffix(".").strip()
+                    label = level_device_label(request.text)
                     matches = [c for c in caps.values() if label in c.local_level_labels]
                     if (len(matches) != 1 or decision.action is not None or decision.local_effect is not None
                             or decision.missing_fields != ("level",)):
