@@ -739,8 +739,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     # One bounded repair already ran; guessing further is not a decision.
                     record(log, session_id, "brain.invalid", "not_processed", received,
                            request=request, error_code="contract_mismatch")
-                    request_status("Kararı sözleşmeye uymadı. Hiçbir eylem yapılmadı. "
-                                   "Soruyu daha açık yazar mısınız?")
+                    request_status("Model geçerli bir karar üretemedi. Bu istek için işlem yapılmadı.")
                 else:
                     decision = turn.decision
                     document_seed = ActionProposal(
