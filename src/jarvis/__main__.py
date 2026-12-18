@@ -1224,15 +1224,11 @@ def main() -> int:
         print(f"JARVIS: Yerel model seçildi: {route.model_id} "
               f"({'CPU' if selection.cpu_only else 'CUDA0'}).", flush=True)
     elif args.provider is not None or args.model is not None:
-        route = next((item for item in routes if item.provider_id == args.provider
-                      and item.model_id == args.model), None)
-        if route is None:
-            parser.error("Geçerli --provider ve --model çifti gerekli.")
-        if task_class is not None:
-            try:
-                route = hub.route_for(task_class, provider_id=args.provider, model_id=args.model)
-            except ProviderError:
-                parser.error("Görev sınıfı için uygun model yok.")
+        try:
+            route = hub.route_for(task_class or ModelClass.BRAIN,
+                                  provider_id=args.provider, model_id=args.model)
+        except ProviderError:
+            parser.error("Geçerli --provider ve --model çifti gerekli; görev sınıfı için uygun model yok.")
     elif task_class is not None:
         try:
             route = hub.route_for(task_class)
