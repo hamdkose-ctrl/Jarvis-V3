@@ -475,11 +475,19 @@ class DesktopSessionTests(unittest.TestCase):
                     self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop, route=route), 0)
                 self.assertEqual(opened.call_count, int(proposed == "Ankara"))
                 self.assertEqual(changes, [("demo", "Search", "Ankara")] if verified else [])
-                replies = []
+                replies, acknowledgements = [], []
                 while not desktop._events.empty():
                     kind, value = desktop._events.get_nowait()
                     if kind == "reply":
                         replies.append(value)
+                    elif kind == "after_render":
+                        acknowledgements.append(value)
+                if verified:
+                    goals = GoalCore(profile)
+                    self.assertEqual(len(goals.pending_results()), 1)
+                    self.assertEqual(len(acknowledgements), 1)
+                    acknowledgements[0]()
+                    self.assertEqual(goals.pending_results(), ())
                 self.assertEqual(any("dolduruldu" in reply for reply in replies), verified)
 
 
@@ -700,13 +708,21 @@ class DesktopSessionTests(unittest.TestCase):
                     self.assertEqual(youtube.return_value.close.call_count, int(expected))
                 expected_args = (url, "play") if key.endswith("control_youtube_video") else ("YouTube Developers",)
                 self.assertEqual(admissions, [expected_args] if expected else [])
-                replies = []
+                replies, acknowledgements = [], []
                 while not desktop._events.empty():
                     kind, value = desktop._events.get_nowait()
                     if kind == "reply":
                         replies.append(value)
+                    elif kind == "after_render":
+                        acknowledgements.append(value)
                 self.assertEqual(any("Video oynuyor." in reply or "Hiçbir video" in reply for reply in replies),
                                  expected)
+                if expected:
+                    goals = GoalCore(profile)
+                    self.assertEqual(len(goals.pending_results()), 1)
+                    self.assertEqual(len(acknowledgements), 1)
+                    acknowledgements[0]()
+                    self.assertEqual(goals.pending_results(), ())
                 self.assertNotIn("exact_test_target", out.getvalue())
 
 

@@ -27,6 +27,14 @@
 - Sekme secimi: iki acik adres ayni yalitilmis Chrome oturumunda, yalniz tirnakli hedef okunur. Gercek IANA akisi PASS; degistirilmis secim ve iki tirnakli hedef baslatilmadi. Ayni URL'de yeni yukleme, baglam ve acik sayfa hedefi yerel testlerde reddedildi. Tarayici bagimliligi kilitli, istege bagli web ekinde.
 - Yerel kapanis: aday e6861cf temiz Windows kabulunde 8/8, 617 basarili, 1 beklenen atlama, iki cikis kodu 0. Kilitli web kurulumu ve gercek iki IANA sekmesinin dogru secimi ayri temiz ortamda tekrar PASS. GitHub ve canli model kabulu degil.
 
+## #53 — Kapanış denetimi düzeltme adayı
+
+- D14-001: YouTube ve çevrimdışı formun kalıcı sonuçları yalnız görünür teslimden sonra mevcut teslim onayıyla kapatılır. İşlem yeniden yürütülmez.
+- D14-002: Tek hedefli tarayıcı isteği tek açık URL'ye veya geçerli sonuç listesindeki tek tam başlığa bağlanır; çok kaynaklı araştırma ve seçili sekme için mevcut ayrı sözleşmeler korunur.
+- D14-003/004: Oynatma süresi ve hızı ileri sarma kanıtına dahil; tarayıcı gözlem hatası yalnız ilgili kaynağı düşürür. Sağlam kaynak ve doğrulanmış hesap korunur.
+- D14-005: Üretimden çağrılmayan eski gezinme, medya ve sekme açma yardımcıları ve yalnız bunlara ait testler çıkarıldı. Üretim hedef doğrulaması, çevrimdışı form yolu ve YouTube denetimi korunur; arama sorgusu doğrulaması tek yerde.
+- Bu aday için Windows CI ve bağımsız yeniden denetim bekleniyor. Genel kaynak keşfi ve fiziksel Windows/canlı model yeniden kabulü bu düzeltme testlerinden çıkarılmaz. Merge yok.
+
 ## 14.2 - Etkin kart (yerel)
 
 - Ilk adim: yazili istekte birebir YouTube video adresini guvenilir kimlige bagla ve acik basligini dogrula. Tek sabit YouTube HTTPS istegi; HTML oynatici calistirilmaz, hesap veya oynatma yok.

@@ -9,6 +9,7 @@ import re
 from urllib.parse import urlencode
 
 from .datapolicy import contains_secret
+from .web_evidence import valid_public_query
 
 
 YOUTUBE_HOST = "www.youtube.com"
@@ -31,7 +32,8 @@ _PLAYER_SAMPLE = """target => {
     if (rect.width < 200 || rect.height < 200 || visible <= rect.width * rect.height / 2) return null;
     const media=videos[0];
     return {epoch:performance.timeOrigin, paused:media.paused, ready:media.readyState,
-            duration:media.duration, position:media.currentTime, changing:media.seeking, ended:media.ended};
+            duration:media.duration, position:media.currentTime, changing:media.seeking, ended:media.ended,
+            rate:media.playbackRate, time:performance.now()/1000};
 }"""
 _VIDEO_URL = re.compile(
     r"https://(?:www\.youtube\.com/watch\?v=|youtu\.be/)([A-Za-z0-9_-]{11})"
@@ -51,14 +53,8 @@ def canonical_video_url(url):
     return f"https://{YOUTUBE_HOST}/watch?v={video_id(url)}"
 
 
-def valid_query(query):
-    return (type(query) is str and 0 < len(query) <= 100 and query.strip() == query
-            and "  " not in query and any(ch.isalnum() for ch in query)
-            and all(ch.isalnum() or ch in " -" for ch in query) and not contains_secret(query))
-
-
 def search_url(query):
-    if not valid_query(query):
+    if not valid_public_query(query):
         raise ValueError("unsupported public YouTube search query")
     return YOUTUBE_SITE + "results?" + urlencode({"search_query": query})
 
@@ -246,8 +242,23 @@ class OwnedYouTubeWindow:
                         return True
                     if operation == "pause" and after["paused"]:
                         return True
-                    if operation == "forward" and after["paused"] == before["paused"] and 4 <= difference <= 7.5:
-                        return True
+                    if operation == "forward":
+                        if (after["paused"] != before["paused"] or
+                                after.get("rate") != before.get("rate")):
+                            return None
+                        try:
+                            rate = before["rate"]
+                            elapsed = after["time"] - before["time"]
+                        except (KeyError, TypeError):
+                            return None
+                        if (type(rate) not in (int, float) or not isfinite(rate) or rate <= 0
+                                or not isfinite(elapsed) or elapsed < 0):
+                            return None
+                        # Playback can stall, so bound its contribution rather than
+                        # assuming every elapsed second actually advanced the video.
+                        natural = 0 if before["paused"] else elapsed * rate
+                        if difference - natural >= 4 and difference <= 7.5 + natural:
+                            return True
                 page.wait_for_timeout(80)
             return None
         except Exception:

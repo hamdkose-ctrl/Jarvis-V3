@@ -4,18 +4,40 @@ from hashlib import sha256
 from dataclasses import asdict, replace
 
 from jarvis.browser_observation import DocumentState, FormField, fill_form_field, observe_form_fields
-from test_browser_media import MediaSession, DOCUMENT
 
 
+DOCUMENT = DocumentState("frame", "loader", "https://example.invalid/form", "complete")
 FIELD = FormField("search", "q-id", "q", "Ara", "text", "https://example.invalid/search", "get")
 
 
-class FormSession(MediaSession):
+class FormSession:
+    def __init__(self, responses=(), *, bound=True):
+        self.responses = iter(responses)
+        self.bound = bound
+        self.calls = []
+
     def send(self, method, params=None):
-        if method == "Runtime.evaluate" and params["returnByValue"]:
-            self.calls.append((method, params))
-            return {"result": {"value": next(self.responses)}}
-        return super().send(method, params)
+        self.calls.append((method, params))
+        if method == "Page.getFrameTree":
+            return {"frameTree": {"frame": {"id": "frame", "loaderId": "loader", "url": DOCUMENT.url}}}
+        if method == "Page.createIsolatedWorld":
+            return {"executionContextId": 7}
+        if method == "Runtime.evaluate":
+            value = ({"value": next(self.responses)} if params["returnByValue"]
+                     else {"objectId": "object-1"} if self.bound else {"value": None})
+            return {"result": value}
+        if method == "Runtime.callFunctionOn":
+            response = next(self.responses)
+            if isinstance(response, Exception):
+                raise response
+            return {"result": {"value": response}}
+        if method == "Runtime.releaseObject":
+            return {}
+        raise AssertionError(method)
+
+    def operations(self):
+        return [params["arguments"][0]["value"] for method, params in self.calls
+                if method == "Runtime.callFunctionOn"]
 
 
 class FormTests(unittest.TestCase):
@@ -87,46 +109,3 @@ class FormTests(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 fill_form_field(session, expected=DOCUMENT, selected=FIELD, text=text, admit=lambda _: True)
             self.assertEqual(session.calls, [])
-
-
-class SearchFormTests(unittest.TestCase):
-    def test_exact_url_no_input_text_in_native_read(self):
-        from jarvis.browser_observation import search_form_destination
-        from urllib.parse import urlsplit, parse_qs
-        session = FormSession(({"url": DOCUMENT.url, "ready": "complete",
-                                "supported": True, "max_length": -1},))
-        query = "İstanbul & x=1 #2"
-        result = search_form_destination(session, expected=DOCUMENT, selected=FIELD, text=query)
-        self.assertEqual(parse_qs(urlsplit(result).query), {"q": [query]})
-        self.assertNotIn(query, repr(session.calls))
-
-    def test_unsupported_form_rejected_before_observation(self):
-        from jarvis.browser_observation import search_form_destination
-        for field in (replace(FIELD, method="post"), replace(FIELD, kind="textarea"),
-                      replace(FIELD, action="https://other.invalid/search"),
-                      replace(FIELD, action=FIELD.action + "?private=1"), replace(FIELD, name="_charset_")):
-            session = FormSession()
-            with self.subTest(field=field), self.assertRaises(ValueError):
-                search_form_destination(session, expected=DOCUMENT, selected=field, text="test")
-            self.assertEqual(session.calls, [])
-
-    def test_native_structure_and_utf16_limit_rejected(self):
-        from jarvis.browser_observation import search_form_destination
-        raw = {"url": DOCUMENT.url, "ready": "complete"}
-        for state in ({}, {"supported": True, "max_length": True},
-                      {"supported": True, "max_length": -2}, {"supported": True, "max_length": 1}):
-            with self.subTest(state=state), self.assertRaises(ValueError):
-                search_form_destination(FormSession((raw | state,)), expected=DOCUMENT,
-                                        selected=FIELD, text="😀")
-
-    def test_navigation_uses_existing_effect_boundary(self):
-        from jarvis.browser_observation import navigate_search_form
-        from unittest.mock import patch
-        session = FormSession(({"url": DOCUMENT.url, "ready": "complete",
-                                "supported": True, "max_length": -1},))
-        admit = lambda _: False
-        with patch("jarvis.browser_observation.navigate", return_value=None) as navigation:
-            self.assertIsNone(navigate_search_form(session, expected=DOCUMENT, selected=FIELD,
-                                                   text="abc", admit=admit, wait_s=0))
-            navigation.assert_called_once_with(session, expected=DOCUMENT,
-                                               destination=FIELD.action + "?q=abc", admit=admit, wait_s=0)

@@ -13,6 +13,7 @@ import json
 import re
 from urllib.parse import urlsplit
 
+from .datapolicy import contains_secret
 from .request import require_text, require_utc
 
 
@@ -105,3 +106,11 @@ def bind_excerpt(observation: PageObservation, start: int, end: int, quote: str)
     if span.extract(observation) != quote:
         raise ValueError("excerpt does not match captured text")
     return span
+
+
+def valid_public_query(query):
+    """Shared validation for explicit public browser and video search text."""
+    return (type(query) is str and 0 < len(query) <= 100 and query.strip() == query
+            and "  " not in query and any(ch.isalnum() for ch in query)
+            and all(ch.isalnum() or ch in " -" for ch in query)
+            and not contains_secret(query))

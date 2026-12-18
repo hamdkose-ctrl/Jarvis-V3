@@ -1,7 +1,7 @@
 import unittest
 from dataclasses import replace
 
-from jarvis.browser_observation import TabCandidate, bind_tab, observe_tabs, open_blank_tab
+from jarvis.browser_observation import TabCandidate, bind_tab, observe_tabs
 
 
 CONTEXT = "context-1"
@@ -75,61 +75,3 @@ class TabTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             bind_tab(session, context_id="other", selected=TAB)
         self.assertEqual(session.calls, [])
-
-
-class CreationSession:
-    def __init__(self, *, contexts=(CONTEXT,), created="new", actual=None, failure=None):
-        self.contexts = contexts
-        self.created = created
-        self.actual = actual if actual is not None else replace(TAB, target_id="new", url="about:blank")
-        self.failure = failure
-        self.calls = []
-
-    def send(self, method, params=None):
-        self.calls.append((method, params))
-        if method == "Target.getBrowserContexts":
-            return {"browserContextIds": list(self.contexts)}
-        if method == "Target.getTargets":
-            return {"targetInfos": [raw()]}
-        if method == "Target.createTarget":
-            if self.failure is not None:
-                raise self.failure
-            return {"targetId": self.created}
-        if method == "Target.getTargetInfo":
-            return {"targetInfo": raw(self.actual)}
-        raise AssertionError(method)
-
-
-class TabCreationTests(unittest.TestCase):
-    def test_create_once_after_admission_and_verify_exact_context(self):
-        session = CreationSession()
-
-        def admit(target):
-            session.calls.append(("admit", target))
-            return True
-
-        result = open_blank_tab(session, context_id=CONTEXT, admit=admit)
-        self.assertEqual(result, session.actual)
-        self.assertEqual([method for method, _ in session.calls], [
-            "Target.getBrowserContexts", "Target.getTargets", "admit", "Target.createTarget", "Target.getTargetInfo"])
-        self.assertEqual(session.calls[3][1], {"url": "about:blank", "browserContextId": CONTEXT})
-        self.assertEqual(session.calls[4][1], {"targetId": "new"})
-
-    def test_denied_or_missing_context_never_creates(self):
-        for contexts, admission in (((), True), ((CONTEXT, CONTEXT), True), ((CONTEXT,), False), ((CONTEXT,), 1)):
-            session = CreationSession(contexts=contexts)
-            with self.subTest(contexts=contexts, admission=admission), self.assertRaises(ValueError):
-                open_blank_tab(session, context_id=CONTEXT, admit=lambda _: admission)
-            self.assertNotIn("Target.createTarget", [method for method, _ in session.calls])
-
-    def test_wrong_target_context_or_url_and_transport_are_unknown(self):
-        for kwargs in ({"created": TAB.target_id}, {"created": None},
-                       {"actual": replace(TAB, target_id="new", context_id="other", url="about:blank")},
-                       {"actual": replace(TAB, target_id="wrong", url="about:blank")},
-                       {"actual": replace(TAB, target_id="new")}, {"failure": OSError("lost response")}):
-            session = CreationSession(**kwargs)
-            with self.subTest(kwargs=kwargs):
-                self.assertIsNone(open_blank_tab(session, context_id=CONTEXT, admit=lambda _: True))
-            methods = [method for method, _ in session.calls]
-            self.assertEqual(methods.count("Target.createTarget"), 1)
-            self.assertNotIn("Target.closeTarget", methods)

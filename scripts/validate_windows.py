@@ -28,6 +28,8 @@ REQUIRED_TESTS = frozenset({
     "test_browser_session.OwnedBrowserTests.test_two_snapshot_routes_are_bound_to_their_own_tab_and_used_once",
     "test_browser_session.OwnedBrowserTests.test_selected_tab_uses_exact_url_and_same_loaded_document",
     "test_browser_session.OwnedBrowserTests.test_public_transport_pins_the_checked_address_and_keeps_tls_hostname",
+    "test_browser_session.OwnedBrowserTests.test_research_preserves_healthy_source_when_browser_read_fails",
+    "test_browser_session.OwnedBrowserTests.test_one_explicit_url_binds_a_single_target",
     "test_text_session.DesktopSessionTests.test_public_search_choice_only_reads_one_current_bound_result",
     "test_text_session.DesktopSessionTests.test_offline_form_fill_uses_core_intent_and_rejects_changed_value",
     "test_text_session.DesktopSessionTests.test_written_tab_read_uses_only_explicit_selected_public_url",

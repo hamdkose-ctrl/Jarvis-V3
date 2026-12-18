@@ -33,10 +33,10 @@ from .decision import ActionProposal
 from .request import ContextReference, RequestSource
 from .research_sources import collect_sources, decode_sources
 from .runtime import EffectState, ResultStatus, RuntimeProblem, WorkerResult
-from .web_evidence import PageObservation, bind_excerpt, is_archive_abstract_url
+from .web_evidence import PageObservation, bind_excerpt, is_archive_abstract_url, valid_public_query
 from .youtube import (
     MEDIA_OPERATIONS, YOUTUBE_SITE, OwnedYouTubeWindow, read_video_identity,
-    valid_query as _valid_youtube_query, valid_title as _valid_video_title, video_id,
+    valid_title as _valid_video_title, video_id,
 )
 
 
@@ -404,6 +404,13 @@ def _explicit_urls(text):
     return frozenset(token.strip('<>()"\'') for token in text.split() if "https://" in token)
 
 
+def _single_explicit_url(text, url):
+    # Bind single-target actions only when the current request supplies one URL.
+    # Count lexical URL starts too, so adjacent or unsupported candidates fail closed.
+    return (len(re.findall(r"https?://", text, flags=re.IGNORECASE)) == 1
+            and _explicit_urls(text) == {url})
+
+
 def _tab_request(request, proposal):
     args = {arg.name: arg.value for arg in proposal.arguments}
     if len(proposal.arguments) != 3 or args.keys() != {"first", "second", "selected"}:
@@ -431,8 +438,8 @@ def _allowed_proposal(request, proposal):
     if proposal.capability_id == YOUTUBE_SEARCH.capability_id:
         args = {arg.name: arg.value for arg in proposal.arguments}
         return (len(proposal.arguments) == 2 and args.keys() == {"url", "query"}
-                and args["url"] == YOUTUBE_SITE and YOUTUBE_SITE in _explicit_urls(request.text)
-                and _valid_youtube_query(args["query"]) and _quoted_literal(request.text, args["query"], 100))
+                and args["url"] == YOUTUBE_SITE and _single_explicit_url(request.text, YOUTUBE_SITE)
+                and valid_public_query(args["query"]) and _quoted_literal(request.text, args["query"], 100))
     if proposal.capability_id in (YOUTUBE_IDENTIFY.capability_id, YOUTUBE_OPEN.capability_id,
                                   YOUTUBE_MEDIA.capability_id):
         args = {arg.name: arg.value for arg in proposal.arguments}
@@ -446,7 +453,7 @@ def _allowed_proposal(request, proposal):
             video_id(url)
         except ValueError:
             return False
-        return url in _explicit_urls(request.text) or _quoted_literal(request.text, url, 100)
+        return _single_explicit_url(request.text, url)
     if proposal.capability_id == BROWSER_RESEARCH_SOURCES.capability_id:
         args = {arg.name: arg.value for arg in proposal.arguments}
         if len(proposal.arguments) != 3 or args.keys() != {"first", "second", "topic"}:
@@ -464,7 +471,9 @@ def _allowed_proposal(request, proposal):
     if proposal.capability_id == BROWSER_SEARCH_RESULT.capability_id:
         if len(proposal.arguments) != 1 or proposal.arguments[0].name != "title":
             return False
-        return _quoted_literal(request.text, proposal.arguments[0].value, 180)
+        title = proposal.arguments[0].value
+        return (_quoted_literal(request.text, title, 180)
+                and re.findall(r'"([^"\r\n]+)"', request.text) == [title])
     if proposal.capability_id == BROWSER_READ.capability_id:
         names = {"url"}
     elif proposal.capability_id in (BROWSER_LINK.capability_id, BROWSER_READ_LINK.capability_id):
@@ -487,14 +496,14 @@ def _allowed_proposal(request, proposal):
     elif "label" in args and not _quoted_literal(request.text, args["label"], 100):
         return False
     url = args["url"]
-    if "query" in args and (url != _SEARCH_SITE or not _valid_public_query(args["query"])
+    if "query" in args and (url != _SEARCH_SITE or not valid_public_query(args["query"])
                             or not _quoted_literal(request.text, args["query"], 100)):
         return False
     try:
         _public_url_parts(url)
     except ValueError:
         return False
-    return url in _explicit_urls(request.text)
+    return _single_explicit_url(request.text, url)
 
 
 def with_browser_check(catalog):
@@ -560,22 +569,25 @@ def _read_research_observation(url):
         body = _fetch_public_body(host, path, media="text/plain")
         text = body.decode("utf-8")
         return PageObservation(url, sha256(body).hexdigest(), datetime.now(timezone.utc), text)
-    if is_archive_abstract_url(url):
-        snapshot = _fetch_public_body(host, path, media="text/html", max_bytes=_MAX_RESEARCH_ARCHIVE_BYTES)
-        if type(snapshot) is not bytes or not 0 < len(snapshot) <= _MAX_RESEARCH_ARCHIVE_BYTES:
-            raise ValueError("invalid archive snapshot")
-        with _open_isolated_pages({url: snapshot}) as (pages, _):
-            return pages[url].public_abstract()
-    with _open_public_snapshot(url) as browser:
-        return browser.public_observation(include_links=True)
+    try:
+        if is_archive_abstract_url(url):
+            snapshot = _fetch_public_body(host, path, media="text/html", max_bytes=_MAX_RESEARCH_ARCHIVE_BYTES)
+            if type(snapshot) is not bytes or not 0 < len(snapshot) <= _MAX_RESEARCH_ARCHIVE_BYTES:
+                raise ValueError("invalid archive snapshot")
+            with _open_isolated_pages({url: snapshot}) as (pages, _):
+                return pages[url].public_abstract()
+        with _open_public_snapshot(url) as browser:
+            return browser.public_observation(include_links=True)
+    except _playwright_read_errors() as error:
+        raise OSError("Public browser observation unavailable") from error
 
 
-def _valid_public_query(query):
-    return (type(query) is str and 0 < len(query) <= 100
-            and "  " not in query
-            and query.strip() == query and any(ch.isalnum() for ch in query)
-            and all(ch.isalnum() or ch in " -" for ch in query)
-            and not contains_secret(query))
+def _playwright_read_errors():
+    try:
+        from playwright.sync_api import Error
+    except ImportError:
+        return ()
+    return (Error,)
 
 
 def _search_rows(rows):
@@ -600,7 +612,7 @@ def _search_rows(rows):
 
 
 def _search_turkish_wikipedia(query):
-    if not _valid_public_query(query):
+    if not valid_public_query(query):
         raise ValueError("unsupported public search query")
     path = "/w/rest.php/v1/search/page?" + urlencode({"q": query, "limit": _SEARCH_LIMIT})
     payload = _wiki_json(path)

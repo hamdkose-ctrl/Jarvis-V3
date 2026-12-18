@@ -380,6 +380,11 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
         else:
             desktop.after_render(lambda: goal_core.presented(state))
 
+    def present_browser_effect(message, state):
+        desktop.reply(message, None)
+        if state is not None:
+            acknowledge(state)
+
     def publish_direct(log, request, proposal, direct_catalog, request_origin, received, *, speak=True,
                        can_apply=None, success=None):
         direct = (None if direct_catalog.hub.get(proposal.capability_id).effect_kind is EffectKind.READ_ONLY
@@ -943,13 +948,13 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                     args = {arg.name: arg.value for arg in receipt.authorization.proposal.arguments}
                                     message = {"play": "Video oynuyor.", "pause": "Video duraklatıldı.",
                                                "forward": "Video 5 saniye ileri alındı."}[args["operation"]]
-                                desktop.reply(message, None)
+                                present_browser_effect(message, recorded)
                                 continue
                             if decision.action.capability_id == YOUTUBE_OPEN.capability_id:
                                 message = ("YouTube sayfası ayrı Chrome penceresinde açıldı. Oynatma doğrulanmadı."
                                            if receipt is not None else
                                            "YouTube sayfasının açıldığı doğrulanamadı. Yeniden denenmedi.")
-                                desktop.reply(message, None)
+                                present_browser_effect(message, recorded)
                                 continue
                             if decision.action.capability_id == YOUTUBE_IDENTIFY.capability_id:
                                 if receipt is None:
@@ -964,7 +969,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                 message = ("Alan yalnızca çevrimdışı kopyada dolduruldu ve doğrulandı. Form gönderilmedi."
                                            if receipt is not None else
                                            "Form alanı doğrulanamadı. Siteye form gönderilmedi.")
-                                desktop.reply(message, None)
+                                present_browser_effect(message, recorded)
                                 continue
                             if decision.action.capability_id == BROWSER_SEARCH.capability_id:
                                 if receipt is None:

@@ -102,11 +102,14 @@ class YouTubeWindowTests(unittest.TestCase):
 
     def test_native_media_actions_verify_fresh_state_without_retry(self):
         target = "https://www.youtube.com/watch?v=M7lc1UVf-VE"
-        for operation, before_paused, after_paused, delta, expected in (
-            ("play", True, False, 0.3, True),
-            ("pause", False, True, 0.05, True),
-            ("forward", True, True, 5.0, True),
-            ("play", True, False, 0.3, None),
+        for operation, before_paused, after_paused, delta, elapsed, rate, observed, expected in (
+            ("play", True, False, 0.3, 0.3, 1, True, True),
+            ("pause", False, True, 0.05, 0.05, 1, True, True),
+            ("forward", True, True, 5.0, 0.08, 1, True, True),
+            ("forward", False, False, 5.2, 0.10, 2, True, True),
+            ("forward", False, False, 4.2, 2.1, 2, True, None),
+            ("forward", False, False, 5.0, 2.5, 2, True, None),
+            ("play", True, False, 0.3, 0.3, 1, False, None),
         ):
             with self.subTest(operation=operation, expected=expected):
                 factory = MagicMock()
@@ -121,9 +124,10 @@ class YouTubeWindowTests(unittest.TestCase):
                 button.count.return_value = 1
                 button.is_visible.return_value = True
                 before = dict(epoch=1, paused=before_paused, changing=False,
-                              ended=False, ready=4, duration=100, position=10)
-                after = (dict(before, paused=after_paused, position=10 + delta)
-                         if expected is True else None)
+                              ended=False, ready=4, duration=100, position=10,
+                              rate=rate, time=1)
+                after = (dict(before, paused=after_paused, position=10 + delta, time=1 + elapsed)
+                         if observed else None)
                 page.evaluate.side_effect = (before, before, after)
                 player = youtube.OwnedYouTubeWindow(factory)
                 admit = MagicMock(return_value=True)

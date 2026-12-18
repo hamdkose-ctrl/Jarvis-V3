@@ -16,6 +16,15 @@ class OwnedBrowserTests(unittest.TestCase):
         self.page.is_closed.return_value = False
         self.cdp = self.context.new_cdp_session.return_value
 
+    def test_one_explicit_url_binds_a_single_target(self):
+        from jarvis.browser_session import _single_explicit_url
+
+        target = "https://example.invalid/fixture"
+        self.assertTrue(_single_explicit_url(f'Open "{target}"', target))
+        self.assertFalse(_single_explicit_url("No explicit URL", target))
+        self.assertFalse(_single_explicit_url("https://example.invalid/other", target))
+        self.assertFalse(_single_explicit_url(f"Choose {target} or https://other.invalid/fixture", target))
+
     def test_public_transport_pins_the_checked_address_and_keeps_tls_hostname(self):
         from jarvis import browser_session as reader
 
@@ -92,6 +101,39 @@ class OwnedBrowserTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 reader._read_research_observation(approved)
             pages.assert_not_called()
+
+    def test_research_preserves_healthy_source_when_browser_read_fails(self):
+        from contextlib import contextmanager
+        from datetime import datetime, timezone
+        from unittest.mock import Mock
+
+        from jarvis import browser_session as reader
+        from jarvis.web_evidence import PageObservation
+
+        errors = reader._playwright_read_errors()
+        if errors:
+            error_type = errors[0]
+        else:
+            class UnavailableBrowser(Exception):
+                pass
+            error_type = UnavailableBrowser
+
+        urls = ("https://example.com/a", "https://example.org/b")
+
+        @contextmanager
+        def snapshot(url):
+            if url == urls[0]:
+                raise error_type("Browser observation unavailable")
+            page = Mock()
+            page.public_observation.return_value = PageObservation(
+                url, "fixture", datetime.now(timezone.utc), "Battery evidence is available.")
+            yield page
+
+        with (patch.object(reader, "_open_public_snapshot", side_effect=snapshot),
+              patch.object(reader, "_playwright_read_errors", return_value=(error_type,))):
+            rows = reader.read_public_research(urls, "battery")
+        self.assertEqual([(row["url"], row["status"]) for row in rows],
+                         [(urls[0], "unreadable"), (urls[1], "observed")])
 
     def test_public_link_resolves_only_one_exact_observed_label_without_navigation(self):
         from jarvis import browser_session as reader
