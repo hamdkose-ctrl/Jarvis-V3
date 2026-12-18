@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from probe_appcontainer import explicit_policy_denial, run_probe
 from windows_job_probe import run_job
-from hosted_wfp_trace import capture, check_archive
+from hosted_wfp_trace import check_recent_events
 from probe_wfp_evidence import native_image_path, read_matching_security_records
 
 
@@ -222,12 +222,13 @@ def main():
                               "codec_fixture_exit":codec.returncode}), flush=True)
             trace = root / "wfp"
             trace.mkdir()
-            attempts = []
-            with capture(system, trace):
-                result = run_probe(name, runtime/"python.exe", allowed, private,
-                                   memory_bytes=256*1024*1024, timeout_ms=12000, audit_security_log=True,
-                                   observe_attempt=attempts.append)
-            evidence = check_archive(system, trace, principal[1:], attempts[0] if len(attempts) == 1 else None)
+            traces = []
+            def read_trace(attempt):
+                traces.append(check_recent_events(system, trace, principal[1:], attempt))
+            result = run_probe(name, runtime/"python.exe", allowed, private,
+                               memory_bytes=256*1024*1024, timeout_ms=12000, audit_security_log=True,
+                               observe_attempt=read_trace)
+            evidence = traces[0] if len(traces) == 1 else {"state":"no_eligible_attempt","filters":[]}
             print(json.dumps({"sha":os.environ["GITHUB_SHA"], "loopback_trace":evidence}, sort_keys=True))
             result["loopback_denied"] |= bool(evidence["filters"])
             print(json.dumps({"sha":os.environ["GITHUB_SHA"], "fixture_result":result}, sort_keys=True))

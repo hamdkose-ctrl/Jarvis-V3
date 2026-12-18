@@ -1,5 +1,4 @@
 """Disposable-runner WFP trace reader for a single AppContainer loopback control."""
-from contextlib import contextmanager
 from datetime import datetime
 from ipaddress import ip_address
 import subprocess
@@ -10,7 +9,9 @@ def matched_loopback_filters(root, package_sid, attempt):
     for node in root.iter():
         node.tag = node.tag.rsplit("}", 1)[-1]
     filters = set()
-    for event in root.iter("netEvent"):
+    for event in root.iter():
+        if event.tag not in ("netEvent", "item"):
+            continue
         if event.findtext("type") != "FWPM_NET_EVENT_TYPE_CLASSIFY_DROP":
             continue
         drop = event.find("classifyDrop")
@@ -37,33 +38,22 @@ def matched_loopback_filters(root, package_sid, attempt):
     return sorted(filters)
 
 
-@contextmanager
-def capture(system, folder):
-    """Only called after the enclosing runner verifies the disposable environment."""
-    netsh = str(system / "netsh.exe")
-    def run(*args):
-        return subprocess.run([netsh, "wfp", "capture", *args], check=True,
-                              timeout=30, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    run("start", "cab=on", "traceonly=off", f"file={folder / 'trace'}")
+def check_recent_events(system, folder, package_sid, attempt):
+    """Query the live WFP event store without starting a capture or changing options."""
+    report = folder / "netevents.xml"
+    args = [str(system/"netsh.exe"), "wfp", "show", "netevents",
+            f"file={report}", "timewindow=30"]
     try:
-        yield
-    finally:
-        run("stop")
-
-
-def check_archive(system, folder, package_sid, attempt):
-    if attempt is None:
-        return {"state":"no_eligible_attempt", "filters":[]}
-    cabinet = folder / "trace.cab"
-    if not cabinet.is_file() or cabinet.stat().st_size > 64 * 1024 * 1024:
-        return {"state":"trace_archive_unavailable", "filters":[]}
+        subprocess.run(args, check=True, timeout=20, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return {"state":"direct_query_failed","filters":[]}
+    if not report.is_file():
+        return {"state":"direct_report_missing","filters":[]}
+    if report.stat().st_size > 32 * 1024 * 1024:
+        return {"state":"direct_report_too_large","filters":[]}
     try:
-        subprocess.run([str(system/"expand.exe"), str(cabinet), "-F:wfpdiag.xml", str(folder)],
-                       check=True, timeout=25, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        report = folder / "wfpdiag.xml"
-        if report.stat().st_size > 64 * 1024 * 1024:
-            return {"state":"trace_report_too_large", "filters":[]}
         filters = matched_loopback_filters(parse(report).getroot(), package_sid, attempt)
-    except (OSError, ParseError, subprocess.SubprocessError):
-        return {"state":"trace_report_unavailable", "filters":[]}
-    return {"state":"matched_outbound_drop" if filters else "no_exact_drop", "filters":filters}
+    except (OSError, ParseError):
+        return {"state":"direct_report_unreadable","filters":[]}
+    return {"state":"matched_outbound_drop" if filters else "direct_report_no_exact_drop",
+            "filters":filters}

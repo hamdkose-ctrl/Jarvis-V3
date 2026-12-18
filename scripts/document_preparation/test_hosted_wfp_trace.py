@@ -1,9 +1,12 @@
 from datetime import datetime, timezone
 from types import SimpleNamespace
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from xml.etree.ElementTree import fromstring
 
-from hosted_wfp_trace import matched_loopback_filters
+from hosted_wfp_trace import check_recent_events, matched_loopback_filters
 
 
 SID = "S-1-15-2-123-456"
@@ -35,3 +38,22 @@ class TraceTests(unittest.TestCase):
             with self.subTest(old=old):
                 self.assertEqual(matched_loopback_filters(
                     fromstring(event().replace(old, new)), SID, ATTEMPT), [])
+
+    def test_reads_direct_snapshot_and_accepts_item_shape(self):
+        with TemporaryDirectory() as root:
+            folder = Path(root)
+            def run(args, **kwargs):
+                self.assertEqual(args[1:4], ["wfp", "show", "netevents"])
+                self.assertEqual(args[-1], "timewindow=30")
+                (folder/"netevents.xml").write_text(
+                    event().replace("<netEvent>", "<item>").replace("</netEvent>", "</item>"),
+                    encoding="utf-8")
+            with patch("hosted_wfp_trace.subprocess.run", side_effect=run):
+                self.assertEqual(check_recent_events(folder, folder, SID, ATTEMPT),
+                                 {"state":"matched_outbound_drop","filters":[88]})
+
+    def test_missing_snapshot_is_inconclusive(self):
+        with TemporaryDirectory() as root, patch("hosted_wfp_trace.subprocess.run"):
+            folder = Path(root)
+            self.assertEqual(check_recent_events(folder, folder, SID, ATTEMPT),
+                             {"state":"direct_report_missing","filters":[]})
