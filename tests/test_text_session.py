@@ -720,26 +720,49 @@ class DesktopSessionTests(unittest.TestCase):
                                  proposed == source and returned is True)
 
 
+    def test_youtube_confirmation_displays_exact_operation_and_url_and_defaults_to_no(self):
+        from concurrent.futures import Future
+        from unittest.mock import Mock
+
+        url = "https://youtu.be/M7lc1UVf-VE"
+        desktop = DesktopSession(Mock())
+        decision = desktop._confirmation = Future()
+
+        def open_dialog(code, message):
+            desktop._consume(code, (message, decision))
+            return decision.result()
+
+        with (patch.object(desktop, "_request_confirmation", side_effect=open_dialog),
+              patch("tkinter.messagebox.askyesno", return_value=False) as dialog):
+            self.assertFalse(desktop.confirm_youtube_media(url, "pause"))
+        self.assertEqual(dialog.call_args.kwargs["default"], "no")
+        self.assertIn("Duraklat", dialog.call_args.args[1])
+        self.assertIn(url, dialog.call_args.args[1])
+
     def test_youtube_media_and_search_use_core_once_per_native_operation(self):
         from unittest.mock import Mock
 
         url = "https://youtu.be/M7lc1UVf-VE"
         site = "https://www.youtube.com/"
         cases = (
-            ("web.control_youtube_video", f"Play {url}", {"url": url, "operation": "play"}, True),
+            ("web.control_youtube_video", f"Play {url}", {"url": url, "operation": "play"}, True, True),
             ("web.control_youtube_video", f"Play {url}",
-             {"url": "https://youtu.be/dQw4w9WgXcQ", "operation": "play"}, False),
+             {"url": "https://youtu.be/dQw4w9WgXcQ", "operation": "play"}, True, False),
+            ("web.control_youtube_video", f"Pause {url}", {"url": url, "operation": "pause"}, False, False),
+            ("web.control_youtube_video", f"Pause {url}", {"url": url, "operation": "pause"}, True, True),
+            ("web.control_youtube_video", f"Seek forward {url}", {"url": url, "operation": "forward"}, True, True),
             ("web.open_youtube_search", f'Search {site} for "YouTube Developers"',
-             {"url": site, "query": "YouTube Developers"}, True),
+             {"url": site, "query": "YouTube Developers"}, False, True),
             ("web.open_youtube_search", f'Search {site} for "YouTube Developers"',
-             {"url": site, "query": "Invented"}, False),
+             {"url": site, "query": "Invented"}, False, False),
         )
         route = ModelRoute("fixture", "local-test", ModelAccess.LOCAL)
-        for key, request_text, args, expected in cases:
-            with (self.subTest(key=key, expected=expected),
+        for key, request_text, args, approved, expected in cases:
+            with (self.subTest(key=key, approved=approved, expected=expected),
                   tempfile.TemporaryDirectory() as root, redirect_stdout(io.StringIO()) as out):
                 desktop = DesktopSession(Mock())
                 desktop.view = Mock()
+                desktop.confirm_youtube_media = Mock(return_value=approved)
                 profile = ProfilePaths(Path(root) / "fixture")
                 admissions = []
 
@@ -775,7 +798,12 @@ class DesktopSessionTests(unittest.TestCase):
                     self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop, route=route), 0)
                     youtube.return_value.show.assert_not_called()
                     self.assertEqual(youtube.return_value.close.call_count, int(expected))
-                expected_args = (url, "play") if key.endswith("control_youtube_video") else ("YouTube Developers",)
+                is_media = key.endswith("control_youtube_video")
+                if is_media and args["url"] == url:
+                    desktop.confirm_youtube_media.assert_called_once_with(url, args["operation"])
+                else:
+                    desktop.confirm_youtube_media.assert_not_called()
+                expected_args = (url, args["operation"]) if is_media else ("YouTube Developers",)
                 self.assertEqual(admissions, [expected_args] if expected else [])
                 replies, acknowledgements = [], []
                 while not desktop._events.empty():
@@ -784,7 +812,8 @@ class DesktopSessionTests(unittest.TestCase):
                         replies.append(value)
                     elif kind == "after_render":
                         acknowledgements.append(value)
-                self.assertEqual(any("Video oynuyor." in reply or "Hiçbir video" in reply for reply in replies),
+                self.assertEqual(any("Video oynuyor." in reply or "Video duraklat" in reply
+                                     or "Video 5 saniye ileri" in reply or "Hiçbir video" in reply for reply in replies),
                                  expected)
                 if expected:
                     goals = GoalCore(profile)

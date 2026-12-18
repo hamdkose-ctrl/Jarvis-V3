@@ -339,7 +339,9 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
     origin = voice_origin if source is RequestSource.VOICE else text_origin
     scope = TrustedScope(origin.profile_id, origin.session_id, origin.owner_id)
     worker = WindowsWorker(WindowsDevice())
-    desktop_brain_catalog = (with_weighted_analysis(with_browser_check(worker.desktop_brain_catalog))
+    desktop_brain_catalog = (with_weighted_analysis(with_browser_check(
+        worker.desktop_brain_catalog,
+        confirm_youtube_media=lambda url, operation: desktop.confirm_youtube_media(url, operation)))
                              if desktop is not None and catalog is None else None)
     catalog = worker.catalog if catalog is None else catalog
     registered_workers = worker.registry if workers is None else workers
@@ -947,6 +949,9 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         action_catalog = brain_catalog if local_display or browser_check or analysis_display else catalog
                         instruction = (action_catalog.bind_input(request, decision.action)
                                        if action_catalog.bind_input is not None else None)
+                        if browser_effect and decision.action.capability_id == YOUTUBE_MEDIA.capability_id and instruction is None:
+                            desktop.reply("Video işlemi onaylanmadı veya doğrulanamadı; işlem yapılmadı.", None)
+                            continue
                         if (instruction is None and allow_direct_model
                                 and (turn.provider_id, turn.model_id) == _WINDOWS_DIRECT_ENGINE):
                             instruction = ingress
