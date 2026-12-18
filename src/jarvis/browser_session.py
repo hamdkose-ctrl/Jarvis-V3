@@ -401,7 +401,9 @@ def _quoted_literal(text, value, limit):
 
 
 def _explicit_urls(text):
-    return frozenset(token.strip('<>()"\'') for token in text.split() if "https://" in token)
+    # The closing quote delimits a literal even when prose punctuation follows.
+    return frozenset(token.strip("<>()'") for token in text.replace('"', " ").split()
+                     if "https://" in token)
 
 
 def _exact_explicit_urls(text, urls):
@@ -434,11 +436,9 @@ def _tab_request(request, proposal):
         _public_url_parts(second)
     except ValueError:
         return False
-    other = second if selected == first else first
-    return (first != second and selected in (first, second)
-            and other in _explicit_urls(request.text)
-            and _quoted_literal(request.text, selected, 512)
-            and not _quoted_literal(request.text, other, 512))
+    return (selected in (first, second)
+            and _exact_explicit_urls(request.text, (first, second))
+            and _quoted_fields_match(request.text, (selected,), (512,)))
 
 
 def _allowed_proposal(request, proposal):

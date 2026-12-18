@@ -31,6 +31,7 @@ class OwnedBrowserTests(unittest.TestCase):
         left = "https://left.invalid/fixture"
         right = "https://right.invalid/fixture"
         self.assertTrue(_exact_explicit_urls(f"Compare {left} {right}", (left, right)))
+        self.assertTrue(_exact_explicit_urls(f'Open {left} and "{right}"; read the quoted tab.', (left, right)))
         self.assertFalse(_exact_explicit_urls(f"{left} {right}", (left,)))
         self.assertFalse(_exact_explicit_urls(f"{left} {left}", (left, right)))
         self.assertTrue(_quoted_fields_match('Read "Exact title"', ("Exact title",), (100,)))
