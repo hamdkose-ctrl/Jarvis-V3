@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
 import json
 
-from .capability import Support
+from .capability import ArgumentSchemaError, Capability, Support
 from .catalog import Catalog
 from .memory import Knowledge, OriginalReply, Preference
 from .context import (ConversationContext, RECALL_SELECTED_LIMIT, SHORT_FIELD_LIMIT as MAX_LINE,
@@ -34,6 +34,22 @@ JSON_SHAPE = (
     '"relation":"new","task_shape":null,"domain_id":null,"expert_id":null,'
     '"references":[],"missing_fields":[],"action":null,"reply":"kullanıcıya yanıt"}}'
 )
+
+
+def _action_schema(cap: Capability) -> str:
+    fields = ", ".join(f"{arg.name}:{arg.kind.value}{'' if arg.required else '?'}"
+                       for arg in cap.arguments)
+    return f"{cap.capability_id} | ({fields})"
+
+
+def _repair_prompt(error: ValueError) -> str:
+    prompt = REPAIR_PROMPT.format(reason=str(error)[:80])
+    if isinstance(error, ArgumentSchemaError):
+        schema = _action_schema(error.capability)
+        if len(schema) <= MAX_LINE:
+            prompt += ("\nKayıtlı araç şeması: " + schema +
+                       ". Alan adlarını ve türlerini aynen kullan; gerekli bilgi yoksa eylem önerme.")
+    return prompt
 
 
 def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
@@ -116,9 +132,7 @@ def system_prompt(catalog: Catalog, context: ConversationContext) -> str:
             continue
         if cap.support is not Support.SUPPORTED:
             continue
-        fields = ", ".join(f"{arg.name}:{arg.kind.value}{'' if arg.required else '?'}"
-                           for arg in cap.arguments)
-        schema = f"{cap.capability_id} | ({fields})"
+        schema = _action_schema(cap)
         if len(schema) <= MAX_LINE:
             lines.append(f"- {schema} | {description}")
         else:
@@ -394,7 +408,7 @@ async def decide(hub: ProviderHub, profile: ProfilePaths, context: ConversationC
             messages.extend((ModelMessage(MessageRole.ASSISTANT,
                                           reply.text[:REPAIR_ECHO_LIMIT]),
                              ModelMessage(MessageRole.USER,
-                                          REPAIR_PROMPT.format(reason=str(error)[:80]))))
+                                          _repair_prompt(error))))
             continue
         sources = prompt_memory_sources(context)
         provider_id, model_id = reply.provider_id, reply.model_id
