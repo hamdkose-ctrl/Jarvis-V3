@@ -102,14 +102,17 @@ class YouTubeWindowTests(unittest.TestCase):
 
     def test_native_media_actions_verify_fresh_state_without_retry(self):
         target = "https://www.youtube.com/watch?v=M7lc1UVf-VE"
-        for operation, before_paused, after_paused, delta, elapsed, rate, observed, expected in (
-            ("play", True, False, 0.3, 0.3, 1, True, True),
-            ("pause", False, True, 0.05, 0.05, 1, True, True),
-            ("forward", True, True, 5.0, 0.08, 1, True, True),
-            ("forward", False, False, 5.2, 0.10, 2, True, True),
-            ("forward", False, False, 4.2, 2.1, 2, True, None),
-            ("forward", False, False, 5.0, 2.5, 2, True, None),
-            ("play", True, False, 0.3, 0.3, 1, False, None),
+        for operation, before_paused, after_paused, delta, elapsed, rate, observed, expected, settling in (
+            ("play", True, False, 0.3, 0.3, 1, True, True, None),
+            ("pause", False, True, 0.05, 0.05, 1, True, True, None),
+            ("forward", True, True, 5.0, 0.08, 1, True, True, None),
+            ("forward", False, False, 5.2, 0.10, 2, True, True, None),
+            ("forward", False, False, 4.2, 2.1, 2, True, None, None),
+            ("forward", False, False, 5.0, 2.5, 2, True, None, None),
+            ("play", True, False, 0.3, 0.3, 1, False, None, None),
+            ("forward", False, False, 5.2, 0.20, 1, True, True, "buffer"),
+            ("forward", False, False, 5.2, 0.20, 1, True, None, "changed-document"),
+            ("forward", False, False, 5.2, 0.20, 1, False, None, "buffer"),
         ):
             with self.subTest(operation=operation, expected=expected):
                 factory = MagicMock()
@@ -128,7 +131,11 @@ class YouTubeWindowTests(unittest.TestCase):
                               rate=rate, time=1)
                 after = (dict(before, paused=after_paused, position=10 + delta, time=1 + elapsed)
                          if observed else None)
-                page.evaluate.side_effect = (before, before, after)
+                interim = ()
+                if settling is not None:
+                    interim = (dict(before, ready=1, changing=True, position=15,
+                                    time=1.04, epoch=2 if settling == "changed-document" else 1),)
+                page.evaluate.side_effect = (before, before, *interim, after)
                 player = youtube.OwnedYouTubeWindow(factory)
                 admit = MagicMock(return_value=True)
                 try:

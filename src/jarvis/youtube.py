@@ -181,7 +181,7 @@ class OwnedYouTubeWindow:
 
 
     @staticmethod
-    def _sample(page, target):
+    def _sample(page, target, *, allow_seek_buffer=False):
         sample = page.evaluate(_PLAYER_SAMPLE, target)
         if type(sample) is not dict or any(
             type(sample.get(key)) not in (int, float) or not isfinite(sample[key])
@@ -190,7 +190,8 @@ class OwnedYouTubeWindow:
             return None
         if (type(sample.get("paused")) is not bool or type(sample.get("changing")) is not bool
                 or sample.get("ended") is not False or type(sample.get("ready")) is not int
-                or sample["ready"] < 2 or not 0 <= sample["position"] < sample["duration"]):
+                or sample["ready"] < (1 if allow_seek_buffer else 2)
+                or not 0 <= sample["position"] < sample["duration"]):
             return None
         return sample
 
@@ -233,19 +234,21 @@ class OwnedYouTubeWindow:
                 control.click(timeout=1_500)
             deadline = monotonic() + 2.5
             while monotonic() < deadline:
-                after = self._sample(page, target)
+                # A seek can briefly leave an identified video with metadata only.
+                # Keep observing in the existing window; never resend the gesture.
+                after = self._sample(page, target, allow_seek_buffer=operation == "forward")
                 if after is None or after["epoch"] != before["epoch"] or page.url != target:
                     return None
-                if not after["changing"]:
+                if operation == "forward" and (after["paused"] != before["paused"]
+                                               or after.get("rate") != before.get("rate")):
+                    return None
+                if after["ready"] >= 2 and not after["changing"]:
                     difference = after["position"] - before["position"]
                     if operation == "play" and not after["paused"] and difference >= 0.10:
                         return True
                     if operation == "pause" and after["paused"]:
                         return True
                     if operation == "forward":
-                        if (after["paused"] != before["paused"] or
-                                after.get("rate") != before.get("rate")):
-                            return None
                         try:
                             rate = before["rate"]
                             elapsed = after["time"] - before["time"]
