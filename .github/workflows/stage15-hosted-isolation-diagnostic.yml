@@ -1,0 +1,23 @@
+name: Stage 15 hosted isolation diagnostic
+on:
+  push:
+    branches:
+      - codex/stage15-hosted-isolation-evidence
+permissions:
+  contents: read
+jobs:
+  stage15-isolation:
+    if: github.repository == 'hamdkose-ctrl/Jarvis-V3'
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465bcc0f7354476588e8cf9a0e0
+        with:
+          python-version: '3.14.11'
+          architecture: x64
+      - name: Verify temporary AppContainer with synthetic fixtures
+        shell: pwsh
+        run: python -B scripts/document_preparation/hosted_isolation_diagnostic.py
