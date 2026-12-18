@@ -1,39 +1,39 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
 
-**Güncelleme:** 17 Aralık 2026 · Aşama 13 kabulü 5/5. Ana dala geçiş #52'nin son Windows doğrulamasına bağlı.
+**Güncelleme:** 18 Aralık 2026 · Aşama 13 (#52) ve Aşama 14’ün 14.1–14.4 kapsamı (#53) ana dalda. 14.5, Aşama 17’ye devredildi.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
 | Alan | Değer |
 |---|---|
-| Kabulü tamamlanan son aşama | 13 — Windows masaüstü uzmanı |
-| Sıradaki entegrasyon | 14 — Web, YouTube, araştırma ve analiz; #52 ana dala alındıktan sonra |
+| Kabulü tamamlanan son aşama | 14 — Web, YouTube, araştırma ve analiz (14.1–14.4) |
+| Sıradaki entegrasyon | 15 — Dosya ve belge uzmanı; üretim kabulü henüz yok. |
 
 
-## Aktif kart - M02 Windows ses kaynagi sahipligi
+## Birleşen denetim düzeltmesi — M02 Windows ses kaynağı sahipliği
 
 - Taban f7c0070. Tek Worker icinde planli ve dogrudan ses sirali; ayri Worker ornekleri ayni sentetik ses aygitina girisi cakisacak sekilde alabiliyor. M02 yerel kanit: 55 Scheduler testi ve iki kontrollu sinama; gercek ses degismedi.
 - Kabul: mevcut Windows yerel etkilesim sinirinda ses uc noktasi sahipligi Worker'lar arasi paylasilir; bekleyen is ya sirayla uygulanir ya da zaman asiminda etki yapmaz. Core ve Scheduler yetki/lease yolu ayni kalir. Yeni Scheduler, masaustu kilidiyle birlestirme veya fiziksel ses testi yok.
 
-- Sonuc: ayri iki Worker red/green; Windows alt sureci kilit doluyken reddedildi, sahibi cikinca aldi. 56 Scheduler testi ve yerel Windows tam paket 672 test: 671 basarili, 1 beklenen atlama. Gercek ses degismedi. CI ve merge onayi bekleniyor.
+- Sonuç: ayrı iki Worker için karşıt test düzeltmeden önce başarısız, sonra başarılı; Windows alt süreci kaynak doluyken bekledi ve serbest bırakılınca aldı. [#62](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/62) ana dal `6166edc`; [Windows CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/50357040923) 671 başarılı, 1 beklenen atlama. Gerçek ses ayarı değişmedi.
 
-## Aktif kart - 14.2 M01 denetim duzeltmesi
+## Birleşen denetim düzeltmesi — 14.2 M01
 
 - Taban 0d3cf5f. Oynat/duraklat/ileri sar icin onay penceresi kesin video adresini ve islem turunu birlikte gosterir. Onaysiz Worker veya kalici etki yok.
 - Mevcut DesktopSession onayi -> tarayici girdisi -> Core -> Browser Worker. Ikinci yetki, semantik anahtar sozcuk kurali veya yeni pencere yoneticisi yok. Arama, salt okunur tani ve diger denetim bulgulari kapsam disi.
 - Windows: normal metin oturumunda sentetik onay/red ve adres uyumsuzlugu; gercek oynatici veya dis ag kullanilmaz. Ayri PR, main'e dogrudan yazma yok.
 
-- Yerel Windows 671 test: 670 basarili, 1 beklenen atlama; 4 hedefli YouTube testi gecti. Gercek oynatici veya fiziksel onay olculmedi. Windows CI ve inceleme bekleniyor.
+- [#61](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/61) ana dal `f7c0070`; [Windows CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/50354465838) 670 başarılı, 1 beklenen atlama. Yeni diyalog ve oynatıcı kontrollü sınandı; gerçek oynatıcı kullanılmadı.
 
-## Aktif kart - Cok turlu yazili gorev (yerel deney dali)
+## Birleşen deney — çok turlu yazılı cihaz seviyesi
 
 - Taban 7319ba5. 15'in dali ayri. Ilk kapsam sadece zaten deneysel olarak izinli yerel yazili ses/ekran seviyesidir; dosya, hatirlatici, sesli giris ve varsayilan model yetkisi degismez.
 - Kabul: hedef ve deger ayri kullanici isteklerinden, ayni konusma ve surumlu GoalState icinde baglanir. Olumlu son adimda tek dogrulanmis Worker etkisi. Alinti/olumsuz, yanlis cihaz, eski secim, iptal, profil/oturum ayirimi ve tekrar etkisiz. Gercek ses ayari degistirmeyen test.
 - Brain iliski ve niyeti onerir; Core yalniz kullanicidan gozlenen tipli alanlari baglar. Var olan GoalCore ve dogrudan islem kaydi korunacak; ikinci hafiza/yurutucu/kelime kalibi yok.
 - Ilk RED: ayni yazili oturumda uc tur, sabit model onerisi ve kontrollu Windows aygiti. Sonra GoalState alan kaniti ve mevcut dogrudan izin/sonuc yolunun SURUM kontrolu.
 - Takip: canli parlaklik rakamli yanitta gecti; yazili sayida Core sabit kararla gecti, canli model bazen cihaz yanitini sohbet saydi veya local_effect alanini bos birakti. Tek taslak icin tipli veri ipucu; Core yetkisi degismez. Yerel Windows: 670 test, 669 basarili, bir beklenen atlama. Canli son turda (ilk uc tur kontrollu) 'yuzde kirk iki' tek test ekranina 42 uyguladi; fiziksel cihaz degismedi.
-- Sonuc: ilk iki tur ayni GoalState'e cihaz alani ve kaynak istegiyle baglaniyor; son yalın yuzde yaniti ayni oturum/surumde tek dogrudan islem kaydina donusuyor. Alinti/karisik deger, cakisan cihaz, iptal, eski kart, tekrar ve varsayilan rota erisim vermiyor. Kapsam mevcut deneysel yazili Gemini kapisi; konusma yeniden acilinca onceki oturumun taslagi yetki vermez. Windows: 669 test, 668 basarili, 1 beklenen atlama; bes yeni senaryo. Canli Gemini ile son 3 turlu kosumda kontrollu Windows aygitina bir kez ses 35 gitti (oturum 0); fiziksel cihaz degismedi. Onceki canli iki denemede sirasiyla gecici saglayici hatasi ve cihaz yanitini yeni is sanma gozlendi; ikisinde de etki yok. Varsayilan acilis, dosya/hatirlatici genellemesi, bagimsiz denetim ve fiziksel PC kabul edilmedi; push ve PR yok.
+- Sonuc: ilk iki tur ayni GoalState'e cihaz alani ve kaynak istegiyle baglaniyor; son yalın yuzde yaniti ayni oturum/surumde tek dogrudan islem kaydina donusuyor. Alinti/karisik deger, cakisan cihaz, iptal, eski kart, tekrar ve varsayilan rota erisim vermiyor. Kapsam mevcut deneysel yazili Gemini kapisi; konusma yeniden acilinca onceki oturumun taslagi yetki vermez. Windows: 669 test, 668 basarili, 1 beklenen atlama; bes yeni senaryo. Canli Gemini ile son 3 turlu kosumda kontrollu Windows aygitina bir kez ses 35 gitti (oturum 0); fiziksel cihaz degismedi. Onceki canli iki denemede sirasiyla gecici saglayici hatasi ve cihaz yanitini yeni is sanma gozlendi; ikisinde de etki yok. Varsayilan acilis, dosya/hatirlatici genellemesi, bagimsiz denetim ve fiziksel PC kabul edilmedi; [#60](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/60) ana dal `0d3cf5f`; [Windows CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/50351846247) 669 başarılı, 1 beklenen atlama.
 
 ## Onceki aktif kart — 02.4 model görevleri (18 Aralık 2026, ayrı PR)
 
@@ -48,9 +48,11 @@
 
 - **18 Aralık ek kullanıcı kararı / #55 güncellemesi:** sabit Qwen model adı/tek SHA kaldırıldı. Yerel GGUF dosyası, dizin, Ollama manifesti ve LM Studio standart depoları salt okunur keşif; Ollama digest, alias, dosya kimliği ve değiştirilmiş dosya ret. Sınırlı (45s) kapalı ön seçim; gerçek RAM/VRAM/CPU/GPU ölçümünden CUDA0/CPU-only, CPU thread sayısı ile aynı Scheduler lease. Başlatmada ve çağrıda gerçek model kimliği; uygun aday bulunmadığında buluta geçiş yok. CPU profili gerçek Windows'ta ölçülmeden başarı iddiası yok. Bağımsız denetimin dosya kimliği, alias, süre, CPU rezervasyon bulguları işlendi. Linux kontrollü: yerel engine + Scheduler + Provider 72 koştu (69 başarılı, 3 Windows beklenen atlama; Windows-only gerçek süreç crash deneyi çalıştırılmadı), CLI 7/7, Core goal 33/33. Eski test fixture'ları gerçek tipli ModelRoute ve önceki deneysel etki izin sınırıyla güncellendi; beklenen Core davranışı değiştirilmedi. Güncel SHA Windows CI ve gerçek PC'deki envanter/CPU/GPU/model kalitesi kabulü açık.
 
-## 14 — birleşik aday kabulü bekliyor
+## 14 — kapanış ve tarihî aday kaydı
 
-Aşama 14 açık. #53 önceki birleşik aday ae4d6cc: aynı SHA’da Windows CI 655 başarılı, 1 beklenen atlama, 0 hata, 8/8; varsayılan Gemini ile gerçek YouTube 4/4, doğru sekme ve %70/%40 kanıtı PR’da. Ek denetimde iki açık kaynağa ait ölçüm ve tarih isteyen doğal istek eylemsiz kaldı. Düzeltme yalnız görünür araştırma kartının Brain talimatını netleştirir; Core doğrulaması aynı. Son adayda canlı pozitif/karşıt, yayın ve olay tarihi sınırları ile CI yeniden doğrulanacak. 14.5 Aşama 17’ye devredilir.
+Kapanış: [#53](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/53) ana dal `37e5aa5`; son aday `b368451`, [Windows CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/50319092837) 656 başarılı, 1 beklenen atlama. Cihaz kabulü ve iki açık kaynak sınırı PR’da ayrı kayıtlı. 14.5 Aşama 17’ye devredildi.
+
+Tarihî not — önceki birleşik aday `ae4d6cc`: aynı SHA’da Windows CI 655 başarılı, 1 beklenen atlama, 0 hata, 8/8; varsayılan Gemini ile gerçek YouTube 4/4, doğru sekme ve %70/%40 kanıtı PR’da. Ek denetimde iki açık kaynağa ait ölçüm ve tarih isteyen doğal istek eylemsiz kaldı. Düzeltme yalnız görünür araştırma kartının Brain talimatını netleştirir; Core doğrulaması aynı. Son adayda canlı pozitif/karşıt, yayın ve olay tarihi sınırları ile CI yeniden doğrulanacak. 14.5 Aşama 17’ye devredilir.
 
 ## 14.1 - Tarihî geliştirme kaydı
 

@@ -65,8 +65,8 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 | 10 | Canonical Scheduler | TAMAMLANDI | 08–09 | Çok görevli tek motor. |
 | 11 | Kalıcı sonuç ve etkiler | TAMAMLANDI | 08–10 | Güvenilir teslim ve restart. |
 | 12 | Hafıza ve kişisel uyum | TAMAMLANDI | 03,08,11 | Kullanıcıyı tanıyan JARVIS. |
-| 13 | Windows masaüstü uzmanı | BAŞLANMADI | 06,10–11 | Gerçek bilgisayar kontrolü. |
-| 14 | Web, YouTube, araştırma ve analiz | BAŞLANMADI | 10–13 | Araştıran ve web kullanan asistan. |
+| 13 | Windows masaüstü uzmanı | TAMAMLANDI | 06,10–11 | Gerçek bilgisayar kontrolü. |
+| 14 | Web, YouTube, araştırma ve analiz | TAMAMLANDI (14.1–14.4; 14.5 → 17) | 10–13 | Araştıran ve web kullanan asistan. |
 | 15 | Dosya ve belge uzmanı | BAŞLANMADI | 11,13–14 | Gerçek belge ve dosya çalışanı. |
 | 16 | İletişim ve günlük uzmanı | BAŞLANMADI | 11,12,14–15 | Günlük iletişim işleri. |
 | 17 | Zamanlama ve proaktif görev kontrolü | BAŞLANMADI | 08–11,14–16 | İlk planlı ve proaktif işler. |
@@ -324,7 +324,7 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. 21.6 deney hedefleri: konuşma bit
 
 **Gerçek kabul:** Sıralı/bağımsız adımlar ve hatalı döngü; plan değişince eski aday yürütülmez. 10'da gerçek concurrency kabulü.
 
-**Kanıt / SHA:** Henüz yok.
+**Kanıt / SHA:** [#25](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/25): aday `c5bb2ba`, ana dal `212337e`; [Windows CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/49394790457) 333 başarılı, 1 beklenen atlama.
 
 ### 10 — Canonical Scheduler
 
@@ -390,7 +390,7 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. 21.6 deney hedefleri: konuşma bit
 
 ### 13 — Windows masaüstü uzmanı
 
-**Durum:** KABUL TAMAM (5/5; #52 ana dala alınırken kapanır)\
+**Durum:** TAMAMLANDI (5/5) — [#52](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/52), ana dal `48bf77f`\
 **Bağımlılık:** 06,10–11  
 **Kazanım:** Gerçek bilgisayar kontrolü.
 
@@ -408,11 +408,11 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. 21.6 deney hedefleri: konuşma bit
 
 **Gerçek kabul:** Hesap Makinesi/Not Defteri ve en az bir çok uygulamalı gerçek akış; doğru pencere/sonuç alanı, form, dosya ve iptal; yanlış tıklama/yazma yok.
 
-**Kanıt / SHA:** [#51](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/51) tipli masaüstü temeli: aday `5fc0950`, ana dal `d86c629`. [#52](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/52) Brain bağlantısı ve kapanış: denetlenen kod `733cff15004b5e076e0c7be2946f3a568dc9d21c`, [Windows CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/50093724887) 542 başarılı, 1 beklenen atlama; bağımsız denetim 18/18 izole sınama, aşama 5/5. Cihaz sınamaları ve model kalitesi ayrımı PROGRESS.md’de. Birleştirme, belge farkını da içeren son SHA’nın Windows kabulüne bağlıdır.
+**Kanıt / SHA:** [#51](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/51) tipli masaüstü temeli: aday `5fc0950`, ana dal `d86c629`. [#52](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/52) Brain bağlantısı ve kapanış: birleştirilen aday `f2ae55a`, ana dal `48bf77f`; [son Windows CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/50113977440) 542 başarılı, 1 beklenen atlama. Cihaz kabulü ve bağımsız denetim PR kayıtlarında ayrı tutulur.
 
 ### 14 — Web, YouTube, araştırma ve analiz
 
-**Durum:** KABUL SÜRÜYOR — [#53](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/53)
+**Durum:** TAMAMLANDI (14.1–14.4) — [#53](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/53), ana dal `37e5aa5`. 14.5, Aşama 17’ye devredildi.
 
 **Bağımlılık:** 10–13  
 **Kazanım:** Araştıran ve web kullanan asistan.
@@ -427,7 +427,7 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. 21.6 deney hedefleri: konuşma bit
 
 **Gerçek kabul:** Bir konuyu birden fazla bağımsız kaynaktan araştırır, tarih/URL doğrular; bir gerçek video kontrolü, yeniden hesaplanabilir analiz. Sahte kaynak veya başarılı görünen boş sonuç yok.
 
-**Kanıt / SHA:** Güncel CI ve cihaz kayıtları [PR #53](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/53) üzerinde. 14.5 Aşama 17’ye devredilir; 14.1–14.4 nihai kabul ve birleştirme ayrı kaydedilir.
+**Kanıt / SHA:** [#53](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/53): birleştirilen aday `b368451`, ana dal `37e5aa5`; [son Windows CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/50319092837) 656 başarılı, 1 beklenen atlama. Kayıtlı cihaz kabulü PR’da. 14.3 kullanıcının verdiği iki açık kaynakla sınırlı; genel kaynak keşfi veya yayıncı doğrulaması bu kabulün parçası değildir.
 
 ### 15 — Dosya ve belge uzmanı
 
