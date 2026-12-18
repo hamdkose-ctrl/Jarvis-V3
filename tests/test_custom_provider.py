@@ -18,7 +18,7 @@ from jarvis.provider_catalog import provider_hub
 from jarvis.provider_http import post_json
 from jarvis.request import RequestOrigin, RequestSource
 
-URL = "https://api.runcomputer.id/v1"
+URL = "https://api.example.com/v1"
 KEY = "synthetic-test-key"
 
 
@@ -28,7 +28,7 @@ class CustomProviderTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(directory.cleanup)
         self.profile = ProfilePaths(Path(directory.name) / "profile")
         self.role = ModelClass.CODE
-        self.config = CustomAPI(self.role, URL, "deepseek-v4-pro", KEY)
+        self.config = CustomAPI(self.role, URL, "example-model", KEY)
         origin = RequestOrigin(uuid4().hex, "local", self.profile.root.name, RequestSource.TEXT)
         request = origin.create(uuid4().hex, datetime.now(timezone.utc), text="sample")
         self.call = ModelCall(request, (ModelMessage(MessageRole.USER, "sample"),),
@@ -57,7 +57,7 @@ class CustomProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(CustomAPI(self.role, URL + "/chat/completions", self.config.model,
                                    KEY).endpoint.url, URL + "/chat/completions")
 
-    async def test_runcomputer_matches_address_model_and_role(self):
+    async def test_custom_matches_address_model_and_role(self):
         response = {"model": self.config.model, "choices": [
             {"finish_reason": "stop", "message": {"role": "assistant", "content": "sample answer"}}]}
         with patch("jarvis.provider.ProfileSecrets") as vault, patch(
@@ -123,13 +123,13 @@ class CustomCLITests(unittest.TestCase):
                     "jarvis.custom_provider.getpass", return_value=KEY), patch(
                     "jarvis.custom_provider.post_json", AsyncMock()) as post:
                 self.assertEqual(invoke(["--configure-custom-api", "brain", "--api-base", URL,
-                                         "--model", "deepseek-v4-pro"]), 0)
+                                         "--model", "example-model"]), 0)
                 self.assertEqual(invoke(["--list-custom-apis"]), 0)
                 post.assert_not_awaited()
                 blobs = list((profile.root / "secrets").glob("*.dpapi"))
                 self.assertEqual(len(blobs), 1)
                 self.assertNotIn(KEY.encode(), blobs[0].read_bytes())
-                post.return_value = {"model": "deepseek-v4-pro", "choices": [{"finish_reason": "stop",
+                post.return_value = {"model": "example-model", "choices": [{"finish_reason": "stop",
                     "message": {"role": "assistant", "content": "{}"}}]}
                 with patch("sys.stdin", io.StringIO("Bana bir fikir ver.\n")):
                     self.assertEqual(invoke(["--use-custom-api", "brain"]), 1)

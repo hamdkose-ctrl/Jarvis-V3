@@ -470,7 +470,7 @@ REQUIRED_TESTS = frozenset({
     "test_boundaries.BoundaryTests.test_profile_data_is_never_a_second_permission_source",
     "test_decision.DecisionTests.test_conversation_clarification_and_direct_task_boundaries",
     "test_provider.ProviderTests.test_attempt_timeout_and_user_cancel_have_distinct_diagnostics",
-    "test_custom_provider.CustomProviderTests.test_runcomputer_matches_address_model_and_role",
+    "test_custom_provider.CustomProviderTests.test_custom_matches_address_model_and_role",
     "test_custom_provider.CustomProviderTests.test_paid_temporary_error_never_retries_or_falls_back",
     "test_custom_provider.CustomProviderTests.test_replaced_credential_cannot_leak_to_previous_endpoint",
     "test_custom_provider.CustomProviderTests.test_transport_keeps_key_out_of_argv_and_does_not_follow_redirect",

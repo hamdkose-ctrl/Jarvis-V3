@@ -147,10 +147,10 @@ gerekmiyor. Uygun aday yoksa hata verir, buluta geçmez.
 
 ### Kullanıcının özel API'si (isteğe bağlı, tek yazılı istek)
 
-İlk bağlantı türü HTTPS OpenAI uyumlu Chat Completions. Örnek: RunComputer ile
-kod görevini kaydet:
+İlk bağlantı türü HTTPS OpenAI uyumlu Chat Completions. Aşağıdaki temsili
+adres ve model yerine kendi sağlayıcının değerlerini gir:
 
-    python -m jarvis --configure-custom-api code --api-base https://api.runcomputer.id/v1 --model deepseek-v4-pro
+    python -m jarvis --configure-custom-api code --api-base https://api.example.com/v1 --model model-id
 
 Anahtar ayrı, gizli girişte alınır ve Windows kullanıcı korumasıyla şifrelenir.
 Kaydetme, listeleme ve silme sağlayıcıya istek göndermez:
