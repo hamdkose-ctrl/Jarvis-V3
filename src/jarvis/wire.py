@@ -11,7 +11,7 @@ from enum import StrEnum
 import json
 
 from .capability import (
-    ArgumentSpec, Capability, CapabilityCard, CapabilityHub, EffectKind, ValueKind,
+    ArgumentSpec, Capability, CapabilityCard, CapabilityHub, EffectKind,
 )
 from .decision import (
     ActionProposal, Argument, BrainDecision, DecisionKind, ExpertProposal,

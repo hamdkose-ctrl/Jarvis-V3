@@ -437,7 +437,7 @@ class Memory:
                 if entry.reference_kind != reference_kind:
                     raise ValueError("conflicting open question")
                 return entry
-            cursor = db.execute(
+            db.execute(
                 "INSERT INTO questions (conversation_id, request_id, reference_kind, asked_at) "
                 "VALUES (?, ?, ?, ?)", (conversation_id, request_id, reference_kind, asked_at.isoformat()))
             return OpenQuestion(conversation_id, request_id, reference_kind, asked_at, None)

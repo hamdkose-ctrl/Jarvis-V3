@@ -5,7 +5,6 @@ import asyncio
 import errno
 import getpass
 import json
-import os
 import sqlite3
 import sys
 import warnings
