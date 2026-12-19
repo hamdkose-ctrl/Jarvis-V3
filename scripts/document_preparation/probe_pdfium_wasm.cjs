@@ -4,13 +4,14 @@ const {createHash} = require('node:crypto');
 const WASM_LENGTH = 5298237;
 const WASM_SHA256 = 'beeaf5bbff216d555fecec7cd486072838c4632a2272d31b52ef1fd05008fe7c';
 
-function readPdfPage(moduleBytes, input, page) {
+const PDF_SEARCH_INPUT_BUDGET = 2 * 1024 * 1024;
+
+function withPdf(moduleBytes, input, byteBudget, use) {
     if (!Buffer.isBuffer(moduleBytes) || moduleBytes.length !== WASM_LENGTH ||
         createHash('sha256').update(moduleBytes).digest('hex') !== WASM_SHA256) {
         throw Error('unverified_pdfium_module');
     }
-    if (!Buffer.isBuffer(input) || input.length < 1 || input.length > 65536 ||
-        !Number.isSafeInteger(page) || page < 1 || page > 100) {
+    if (!Buffer.isBuffer(input) || input.length < 1 || input.length > byteBudget) {
         throw Error('invalid_pdf_preview_input');
     }
 
@@ -44,7 +45,7 @@ function readPdfPage(moduleBytes, input, page) {
     const malloc = e.malloc || e._malloc;
     const free = e.free || e._free;
     e.FPDF_InitLibrary();
-    let ptr, doc, handle, textHandle;
+    let ptr, doc;
     try {
         ptr = malloc(input.length);
         if (!ptr) throw Error('pdf_preview_allocation_failed');
@@ -52,27 +53,90 @@ function readPdfPage(moduleBytes, input, page) {
         doc = e.FPDF_LoadMemDocument(ptr, input.length, 0);
         if (!doc) throw Error('pdf_preview_unreadable');
         const pageCount = e.FPDF_GetPageCount(doc);
-        if (page > pageCount) throw Error('pdf_preview_page_unavailable');
-        handle = e.FPDF_LoadPage(doc, page - 1);
-        if (!handle) throw Error('pdf_preview_page_unavailable');
-        textHandle = e.FPDFText_LoadPage(handle);
-        if (!textHandle) throw Error('pdf_preview_text_unavailable');
-        const count = e.FPDFText_CountChars(textHandle);
-        if (count < 0 || count > 4096) throw Error('pdf_preview_text_unavailable');
-        const text = Array.from({length: count}, (_, index) =>
-            String.fromCodePoint(e.FPDFText_GetUnicode(textHandle, index))).join('');
-        if (Buffer.byteLength(text, 'utf8') > 16384) throw Error('pdf_preview_text_too_large');
-        return {page, pageCount, text, hostCallsRefused: [...blocked], memoryBytes: e.memory.buffer.byteLength};
+        if (!Number.isSafeInteger(pageCount) || pageCount < 1) throw Error('pdf_preview_unreadable');
+        return use(e, doc, pageCount, blocked);
     } finally {
-        if (textHandle) e.FPDFText_ClosePage(textHandle);
-        if (handle) e.FPDF_ClosePage(handle);
         if (doc) e.FPDF_CloseDocument(doc);
         if (ptr) free(ptr);
         e.FPDF_DestroyLibrary();
     }
 }
 
-module.exports = {readPdfPage};
+function readPage(e, doc, page, maxChars) {
+    const handle = e.FPDF_LoadPage(doc, page - 1);
+    if (!handle) throw Error('pdf_preview_page_unavailable');
+    let textHandle;
+    try {
+        textHandle = e.FPDFText_LoadPage(handle);
+        if (!textHandle) throw Error('pdf_preview_text_unavailable');
+        const count = e.FPDFText_CountChars(textHandle);
+        if (count < 0 || count > maxChars) return null;
+        return Array.from({length: count}, (_, index) =>
+            String.fromCodePoint(e.FPDFText_GetUnicode(textHandle, index))).join('');
+    } finally {
+        if (textHandle) e.FPDFText_ClosePage(textHandle);
+        e.FPDF_ClosePage(handle);
+    }
+}
+
+function readPdfPage(moduleBytes, input, page) {
+    if (!Number.isSafeInteger(page) || page < 1 || page > 100) throw Error('invalid_pdf_preview_input');
+    return withPdf(moduleBytes, input, 65536, (e, doc, pageCount, blocked) => {
+        if (page > pageCount) throw Error('pdf_preview_page_unavailable');
+        const text = readPage(e, doc, page, 4096);
+        if (text === null) throw Error('pdf_preview_text_unavailable');
+        if (Buffer.byteLength(text, 'utf8') > 16384) throw Error('pdf_preview_text_too_large');
+        return {page, pageCount, text, hostCallsRefused: [...blocked], memoryBytes: e.memory.buffer.byteLength};
+    });
+}
+
+function searchKey(text) {
+    return text.normalize('NFC').toLowerCase().replace(/i\u0307/g, 'i').replace(/\u0131/g, 'i');
+}
+
+function searchPdfText(moduleBytes, input, query) {
+    if (typeof query !== 'string' || query.trim() !== query || Array.from(query).length > 160 ||
+        !query || /[\p{C}\p{Zl}\p{Zp}]/u.test(query)) throw Error('invalid_pdf_search_query');
+    const needle = searchKey(query);
+    return withPdf(moduleBytes, input, PDF_SEARCH_INPUT_BUDGET, (e, doc, pageCount) => {
+        if (pageCount > 64) throw Error('pdf_search_page_budget_exceeded');
+        const matches = [];
+        let unsearchedPages = 0;
+        let moreMatches = false;
+        for (let page = 1; page <= pageCount; page++) {
+            const text = readPage(e, doc, page, 16384);
+            if (!text || !text.trim()) {
+                unsearchedPages++;
+                continue;
+            }
+            let hitWithoutExcerpt = false;
+            let matched = false;
+            for (const raw of text.split(/\r\n|[\r\n\u2028\u2029]/u)) {
+                const line = raw.trim();
+                const at = searchKey(line).indexOf(needle);
+                if (at < 0) continue;
+                // Keep a short contiguous quote from the original page, not normalized text.
+                let start = Math.max(0, at - 32);
+                let end = Math.min(line.length, start + 240);
+                if (/[\uDC00-\uDFFF]/u.test(line.charAt(start))) start--;
+                if (/[\uD800-\uDBFF]/u.test(line.charAt(end - 1))) end++;
+                const excerpt = line.slice(start, end).trim();
+                if (!searchKey(excerpt).includes(needle) || /[\p{C}]/u.test(excerpt)) {
+                    hitWithoutExcerpt = true;
+                    continue;
+                }
+                if (matches.length === 12) moreMatches = true;
+                else matches.push({location: 'page:' + page, kind: 'text', text: excerpt});
+                matched = true;
+                break;
+            }
+            if (hitWithoutExcerpt && !matched) unsearchedPages++;
+        }
+        return {matches, pageCount, unsearchedPages, moreMatches};
+    });
+}
+
+module.exports = {readPdfPage, searchPdfText, PDF_SEARCH_INPUT_BUDGET};
 
 function pdf(){
  const objs=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << /Font << /F1 5 0 R >> >> /Contents 7 0 R >>','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];

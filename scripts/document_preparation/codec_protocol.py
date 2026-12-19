@@ -34,7 +34,7 @@ def _unique(pairs):
     return result
 
 
-def decode_response(raw, *, source_digest, output_budget, value_budget, character_budget):
+def decode_response(raw, *, source_digest, output_budget, value_budget, character_budget, allow_empty=False):
     if any(type(n) is not int or n <= 0 for n in
            (output_budget, value_budget, character_budget)):
         raise ProbeProtocolError("invalid_output_budget")
@@ -50,7 +50,7 @@ def decode_response(raw, *, source_digest, output_budget, value_budget, characte
             or value["source_sha256"] != source_digest):
         raise ProbeProtocolError("response_source_mismatch")
     rows, limitations = value["values"], value["limitations"]
-    if (not isinstance(rows, list) or not rows or len(rows) > value_budget
+    if (not isinstance(rows, list) or (not rows and not allow_empty) or len(rows) > value_budget
             or not isinstance(limitations, list)
             or any(not isinstance(item, str) or not item for item in limitations)):
         raise ProbeProtocolError("invalid_child_response")

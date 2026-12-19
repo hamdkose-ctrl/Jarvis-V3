@@ -1,0 +1,107 @@
+"""Acceptance of bounded, opt-in selected-PDF search on generated fixtures."""
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from jarvis.file_documents import FileObservationError
+import wasm_preview_session as preview
+
+NODE = os.environ.get("JARVIS_FIXTURE_NODE")
+ASSETS = os.environ.get("JARVIS_FIXTURE_ASSETS")
+
+
+def make_pdf(path, lines, *, padding=70000):
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+    writer = PdfWriter()
+    font = DictionaryObject({
+        NameObject("/Type"): NameObject("/Font"),
+        NameObject("/Subtype"): NameObject("/Type1"),
+        NameObject("/BaseFont"): NameObject("/Helvetica"),
+        NameObject("/Encoding"): NameObject("/WinAnsiEncoding"),
+    })
+    for text in lines:
+        page = writer.add_blank_page(595, 842)
+        if text is None:
+            continue
+        page[NameObject("/Resources")] = DictionaryObject({
+            NameObject("/Font"): DictionaryObject({NameObject("/F1"): writer._add_object(font)}),
+        })
+        stream = DecodedStreamObject()
+        stream.set_data(("BT /F1 12 Tf 20 700 Td (" + text + ") Tj ET").encode("cp1252"))
+        page[NameObject("/Contents")] = writer._add_object(stream)
+    writer.add_metadata({"/Title": "A" * padding})
+    with path.open("wb") as output:
+        writer.write(output)
+    from pypdf import PdfReader
+    readback = PdfReader(path)
+    for i, expected in enumerate(lines):
+        assert readback.pages[i].extract_text() == (expected or "")
+
+
+@unittest.skipUnless(os.name == "nt" and NODE and ASSETS, "verified Windows fixture assets required")
+class SelectedPdfSearchTests(unittest.TestCase):
+    def search(self, selection, query):
+        return preview.search_pdf_fixture(NODE, ASSETS, selection, query)
+
+    def test_large_pdf_returns_exact_page_and_excerpt_and_marks_unreadable_text(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp).resolve() / "spec.pdf"
+            make_pdf(path, ["General conditions", "4.2 Pressure test: hold for 30 minutes.", None,
+                            "5.1 Ölçüm belgesi"])
+            self.assertGreater(path.stat().st_size, 65536)
+            before = path.read_bytes()
+            selection = preview.observe_read_candidate(path)
+            result = self.search(selection, "pREssure TEST")
+            self.assertEqual([(m.location, m.text) for m in result.matches],
+                             [("page:2", "4.2 Pressure test: hold for 30 minutes.")])
+            self.assertEqual((result.page_count, result.unsearched_pages, result.more_matches), (4, 1, False))
+            translated_case = self.search(selection, "ÖLÇÜM")
+            self.assertEqual([(m.location, m.text) for m in translated_case.matches],
+                             [("page:4", "5.1 Ölçüm belgesi")])
+            no_match = self.search(selection, "no such clause")
+            self.assertEqual((no_match.matches, no_match.unsearched_pages), ((), 1))
+            self.assertEqual(path.read_bytes(), before)
+
+    def test_existing_single_page_preview_still_works_with_real_pdf(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp).resolve() / "small.pdf"
+            make_pdf(path, ["First page", "Only page two"], padding=1)
+            reader = preview.synthetic_preview(NODE, ASSETS, pdf_page=2,
+                                               xlsx_sheet="Sheet", xlsx_range=(1, 1, 1, 1))
+            self.assertEqual(reader.select(path).read(), "page:2: Only page two")
+
+    def test_same_byte_replacement_after_child_read_is_rejected(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            path = root / "spec.pdf"
+            make_pdf(path, ["Pressure test"])
+            selection = preview.observe_read_candidate(path)
+            original = preview.run_job
+
+            def replace_after_read(*args, **kwargs):
+                code = original(*args, **kwargs)
+                if code == 0:
+                    replacement = root / "new.pdf"
+                    replacement.write_bytes(path.read_bytes())
+                    replacement.replace(path)
+                return code
+
+            with patch.object(preview, "run_job", side_effect=replace_after_read):
+                with self.assertRaisesRegex(FileObservationError, "selection_changed"):
+                    self.search(selection, "Pressure test")
+
+    def test_rejects_corrupt_pdf_and_caps_match_count(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp).resolve() / "spec.pdf"
+            path.write_bytes(b"not a PDF")
+            with self.assertRaisesRegex(FileObservationError, "preview_child_failed"):
+                self.search(preview.observe_read_candidate(path), "Pressure test")
+            make_pdf(path, ["Pressure test"] * 14)
+            result = self.search(preview.observe_read_candidate(path), "pressure test")
+            self.assertEqual(len(result.matches), 12)
+            self.assertEqual(result.page_count, 14)
+            self.assertTrue(result.more_matches)

@@ -147,3 +147,16 @@ model](https://nodejs.org/api/permissions.html), exact file paths, and no networ
 grant. This is defense in depth for trusted host code, not an OS sandbox. To run
 the loopback and out-of-scope file regression, provide the exact Windows
 `node.exe` path in `JARVIS_FIXTURE_NODE` while running the developer tests.
+
+### Selected PDF search (developer fixtures only)
+
+Use the pinned local PDFium WASM assets and the same restricted Windows child.
+The fixture search accepts one selected PDF up to 2 MiB and 64 pages. It searches
+one literal phrase within searchable lines, shows up to 12 matching pages with
+one original excerpt per page, and reports skipped pages and excess matches.
+Textless or over-budget pages are not searched; no OCR, model call, folder
+scan, or normal Jarvis launcher integration is performed. Do not interpret a
+partial no-match as absence. This is not production security or UI acceptance.
+
+The Windows fixture test is test_pdf_search.py, run with the existing
+JARVIS_FIXTURE_NODE and JARVIS_FIXTURE_ASSETS variables and test dependencies.
