@@ -4,6 +4,7 @@ These functions do not perform changes, grant permission or commit success.
 The Core-bound Windows adapter must hold verified handles and a live lease,
 record intent before the physical call, and validate the actual result.
 """
+from bisect import bisect_right
 from dataclasses import dataclass, field
 from hashlib import sha256
 from pathlib import Path
@@ -181,6 +182,32 @@ def _selected_folder_inventory(folder):
     return checked_folder_inventory(folder)
 
 
+def _first_search_line(text, query, *, wrapped):
+    lines = text.splitlines()
+    if not wrapped:
+        return next((number for number, line in enumerate(lines, 1)
+                     if query in local_search_key(line)), None)
+
+    # Match literal text across adjacent non-empty lines of one plain-text
+    # paragraph and map the normalized match back to its physical start line.
+    query = " ".join(query.split())
+    parts, origins, length = [], [], 0
+    for number, line in enumerate([*lines, ""], 1):
+        part = " ".join(local_search_key(line).split())
+        if part:
+            origins.append((length, number))
+            parts.append(part)
+            length += len(part) + 1
+        elif parts:
+            match = " ".join(parts).find(query)
+            if match >= 0:
+                return origins[bisect_right(origins, (match, number)) - 1][1]
+            parts.clear()
+            origins.clear()
+            length = 0
+    return None
+
+
 def read_folder_search(request):
     """Search first-level UTF-8 previews, returning only names and first line numbers."""
     if not isinstance(request, FolderContentSearch):
@@ -201,10 +228,9 @@ def read_folder_search(request):
             skipped += 1
             continue
         read += 1
-        for number, line in enumerate(text.splitlines(), 1):
-            if request.query in local_search_key(line):
-                rows.append(f"{selection.label} (satır {number})")
-                break
+        number = _first_search_line(text, request.query, wrapped=file.path.suffix.casefold() == ".txt")
+        if number is not None:
+            rows.append(f"{selection.label} (satır {number})")
     if select_folder_preview(request.folder.path) != request.folder:
         raise FileObservationError("selected_folder_changed")
     result = "\n".join((f"{len(rows)} eşleşen dosya, {read} okunan dosya, {skipped} atlanan öğe.", *rows))

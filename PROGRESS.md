@@ -12,6 +12,8 @@
 
 ## Aktif kart - 15.1 Dosya ve Belge uzmanı (18 Aralık 2026, yerel aday)
 
+- 15.1 Selected-folder plain-text search now finds a literal phrase split across nonblank lines and reports the physical starting line. Blank paragraph breaks and CSV record breaks remain boundaries. Windows: 9 focused tests and normal desktop button accepted with synthetic files, no model, source unchanged; structured readers remain closed.
+
 - 15.2 Normal desktop CSV export: the locked documents extra enables the existing converter without enabling structured inputs. Fresh Windows environments verified base disabled and optional converter enabled, normal save and exact readback, unchanged source and no model call. Four focused checks passed; previous full Windows suite: 769 run, 768 passed, one expected skip. No CI, push or merge.
 
 - 15.2 CSV mixed separators: a file with inconsistent widths under both dialects previously saved a misleading workbook. The shared reader now rejects it without writing and retains valid comma CSV with a literal semicolon in a header. Windows: 9/9 export regressions; full suite 767 run, 766 passed, one expected skip, exit 0. CSV export still developer-only; no isolation, startup, CI, push or merge change.

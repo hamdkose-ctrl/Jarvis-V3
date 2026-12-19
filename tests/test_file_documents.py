@@ -36,6 +36,20 @@ class FileDocumentTests(unittest.TestCase):
         self.assertNotIn("nested.txt", result)
         self.assertNotIn("plain.md", result)
 
+    def test_plain_text_search_finds_wrapped_clause_without_crossing_paragraphs_or_csv_rows(self):
+        from jarvis.file_changes import read_folder_search, select_folder_search
+
+        raw = b"Title\r\n7.3 Su gecirmez\r\n   membran duvar\r\n dibinde 15 cm.\r\n"
+        target = self.make("sartname.txt", raw)
+        self.make("different-paragraph.txt", b"Su gecirmez\n  \nmembran duvar dibinde")
+        self.make("different-record.csv", b"Su gecirmez\nmembran duvar dibinde")
+        result = read_folder_search(select_folder_search(self.root, "su gecirmez membran duvar dibinde"))
+        self.assertIn("sartname.txt (sat\u0131r 2)", result)
+        self.assertNotIn("different-paragraph.txt", result)
+        self.assertNotIn("different-record.csv", result)
+        self.assertNotIn("15 cm", result)
+        self.assertEqual(target.read_bytes(), raw)
+
     def test_csv_cells_and_digest(self):
         raw = 'ad,değer\r\n"iki\nsatır",12\r\n'.encode()
         path = self.make("tablo.csv", raw)
