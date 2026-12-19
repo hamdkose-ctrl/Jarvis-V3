@@ -52,10 +52,10 @@ def _preview_rows(node, assets, kind, data, selector, *, query=None):
         with staging_directory() as root:
             (root / "input.bin").write_bytes(data)
             (root / (kind + ".wasm")).write_bytes(module)
-            readable = (HERE / "wasm_preview_child.cjs", HERE / "probe_pdfium_wasm.cjs",
-                        HERE / "probe_xlsx_wasm.cjs", root / "input.bin", root / (kind + ".wasm"))
-            if kind == "docx":
-                readable += (HERE / "probe_docx_wasm.cjs",)
+            parser = {"pdf": "probe_pdfium_wasm.cjs", "xlsx": "probe_xlsx_wasm.cjs",
+                      "docx": "probe_docx_wasm.cjs"}[kind]
+            readable = (HERE / "wasm_preview_child.cjs", HERE / parser,
+                        root / "input.bin", root / (kind + ".wasm"))
             if query is not None:
                 query_file = root / "query.txt"
                 query_file.write_bytes(query)

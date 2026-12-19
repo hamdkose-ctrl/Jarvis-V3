@@ -5,11 +5,36 @@ import pathlib
 import socket
 import tempfile
 import unittest
+from unittest.mock import patch
+
+from jarvis.file_documents import FileObservationError
+import wasm_preview_session as preview
 
 from windows_job_probe import run_job
 
 
 class NodePreviewPermissionsTests(unittest.TestCase):
+    def test_reader_is_only_granted_its_own_parser_script(self):
+        cases = (
+            ("pdf", ("2",), {}),
+            ("pdf", (), {"query": b"clause"}),
+            ("xlsx", ("Sales", "1", "1", "1", "1"), {}),
+            ("docx", (), {}),
+        )
+        for kind, selectors, options in cases:
+            with self.subTest(kind=kind, options=options), tempfile.TemporaryDirectory() as t:
+                root = pathlib.Path(t).resolve()
+                with patch.object(preview, "_verified_module", return_value=b"fixture module"), \
+                     patch.object(preview, "run_job", return_value=1) as launch:
+                    with self.assertRaisesRegex(FileObservationError, "preview_child_failed"):
+                        preview._preview_rows(root / "node.exe", root, kind, b"fixture", selectors, **options)
+                args = launch.call_args.args[1]
+                scripts = {pathlib.Path(arg.split("=", 1)[1]).name for arg in args
+                           if arg.startswith("--allow-fs-read=") and arg.endswith(".cjs")}
+                expect = {"pdf": "probe_pdfium_wasm.cjs", "xlsx": "probe_xlsx_wasm.cjs",
+                          "docx": "probe_docx_wasm.cjs"}
+                self.assertEqual(scripts, {"wasm_preview_child.cjs", expect[kind]})
+
     @unittest.skipUnless(os.name == "nt" and os.environ.get("JARVIS_FIXTURE_NODE"),
                          "explicit developer Windows Node 26.7+ required")
     def test_unrelated_files_and_live_loopback_are_denied(self):

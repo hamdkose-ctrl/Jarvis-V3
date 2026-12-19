@@ -12,6 +12,8 @@
 
 ## Aktif kart - 15.1 Dosya ve Belge uzmanı (18 Aralık 2026, yerel aday)
 
+- 15.2 Reader least privilege: PDF (including search), Excel and Word no longer grant each other parser-script reads. Four mode checks were RED before and GREEN after; 10 focused Windows checks, actual Excel Energy!D7=137, and separate source-built Word 2/2 passed. Normal unittest suite: 762 run, 761 passed, 1 expected skip, exit 0. The Node guard rejected an unrelated fixture read/write and a live loopback request; this is not OS AppContainer/WFP proof. The read-only host loopback exemption query returned access denied in the sandbox, not an empty exemption list. Product start unchanged; no CI, push or merge.
+
 - 15.2 Word source build: independent cloud build of fe715cf using Rust 1.88.0 and wasm-bindgen 0.2.126; clean offline rebuild was byte-identical (ba9ed4ac). Resolved WASM runtime graph 61 packages; private fixture archive verified 137 notice hashes. Actual Windows developer host 2/2 with isolated digest substitution; source locations, malformed/stale file rejection, and test-only enablement passed. Built asset differs from npm, no production pin or normal startup change. OS isolation, ordinary PC acceptance, CI and merge remain open.
 
 - 15.2 Word source trace: npm gitHead resolves to upstream fe715cf with the root MIT license, a Rust lockfile and exact MIT license sources for the EMF/WMF dependencies. The checked-in npm version is rc0 while the archive is rc1; metadata is not build provenance. A pinned source build with the WASM-target dependency/license inventory is still needed; no Rust toolchain was available on this PC, and none was installed. Documentation only; isolation, normal launch, CI and merge remain open.

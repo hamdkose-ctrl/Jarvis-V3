@@ -4,8 +4,6 @@
 
 const fs = require('node:fs');
 const {createHash} = require('node:crypto');
-const {readPdfPage, searchPdfText, PDF_SEARCH_INPUT_BUDGET} = require('./probe_pdfium_wasm.cjs');
-const {readWorkbookCells} = require('./probe_xlsx_wasm.cjs');
 
 function boundedRead(name, maxBytes) {
   const fd = fs.openSync(name, 'r');
@@ -39,22 +37,24 @@ function main([kind, ...selector]) {
       !process.permission || process.permission.has('net')) {
     throw Error('restricted_preview_runtime_required');
   }
-  const document = boundedRead('input.bin', kind === 'pdf-search' ? PDF_SEARCH_INPUT_BUDGET : 65536);
+  const pdf = (kind === 'pdf' || kind === 'pdf-search') ? require('./probe_pdfium_wasm.cjs') : null;
+  const document = boundedRead('input.bin', kind === 'pdf-search' ? pdf.PDF_SEARCH_INPUT_BUDGET : 65536);
   let rows;
   const limitations = [];
   if (kind === 'pdf-search' && selector.length === 0) {
     const query = boundedRead('query.txt', 640);
-    const result = searchPdfText(boundedRead('pdf.wasm', 8 * 1024 * 1024), document,
+    const result = pdf.searchPdfText(boundedRead('pdf.wasm', 8 * 1024 * 1024), document,
       new TextDecoder('utf-8', {fatal: true}).decode(query));
     rows = result.matches;
     limitations.push('query:' + createHash('sha256').update(query).digest('hex'),
       'pages:' + result.pageCount, 'unsearched:' + result.unsearchedPages);
     if (result.moreMatches) limitations.push('more_matches');
   } else if (kind === 'pdf' && selector.length === 1) {
-    const result = readPdfPage(boundedRead('pdf.wasm', 8 * 1024 * 1024), document, Number(selector[0]));
+    const result = pdf.readPdfPage(boundedRead('pdf.wasm', 8 * 1024 * 1024), document, Number(selector[0]));
     rows = [{location: 'page:' + result.page, text: result.text, kind: 'text'}];
     if (result.text.length === 0) limitations.push('pdf_selected_page_no_text');
   } else if (kind === 'xlsx' && selector.length === 5) {
+    const {readWorkbookCells} = require('./probe_xlsx_wasm.cjs');
     const [sheet, firstRow, firstColumn, lastRow, lastColumn] = selector;
     const result = readWorkbookCells(boundedRead('xlsx.wasm', 8 * 1024 * 1024), document, sheet, {
       firstRow: Number(firstRow), firstColumn: Number(firstColumn), lastRow: Number(lastRow),
