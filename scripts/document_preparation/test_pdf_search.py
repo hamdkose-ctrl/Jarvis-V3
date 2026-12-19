@@ -147,15 +147,29 @@ class SelectedPdfSearchTests(unittest.TestCase):
 
     def test_page_budget_never_turns_unsearched_tail_into_no_match(self):
         with TemporaryDirectory() as tmp:
-            path = Path(tmp).resolve() / "long-spec.pdf"
-            make_pdf(path, [None] * 63 + ["8.1 Calibration log."])
-            result = self.search(preview.observe_read_candidate(path), "calibration log")
+            root = Path(tmp).resolve()
+            path = root / "sartname.pdf"
+            other = root / "sartname-eski.pdf"
+            pages = ["Teknik belge", "Belge dizini"] + ["Genel notlar"] * 62
+            pages[7] = "2.1 Depolama: Ge\u00e7ici koruyucu \u00f6rt\u00fc kullan."
+            quote = "7.3 Su ge\u00e7irmez membran duvar dibinde 15 cm y\u00fckseltilir."
+            pages[63] = quote
+            make_pdf(path, pages)
+            make_pdf(other, [quote.replace("15 cm", "5 cm")])
+            before = (path.read_bytes(), other.read_bytes())
+            selection = preview.observe_read_candidate(path)
+            result = self.search(selection, "7.3")
             self.assertEqual([(row.location, row.text) for row in result.matches],
-                             [("page:64", "8.1 Calibration log.")])
-            self.assertEqual((result.page_count, result.unsearched_pages), (64, 63))
-            make_pdf(path, [None] * 64 + ["8.1 Calibration log."])
+                             [("page:64", quote)])
+            self.assertEqual((result.page_count, result.unsearched_pages, result.more_matches),
+                             (64, 0, False))
+            other_quote = self.search(selection, "dibinde 5 cm")
+            self.assertEqual(other_quote.matches, ())
+            self.assertEqual((path.read_bytes(), other.read_bytes()), before)
+
+            make_pdf(path, [*pages, "Ek A: membran kontrol tutanagi."])
             with self.assertRaisesRegex(FileObservationError, "preview_child_failed"):
-                self.search(preview.observe_read_candidate(path), "calibration log")
+                self.search(preview.observe_read_candidate(path), "7.3")
 
     def test_rejects_corrupt_pdf_and_caps_match_count(self):
         with TemporaryDirectory() as tmp:
