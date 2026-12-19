@@ -244,6 +244,38 @@ def read_selected_bytes(selection, *, byte_budget):
     return raw
 
 
+def _read_csv_rows(text):
+    def records(delimiter):
+        return list(csv.reader(io.StringIO(text, newline=""), delimiter=delimiter, strict=True))
+
+    if ";" not in text:
+        return records(",")
+
+    try:
+        comma = records(",")
+    except csv.Error:
+        comma = None
+    try:
+        semicolon = records(";")
+    except csv.Error:
+        semicolon = None
+
+    semi_nonempty = [row for row in (semicolon or ()) if row]
+    if semi_nonempty and len(semi_nonempty[0]) > 1:
+        width = len(semi_nonempty[0])
+        comma_header = next((row for row in (comma or ()) if row), ())
+        if len(semi_nonempty) > 1 and all(len(row) == width for row in semi_nonempty):
+            if len(comma_header) > 1:
+                raise FileObservationError("ambiguous_csv_delimiter")
+            return semicolon
+        if len(comma_header) < 2:
+            raise FileObservationError("ambiguous_csv_delimiter")
+
+    if comma is None:
+        raise FileObservationError("unreadable_text")
+    return comma
+
+
 def read_document(selection, *, byte_budget, structured_limits=None):
     """Read exactly the selected version within a caller-supplied byte budget."""
     if not isinstance(selection, SelectedFile):
@@ -264,7 +296,7 @@ def read_document(selection, *, byte_budget, structured_limits=None):
     try:
         text = raw.decode("utf-8-sig", errors="strict")
         if suffix == ".csv":
-            rows = csv.reader(io.StringIO(text, newline=""), strict=True)
+            rows = _read_csv_rows(text)
             values = tuple(SourceValue(f"record:{row_no}:column:{col_no}", value)
                            for row_no, row in enumerate(rows, 1)
                            for col_no, value in enumerate(row or [""], 1))

@@ -73,6 +73,36 @@ class ExportDeliveryTests(unittest.TestCase):
             book.close()
         self.assertEqual(path.read_bytes(),raw)
 
+    def test_semicolon_csv_preserves_decimal_comma_and_exact_cells(self):
+        try:
+            from openpyxl import load_workbook
+        except ImportError:
+            self.skipTest("developer workbook codec is optional")
+        raw = 'Ad;Miktar;Not\r\n0012;12,50;"a;b"\r\n'.encode("utf-8-sig")
+        source = self.root / "source.csv"
+        source.write_bytes(raw)
+        target = self.root / "report.xlsx"
+        chosen = prepare_selected_export(select_text_preview(source), target)
+        saved = save_selected_export(chosen, admit=lambda path: path == str(target))
+        self.assertEqual(reopen_selected_export(saved), target.read_bytes())
+        book = load_workbook(target, keep_links=False)
+        try:
+            self.assertEqual(list(book["CSV"].values), [("Ad", "Miktar", "Not"), ("0012", "12,50", "a;b")])
+        finally:
+            book.close()
+        self.assertEqual(source.read_bytes(), raw)
+
+    def test_ambiguous_csv_dialects_never_write_a_workbook(self):
+        source = self.root / "ambiguous.csv"
+        raw = b"a,b;c\nd,e;f\n"
+        source.write_bytes(raw)
+        target = self.root / "report.xlsx"
+        with self.assertRaisesRegex(FileObservationError, "ambiguous_csv_delimiter"):
+            chosen = prepare_selected_export(select_text_preview(source), target)
+            save_selected_export(chosen, admit=lambda _path: True)
+        self.assertFalse(target.exists())
+        self.assertEqual(source.read_bytes(), raw)
+
     def test_structured_preview_rejects_selection_replaced_during_read(self):
         path=self.root/"selected.pdf"
         raw=b"fixture page bytes"
