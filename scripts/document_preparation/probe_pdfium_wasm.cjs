@@ -94,6 +94,24 @@ function searchKey(text) {
     return text.normalize('NFC').toLowerCase().replace(/i\u0307/g, 'i').replace(/\u0131/g, 'i');
 }
 
+function* matchingLines(lines, needle) {
+    // Prefer a single extracted line before looking for an adjacent line wrap.
+    for (const line of lines) {
+        const at = searchKey(line).indexOf(needle);
+        if (at >= 0) yield {line, at};
+    }
+    if (!needle.includes(' ')) return;
+    for (let i = 1; i < lines.length; i++) {
+        const left = lines[i - 1];
+        const right = lines[i];
+        if (!left || !right) continue;
+        const leftKey = searchKey(left);
+        const boundary = leftKey.length;
+        const at = (leftKey + ' ' + searchKey(right)).indexOf(needle, Math.max(0, boundary - needle.length + 2));
+        if (at >= 0 && at < boundary) yield {line: left + ' ' + right, at};
+    }
+}
+
 function searchPdfText(moduleBytes, input, query) {
     if (typeof query !== 'string' || query.trim() !== query || Array.from(query).length > 160 ||
         !query || /[\p{C}\p{Zl}\p{Zp}]/u.test(query)) throw Error('invalid_pdf_search_query');
@@ -111,11 +129,9 @@ function searchPdfText(moduleBytes, input, query) {
             }
             let hitWithoutExcerpt = false;
             let matched = false;
-            for (const raw of text.split(/\r\n|[\r\n\u2028\u2029]/u)) {
-                const line = raw.trim();
-                const at = searchKey(line).indexOf(needle);
-                if (at < 0) continue;
-                // Keep a short contiguous quote from the original page, not normalized text.
+            const lines = text.split(/\r\n|[\r\n\u2028\u2029]/u).map(line => line.trim());
+            for (const {line, at} of matchingLines(lines, needle)) {
+                // Preserve the extracted wording. A matched line break is displayed as a space.
                 let start = Math.max(0, at - 32);
                 let end = Math.min(line.length, start + 240);
                 if (/[\uDC00-\uDFFF]/u.test(line.charAt(start))) start--;

@@ -31,7 +31,9 @@ def make_pdf(path, lines, *, padding=70000):
             NameObject("/Font"): DictionaryObject({NameObject("/F1"): writer._add_object(font)}),
         })
         stream = DecodedStreamObject()
-        stream.set_data(("BT /F1 12 Tf 20 700 Td (" + text + ") Tj ET").encode("cp1252"))
+        rows = text.split("\n")
+        commands = " Tj 0 -16 Td ".join(f"({row})" for row in rows)
+        stream.set_data(("BT /F1 12 Tf 20 700 Td " + commands + " Tj ET").encode("cp1252"))
         page[NameObject("/Contents")] = writer._add_object(stream)
     writer.add_metadata({"/Title": "A" * padding})
     with path.open("wb") as output:
@@ -65,6 +67,15 @@ class SelectedPdfSearchTests(unittest.TestCase):
             no_match = self.search(selection, "no such clause")
             self.assertEqual((no_match.matches, no_match.unsearched_pages), ((), 1))
             self.assertEqual(path.read_bytes(), before)
+
+    def test_phrase_wraps_on_same_page_but_never_crosses_to_next_page(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp).resolve() / "wrapped-spec.pdf"
+            make_pdf(path, ["Pressure", "test log", "4.2 Pressure\n   test: hold for 30 minutes."])
+            result = self.search(preview.observe_read_candidate(path), "pressure test")
+            self.assertEqual([(m.location, m.text) for m in result.matches],
+                             [("page:3", "4.2 Pressure test: hold for 30 minutes.")])
+            self.assertEqual(result.unsearched_pages, 0)
 
     def test_existing_single_page_preview_still_works_with_real_pdf(self):
         with TemporaryDirectory() as tmp:
