@@ -89,6 +89,38 @@ still unaccepted. No automatic language/engine download is added to Jarvis.
 
 ### AppContainer negative-control experiment (explicit Windows setup)
 
+
+#### Stage 15.2 release-evidence handoff
+
+Use a disposable Windows test host with **existing** diagnostic access. If
+the scoped Security query is not available, stop before creating any profile
+or running the network fixture. Do not enable audits, add exemptions, change
+firewall policy, or use a user or employer PC as a substitute. Use generated
+files and a disposable listener on loopback only.
+
+1. Freeze the candidate commit and verify the existing signed executable and
+   parser assets. Record the commit, Windows build and verifier versions.
+2. The Python negative-control script below checks the mechanism only. For
+   release evidence, run the **actual proposed reader executable and launch
+   path**. Verify the suspended token's AppContainer SID and zero capabilities
+   before resume. Keep the real reader's read/write/time limits in place.
+3. Use the same executable and one synthetic listener for the OS-only
+   contrast; an unrestricted control must connect before and after the
+   contained attempt. Do not use a guest-language permission error to assert
+   a Windows denial. Do not send any real documents or open a network service
+   outside loopback.
+4. Match the Windows denial to the probe PID, executable, TCP direction,
+   destination and short time interval. Inspect
+   [Filter Origin](https://learn.microsoft.com/en-us/windows/security/operating-system-security/network-security/windows-firewall/filter-origin-documentation#appcontainer-loopback)
+   to distinguish the AppContainer loopback filter from an unrelated rule.
+   The development probe's five booleans alone do **not** establish the
+   filter origin or prove the released executable used the same protection.
+   Keep only the redacted conclusion, relevant record ID and match outcome.
+5. A timeout, unavailable log, unmatched filter origin or failed baseline
+   keeps the release gate closed. Even after a confirmed block, complete
+   the normal Jarvis document flow and separate CI acceptance before release.
+
+
 Optional `--audit-security-log` is read-only. It tries to correlate an already
 recorded [Windows Security event 5157](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-5157)
 with the exact child PID, mapped native image path, outbound TCP loopback
