@@ -6,6 +6,7 @@ requires-python = ">=3.14,<3.15"
 dependencies = []
 
 [project.optional-dependencies]
+documents = ["openpyxl==3.1.5", "defusedxml==0.7.1"]
 web = ["playwright==1.57.0"]
 voice = ["sedalib[tts]==1.4.1", "sounddevice==0.5.6", "numpy==2.5.5"]
 

@@ -28,8 +28,7 @@ class DesktopExportTests(unittest.TestCase):
             raw=b'Key,Amount\n0012,=2+2\n'
             src.write_bytes(raw)
             target=root/"amounts.xlsx"
-            self.assertFalse(DesktopSession(Mock())._submit_document_export(str(src),str(target)))
-            session=DesktopSession(Mock(),experimental_exports=True)
+            session=DesktopSession(Mock())
             output_identities=[]
             def submitted(saved, *, ticket):
                 output_identities.append(saved)
@@ -54,6 +53,22 @@ class DesktopExportTests(unittest.TestCase):
                 self.assertEqual((book.active["B2"].value,book.active["B2"].data_type),("=2+2","s"))
             finally:
                 book.close()
+
+    def test_normal_csv_export_rejects_structured_reader_even_when_injected(self):
+        from jarvis.file_documents import LocalStructuredPreview, SourceValue
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp).resolve() / "input.pdf"
+            path.write_bytes(b"fixture PDF")
+            reader = LocalStructuredPreview(lambda _kind, _data: (SourceValue("page:1", "fixture"),))
+            with patch("jarvis.desktop_session.csv_workbook_available", return_value=True):
+                session = DesktopSession(Mock(), structured_preview=reader)
+            self.assertIsNone(session._observe_document_export(str(path)))
+            self.assertFalse(session._submit_document_export(reader.select(path), str(path.with_suffix(".txt"))))
+
+    def test_missing_workbook_codec_keeps_normal_csv_export_off(self):
+        with patch("jarvis.workbook_conversion._workbook_codec", side_effect=ImportError):
+            session = DesktopSession(Mock())
+        self.assertIsNone(session._observe_document_export("data.csv"))
 
     def test_ambiguous_csv_in_desktop_explains_how_to_continue(self):
         with TemporaryDirectory() as tmp:

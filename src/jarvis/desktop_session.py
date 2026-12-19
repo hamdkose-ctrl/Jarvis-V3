@@ -25,6 +25,7 @@ from .windows_worker import (FOREGROUND_FORM, FOREGROUND_SELECT, MENU_EXPAND, OP
                              RENAME_SELECTED_TEXT, RESTORE_SELECTED_MOVE, SAVE_CSV_REPORT, SAVE_DOCUMENT_EXPORT, SAVE_NEW_TEXT,
                              SEARCH_FOLDER_CONTENT, WATCH_SELECTED_FOLDER, WINDOW_ACTIVATE, SavedTextPreview)
 from .voice_input import VoiceInputError, capture, open_microphone
+from .workbook_conversion import csv_workbook_available
 
 
 FIND_VISIBLE_TEXT = "pc.find_visible_text"
@@ -113,6 +114,7 @@ class DesktopSession:
         self.root = root
         self._structured_preview = structured_preview
         self._experimental_exports = experimental_exports is True
+        self._document_export_enabled = self._experimental_exports or csv_workbook_available()
         self._workbook_report_decoder = workbook_report_decoder
         self._requests = Queue()
         self._events = SimpleQueue()
@@ -413,13 +415,13 @@ class DesktopSession:
         return self._submit_document_read(paths, READ_CSV_REPORT, observe)
 
     def _observe_document_export(self, path):
-        if not path or not self._experimental_exports or not self.local_effect_allowed():
+        if not path or not self._document_export_enabled or not self.local_effect_allowed():
             return None
         try:
             reader = self._structured_preview
             if Path(path).suffix.casefold() == ".csv":
                 source = select_text_preview(path)
-            elif reader is not None and reader.supports(path):
+            elif self._experimental_exports and reader is not None and reader.supports(path):
                 source = reader.select(path)
             else:
                 raise FileObservationError("unsupported_document_export")
@@ -429,13 +431,16 @@ class DesktopSession:
             return None
 
     def _submit_document_export(self, source, path):
-        if not path or not self._experimental_exports or not self.local_effect_allowed():
+        if not path or not self._document_export_enabled or not self.local_effect_allowed():
             return False
         if isinstance(source, (str, Path)):
             selection = self._observe_document_export(source)
             if selection is None:
                 return False
             source, _ = selection
+        if not self._experimental_exports and (not isinstance(source, SelectedFile)
+                                               or source.path.suffix.casefold() != ".csv"):
+            return False
         try:
             binding = bind_export_destination(source, path)
         except FileObservationError:
@@ -714,8 +719,8 @@ class DesktopSession:
                 inspect_target=self._inspect_target, confirm_target=self._confirm_target,
                 cancel_target=self._cancel_target, csv_report=self._submit_csv_report,
                 csv_save=self._submit_csv_save, csv_compare=self._submit_csv_comparison,
-                select_document_export=self._observe_document_export if self._experimental_exports else None,
-                save_document_export=self._submit_document_export if self._experimental_exports else None,
+                select_document_export=self._observe_document_export if self._document_export_enabled else None,
+                save_document_export=self._submit_document_export if self._document_export_enabled else None,
                 csv_combine=self._submit_csv_combine,
                 workbook_compare=(self._submit_workbook_comparison if self._workbook_report_decoder is not None
                                   else None),

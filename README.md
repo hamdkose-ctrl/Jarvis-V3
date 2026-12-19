@@ -172,3 +172,7 @@ araç çalıştırmaz; kayıtlı hafıza gönderilmez. Ücret doğabilir. Ücret
 bulut yedeği ve yerel-only değişmez. Hatalı yanıtta ücretli istek otomatik
 tekrarlanmaz. Görsel/embedding, native Claude, masaüstü ayar ekranı ve otomatik
 uzman çağrısı bu teslimde yoktur.
+
+## CSV → Excel (isteğe bağlı)
+
+Windows’ta `uv run --locked --extra documents python -m jarvis --desktop` ile normal ekranda **Belgeyi dönüştür** düğmesini kullan. CSV’deki değerler metin olarak saklanır; baştaki sıfırlar korunur, formül çalıştırılmaz. Kaynak değiştirilmez ve mevcut Excel dosyasının üzerine yazılmaz. Bu seçenek PDF, Word veya Excel girişini açmaz.

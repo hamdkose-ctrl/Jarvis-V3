@@ -44,6 +44,20 @@ def _grid(document, limits):
     return rows, width, height
 
 
+def _workbook_codec():
+    from openpyxl import Workbook, load_workbook
+    from openpyxl.xml import DEFUSEDXML
+
+    return Workbook, load_workbook, DEFUSEDXML
+
+
+def csv_workbook_available():
+    try:
+        return bool(_workbook_codec()[2])
+    except ImportError:
+        return False
+
+
 def prepare_csv_workbook(document, folder, name, *, output_budget, limits):
     if (not isinstance(document, DocumentRead) or not isinstance(limits, StructuredLimits)
             or not isinstance(name, str) or not name.casefold().endswith(".xlsx")
@@ -51,8 +65,7 @@ def prepare_csv_workbook(document, folder, name, *, output_budget, limits):
         raise FileObservationError("invalid_workbook_export")
     rows, width, height = _grid(document, limits)
     try:
-        from openpyxl import Workbook, load_workbook
-        from openpyxl.xml import DEFUSEDXML
+        Workbook, load_workbook, DEFUSEDXML = _workbook_codec()
     except ImportError as exc:
         raise FileObservationError("candidate_engine_unavailable") from exc
     if not DEFUSEDXML:
