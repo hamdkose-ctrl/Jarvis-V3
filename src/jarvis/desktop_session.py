@@ -10,8 +10,9 @@ from threading import Event, Lock, RLock, Thread
 from uuid import uuid4
 
 from .conversation_view import Activity, Control, ConversationView, Message, Snapshot, Speaker, choose_new_text_path
-from .file_changes import (FOLDER_PREVIEW_MAX_ENTRIES, FolderContentSearch, FolderIdentity, ListedFile, SelectedTextMove,
-                           SelectedTextRename, select_folder_preview, select_folder_search)
+from .file_changes import (FOLDER_PREVIEW_MAX_ENTRIES, FolderContentSearch, FolderIdentity, ListedFile, SelectedFileMove,
+                           SelectedTextRename, select_folder_preview, select_folder_search,
+                           select_relocation_source)
 from .file_documents import (FileObservationError, LocalStructuredPreview, SelectedFile, SelectedPdfSearch,
                              select_text_preview)
 from .file_changes import ContentIdentity
@@ -22,7 +23,7 @@ from .request import Request, RequestSource, UIInput
 from .datapolicy import contains_secret
 from .windows_device import Window
 from .windows_worker import (FOREGROUND_FORM, FOREGROUND_SELECT, MENU_EXPAND, OPEN_SAVED_NOTEPAD, READ_CALCULATOR_RESULT,
-                             MOVE_SELECTED_TEXT, QUARANTINE_SELECTED_TEXT, READ_CSV_REPORT, READ_FOLDER_INVENTORY, READ_SELECTED_TEXT,
+                             MOVE_SELECTED_FILE, QUARANTINE_SELECTED_FILE, READ_CSV_REPORT, READ_FOLDER_INVENTORY, READ_SELECTED_TEXT,
                              RENAME_SELECTED_TEXT, RESTORE_SELECTED_MOVE, SAVE_CSV_REPORT, SAVE_DOCUMENT_EXPORT, SAVE_NEW_TEXT,
                              SEARCH_FOLDER_CONTENT, WATCH_SELECTED_FOLDER, WINDOW_ACTIVATE, SavedTextPreview)
 from .voice_input import VoiceInputError, capture, open_microphone
@@ -75,7 +76,7 @@ class DesktopSelectedRename:
 @dataclass(frozen=True)
 class DesktopFileMove:
     request: Request
-    selection: SelectedTextMove = field(repr=False)
+    selection: SelectedFileMove = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -282,11 +283,9 @@ class DesktopSession:
         if not path or self._busy or not self.local_effect_allowed():
             return None
         try:
-            if Path(path).suffix.casefold() != ".txt":
-                raise FileObservationError("unsupported_move_format")
-            source = select_text_preview(path)
+            source = select_relocation_source(path)
         except (OSError, ValueError):
-            self.notice("Taşınacak TXT dosyası doğrulanamadı.")
+            self.notice("Taşınacak belge doğrulanamadı.")
             return None
         self._move_pick = (source, None)
         return source
@@ -305,17 +304,17 @@ class DesktopSession:
         return folder
 
     def _submit_selected_move(self, source, folder):
-        return self._submit_selected_relocation(MOVE_SELECTED_TEXT, source, folder)
+        return self._submit_selected_relocation(MOVE_SELECTED_FILE, source, folder)
 
     def _submit_selected_quarantine(self, source, folder):
-        return self._submit_selected_relocation(QUARANTINE_SELECTED_TEXT, source, folder)
+        return self._submit_selected_relocation(QUARANTINE_SELECTED_FILE, source, folder)
 
     def _submit_selected_relocation(self, operation, source, folder):
         current, self._move_pick = self._move_pick, (None, None)
         if (source is None or folder is None or source is not current[0] or folder is not current[1]
                 or not self.local_effect_allowed()):
             return False
-        selection = SelectedTextMove(source, folder)
+        selection = SelectedFileMove(source, folder)
         return self._submit_control(operation, lambda request: DesktopFileMove(request, selection))
 
     def file_move_result(self, proof):
@@ -325,7 +324,7 @@ class DesktopSession:
         proof = self._last_move
         if proof is None:
             return False
-        selection = SelectedTextMove(proof.output.selection, proof.change.source_folder, proof)
+        selection = SelectedFileMove(proof.output.selection, proof.change.source_folder, proof)
         if not self._submit_control(RESTORE_SELECTED_MOVE, lambda request: DesktopFileMove(request, selection)):
             return False
         self._consume("verified_move", None)

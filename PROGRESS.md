@@ -12,6 +12,8 @@
 
 ## Aktif kart - 15.1 Dosya ve Belge uzmanı (18 Aralık 2026, yerel aday)
 
+- 15.4 Selected-document move, set-aside and undo extend the existing TXT route to MD/CSV/PDF/DOCX/XLSX without any parser. Same-volume, verified file identity, size budget, collision refusal and cancellation preserved. Windows: 30 focused tests and normal desktop PDF set-aside/undo with exact original identity and bytes, reader off, no model call. Rename still TXT; no permanent delete or normal structured reader enablement.
+
 - 15.2 PDF text search now has a developer-only button on the existing selected-file route. A synthetic PDF returned section 7.3 on page 2 and identified one unreadable page; Word selection now lists DOCX only when the reader supports it. No normal launcher enablement, model call, network isolation acceptance, CI, push or merge.
 
 - 15.2 Desktop read/export dress rehearsal: synthetic PDF page 2, Word paragraph/table, and Excel Energy!D7=137 were read through the real desktop widgets, exported to new location-labelled TXT outputs, and reopened. Exact source digests, unchanged originals, and zero model calls verified. Separate developer literal PDF search matched the same page. Repeated window closure exposed a stale Tk refresh callback; cancel the pending refresh before destroy. Recheck: three real windows clean, 21/21 selected-file regressions. Development-only pinned readers; not release isolation or general PDF search from the normal UI.

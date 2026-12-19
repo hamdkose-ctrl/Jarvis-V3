@@ -474,6 +474,13 @@ class SelectedFileSessionTests(unittest.TestCase):
                         self.assertNotIn(str(source).encode(), entry.read_bytes())
                         self.assertNotIn(str(target).encode(), entry.read_bytes())
 
+    def test_relocation_rejects_non_document_types_before_observation(self):
+        session = DesktopSession(Mock())
+        with patch("jarvis.windows_file_effects.observe_read_candidate") as observe:
+            self.assertIsNone(session._select_relocation_file("program.exe"))
+        observe.assert_not_called()
+        self.assertFalse(session._undo_selected_move())
+
     def test_verified_move_event_enables_undo_without_a_new_view_snapshot(self):
         from jarvis.conversation_view import Activity, ConversationView, Snapshot
 
@@ -488,14 +495,16 @@ class SelectedFileSessionTests(unittest.TestCase):
         view.undo_move.state.assert_called_once_with(["disabled"])
 
     @unittest.skipUnless(sys.platform == "win32", "Windows native local move")
-    def test_relocate_only_selected_txt_and_undo_only_verified_effect(self):
-        for quarantine in (False, True):
+    def test_relocate_only_selected_documents_and_undo_only_verified_effect(self):
+        from itertools import product
+        for quarantine, extension in product((False, True), ("txt", "pdf", "docx", "xlsx")):
             for mode in ("restore", "new_target", "old_target", "edited", "cancel"):
-                with self.subTest(mode=mode, quarantine=quarantine), tempfile.TemporaryDirectory() as directory:
+                with self.subTest(mode=mode, quarantine=quarantine, extension=extension), tempfile.TemporaryDirectory() as directory:
                     parent = Path(directory).resolve()
                     destination = parent / "destination"
                     destination.mkdir()
-                    source, target = parent / "test.txt", destination / "test.txt"
+                    name = f"test.{extension}"
+                    source, target = parent / name, destination / name
                     source.write_bytes(b"PRIVATE_MOVE_FIXTURE")
                     original = source.stat()
                     profile = ProfilePaths(parent / "profile")

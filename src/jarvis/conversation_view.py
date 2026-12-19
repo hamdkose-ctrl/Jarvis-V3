@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Callable
 
-from .file_changes import local_search_key
+from .file_changes import RELOCATION_SUFFIXES, local_search_key
 
 
 def inventory_matches(names, query):
@@ -363,9 +363,11 @@ class ConversationView:
                 select_move_file, select_move_destination, move_selected_file, undo_move)):
             from tkinter import filedialog, messagebox
 
+            relocation_patterns = " ".join("*" + suffix for suffix in sorted(RELOCATION_SUFFIXES))
+
             def choose_relocation(submit, *, title, destination_title, explanation=""):
                 path = filedialog.askopenfilename(parent=self.frame, title=title,
-                                                  filetypes=[("TXT", "*.txt")])
+                                                  filetypes=[("Belgeler", relocation_patterns)])
                 source = select_move_file(path) if path else None
                 if source is None:
                     return
@@ -380,15 +382,15 @@ class ConversationView:
             relocation = ttk.Frame(self.frame)
             relocation.grid(row=10, column=0, sticky="w", pady=(4, 0))
             self.move_file = ttk.Button(
-                relocation, text="TXT taşı", state="disabled",
+                relocation, text="Belge taşı", state="disabled",
                 command=lambda: choose_relocation(
-                    move_selected_file, title="Taşınacak TXT dosyasını seç", destination_title="Hedef klasörü seç"))
+                    move_selected_file, title="Taşınacak belgeyi seç", destination_title="Hedef klasörü seç"))
             self.move_file.pack(side="left", padx=(0, 6))
             if quarantine_selected_file is not None:
                 self.quarantine_file = ttk.Button(
-                    relocation, text="TXT ayır (silmeden)", state="disabled",
+                    relocation, text="Belgeyi ayır (silmeden)", state="disabled",
                     command=lambda: choose_relocation(
-                        quarantine_selected_file, title="Ayrılacak TXT dosyasını seç",
+                        quarantine_selected_file, title="Ayrılacak belgeyi seç",
                         destination_title="Ayırma klasörünü seç",
                         explanation="\nDosya silinmez. Son işlem bu oturumda geri alınabilir."))
                 self.quarantine_file.pack(side="left", padx=(0, 6))

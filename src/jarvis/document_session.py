@@ -12,7 +12,7 @@ from .file_events import FolderWatchRead
 from .document_report import CsvReportRead, WorkbookReportInput
 from .request import ContextReference
 from .windows_worker import (READ_CSV_REPORT, READ_FOLDER_INVENTORY, READ_SELECTED_TEXT,
-                             MOVE_SELECTED_TEXT, QUARANTINE_SELECTED_TEXT, RESTORE_SELECTED_MOVE, RENAME_SELECTED_TEXT, SAVE_CSV_REPORT, SAVE_DOCUMENT_EXPORT,
+                             MOVE_SELECTED_FILE, QUARANTINE_SELECTED_FILE, RESTORE_SELECTED_MOVE, RENAME_SELECTED_TEXT, SAVE_CSV_REPORT, SAVE_DOCUMENT_EXPORT,
                              SEARCH_FOLDER_CONTENT, WATCH_SELECTED_FOLDER)
 
 
@@ -88,9 +88,9 @@ def present_file_move(item, *, desktop, worker, publish):
     if restore:
         quarantined = selection.previous is not None and selection.previous.change.kind is ChangeKind.QUARANTINE
         message = "Ayırma geri alındı ve doğrulandı." if quarantined else "Taşıma geri alındı ve doğrulandı."
-    elif operation == QUARANTINE_SELECTED_TEXT:
+    elif operation == QUARANTINE_SELECTED_FILE:
         message = "Dosya silinmeden ayırma klasörüne alındı ve doğrulandı."
-    elif operation == MOVE_SELECTED_TEXT:
+    elif operation == MOVE_SELECTED_FILE:
         message = "Dosya taşındı ve doğrulandı."
     else:
         return

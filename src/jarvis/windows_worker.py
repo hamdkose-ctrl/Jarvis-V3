@@ -42,8 +42,8 @@ SAVE_NEW_TEXT = "pc.save_new_text"
 OPEN_SAVED_NOTEPAD = "pc.open_saved_notepad"
 _RENAME_TEXT_FILE = "pc.rename_text_file"
 RENAME_SELECTED_TEXT = "documents.rename_selected_text"
-MOVE_SELECTED_TEXT = "documents.move_selected_text"
-QUARANTINE_SELECTED_TEXT = "documents.quarantine_selected_text"
+MOVE_SELECTED_FILE = "documents.move_selected_file"
+QUARANTINE_SELECTED_FILE = "documents.quarantine_selected_file"
 RESTORE_SELECTED_MOVE = "documents.restore_selected_move"
 VERIFY_TEXT_FILE = "pc.verify_text_file"
 VERIFY_NOTEPAD_TAB_PATH = "pc.verify_notepad_tab_path"
@@ -77,7 +77,7 @@ FORM_PREVIEW = "pc.preview_form"
 _BOX_IDENTIFY = "pc.identify_foreground_box"
 _BOX_CHECK = "pc.check_foreground_box"
 _TYPED_OBSERVATIONS = frozenset((_FOREGROUND_IDENTIFY, _FIELD_IDENTIFY, _MENU_IDENTIFY, _BOX_IDENTIFY, _BUTTON_IDENTIFY))
-_TYPED_EFFECTS = frozenset((FOREGROUND_SELECT, FOREGROUND_WRITE, FOREGROUND_FORM, _FIELD_COPY, MENU_EXPAND, _BOX_CHECK, FOREGROUND_INVOKE, INVOKE_CALCULATOR_DIGIT, SAVE_NEW_TEXT, OPEN_SAVED_NOTEPAD, _WINDOW_MINIMIZE, _WINDOW_RESTORE, WINDOW_ACTIVATE, _RENAME_TEXT_FILE, SAVE_CSV_REPORT, SAVE_DOCUMENT_EXPORT, RENAME_SELECTED_TEXT, MOVE_SELECTED_TEXT, QUARANTINE_SELECTED_TEXT, RESTORE_SELECTED_MOVE))
+_TYPED_EFFECTS = frozenset((FOREGROUND_SELECT, FOREGROUND_WRITE, FOREGROUND_FORM, _FIELD_COPY, MENU_EXPAND, _BOX_CHECK, FOREGROUND_INVOKE, INVOKE_CALCULATOR_DIGIT, SAVE_NEW_TEXT, OPEN_SAVED_NOTEPAD, _WINDOW_MINIMIZE, _WINDOW_RESTORE, WINDOW_ACTIVATE, _RENAME_TEXT_FILE, SAVE_CSV_REPORT, SAVE_DOCUMENT_EXPORT, RENAME_SELECTED_TEXT, MOVE_SELECTED_FILE, QUARANTINE_SELECTED_FILE, RESTORE_SELECTED_MOVE))
 _TYPED_ONLY = _TYPED_OBSERVATIONS | _TYPED_EFFECTS | {VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY,
                                                       _VERIFY_PACKAGED_FOREGROUND, _WINDOW_IDENTIFY, _WINDOW_SWITCH_IDENTIFY,
                                                       READ_CALCULATOR_RESULT, VERIFY_NOTEPAD_TAB_PATH} | _DOCUMENT_READS.keys()
@@ -207,9 +207,9 @@ _CAPABILITIES = (
     Capability(FOREGROUND_INVOKE, "pc", "pc", "Invoke a scoped button which changes a separate result field",
                Support.SUPPORTED, (_CONTROL_ID, ArgumentSpec("text", ValueKind.TEXT)),
                ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
-    Capability(MOVE_SELECTED_TEXT, "documents", "documents", "Move one locally selected TXT to a selected folder",
+    Capability(MOVE_SELECTED_FILE, "documents", "documents", "Move one locally selected document to a selected folder",
                Support.SUPPORTED, (ArgumentSpec("selection", ValueKind.TEXT),), ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
-    Capability(QUARANTINE_SELECTED_TEXT, "documents", "documents", "Set aside one selected TXT in a selected holding folder",
+    Capability(QUARANTINE_SELECTED_FILE, "documents", "documents", "Set aside one selected document in a selected holding folder",
                Support.SUPPORTED, (ArgumentSpec("selection", ValueKind.TEXT),), ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
     Capability(RESTORE_SELECTED_MOVE, "documents", "documents", "Undo the current session's last verified TXT move or quarantine",
                Support.SUPPORTED, (ArgumentSpec("selection", ValueKind.TEXT),), ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
@@ -544,16 +544,16 @@ class WindowsWorker:
                     if not isinstance(binding, SelectedTextRename) or binding.binding != value:
                         return failure("selected_rename_binding_invalid")
                     selected = self.device.rename_text_file(value, admit=authorize_selection, selected=binding.source)
-                elif key in (MOVE_SELECTED_TEXT, QUARANTINE_SELECTED_TEXT, RESTORE_SELECTED_MOVE):
+                elif key in (MOVE_SELECTED_FILE, QUARANTINE_SELECTED_FILE, RESTORE_SELECTED_MOVE):
                     from hashlib import sha256
-                    from .file_changes import ChangeKind, FILE_MOVE_MAX_BYTES, SelectedTextMove
+                    from .file_changes import ChangeKind, FILE_MOVE_MAX_BYTES, SelectedFileMove
                     from .windows_file_effects import execute_candidate
                     with self._document_lock:
                         binding = self._document_inputs.get((request, None, None, request.request_id))
-                    if (not isinstance(binding, SelectedTextMove) or value != request.request_id
+                    if (not isinstance(binding, SelectedFileMove) or value != request.request_id
                             or binding.observed is not None):
                         return failure("selected_move_binding_invalid")
-                    kind = ChangeKind.QUARANTINE if key == QUARANTINE_SELECTED_TEXT else ChangeKind.MOVE
+                    kind = ChangeKind.QUARANTINE if key == QUARANTINE_SELECTED_FILE else ChangeKind.MOVE
                     change = binding.prepare(restore=key == RESTORE_SELECTED_MOVE, kind=kind)
                     selected = sha256(repr((request.request_id, change)).encode()).hexdigest()
                     binding.observed = execute_candidate(

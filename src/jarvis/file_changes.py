@@ -60,17 +60,29 @@ class ChangeObservation:
 
 
 FILE_MOVE_MAX_BYTES = 16 * 1024 * 1024
+RELOCATION_SUFFIXES = frozenset((".txt", ".md", ".csv", ".pdf", ".docx", ".xlsx"))
+
+
+def select_relocation_source(path):
+    """Identify one supported document without interpreting its contents."""
+    path = Path(path)
+    if path.suffix.casefold() not in RELOCATION_SUFFIXES:
+        raise FileObservationError("unsupported_move_format")
+    if sys.platform == "win32":
+        from .windows_file_effects import observe_read_candidate
+        return observe_read_candidate(path)
+    return select_file(path)
 
 
 @dataclass(slots=True)
-class SelectedTextMove:
+class SelectedFileMove:
     source: SelectedFile = field(repr=False)
     destination: FolderIdentity = field(repr=False)
     previous: ChangeObservation | None = field(default=None, repr=False)
     observed: ChangeObservation | None = field(default=None, init=False, repr=False)
 
     def prepare(self, *, restore, kind=ChangeKind.MOVE):
-        if self.source.path.suffix.casefold() != ".txt":
+        if self.source.path.suffix.casefold() not in RELOCATION_SUFFIXES:
             raise FileObservationError("unsupported_move_format")
         if restore:
             if (self.previous is None or self.previous.change.kind not in (ChangeKind.MOVE, ChangeKind.QUARANTINE)
