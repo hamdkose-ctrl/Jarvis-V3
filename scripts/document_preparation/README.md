@@ -153,9 +153,23 @@ the loopback and out-of-scope file regression, provide the exact Windows
 The exact npm archive for docx-wasm 0.4.23-rc1 declares MIT, but the archive
 contains no standalone license or third-party notice file. Do not add it to
 the redistributable bundle on the strength of registry metadata alone.
-Identify the exact source revision and the notices for the bundled guest
-before choosing a release artifact. The separately pinned Word binary is
-still valid only for generated fixture tests; it is not a product dependency.
+
+The [npm version record](https://registry.npmjs.org/docx-wasm/0.4.23-rc1)
+reports gitHead fe715cf47d3a3d224586990a0cbf209782ca0737. That
+[public source revision](https://github.com/bokuweb/docx-rs/tree/fe715cf47d3a3d224586990a0cbf209782ca0737)
+contains the [MIT license](https://github.com/bokuweb/docx-rs/blob/fe715cf47d3a3d224586990a0cbf209782ca0737/LICENSE)
+and Cargo.lock. The lock pins git dependencies
+[emf-core 0.0.10](https://github.com/mythrnr/emf-rs/blob/bacb9029f95cebe4fdf08050cf200b6842630b54/LICENSE)
+and [wmf-core 0.0.25](https://github.com/mythrnr/wmf-rs/blob/e2c8cde9525d32a725e0ff937f73bdd581702cb2/LICENSE)
+(tags, not Rust crate versions), both with MIT license files at those commits.
+
+The source checkout still labels its npm package 0.4.23-rc0. npm gitHead
+is a publisher metadata link, not verified build provenance. Cargo.lock
+also contains test and platform-specific dependencies; it is not a list of
+what the shipped WASM includes. Before distribution, prefer a pinned source
+build with a WASM-target dependency ledger, corresponding license texts,
+binary digest and repeatable Windows fixture results. No toolchain was
+installed for this review. The current Word binary stays developer-only.
 
 ### Selected PDF search (developer fixtures only)
 

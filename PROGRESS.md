@@ -12,6 +12,8 @@
 
 ## Aktif kart - 15.1 Dosya ve Belge uzmanı (18 Aralık 2026, yerel aday)
 
+- 15.2 Word source trace: npm gitHead resolves to upstream fe715cf with the root MIT license, a Rust lockfile and exact MIT license sources for the EMF/WMF dependencies. The checked-in npm version is rc0 while the archive is rc1; metadata is not build provenance. A pinned source build with the WASM-target dependency/license inventory is still needed; no Rust toolchain was available on this PC, and none was installed. Documentation only; isolation, normal launch, CI and merge remain open.
+
 - 15.2 Offline package rehearsal: in a new Windows fixture directory, the same pinned PDF/Excel archives prepared both modules with licenses/notices using the existing command; the existing child read Sales!B3=137 without altering the workbook. A separately integrity-verified Word fixture read the expected paragraph and table source locations. Eight focused tests passed with no skips. The Word npm release declares MIT but ships no standalone license or third-party notice files; source/notice mapping is unresolved. This was not a zero-install user PC test, OS isolation acceptance or a release. Normal launch remains disabled; no push/CI/merge.
 
 - 15.2 PDF search follow-up: a literal phrase split across two adjacent extracted lines on one page is found and quoted with the line break rendered as a space; no match spans pages. A generated specification failed before the fix and passed after. Local Windows: 6/6 PDF checks, main suite 762 run (761 passed, one expected skip, exit 0). Still developer-only; normal use depends on verified isolation and packaging. No push, CI or merge.
