@@ -6,7 +6,7 @@ portable checks are not a Windows handle-relative confinement guarantee.
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from hashlib import sha256
 from itertools import islice
 from pathlib import Path
@@ -125,6 +125,7 @@ class LocalStructuredPreview:
     """Explicitly provisioned bounded decoder; no default runtime backend."""
 
     decode: Callable[[str, bytes], tuple[SourceValue, ...]]
+    pdf_search: Callable[[SelectedFile, str], str] | None = None
 
     def supports(self, path):
         return Path(path).suffix.casefold() in (".pdf", ".xlsx")
@@ -139,6 +140,26 @@ class LocalStructuredPreview:
         else:
             source = select_file(path)
         return SelectedStructuredPreview(source, self)
+
+
+@dataclass(frozen=True, slots=True)
+class SelectedPdfSearch:
+    source: SelectedFile = field(repr=False)
+    query: str = field(repr=False)
+    search: Callable[[SelectedFile, str], str] = field(repr=False)
+
+    def __post_init__(self):
+        if not isinstance(self.source, SelectedFile) or self.source.path.suffix.casefold() != ".pdf":
+            raise FileObservationError("selected_pdf_required")
+        if (not isinstance(self.query, str) or not 1 <= len(self.query.strip()) <= 160
+                or not self.query.isprintable() or not callable(self.search)):
+            raise FileObservationError("invalid_pdf_search_query")
+
+    def read(self):
+        result = self.search(self.source, self.query.strip())
+        if not valid_text_preview(result):
+            raise FileObservationError("invalid_pdf_search_result")
+        return result
 
 
 @dataclass(frozen=True, slots=True)

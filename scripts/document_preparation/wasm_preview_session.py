@@ -174,4 +174,13 @@ def synthetic_preview(node, assets, *, pdf_page, xlsx_sheet, xlsx_range, include
             return result
         return tuple(SourceValue(**row) for row in rows)
 
-    return (_WordFixturePreview if include_docx else LocalStructuredPreview)(decode)
+    def render_pdf_search(selection, query):
+        result = search_pdf_fixture(node, assets, selection, query)
+        count = len(result.matches)
+        header = (f"En az {count}" if result.more_matches else str(count)) + " e\u015fle\u015fen sayfa"
+        coverage = f"{result.page_count - result.unsearched_pages}/{result.page_count} sayfa tarand\u0131"
+        lines = [f"{header}; {coverage}; {result.unsearched_pages} taranamayan sayfa."]
+        lines.extend(f"{item.location}: {item.text}" for item in result.matches)
+        return "\n".join(lines)
+
+    return (_WordFixturePreview if include_docx else LocalStructuredPreview)(decode, render_pdf_search)

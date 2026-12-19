@@ -11,7 +11,7 @@ from time import monotonic
 from .capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
 from .candidates import CandidateKind
 from .file_changes import SelectedTextRename, read_document_preview, read_folder_preview, read_folder_search, valid_folder_preview
-from .file_documents import FileObservationError, SelectedStructuredPreview, valid_text_preview
+from .file_documents import FileObservationError, SelectedPdfSearch, SelectedStructuredPreview, valid_text_preview
 from .file_changes import ContentIdentity
 from .document_conversion import (DocumentExportSelection, prepare_selected_export,
                                   read_saved_document_export, save_selected_export)
@@ -460,7 +460,8 @@ class WindowsWorker:
                         text = read_saved_csv_report(selection)
                     elif key == READ_SELECTED_TEXT and type(selection) is ContentIdentity and explicit_control:
                         text = read_saved_document_export(selection)
-                    elif key == READ_SELECTED_TEXT and type(selection) is SelectedStructuredPreview and explicit_control:
+                    elif (key == READ_SELECTED_TEXT and explicit_control
+                          and type(selection) in (SelectedStructuredPreview, SelectedPdfSearch)):
                         text = selection.read()
                     else:
                         text = read(selection)

@@ -65,6 +65,14 @@ class DesktopExportTests(unittest.TestCase):
             self.assertIsNone(session._observe_document_export(str(path)))
             self.assertFalse(session._submit_document_export(reader.select(path), str(path.with_suffix(".txt"))))
 
+    def test_pdf_search_is_off_without_an_explicit_search_reader(self):
+        from jarvis.file_documents import LocalStructuredPreview
+        plain = DesktopSession(Mock())
+        read_only = DesktopSession(Mock(), structured_preview=LocalStructuredPreview(Mock()))
+        for session in (plain, read_only):
+            self.assertFalse(session._submit_pdf_search("source.pdf", "7.3"))
+            self.assertTrue(session._requests.empty())
+
     def test_missing_workbook_codec_keeps_normal_csv_export_off(self):
         with patch("jarvis.workbook_conversion._workbook_codec", side_effect=ImportError):
             session = DesktopSession(Mock())

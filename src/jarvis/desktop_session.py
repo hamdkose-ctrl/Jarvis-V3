@@ -12,7 +12,8 @@ from uuid import uuid4
 from .conversation_view import Activity, Control, ConversationView, Message, Snapshot, Speaker, choose_new_text_path
 from .file_changes import (FOLDER_PREVIEW_MAX_ENTRIES, FolderContentSearch, FolderIdentity, ListedFile, SelectedTextMove,
                            SelectedTextRename, select_folder_preview, select_folder_search)
-from .file_documents import FileObservationError, LocalStructuredPreview, SelectedFile, select_text_preview
+from .file_documents import (FileObservationError, LocalStructuredPreview, SelectedFile, SelectedPdfSearch,
+                             select_text_preview)
 from .file_changes import ContentIdentity
 from .document_conversion import DocumentExportSelection, bind_export_destination, export_suffix
 from .document_report import (CsvOperation, CsvReportInput, CsvReportSave, SavedCsvReport, select_csv_report,
@@ -62,7 +63,7 @@ class DesktopCalculatorRead:
 class DesktopDocumentRead:
     request: Request
     selection: (SelectedFile | FolderIdentity | ListedFile | SavedTextPreview | CsvReportInput
-                | FolderContentSearch | SavedCsvReport | ContentIdentity) = field(repr=False)
+                | FolderContentSearch | SavedCsvReport | ContentIdentity | SelectedPdfSearch) = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -334,6 +335,13 @@ class DesktopSession:
         reader = self._structured_preview
         observe = reader.select if path and reader is not None and reader.supports(path) else select_text_preview
         return self._submit_document_read(path, READ_SELECTED_TEXT, observe)
+
+    def _submit_pdf_search(self, path, query):
+        reader = self._structured_preview
+        if reader is None or reader.pdf_search is None or not path or Path(path).suffix.casefold() != ".pdf":
+            return False
+        return self._submit_document_read(path, READ_SELECTED_TEXT, lambda chosen: SelectedPdfSearch(
+            reader.select(chosen).source, query, reader.pdf_search))
 
     def _submit_selected_folder(self, path):
         if not path or self._closed.is_set() or self._busy or self._capture_stop is not None:
@@ -712,12 +720,17 @@ class DesktopSession:
     def _consume(self, code, value):
         if code == "ready":
             self._text_origin, self._voice_origin, self._output, self._microphone, history = value
+            reader = self._structured_preview
+            suffixes = tuple(suffix for suffix in ('.pdf', '.docx', '.xlsx')
+                             if reader is not None and reader.supports('fixture' + suffix))
             self.view = ConversationView(
                 self.root, profile_id=self._text_origin.profile_id, session_id=self._text_origin.session_id,
                 submit=self._submit, control=self._control, return_to_notepad=self._return_to_notepad,
                 save_new_text=self._save_new_text, read_calculator_result=self._read_calculator_result,
                 read_selected_file=self._submit_selected_file, list_selected_folder=self._submit_selected_folder,
-                structured_file_preview=self._structured_preview is not None,
+                structured_file_suffixes=suffixes, structured_export=self._experimental_exports,
+                search_selected_pdf=(self._submit_pdf_search if reader is not None and reader.pdf_search is not None
+                                     and '.pdf' in suffixes else None),
                 open_saved_notepad=self._open_saved_notepad, preview_last_output=self._preview_last_output,
                 attach_text_file=self._attach_text_file, clear_text_attachment=self._clear_text_attachment,
                 inspect_target=self._inspect_target, confirm_target=self._confirm_target,

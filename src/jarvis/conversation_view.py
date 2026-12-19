@@ -152,7 +152,8 @@ class ConversationView:
                  save_new_text: Callable[[str, str], bool] | None = None,
                  read_calculator_result: Callable[[], bool] | None = None,
                  read_selected_file: Callable[[str], bool] | None = None,
-                 structured_file_preview: bool = False,
+                 structured_file_suffixes: tuple[str, ...] = (), structured_export: bool = False,
+                 search_selected_pdf=None,
                  list_selected_folder: Callable[[str], bool] | None = None,
                  open_saved_notepad: Callable[[], bool] | None = None,
                  preview_last_output: Callable[[], bool] | None = None,
@@ -227,6 +228,8 @@ class ConversationView:
                 or (select_document_export is not None and save_document_export is not None)):
             documents = ttk.Frame(self.frame)
             documents.grid(row=8, column=0, sticky="w", pady=(6, 0))
+        structured_file_preview = bool(structured_file_suffixes)
+        structured_patterns = ' '.join('*' + suffix for suffix in structured_file_suffixes)
         self.selected_file = None
         if read_selected_file is not None:
             from tkinter import filedialog
@@ -235,7 +238,7 @@ class ConversationView:
                 path = filedialog.askopenfilename(
                     parent=self.frame,
                     title="Yerel belge seç" if structured_file_preview else "Yerel metin dosyası seç",
-                    filetypes=([("Desteklenen belgeler", "*.txt *.md *.csv *.pdf *.xlsx")]
+                    filetypes=([("Desteklenen belgeler", "*.txt *.md *.csv " + structured_patterns)]
                                if structured_file_preview else [("Metin dosyaları", "*.txt *.md *.csv")]),
                 )
                 if path:
@@ -245,6 +248,21 @@ class ConversationView:
             self.selected_file = ttk.Button(documents, text=label, command=choose_file)
             self.selected_file.pack(side="left", padx=(0, 6))
             self.selected_file.state(["disabled"])
+        self.pdf_search = None
+        if search_selected_pdf is not None and read_selected_file is not None:
+            from tkinter import simpledialog
+
+            def choose_pdf_search():
+                path = filedialog.askopenfilename(parent=self.frame, title="Aranacak PDF'yi se\u00e7",
+                                                 filetypes=[("PDF", "*.pdf")])
+                if path:
+                    query = simpledialog.askstring("PDF'de metin ara", "Aranacak metin:", parent=self.frame)
+                    if query and query.strip():
+                        search_selected_pdf(path, query)
+
+            self.pdf_search = ttk.Button(documents, text="PDF'de metin ara", command=choose_pdf_search)
+            self.pdf_search.pack(side="left", padx=(0, 6))
+            self.pdf_search.state(["disabled"])
         self.csv_report = self.csv_compare = self.csv_combine = self.workbook_compare = None
         if any(handler is not None for handler in (csv_report, csv_compare, csv_combine, workbook_compare)):
             from tkinter import filedialog, simpledialog
@@ -284,7 +302,7 @@ class ConversationView:
             from tkinter import filedialog
 
             def choose_export():
-                pattern = "*.csv *.docx *.pdf *.xlsx" if structured_file_preview else "*.csv"
+                pattern = ('*.csv ' + structured_patterns).rstrip() if structured_export else '*.csv'
                 source_path = filedialog.askopenfilename(parent=self.frame, title="Dönüştürülecek belgeyi seç",
                                                          filetypes=[("Belgeler", pattern)])
                 if not source_path:
@@ -695,6 +713,8 @@ class ConversationView:
             self.saved_notepad.state(availability if self._saved_text_available else ['disabled'])
         if self.selected_file is not None:
             self.selected_file.state(availability)
+        if self.pdf_search is not None:
+            self.pdf_search.state(availability)
         if self.rename_file is not None:
             self.rename_file.state(availability)
         if self.move_file is not None:

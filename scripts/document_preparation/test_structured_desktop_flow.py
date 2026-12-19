@@ -31,7 +31,7 @@ class StructuredDesktopFlowTests(unittest.TestCase):
             directory = Path(tmp).resolve()
             pdf, docx, xlsx = (directory / name for name in ("spec.pdf", "spec.docx", "meter.xlsx"))
             clause = "7.3 Su gecirmez membran: 15 cm."
-            make_pdf(pdf, ["Old value: 5 cm", clause], padding=1)
+            make_pdf(pdf, ["Old value: 5 cm", clause, None], padding=1)
             word = Document()
             word.add_paragraph("Yerel belge")
             word.add_table(rows=1, cols=1).cell(0, 0).text = "15 cm"
@@ -60,7 +60,7 @@ class StructuredDesktopFlowTests(unittest.TestCase):
             self.assertEqual([(row.location, row.text) for row in search.matches], [("page:2", clause)])
 
     def _run_window(self, directory, reader, source, expected, forbidden, original):
-        from tkinter import Tk, filedialog
+        from tkinter import Tk, filedialog, simpledialog
 
         label = source.suffix[1:]
         target = directory / (label + "-export.txt")
@@ -70,6 +70,7 @@ class StructuredDesktopFlowTests(unittest.TestCase):
         root.withdraw()
         session = DesktopSession(root, structured_preview=reader, experimental_exports=True)
         states, errors = ["waiting"], []
+        search_pdf = source.suffix == ".pdf"
         deadline = perf_counter() + 12
         preview = tuple(f"{location}: {text}" for location, text in expected)
 
@@ -98,6 +99,17 @@ class StructuredDesktopFlowTests(unittest.TestCase):
                         states[0] = "reopen"
                         view.last_output.invoke()
                     elif states[0] == "reopen" and "Metin dosyas\u0131 yeniden okunarak do\u011fruland\u0131." in body:
+                        if search_pdf:
+                            states[0] = "search"
+                            self.assertFalse(view.pdf_search.instate(["disabled"]))
+                            view.pdf_search.invoke()
+                        else:
+                            states[0] = "done"
+                            session._detach()
+                            return
+                    elif states[0] == "search" and "1 eşleşen sayfa" in body:
+                        self.assertIn("1 taranamayan", body)
+                        self.assertNotIn("Old value: 5 cm", body)
                         states[0] = "done"
                         session._detach()
                         return
@@ -108,6 +120,7 @@ class StructuredDesktopFlowTests(unittest.TestCase):
 
         with (patch.object(filedialog, "askopenfilename", return_value=str(source)) as pick,
               patch.object(filedialog, "asksaveasfilename", return_value=str(target)) as save,
+              patch.object(simpledialog, "askstring", return_value="7.3") as prompt,
               patch("jarvis.__main__.brain_decide") as brain):
             root.after(20, poll)
             code = session.run(lambda desktop: text_session(profile, perf_counter(), hub=None,
@@ -118,6 +131,8 @@ class StructuredDesktopFlowTests(unittest.TestCase):
             self.assertEqual(states, ["done"])
             pending = [root.tk.call("after", "info", job)[0] for job in root.tk.call("after", "info")]
             self.assertFalse(any(str(script).endswith("_refresh") for script in pending))
-            self.assertEqual(pick.call_count, 2)
+            self.assertEqual(pick.call_count, 3 if search_pdf else 2)
+            self.assertIn("*.docx", pick.call_args_list[0].kwargs["filetypes"][0][1])
+            self.assertEqual(prompt.call_count, 1 if search_pdf else 0)
             save.assert_called_once()
             brain.assert_not_called()

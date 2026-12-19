@@ -239,8 +239,10 @@ Use the pinned local PDFium WASM assets and the same restricted Windows child.
 The fixture search accepts one selected PDF up to 2 MiB and 64 pages. It searches
 one literal phrase within searchable lines, shows up to 12 matching pages with
 one original excerpt per page, and reports skipped pages and excess matches.
-Textless or over-budget pages are not searched; no OCR, model call, folder
-scan, or normal Jarvis launcher integration is performed. Do not interpret a
+Textless or over-budget pages are not searched; no OCR, model call or folder
+scan is performed. In an explicit synthetic-fixture desktop session the
+existing selected-file Worker route also exposes a PDF text-search button.
+The normal Jarvis launcher does not enable the reader or this button. Do not interpret a
 partial no-match as absence. This is not production security or UI acceptance.
 
 The Windows fixture test is test_pdf_search.py, run with the existing
