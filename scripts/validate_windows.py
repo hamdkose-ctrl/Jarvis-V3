@@ -537,6 +537,11 @@ REQUIRED_TESTS = frozenset({
     "test_paths.ProfilePathsTests.test_development_and_test_roots_are_separate_without_side_effects",
     "test_paths.ProfilePathsTests.test_missing_local_app_data_fails_explicitly",
     "test_paths.ProfilePathsTests.test_relative_profile_root_is_rejected",
+    "test_desktop_export.DesktopExportTests.test_explicit_csv_export_uses_bound_source_and_verified_output",
+    "test_desktop_export.DesktopExportTests.test_normal_csv_export_rejects_structured_reader_even_when_injected",
+    "test_export_delivery.ExportDeliveryTests.test_semicolon_csv_preserves_decimal_comma_and_exact_cells",
+    "test_export_delivery.ExportDeliveryTests.test_mixed_irregular_csv_never_guesses_a_delimiter_or_writes",
+    "test_validation_policy.AcceptancePolicyTests.test_missing_or_skipped_csv_export_checks_cannot_pass_windows_acceptance",
     "test_validation_policy.AcceptancePolicyTests.test_expected_platform_skip_only",
     "test_validation_policy.AcceptancePolicyTests.test_empty_missing_or_unrun_suite_cannot_pass",
     "test_validation_policy.AcceptancePolicyTests.test_failed_and_expected_failure_cannot_pass",
@@ -741,7 +746,7 @@ def validate(repo, sha, uv, offline):
             checked([uv, "lock", "--check", "--offline", *flags], repo, env, 60, stage)
             report["stages"].append({"name": stage, "status": "ok"})
             stage = "locked_sync"
-            checked([uv, "sync", "--locked", *flags, *(["--offline"] if offline else [])],
+            checked([uv, "sync", "--locked", "--extra", "documents", *flags, *(["--offline"] if offline else [])],
                     repo, env, 180, stage)
             report["stages"].append({"name": stage, "status": "ok"})
             stage = "tests"
