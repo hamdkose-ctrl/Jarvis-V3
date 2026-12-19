@@ -12,6 +12,8 @@
 
 ## Aktif kart - 15.1 Dosya ve Belge uzmanı (18 Aralık 2026, yerel aday)
 
+- 15.1/15.2 Local semantic lookup feasibility at d0b2a9a: extracted six generated PDF pages with the existing PDF preview and gave only those page IDs/text to installed Qwen2.5-Coder 7B in an offline CPU llama.cpp lab. One batch selected pages 2/3/4/5 for four paraphrases (waterproofing, pipe-test duration, facade sample, roof drainage) and null for missing snow-load/slope values, 6/6; 6.57 s inference, 5.56 s startup. Source unchanged, reader text not invented by the model, no cloud or shipped search integration. First local Ollama server did not answer in time and exited. This is not unseen acceptance, index, automatic lookup, reader isolation, or performance on a weak PC.
+
 - 15.4 Selected document rename and undo now share the native handle-relative file effect used by move and set-aside. Same folder and extension only, no overwrite, no parsing. Normal desktop DOCX rename/undo returned the exact original identity and bytes; 32 focused Windows tests passed, including the retained older TXT tool. The entry module dispatches only; typed preparation belongs to file_changes and results to document_session. No CI, push or merge.
 
 - 15.4 Selected-document move, set-aside and undo extend the existing TXT route to MD/CSV/PDF/DOCX/XLSX without any parser. Same-volume, verified file identity, size budget, collision refusal and cancellation preserved. Windows: 30 focused tests and normal desktop PDF set-aside/undo with exact original identity and bytes, reader off, no model call. Rename still TXT; no permanent delete or normal structured reader enablement.
