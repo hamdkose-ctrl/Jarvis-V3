@@ -12,6 +12,8 @@
 
 ## Aktif kart - 15.1 Dosya ve Belge uzmanı (18 Aralık 2026, yerel aday)
 
+- 15.4 Selected document rename and undo now share the native handle-relative file effect used by move and set-aside. Same folder and extension only, no overwrite, no parsing. Normal desktop DOCX rename/undo returned the exact original identity and bytes; 32 focused Windows tests passed, including the retained older TXT tool. The entry module dispatches only; typed preparation belongs to file_changes and results to document_session. No CI, push or merge.
+
 - 15.4 Selected-document move, set-aside and undo extend the existing TXT route to MD/CSV/PDF/DOCX/XLSX without any parser. Same-volume, verified file identity, size budget, collision refusal and cancellation preserved. Windows: 30 focused tests and normal desktop PDF set-aside/undo with exact original identity and bytes, reader off, no model call. Rename still TXT; no permanent delete or normal structured reader enablement.
 
 - 15.2 PDF text search now has a developer-only button on the existing selected-file route. A synthetic PDF returned section 7.3 on page 2 and identified one unreadable page; Word selection now lists DOCX only when the reader supports it. No normal launcher enablement, model call, network isolation acceptance, CI, push or merge.

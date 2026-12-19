@@ -7,7 +7,6 @@ from datetime import datetime, timezone
 from io import StringIO
 from pathlib import Path
 from time import perf_counter
-from types import SimpleNamespace
 from uuid import uuid4
 from unittest.mock import Mock, patch
 
@@ -412,24 +411,14 @@ class SelectedFileSessionTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "win32", "real Windows selected rename")
     def test_rename_from_picker_preserves_identity_and_refuses_wrong_target(self):
-        for mode in ("renamed", "changed", "edited", "collision", "traversal", "cancel"):
-            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+        from itertools import product
+        modes = ("renamed", "changed", "edited", "collision", "traversal", "cancel", "extension")
+        for mode, extension in product(modes, ("txt", "pdf", "docx", "xlsx")):
+            with self.subTest(mode=mode, extension=extension), tempfile.TemporaryDirectory() as directory:
                 parent = Path(directory).resolve()
-                source, target = parent/"before.txt", parent/"after.txt"
+                source, target = parent/f"before.{extension}", parent/f"after.{extension}"
                 source.write_bytes(b"PRIVATE_RENAME_FIXTURE")
                 original = source.stat()
-                native_fstat = os.fstat
-
-                def handle_stat(fd):
-                    info = native_fstat(fd)
-                    if mode == "renamed" and os.path.samestat(info, original):
-                        # Model the two actual Windows stat paths disagreeing on ctime.
-                        return SimpleNamespace(st_dev=info.st_dev, st_ino=info.st_ino,
-                                               st_size=info.st_size, st_mode=info.st_mode,
-                                               st_mtime_ns=info.st_mtime_ns,
-                                               st_ctime_ns=info.st_ctime_ns + 1)
-                    return info
-
                 if mode == "collision":
                     target.write_bytes(b"keep")
                 profile = ProfilePaths(parent/"profile")
@@ -445,15 +434,15 @@ class SelectedFileSessionTests(unittest.TestCase):
                         source.write_bytes(b"PRIVATE_RENAME_FIXTURE")
                     if mode == "edited":
                         os.utime(source, ns=(original.st_atime_ns, original.st_mtime_ns - 2_000_000_000))
-                    name = "../after.txt" if mode == "traversal" else "" if mode == "cancel" else target.name
+                    name = {"traversal": "../" + target.name, "cancel": "",
+                            "extension": "after.exe"}.get(mode, target.name)
                     self.assertEqual(session._submit_selected_rename(picked, name),
-                                     mode not in ("traversal", "cancel"))
+                                     mode not in ("traversal", "cancel", "extension"))
                     session._requests.put(None)
 
                 session.configure = configure
                 with (redirect_stdout(StringIO()) as stdout,
-                      patch("jarvis.__main__.brain_decide") as brain,
-                      patch("jarvis.windows_device.os.fstat", side_effect=handle_stat)):
+                      patch("jarvis.__main__.brain_decide") as brain):
                     self.assertEqual(text_session(profile, perf_counter(), hub=None,
                                                   desktop=session, conversation_id=conversation), 0)
                 brain.assert_not_called()

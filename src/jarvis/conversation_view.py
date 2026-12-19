@@ -337,20 +337,21 @@ class ConversationView:
             self.csv_save = ttk.Button(documents, text="Raporu kaydet", command=choose_csv_output)
             self.csv_save.pack(side="left", padx=(0, 6))
             self.csv_save.state(["disabled"])
+        relocation_patterns = " ".join("*" + suffix for suffix in sorted(RELOCATION_SUFFIXES))
         self.rename_file = None
         if select_rename_file is not None and rename_selected_file is not None:
             from tkinter import filedialog, simpledialog
 
             def choose_rename():
-                path = filedialog.askopenfilename(parent=self.frame, title="Yeniden adlandırılacak TXT dosyasını seç",
-                                                  filetypes=[("TXT", "*.txt")])
+                path = filedialog.askopenfilename(parent=self.frame, title="Yeniden adlandırılacak belgeyi seç",
+                                                  filetypes=[("Belgeler", relocation_patterns)])
                 if not path:
                     return
                 selected = select_rename_file(path)
                 if selected is None:
                     return
                 new_name = simpledialog.askstring("Dosyayı yeniden adlandır",
-                    f"{selected.path.name} → aynı klasörde yeni .txt adı:",
+                    f"{selected.path.name} → aynı klasörde yeni ad (uzantıyı koru):",
                     parent=self.frame, initialvalue=selected.path.name)
                 rename_selected_file(selected, new_name)
 
@@ -362,8 +363,6 @@ class ConversationView:
         if all(callback is not None for callback in (
                 select_move_file, select_move_destination, move_selected_file, undo_move)):
             from tkinter import filedialog, messagebox
-
-            relocation_patterns = " ".join("*" + suffix for suffix in sorted(RELOCATION_SUFFIXES))
 
             def choose_relocation(submit, *, title, destination_title, explanation=""):
                 path = filedialog.askopenfilename(parent=self.frame, title=title,
@@ -394,7 +393,7 @@ class ConversationView:
                         destination_title="Ayırma klasörünü seç",
                         explanation="\nDosya silinmez. Son işlem bu oturumda geri alınabilir."))
                 self.quarantine_file.pack(side="left", padx=(0, 6))
-            self.undo_move = ttk.Button(relocation, text="Son taşıma/ayırmayı geri al", command=undo_move, state="disabled")
+            self.undo_move = ttk.Button(relocation, text="Son dosya işlemini geri al", command=undo_move, state="disabled")
             self.undo_move.pack(side="left")
         self.last_output = None
         self._last_output_available = False

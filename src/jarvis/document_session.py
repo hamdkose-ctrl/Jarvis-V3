@@ -12,7 +12,7 @@ from .file_events import FolderWatchRead
 from .document_report import CsvReportRead, WorkbookReportInput
 from .request import ContextReference
 from .windows_worker import (READ_CSV_REPORT, READ_FOLDER_INVENTORY, READ_SELECTED_TEXT,
-                             MOVE_SELECTED_FILE, QUARANTINE_SELECTED_FILE, RESTORE_SELECTED_MOVE, RENAME_SELECTED_TEXT, SAVE_CSV_REPORT, SAVE_DOCUMENT_EXPORT,
+                             MOVE_SELECTED_FILE, QUARANTINE_SELECTED_FILE, RESTORE_SELECTED_MOVE, RENAME_SELECTED_FILE, SAVE_CSV_REPORT, SAVE_DOCUMENT_EXPORT,
                              SEARCH_FOLDER_CONTENT, WATCH_SELECTED_FOLDER)
 
 
@@ -72,22 +72,23 @@ def present_selected_document(item, *, desktop, worker, scope, report):
         desktop.selected_folder_result(receipt.observed, entries=selection.entries)
 
 
-def present_selected_rename(item, *, desktop, worker, publish):
-    request, selection = item.request, item.selection
-    proposal = ActionProposal(RENAME_SELECTED_TEXT, (Argument("path", selection.binding),))
-    with worker.bind_document_input(request, None, None, request.request_id, selection):
-        publish(request, proposal, worker.typed_catalog, speak=False, can_apply=desktop.local_effect_allowed,
-                success="Dosya yeniden adlandırıldı ve doğrulandı.")
-
-
 def present_file_move(item, *, desktop, worker, publish):
     request, selection = item.request, item.selection
     operation = request.ui.action_id
     proposal = ActionProposal(operation, (Argument("selection", request.request_id),))
     restore = operation == RESTORE_SELECTED_MOVE
     if restore:
-        quarantined = selection.previous is not None and selection.previous.change.kind is ChangeKind.QUARANTINE
-        message = "Ayırma geri alındı ve doğrulandı." if quarantined else "Taşıma geri alındı ve doğrulandı."
+        if selection.previous is None:
+            return
+        message = {
+            ChangeKind.QUARANTINE: "Ayırma geri alındı ve doğrulandı.",
+            ChangeKind.MOVE: "Taşıma geri alındı ve doğrulandı.",
+            ChangeKind.RENAME: "Yeniden adlandırma geri alındı ve doğrulandı.",
+        }.get(selection.previous.change.kind)
+        if message is None:
+            return
+    elif operation == RENAME_SELECTED_FILE:
+        message = "Dosya yeniden adlandırıldı ve doğrulandı."
     elif operation == QUARANTINE_SELECTED_FILE:
         message = "Dosya silinmeden ayırma klasörüne alındı ve doğrulandı."
     elif operation == MOVE_SELECTED_FILE:

@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from .conversation_view import Activity, Control, ConversationView, Message, Snapshot, Speaker, choose_new_text_path
 from .file_changes import (FOLDER_PREVIEW_MAX_ENTRIES, FolderContentSearch, FolderIdentity, ListedFile, SelectedFileMove,
-                           SelectedTextRename, select_folder_preview, select_folder_search,
+                           select_folder_preview, select_folder_search,
                            select_relocation_source)
 from .file_documents import (FileObservationError, LocalStructuredPreview, SelectedFile, SelectedPdfSearch,
                              select_text_preview)
@@ -24,7 +24,7 @@ from .datapolicy import contains_secret
 from .windows_device import Window
 from .windows_worker import (FOREGROUND_FORM, FOREGROUND_SELECT, MENU_EXPAND, OPEN_SAVED_NOTEPAD, READ_CALCULATOR_RESULT,
                              MOVE_SELECTED_FILE, QUARANTINE_SELECTED_FILE, READ_CSV_REPORT, READ_FOLDER_INVENTORY, READ_SELECTED_TEXT,
-                             RENAME_SELECTED_TEXT, RESTORE_SELECTED_MOVE, SAVE_CSV_REPORT, SAVE_DOCUMENT_EXPORT, SAVE_NEW_TEXT,
+                             RENAME_SELECTED_FILE, RESTORE_SELECTED_MOVE, SAVE_CSV_REPORT, SAVE_DOCUMENT_EXPORT, SAVE_NEW_TEXT,
                              SEARCH_FOLDER_CONTENT, WATCH_SELECTED_FOLDER, WINDOW_ACTIVATE, SavedTextPreview)
 from .voice_input import VoiceInputError, capture, open_microphone
 from .workbook_conversion import csv_workbook_available
@@ -65,12 +65,6 @@ class DesktopDocumentRead:
     request: Request
     selection: (SelectedFile | FolderIdentity | ListedFile | SavedTextPreview | CsvReportInput
                 | FolderContentSearch | SavedCsvReport | ContentIdentity | SelectedPdfSearch) = field(repr=False)
-
-
-@dataclass(frozen=True)
-class DesktopSelectedRename:
-    request: Request
-    selection: SelectedTextRename = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -259,11 +253,9 @@ class DesktopSession:
         if not path or self._busy or not self.local_effect_allowed():
             return None
         try:
-            if Path(path).suffix.casefold() != ".txt":
-                raise FileObservationError("selected_text_rename_invalid")
-            self._rename_selection = select_text_preview(path)
+            self._rename_selection = select_relocation_source(path)
         except FileObservationError:
-            self.notice("Yeniden adlandırılacak TXT dosyası doğrulanamadı.")
+            self.notice("Yeniden adlandırılacak belge doğrulanamadı.")
         return self._rename_selection
 
     def _submit_selected_rename(self, selected, name):
@@ -271,11 +263,11 @@ class DesktopSession:
         if current is None or current is not selected or not name or not self.local_effect_allowed():
             return False
         try:
-            selection = SelectedTextRename(selected, name)
+            selection = SelectedFileMove(selected, select_folder_preview(selected.path.parent), name=name)
         except FileObservationError:
-            self.notice("Aynı klasör için farklı, geçerli bir .txt adı gir.")
+            self.notice("Aynı klasörde, uzantıyı koruyan farklı bir dosya adı gir.")
             return False
-        return self._submit_control(RENAME_SELECTED_TEXT, lambda request: DesktopSelectedRename(request, selection))
+        return self._submit_control(RENAME_SELECTED_FILE, lambda request: DesktopFileMove(request, selection))
 
     def _select_relocation_file(self, path):
         self._move_pick = (None, None)
