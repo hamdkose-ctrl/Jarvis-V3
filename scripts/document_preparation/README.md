@@ -148,6 +148,15 @@ grant. This is defense in depth for trusted host code, not an OS sandbox. To run
 the loopback and out-of-scope file regression, provide the exact Windows
 `node.exe` path in `JARVIS_FIXTURE_NODE` while running the developer tests.
 
+### Word reader distribution gate (developer fixtures only)
+
+The exact npm archive for docx-wasm 0.4.23-rc1 declares MIT, but the archive
+contains no standalone license or third-party notice file. Do not add it to
+the redistributable bundle on the strength of registry metadata alone.
+Identify the exact source revision and the notices for the bundled guest
+before choosing a release artifact. The separately pinned Word binary is
+still valid only for generated fixture tests; it is not a product dependency.
+
 ### Selected PDF search (developer fixtures only)
 
 Use the pinned local PDFium WASM assets and the same restricted Windows child.
