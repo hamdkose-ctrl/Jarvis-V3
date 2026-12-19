@@ -193,6 +193,28 @@ def system_prompt(catalog: Catalog, context: ConversationContext, *, allow_level
             "Bu bir yerel plan ba\u015flang\u0131c\u0131d\u0131r, izin de\u011fildir; dosya yolunu veya "
             "ekran de\u011ferini uydurma. Di\u011fer t\u00fcm g\u00f6revlerde plan_seed=null."
         )
+    if "documents.read_selected_text" in capabilities:
+        lines.append(
+            "Bu yazılı isteğe yerel bir metin dosyası eklendi. Yalnız açık ve olumlu bir önizleme isteği "
+            "varsa kind=task, relation=new, task_shape=direct seç. "
+            "Gözlenen selected_file nesnesini hem references dizisine hem de "
+            'documents.read_selected_text eyleminin selection argümanının value alanına aynen yaz. '
+            "Dosya adı, yolu ve içeriği sende yok. Özetleme, düzenleme, belirsizlik, olumsuzluk veya "
+            "başka bir hedef varsa action=null. Dosyayı gördüğünü veya okuduğunu söyleme."
+        )
+        refs = context.available_references
+        if len(refs) == 1 and refs[0].kind == "selected_file":
+            ref = asdict(refs[0])
+            if len(json.dumps(ref, ensure_ascii=False)) <= MAX_LINE:
+                shape = {"references": [ref], "action": {
+                    "capability_id": "documents.read_selected_text",
+                    "arguments": [{"name": "selection", "value": ref}],
+                }}
+                lines.append(
+                    "Yaln\u0131z olumlu \u00f6nizleme iste\u011finde payload i\u00e7indeki bu alanlar\u0131 aynen kullan. "
+                    "selection.value JSON nesnesidir, t\u0131rnakl\u0131 metin veya yaln\u0131z kimlik de\u011fildir: "
+                    + json.dumps(shape, ensure_ascii=False, separators=(",", ":"))
+                )
     if context.selected_references or context.available_references:
         lines.append('references yalnız kind ve reference_id alanlı JSON nesnelerinin dizisidir. '
                      'Düz metin veya tek başına kimlik geçersizdir. İstek bir kaynağa işaret ediyorsa '

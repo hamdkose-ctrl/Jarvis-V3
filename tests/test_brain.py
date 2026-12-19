@@ -142,6 +142,24 @@ class BrainPromptTests(BrainCase):
         self.assertIn("seçim değil", prompt)
         self.assertNotIn("Seçili referanslar:", prompt)
 
+    def test_attached_text_prompt_shows_reference_as_action_object_not_string(self):
+        from jarvis.windows_worker import WindowsWorker
+
+        snapshot = CandidateSnapshot("local", self.profile.root.name, datetime.now(timezone.utc),
+                                     (Candidate(CandidateKind.SELECTED_FILE, "fixture-document-id",
+                                                "PRIVATE_FILENAME", "session-observation"),))
+        from dataclasses import replace
+        context = replace(self.ask("Ekli metni burada goster"), candidates=snapshot)
+        ref = {"kind": "selected_file", "reference_id": "fixture-document-id"}
+        shape = {"references": [ref], "action": {"capability_id": "documents.read_selected_text",
+                 "arguments": [{"name": "selection", "value": ref}]}}
+        encoded = json.dumps(shape, separators=(",", ":"))
+        catalog = WindowsWorker.attached_text_catalog
+        self.assertIn(encoded, system_prompt(catalog, context))
+        self.assertNotIn(encoded, system_prompt(self.catalog, context))
+        self.assertNotIn("PRIVATE_FILENAME", system_prompt(catalog, context))
+        self.assertNotIn(encoded, system_prompt(catalog, self.ask("selam")))
+
 
 class BrainDecideTests(BrainCase):
     def decision(self, request, **payload):

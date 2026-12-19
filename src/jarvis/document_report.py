@@ -1,0 +1,366 @@
+"""Local CSV report preview and lossless report payload. No file effects here."""
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from enum import StrEnum
+from hashlib import sha256
+import json
+import sys
+from pathlib import Path
+
+from .document_analysis import CombinedCsv, KeyedComparison, TableReport, combine_csv, compare_keyed_tables, group_csv
+from .file_changes import ChangeKind, ChangeObservation, ContentIdentity, FolderIdentity, display_name, prepare_create, select_folder_preview
+from .file_documents import (DocumentRead, FileObservationError, ReadFailure, SelectedFile, SourceValue,
+                             read_documents, read_selected_bytes, select_file, select_text_preview, valid_text_preview)
+
+
+class CsvOperation(StrEnum):
+    GROUP = "group"
+    COMPARE = "compare"
+    COMBINE = "combine"
+
+
+@dataclass(frozen=True, slots=True)
+class CsvReportInput:
+    sources: tuple[SelectedFile, ...] = field(repr=False)
+    group_column: str = field(repr=False)
+    amount_column: str = field(repr=False)
+    operation: CsvOperation = CsvOperation.GROUP
+
+    def __post_init__(self):
+        fields = (self.group_column, self.amount_column)
+        valid_fields = (fields == ("", "") if self.operation is CsvOperation.COMBINE
+                        else fields[0] != fields[1]
+                        and all(type(x) is str and 0 < len(x) <= 100 and x.isprintable() and x.strip()
+                                for x in fields))
+        if (not isinstance(self.operation, CsvOperation) or not valid_fields
+                or type(self.sources) is not tuple or not 2 <= len(self.sources) <= 8
+                or any(not isinstance(s, SelectedFile) or s.path.suffix.casefold() != ".csv" for s in self.sources)
+                or len({s.path for s in self.sources}) != len(self.sources)):
+            raise FileObservationError("invalid_csv_report_selection")
+
+
+def select_csv_report(paths, group_column="", amount_column="", *, operation=CsvOperation.GROUP):
+    if (type(paths) is not tuple or not 2 <= len(paths) <= 8
+            or any(not isinstance(path, (str, Path)) or Path(path).suffix.casefold() != ".csv" for path in paths)):
+        raise FileObservationError("invalid_csv_report_selection")
+    return CsvReportInput(tuple(select_text_preview(path) for path in paths), group_column, amount_column, operation)
+
+
+@dataclass(frozen=True, slots=True)
+class WorkbookReportInput:
+    sources: tuple[SelectedFile, ...] = field(repr=False)
+    sheet: str
+    key_column: str
+    value_column: str
+    decode: Callable[[bytes], tuple[SourceValue, ...]] = field(repr=False, compare=False)
+
+
+def select_workbook_comparison(paths, sheet, key_column, value_column, *, decode):
+    fields = (key_column, value_column)
+    if (type(paths) is not tuple or not 2 <= len(paths) <= 8
+            or any(not isinstance(path, (str, Path)) or Path(path).suffix.casefold() != ".xlsx"
+                   for path in paths)
+            or type(sheet) is not str or not 0 < len(sheet) <= 31 or not sheet.isprintable()
+            or not sheet.strip() or ":" in sheet
+            or not all(type(x) is str and 0 < len(x) <= 100 and x.isprintable() and x.strip() for x in fields)
+            or key_column == value_column or not callable(decode)):
+        raise FileObservationError("invalid_workbook_comparison")
+    if sys.platform == "win32":
+        from .windows_file_effects import observe_read_candidate
+        observe = observe_read_candidate
+    else:
+        observe = select_file
+    sources = tuple(observe(Path(path)) for path in paths)
+    if len({(s.device, s.inode) for s in sources}) != len(sources):
+        raise FileObservationError("duplicate_workbook_selection")
+    return WorkbookReportInput(sources, sheet, key_column, value_column, decode)
+
+
+def _compare_workbooks(selection):
+    remaining = 128 * 1024
+    reads = []
+    for source in selection.sources:
+        if not 0 < source.size <= min(remaining, 64 * 1024):
+            reads.append(ReadFailure(source, "workbook_input_budget"))
+            continue
+        remaining -= source.size
+        try:
+            data = read_selected_bytes(source, byte_budget=source.size)
+            values = selection.decode(data)
+            if (type(values) is not tuple or not 1 <= len(values) <= 512
+                    or any(type(v) is not SourceValue or type(v.location) is not str
+                           or not 0 < len(v.location) <= 160 or not v.location.isprintable()
+                           or not valid_text_preview(v.text)
+                           or v.kind not in ("text", "number", "formula", "error", "boolean", "date")
+                           for v in values)
+                    or len({v.location for v in values}) != len(values)
+                    or sum(len(v.text.encode("utf-8")) for v in values) > 16 * 1024):
+                raise FileObservationError("workbook_response_invalid")
+            reads.append(DocumentRead(source, sha256(data).hexdigest(), values))
+        except (OSError, ValueError):
+            reads.append(ReadFailure(source, "workbook_unavailable"))
+    return compare_keyed_tables(reads, sheet_name=selection.sheet,
+                                key_column=selection.key_column, value_column=selection.value_column)
+
+
+CSV_REPORT_FILE_MAX_BYTES = 2 * 1024 * 1024
+
+
+@dataclass(frozen=True, slots=True)
+class CsvReportPreview:
+    selection: CsvReportInput | WorkbookReportInput = field(repr=False)
+    digest: str = field(repr=False)
+    text: str = field(repr=False)
+
+
+@dataclass(slots=True)
+class CsvReportRead:
+    selection: CsvReportInput | WorkbookReportInput = field(repr=False)
+    preview: CsvReportPreview | None = field(default=None, init=False, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class SavedCsvReport:
+    identity: ContentIdentity = field(repr=False)
+    preview: str = field(repr=False)
+
+
+def read_saved_csv_report(saved):
+    """Reopen the original report by identity and digest; display only its bounded local summary."""
+    selection = saved.identity.selection
+    if selection.path.suffix.casefold() != ".json" or not valid_text_preview(saved.preview):
+        raise FileObservationError("saved_csv_report_invalid")
+    raw = read_selected_bytes(selection, byte_budget=CSV_REPORT_FILE_MAX_BYTES)
+    if sha256(raw).hexdigest() != saved.identity.digest:
+        raise FileObservationError("saved_csv_report_changed")
+    return saved.preview
+
+
+@dataclass(slots=True)
+class CsvReportSave:
+    preview: CsvReportPreview = field(repr=False)
+    folder: FolderIdentity = field(repr=False)
+    name: str = field(repr=False)
+    observed: SavedCsvReport | None = field(default=None, init=False, repr=False)
+
+    @property
+    def path(self):
+        return self.folder.path / self.name
+
+
+def select_csv_report_destination(path, preview):
+    target = Path(path)
+    if not isinstance(preview, CsvReportPreview) or not target.is_absolute() or target.suffix.casefold() != ".json":
+        raise FileObservationError("csv_report_destination_required")
+    return CsvReportSave(preview, select_folder_preview(target.parent), target.name)
+
+
+def _calculate_csv_report(selection):
+    if isinstance(selection, WorkbookReportInput):
+        return _compare_workbooks(selection)
+    if not isinstance(selection, CsvReportInput):
+        raise FileObservationError("invalid_csv_report_selection")
+    reads = read_documents(selection.sources, byte_budget=128 * 1024)
+    if selection.operation is CsvOperation.COMBINE:
+        return combine_csv(reads)
+    if selection.operation is CsvOperation.COMPARE:
+        return compare_keyed_tables(reads, key_column=selection.group_column, value_column=selection.amount_column)
+    return group_csv(reads, group_column=selection.group_column,
+                     amount_column=selection.amount_column, include_identical=False)
+
+
+def read_csv_report_preview(binding):
+    if not isinstance(binding, CsvReportRead):
+        raise FileObservationError("invalid_csv_report_selection")
+    binding.preview = None
+    selection = binding.selection
+    report = _calculate_csv_report(selection)
+    lines = ["Durum: Tam" if report.complete else "Durum: Kısmi - bazı kaynaklar veya satırlar işlenemedi."]
+    if isinstance(report, KeyedComparison):
+        lines.append(f"{len(report.conflicts)} farklı değer grubu. Sürüm seçilmedi; birim dönüşümü yapılmadı.")
+    elif isinstance(report, CombinedCsv):
+        lines.append(f"{len(report.rows)} satır, {len(report.columns)} sütun. Tekrarlar korunur; hücreler çalıştırılmaz.")
+    else:
+        lines.append("Birebir kopyalar bir kez sayılır.")
+    key = {source: i for i, source in enumerate(selection.sources, 1)}
+    for entry in report.sources:
+        lines.append(f"[{key[entry.source]}] {display_name(entry.source.path.name)}: {entry.status}")
+    if isinstance(report, KeyedComparison):
+        lines.extend(_comparison_preview(report, key))
+    elif isinstance(report, CombinedCsv):
+        shown = ", ".join(_short_label(column) for column in report.columns[:8])
+        if shown:
+            lines.append(f"Sütunlar: {shown}" + ("…" if len(report.columns) > 8 else ""))
+    else:
+        for group in report.groups[:12]:
+            label = _short_label(group.group)
+            cited = group.evidence[-1]
+            lines.append(f"{label}: {group.total} ({group.count} satır; "
+                         f"örnek kaynak [{key[cited.source]}] {cited.value.location})")
+        if len(report.groups) > 12:
+            lines.append(f"{len(report.groups)-12} grup daha var; önizleme sınırında gösterilmedi.")
+    for problem in report.problems[:12]:
+        row = f" satır {problem.record}" if problem.record is not None else ""
+        lines.append(f"[{key[problem.source]}]{row}: {problem.reason}")
+    if len(report.problems) > 12:
+        lines.append(f"{len(report.problems)-12} sorun daha var; önizleme sınırında gösterilmedi.")
+    preview = "\n".join(lines)
+    if not valid_text_preview(preview):
+        raise FileObservationError("csv_report_preview_too_large")
+    if isinstance(report, CombinedCsv) and not report.rows:
+        return preview
+    try:
+        payload = encode_report(report, byte_budget=CSV_REPORT_FILE_MAX_BYTES)
+    except FileObservationError:
+        return preview
+    binding.preview = CsvReportPreview(selection, payload.digest, preview)
+    return preview
+
+
+def _short_label(text):
+    return display_name(text[:80]) + ("…" if len(text) > 80 else "")
+
+
+def _comparison_preview(report, source_number):
+    lines = []
+    conflicts = report.conflicts
+    for group in conflicts[:8]:
+        variants = {}
+        for row in group.rows:
+            cited = row.value
+            variants.setdefault((cited.value.kind, cited.value.text), cited)
+        examples = "; ".join(f"{_short_label(c.value.text)} [{source_number[c.source]}] {c.value.location}"
+                             for c in tuple(variants.values())[:3])
+        omitted = f"; {len(variants) - 3} farklı değer daha" if len(variants) > 3 else ""
+        lines.append(f"{_short_label(group.key)}: {examples}{omitted}")
+    if len(conflicts) > 8:
+        lines.append(f"{len(conflicts) - 8} farklı grup daha var; önizleme sınırında gösterilmedi.")
+    lines.append(f"{len(report.groups)} anahtar grubu; önizlemede yalnız farklar gösteriliyor.")
+    return lines
+
+
+def save_csv_report(binding, *, admit):
+    """Revalidate the exact preview then create and reopen, through native file effects."""
+    from .windows_file_effects import EffectUncertain, execute_candidate
+
+    if not isinstance(binding, CsvReportSave):
+        raise FileObservationError("csv_report_destination_required")
+    binding.observed = None
+    report = _calculate_csv_report(binding.preview.selection)
+    change, payload = prepare_report_output(report, binding.folder, binding.name,
+                                            byte_budget=CSV_REPORT_FILE_MAX_BYTES)
+    if payload.digest != binding.preview.digest:
+        raise FileObservationError("csv_report_sources_changed")
+    observed = execute_candidate(change, data=payload.data, byte_budget=CSV_REPORT_FILE_MAX_BYTES,
+                                 fence=lambda actual: actual == change and admit(str(change.output_path)))
+    if not report_output_matches(observed, payload):
+        raise EffectUncertain("csv_report_reopen_unverified")
+    binding.observed = SavedCsvReport(observed.output, binding.preview.text)
+    return str(change.output_path)
+
+
+
+@dataclass(frozen=True, slots=True)
+class ReportPayload:
+    data: bytes
+    digest: str
+
+
+def _source(selection):
+    return {"path": str(selection.path), "device": selection.device,
+            "inode": selection.inode, "bytes": selection.size,
+            "modified_ns": selection.modified_ns, "changed_ns": selection.changed_ns}
+
+
+def _report_value(report):
+    return {
+        "schema": 1, "complete": report.complete,
+        "sources": [{"source": _source(entry.source), "digest": entry.digest,
+                     "status": entry.status, "limitations": entry.limitations}
+                    for entry in report.sources],
+        "problems": [{"source": _source(problem.source), "record": problem.record,
+                      "reason": problem.reason, "location": problem.location}
+                     for problem in report.problems],
+    }
+
+
+def _table_report_value(report):
+    return {
+        **_report_value(report),
+        "groups": [
+            {"group": group.group, "count": group.count,
+             "total": {"numerator": str(group.total.numerator),
+                       "denominator": str(group.total.denominator)},
+             "evidence": [{"source": _source(cited.source), "digest": cited.digest,
+                           "location": cited.value.location, "text": cited.value.text}
+                          for cited in group.evidence]}
+            for group in report.groups],
+        "duplicates": [[_source(source) for source in sources]
+                       for sources in report.duplicates],
+    }
+
+
+def _cited(value):
+    return {"source": _source(value.source), "digest": value.digest, "location": value.value.location,
+            "kind": value.value.kind, "text": value.value.text}
+
+
+def _comparison_value(report):
+    return {
+        **_report_value(report),
+        "kind": "keyed_comparison", "limitations": report.limitations,
+        "groups": [{"key": group.key, "key_kind": group.key_kind, "conflicting": group.conflicting,
+                    "rows": [{"key": _cited(row.key), "value": _cited(row.value)} for row in group.rows]}
+                   for group in report.groups],
+    }
+
+
+def _combined_value(report):
+    source_index = {entry.source: i for i, entry in enumerate(report.sources, 1)}
+    return {
+        **_report_value(report), "kind": "combined_csv", "columns": report.columns,
+        "rows": [{"source_index": source_index[row.source], "record": row.record,
+                  "cells": [{"location": cell.location, "text": cell.text} for cell in row.cells]}
+                 for row in report.rows],
+    }
+
+
+def encode_report(report, *, byte_budget=None):
+    """Keep exact totals or aligned values with original source coordinates."""
+    if isinstance(report, TableReport):
+        value = _table_report_value(report)
+    elif isinstance(report, KeyedComparison):
+        value = _comparison_value(report)
+    elif isinstance(report, CombinedCsv):
+        value = _combined_value(report)
+    else:
+        raise ValueError("table_report_required")
+    encoded = bytearray()
+    encoder = json.JSONEncoder(ensure_ascii=False, allow_nan=False, sort_keys=True, indent=2)
+    for chunk in encoder.iterencode(value):
+        encoded.extend(chunk.encode("utf-8"))
+        if byte_budget is not None and len(encoded) >= byte_budget:
+            raise FileObservationError("csv_report_output_too_large")
+    encoded.extend(b"\n")
+    data = bytes(encoded)
+    return ReportPayload(data, sha256(data).hexdigest())
+
+
+def prepare_report_output(report, folder, name, *, byte_budget):
+    """A new JSON file only, never an overwrite or automatic external transfer."""
+    if not isinstance(name, str) or not name.casefold().endswith(".json"):
+        raise ValueError("json_output_required")
+    payload = encode_report(report, byte_budget=byte_budget)
+    return prepare_create(folder, name, payload.data, byte_budget=byte_budget), payload
+
+
+def report_output_matches(observation, payload):
+    """Domain check only; Core still needs the attempt receipt and ownership."""
+    return (isinstance(observation, ChangeObservation)
+            and isinstance(payload, ReportPayload)
+            and observation.change.kind is ChangeKind.CREATE
+            and observation.output.digest == payload.digest == sha256(payload.data).hexdigest()
+            and observation.output.selection.size == len(payload.data)
+            and observation.output.selection.path == observation.change.output_path
+            and observation.change.digest == payload.digest
+            and observation.change.size == len(payload.data))

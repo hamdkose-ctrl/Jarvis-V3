@@ -1,0 +1,151 @@
+"""Document-specific input binding and local delivery for the existing text session."""
+
+from dataclasses import replace
+
+from .candidates import Candidate, CandidateKind, CandidateSnapshot
+from .context import ConversationContext
+from .core import Instruction
+from .core_goals import GoalLifecycle
+from .decision import ActionProposal, Argument, DecisionKind, GoalRelation, TaskShape
+from .file_changes import ChangeKind, FolderPreviewRead
+from .file_events import FolderWatchRead
+from .document_report import CsvReportRead, WorkbookReportInput
+from .request import ContextReference
+from .windows_worker import (READ_CSV_REPORT, READ_FOLDER_INVENTORY, READ_SELECTED_TEXT,
+                             MOVE_SELECTED_TEXT, QUARANTINE_SELECTED_TEXT, RESTORE_SELECTED_MOVE, RENAME_SELECTED_TEXT, SAVE_CSV_REPORT, SAVE_DOCUMENT_EXPORT,
+                             SEARCH_FOLDER_CONTENT, WATCH_SELECTED_FOLDER)
+
+
+def attached_text_context(conversation_id, request):
+    """Expose one opaque selection, without file details, history, or goal cards."""
+    attachment = Candidate(CandidateKind.SELECTED_FILE, request.request_id, "selected document",
+                           "explicit_local_attachment")
+    observed = CandidateSnapshot(request.owner_id, request.profile_id, request.created_at, (attachment,))
+    return ConversationContext(conversation_id, request, (), (), candidates=observed)
+
+
+def _read_preview(request, selection, ref, scope, worker, report, decision, catalog, *, instruction=None):
+    selection_scope = replace(scope, request_id=request.request_id, available_references=(ref,))
+    with worker.bind_document_input(request, None, None, ref.reference_id, selection):
+        return report(decision, catalog, selection_scope, instruction=instruction)
+
+
+def present_selected_document(item, *, desktop, worker, scope, report):
+    """Bind a picker action and present only the verified local observation."""
+    if not desktop.local_effect_allowed():
+        return
+    request = item.request
+    mode = request.ui.action_id
+    if mode == READ_FOLDER_INVENTORY:
+        kind = CandidateKind.SELECTED_FOLDER
+        selection = FolderPreviewRead(item.selection)
+    elif mode == SEARCH_FOLDER_CONTENT:
+        kind = CandidateKind.SELECTED_FOLDER
+        selection = item.selection
+    elif mode == WATCH_SELECTED_FOLDER:
+        kind = CandidateKind.SELECTED_FOLDER
+        selection = FolderWatchRead(item.selection, lambda: not desktop.local_effect_allowed())
+    elif mode == READ_CSV_REPORT:
+        kind = CandidateKind.SELECTED_CSV_SET
+        selection = CsvReportRead(item.selection)
+    elif mode == READ_SELECTED_TEXT:
+        kind = CandidateKind.SELECTED_FILE
+        selection = item.selection
+    else:
+        return
+    ref = ContextReference(kind.value, request.request_id)
+    proposal = ActionProposal(mode, (Argument("selection", ref),))
+    receipt = _read_preview(request, selection, ref, scope, worker, report,
+                            Instruction(request, proposal), worker.typed_catalog)
+    if mode == READ_SELECTED_TEXT:
+        desktop.selected_file_result(None if receipt is None else receipt.observed)
+    elif mode == READ_CSV_REPORT:
+        desktop.csv_report_result(None if receipt is None else receipt.observed,
+                                  preview=None if receipt is None else selection.preview)
+    elif mode == SEARCH_FOLDER_CONTENT:
+        desktop.folder_search_result(None if receipt is None else receipt.observed)
+    elif mode == WATCH_SELECTED_FOLDER:
+        desktop.folder_watch_result(None if receipt is None else receipt.observed)
+    elif receipt is None:
+        desktop.selected_folder_result(None)
+    else:
+        desktop.selected_folder_result(receipt.observed, entries=selection.entries)
+
+
+def present_selected_rename(item, *, desktop, worker, publish):
+    request, selection = item.request, item.selection
+    proposal = ActionProposal(RENAME_SELECTED_TEXT, (Argument("path", selection.binding),))
+    with worker.bind_document_input(request, None, None, request.request_id, selection):
+        publish(request, proposal, worker.typed_catalog, speak=False, can_apply=desktop.local_effect_allowed,
+                success="Dosya yeniden adlandırıldı ve doğrulandı.")
+
+
+def present_file_move(item, *, desktop, worker, publish):
+    request, selection = item.request, item.selection
+    operation = request.ui.action_id
+    proposal = ActionProposal(operation, (Argument("selection", request.request_id),))
+    restore = operation == RESTORE_SELECTED_MOVE
+    if restore:
+        quarantined = selection.previous is not None and selection.previous.change.kind is ChangeKind.QUARANTINE
+        message = "Ayırma geri alındı ve doğrulandı." if quarantined else "Taşıma geri alındı ve doğrulandı."
+    elif operation == QUARANTINE_SELECTED_TEXT:
+        message = "Dosya silinmeden ayırma klasörüne alındı ve doğrulandı."
+    elif operation == MOVE_SELECTED_TEXT:
+        message = "Dosya taşındı ve doğrulandı."
+    else:
+        return
+    with worker.bind_document_input(request, None, None, request.request_id, selection):
+        receipt = publish(request, proposal, worker.typed_catalog, speak=False,
+                          can_apply=desktop.local_effect_allowed, success=message)
+    if not restore:
+        desktop.file_move_result(selection.observed if receipt is not None else None)
+
+
+def present_document_export(item, *, desktop, worker, publish):
+    request, binding = item.request, item.binding
+    proposal = ActionProposal(SAVE_DOCUMENT_EXPORT, (Argument("path", str(binding.path)),))
+    with worker.bind_document_input(request, None, None, request.request_id, binding):
+        receipt = publish(request, proposal, worker.typed_catalog, speak=False,
+                          can_apply=desktop.local_effect_allowed,
+                          success="Yeni dosya kaydedildi ve yeniden okunarak doğrulandı.")
+    if receipt is not None and binding.observed is not None:
+        desktop.verified_document_export(binding.observed, ticket=item.ticket)
+
+
+def present_csv_save(item, *, desktop, worker, publish):
+    request, binding = item.request, item.binding
+    proposal = ActionProposal(SAVE_CSV_REPORT, (Argument("path", str(binding.path)),
+                                                Argument("report_digest", binding.preview.digest)))
+    title = "Excel raporu" if isinstance(binding.preview.selection, WorkbookReportInput) else "CSV raporu"
+    with worker.bind_document_input(request, None, None, request.request_id, binding):
+        receipt = publish(request, proposal, worker.typed_catalog, speak=False, can_apply=desktop.local_effect_allowed,
+                          success=f"{title} yeni dosyaya kaydedildi ve yeniden açılarak doğrulandı.")
+    if receipt is not None and binding.observed is not None:
+        desktop.verified_report_output(binding.observed, ticket=item.ticket)
+
+
+def present_attached_text(item, decision, context, *, desktop, worker, scope, report, status):
+    """Accept only the exact read of the user-selected text; Core still authorizes it."""
+    ref, = context.candidates.references()
+    request = item.request
+    proposal = ActionProposal(READ_SELECTED_TEXT, (Argument("selection", ref),))
+    if (decision.kind is not DecisionKind.TASK or decision.relation is not GoalRelation.NEW
+            or decision.task_shape is not TaskShape.DIRECT or decision.action != proposal
+            or decision.references != (ref,) or decision.missing_fields
+            or decision.plan_seed is not None or decision.local_effect is not None):
+        status("Ekli dosya a\u00e7\u0131lmad\u0131. Yerel \u00f6nizleme istiyorsan dosyay\u0131 tekrar ekleyip belirt.")
+        return
+    if not desktop.local_effect_allowed():
+        return
+    receipt = _read_preview(request, item.selection, ref, scope, worker, report,
+                            decision, worker.attached_text_catalog, instruction=Instruction(request, proposal))
+    desktop.selected_file_result(None if receipt is None else receipt.observed)
+
+
+def present_document_transfer(final, *, desktop, path, text, save_id, open_id, ticket):
+    """Keep the verified save and existing read-only recheck tied to the same transfer."""
+    saved, opened = final.steps
+    if saved.step_id == save_id and saved.lifecycle is GoalLifecycle.SUCCEEDED:
+        desktop.verified_output(path, text, saved.observed, ticket=ticket)
+        if opened.step_id == open_id and opened.lifecycle is GoalLifecycle.UNKNOWN:
+            desktop.saved_text(path, text, saved.observed, verify_only=True, ticket=ticket)

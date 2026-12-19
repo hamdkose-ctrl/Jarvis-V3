@@ -4,16 +4,26 @@ from collections import deque
 from concurrent.futures import Future
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
+from pathlib import Path
 from queue import Queue, SimpleQueue
 from threading import Event, Lock, RLock, Thread
 from uuid import uuid4
 
 from .conversation_view import Activity, Control, ConversationView, Message, Snapshot, Speaker, choose_new_text_path
+from .file_changes import (FOLDER_PREVIEW_MAX_ENTRIES, FolderContentSearch, FolderIdentity, ListedFile, SelectedTextMove,
+                           SelectedTextRename, select_folder_preview, select_folder_search)
+from .file_documents import FileObservationError, LocalStructuredPreview, SelectedFile, select_text_preview
+from .file_changes import ContentIdentity
+from .document_conversion import DocumentExportSelection, bind_export_destination, export_suffix
+from .document_report import (CsvOperation, CsvReportInput, CsvReportSave, SavedCsvReport, select_csv_report,
+                              select_csv_report_destination, select_workbook_comparison, WorkbookReportInput)
 from .request import Request, RequestSource, UIInput
 from .datapolicy import contains_secret
 from .windows_device import Window
 from .windows_worker import (FOREGROUND_FORM, FOREGROUND_SELECT, MENU_EXPAND, OPEN_SAVED_NOTEPAD, READ_CALCULATOR_RESULT,
-                             SAVE_NEW_TEXT, WINDOW_ACTIVATE)
+                             MOVE_SELECTED_TEXT, QUARANTINE_SELECTED_TEXT, READ_CSV_REPORT, READ_FOLDER_INVENTORY, READ_SELECTED_TEXT,
+                             RENAME_SELECTED_TEXT, RESTORE_SELECTED_MOVE, SAVE_CSV_REPORT, SAVE_DOCUMENT_EXPORT, SAVE_NEW_TEXT,
+                             SEARCH_FOLDER_CONTENT, WATCH_SELECTED_FOLDER, WINDOW_ACTIVATE, SavedTextPreview)
 from .voice_input import VoiceInputError, capture, open_microphone
 
 
@@ -48,6 +58,45 @@ class DesktopCalculatorRead:
 
 
 @dataclass(frozen=True)
+class DesktopDocumentRead:
+    request: Request
+    selection: (SelectedFile | FolderIdentity | ListedFile | SavedTextPreview | CsvReportInput
+                | FolderContentSearch | SavedCsvReport | ContentIdentity) = field(repr=False)
+
+
+@dataclass(frozen=True)
+class DesktopSelectedRename:
+    request: Request
+    selection: SelectedTextRename = field(repr=False)
+
+
+@dataclass(frozen=True)
+class DesktopFileMove:
+    request: Request
+    selection: SelectedTextMove = field(repr=False)
+
+
+@dataclass(frozen=True)
+class DesktopCsvSave:
+    request: Request
+    binding: CsvReportSave = field(repr=False)
+    ticket: object = field(repr=False)
+
+
+@dataclass(frozen=True)
+class DesktopDocumentExport:
+    request: Request
+    binding: DocumentExportSelection = field(repr=False)
+    ticket: object = field(repr=False)
+
+
+@dataclass(frozen=True)
+class DesktopAttachedText:
+    request: Request
+    selection: SelectedFile = field(repr=False)
+
+
+@dataclass(frozen=True)
 class DesktopTargetControl:
     request: Request
     source_window: int
@@ -59,8 +108,12 @@ class DesktopTargetControl:
 
 
 class DesktopSession:
-    def __init__(self, root):
+    def __init__(self, root, *, structured_preview: LocalStructuredPreview | None = None,
+                 workbook_report_decoder=None, experimental_exports=False):
         self.root = root
+        self._structured_preview = structured_preview
+        self._experimental_exports = experimental_exports is True
+        self._workbook_report_decoder = workbook_report_decoder
         self._requests = Queue()
         self._events = SimpleQueue()
         self._after_render = deque()
@@ -78,8 +131,16 @@ class DesktopSession:
         self._revision = 0
         self._previous = None
         self._saved_text = None
+        self._last_saved_output = None
+        self._csv_preview = None
+        self._rename_selection = None
+        self._move_pick = (None, None)
+        self._last_move = None
         self._saved_open_requested = False
         self._document_ticket = None
+        self._folder_ticket = None
+        self._folder_entries = ()
+        self._pending_file_attachment = None
         self._target_stop = self._target_choice = None
         self._chat_target_request = None
         self._voice_origin = self._text_origin = None
@@ -141,8 +202,30 @@ class DesktopSession:
         self._chat_target_request = request.request_id
         self._status = ""
         self._busy = True
-        self._requests.put(request)
+        attached = self._pending_file_attachment
+        self._clear_text_attachment()
+        self._requests.put(request if attached is None else DesktopAttachedText(request, attached))
         return True
+
+    def _attach_text_file(self, path):
+        if not path or self._closed.is_set() or self._busy or self._capture_stop is not None:
+            return False
+        self._clear_text_attachment()
+        try:
+            selected = select_text_preview(path)
+        except FileObservationError:
+            self.notice("Eklenecek metin dosyası doğrulanamadı.")
+            return False
+        self._pending_file_attachment = selected
+        if self.view is not None:
+            self.view.offer_text_attachment(True)
+        return True
+
+    def _clear_text_attachment(self):
+        if self._pending_file_attachment is not None:
+            self._pending_file_attachment = None
+            if self.view is not None:
+                self.view.offer_text_attachment(False)
 
     def _submit_control(self, capability, build_input):
         if self._closed.is_set() or self._busy or self._capture_stop is not None:
@@ -166,6 +249,224 @@ class DesktopSession:
     def calculator_result(self, result):
         self._events.put(("calculator_result", result))
 
+    def _select_rename_file(self, path):
+        self._rename_selection = None
+        if not path or self._busy or not self.local_effect_allowed():
+            return None
+        try:
+            if Path(path).suffix.casefold() != ".txt":
+                raise FileObservationError("selected_text_rename_invalid")
+            self._rename_selection = select_text_preview(path)
+        except FileObservationError:
+            self.notice("Yeniden adlandırılacak TXT dosyası doğrulanamadı.")
+        return self._rename_selection
+
+    def _submit_selected_rename(self, selected, name):
+        current, self._rename_selection = self._rename_selection, None
+        if current is None or current is not selected or not name or not self.local_effect_allowed():
+            return False
+        try:
+            selection = SelectedTextRename(selected, name)
+        except FileObservationError:
+            self.notice("Aynı klasör için farklı, geçerli bir .txt adı gir.")
+            return False
+        return self._submit_control(RENAME_SELECTED_TEXT, lambda request: DesktopSelectedRename(request, selection))
+
+    def _select_relocation_file(self, path):
+        self._move_pick = (None, None)
+        self._consume("verified_move", None)
+        if not path or self._busy or not self.local_effect_allowed():
+            return None
+        try:
+            if Path(path).suffix.casefold() != ".txt":
+                raise FileObservationError("unsupported_move_format")
+            source = select_text_preview(path)
+        except (OSError, ValueError):
+            self.notice("Taşınacak TXT dosyası doğrulanamadı.")
+            return None
+        self._move_pick = (source, None)
+        return source
+
+    def _select_move_destination(self, source, path):
+        if source is None or source is not self._move_pick[0] or not path or not self.local_effect_allowed():
+            return None
+        try:
+            folder = select_folder_preview(path)
+            if folder.path == source.path.parent or folder.device != source.device:
+                raise FileObservationError("unsupported_move_destination")
+        except (OSError, ValueError):
+            self.notice("Aynı diskte farklı, yerel bir klasör seç.")
+            return None
+        self._move_pick = (source, folder)
+        return folder
+
+    def _submit_selected_move(self, source, folder):
+        return self._submit_selected_relocation(MOVE_SELECTED_TEXT, source, folder)
+
+    def _submit_selected_quarantine(self, source, folder):
+        return self._submit_selected_relocation(QUARANTINE_SELECTED_TEXT, source, folder)
+
+    def _submit_selected_relocation(self, operation, source, folder):
+        current, self._move_pick = self._move_pick, (None, None)
+        if (source is None or folder is None or source is not current[0] or folder is not current[1]
+                or not self.local_effect_allowed()):
+            return False
+        selection = SelectedTextMove(source, folder)
+        return self._submit_control(operation, lambda request: DesktopFileMove(request, selection))
+
+    def file_move_result(self, proof):
+        self._events.put(("verified_move", proof))
+
+    def _undo_selected_move(self):
+        proof = self._last_move
+        if proof is None:
+            return False
+        selection = SelectedTextMove(proof.output.selection, proof.change.source_folder, proof)
+        if not self._submit_control(RESTORE_SELECTED_MOVE, lambda request: DesktopFileMove(request, selection)):
+            return False
+        self._consume("verified_move", None)
+        return True
+
+    def _submit_selected_file(self, path):
+        reader = self._structured_preview
+        observe = reader.select if path and reader is not None and reader.supports(path) else select_text_preview
+        return self._submit_document_read(path, READ_SELECTED_TEXT, observe)
+
+    def _submit_selected_folder(self, path):
+        if not path or self._closed.is_set() or self._busy or self._capture_stop is not None:
+            return False
+        self._show_inventory_files(())
+        return self._submit_document_read(path, READ_FOLDER_INVENTORY, select_folder_preview)
+
+    def _submit_folder_search(self, path, query):
+        return self._submit_document_read(path, SEARCH_FOLDER_CONTENT,
+                                          lambda chosen: select_folder_search(chosen, query))
+
+    def folder_search_result(self, text):
+        self._events.put(("folder_search_result", text))
+
+    def _submit_folder_watch(self, path):
+        return self._submit_document_read(path, WATCH_SELECTED_FOLDER, select_folder_preview)
+
+    def folder_watch_result(self, text):
+        self._events.put(("folder_watch_result", text))
+
+    def _show_inventory_files(self, entries):
+        self._folder_ticket = ticket = object() if entries else None
+        self._folder_entries = entries
+        if self.view is not None:
+            self.view.offer_inventory_files(tuple(entry.label for entry in entries),
+                                            tuple(entry.preview_supported for entry in entries),
+                                            lambda index: self._submit_inventory_row(ticket, index))
+
+    def _submit_inventory_row(self, ticket, index):
+        if (ticket is None or self._folder_ticket is not ticket or type(index) is not int
+                or not 0 <= index < len(self._folder_entries)):
+            return False
+        selection = self._folder_entries[index]
+        if not selection.preview_supported:
+            return False
+        return self._submit_control(READ_SELECTED_TEXT, lambda request: DesktopDocumentRead(request, selection))
+
+    def _submit_document_read(self, path, operation, observe):
+        if not path or self._closed.is_set() or self._busy or self._capture_stop is not None:
+            return False
+        try:
+            selection = observe(path)
+        except FileObservationError as exc:
+            if operation == READ_SELECTED_TEXT and exc.args == ("unsupported_preview_format",):
+                self.notice("Bu dosya türü okunmadı. Yerel önizleme için TXT, MD veya CSV seç.")
+            else:
+                self.notice("Seçilen hedef doğrulanamadı veya desteklenmiyor.")
+            return False
+        return self._submit_control(operation, lambda request: DesktopDocumentRead(request, selection))
+
+    def _submit_csv_report(self, paths, group_column, amount_column):
+        return self._submit_csv_analysis(paths, group_column, amount_column, operation=CsvOperation.GROUP)
+
+    def _submit_csv_comparison(self, paths, key_column, value_column):
+        return self._submit_csv_analysis(paths, key_column, value_column, operation=CsvOperation.COMPARE)
+
+    def _submit_workbook_comparison(self, paths, sheet, key_column, value_column):
+        decode = self._workbook_report_decoder
+        if decode is None:
+            return False
+        return self._submit_report_analysis(paths, lambda items: select_workbook_comparison(
+            items, sheet, key_column, value_column, decode=decode))
+
+    def _submit_csv_combine(self, paths):
+        return self._submit_csv_analysis(paths, "", "", operation=CsvOperation.COMBINE)
+
+    def _clear_csv_preview(self):
+        self._csv_preview = None
+        if self.view is not None:
+            self.view.offer_csv_save(False)
+
+    def _submit_csv_analysis(self, paths, first, second, *, operation):
+        return self._submit_report_analysis(paths, lambda items: select_csv_report(items, first, second,
+                                                                                    operation=operation))
+
+    def _submit_report_analysis(self, paths, observe):
+        if not paths or self._closed.is_set() or self._busy or self._capture_stop is not None:
+            return False
+        self._clear_csv_preview()
+        return self._submit_document_read(paths, READ_CSV_REPORT, observe)
+
+    def _observe_document_export(self, path):
+        if not path or not self._experimental_exports or not self.local_effect_allowed():
+            return None
+        try:
+            reader = self._structured_preview
+            if Path(path).suffix.casefold() == ".csv":
+                source = select_text_preview(path)
+            elif reader is not None and reader.supports(path):
+                source = reader.select(path)
+            else:
+                raise FileObservationError("unsupported_document_export")
+            return source, export_suffix(source)
+        except FileObservationError:
+            self.notice("Dönüştürülecek belge doğrulanamadı.")
+            return None
+
+    def _submit_document_export(self, source, path):
+        if not path or not self._experimental_exports or not self.local_effect_allowed():
+            return False
+        if isinstance(source, (str, Path)):
+            selection = self._observe_document_export(source)
+            if selection is None:
+                return False
+            source, _ = selection
+        try:
+            binding = bind_export_destination(source, path)
+        except FileObservationError:
+            self.notice("Dönüşüm hedefi doğrulanamadı.")
+            return False
+        return self._submit_control(SAVE_DOCUMENT_EXPORT, lambda request: DesktopDocumentExport(
+            request, binding, self.track_document_transfer()))
+
+    def _submit_csv_save(self, path):
+        if not path or self._csv_preview is None or not self.local_effect_allowed():
+            return False
+        try:
+            binding = select_csv_report_destination(path, self._csv_preview)
+        except FileObservationError:
+            self.notice("Raporun hedefi doğrulanamadı.")
+            return False
+        if self._submit_control(SAVE_CSV_REPORT, lambda request: DesktopCsvSave(
+                request, binding, self.track_document_transfer())):
+            self._clear_csv_preview()
+            return True
+        return False
+
+    def csv_report_result(self, text, *, preview=None):
+        self._events.put(("csv_report_result", (text, preview)))
+
+    def selected_file_result(self, text):
+        self._events.put(("selected_file_result", text))
+
+    def selected_folder_result(self, text, *, entries=()):
+        self._events.put(("selected_folder_result", (text, entries)))
+
     def _save_new_text(self, path, text):
         if not path or not text.strip() or len(text) > 512 or not text.isprintable():
             return False
@@ -182,6 +483,22 @@ class DesktopSession:
             self._events.put(("clear_saved_text", ticket))
             return ticket
 
+    def _preview_last_output(self):
+        with self._confirmation_lock:
+            if self._last_saved_output is None:
+                return False
+            selection = self._last_saved_output
+            return self._submit_control(READ_SELECTED_TEXT, lambda request: DesktopDocumentRead(request, selection))
+
+    def verified_output(self, path, text, identity, *, ticket):
+        self._events.put(("verified_output", (SavedTextPreview(path, text, identity), ticket)))
+
+    def verified_document_export(self, saved, *, ticket):
+        self._events.put(("verified_output", (saved, ticket)))
+
+    def verified_report_output(self, saved, *, ticket):
+        self._events.put(("verified_output", (saved, ticket)))
+
     def saved_text(self, path, text, identity, *, verify_only=False, ticket=None):
         self._events.put(("saved_text", ((path, text, identity), verify_only, ticket)))
 
@@ -192,8 +509,11 @@ class DesktopSession:
             self._document_ticket = None
             self._saved_text = saved
             self._saved_open_requested = verify_only
+            if saved is not None and not verify_only:
+                self._last_saved_output = SavedTextPreview(*saved)
         if self.view is not None:
             self.view.offer_saved_text(saved is not None, verify_only=verify_only)
+            self.view.offer_last_output(self._last_saved_output is not None)
         if verify_only:
             self._status = "Dosya kaydedildi. A\u00e7\u0131k sekmeyi dosyay\u0131 yeniden a\u00e7madan do\u011frulayabilirsin."
 
@@ -387,9 +707,24 @@ class DesktopSession:
                 self.root, profile_id=self._text_origin.profile_id, session_id=self._text_origin.session_id,
                 submit=self._submit, control=self._control, return_to_notepad=self._return_to_notepad,
                 save_new_text=self._save_new_text, read_calculator_result=self._read_calculator_result,
-                open_saved_notepad=self._open_saved_notepad,
+                read_selected_file=self._submit_selected_file, list_selected_folder=self._submit_selected_folder,
+                structured_file_preview=self._structured_preview is not None,
+                open_saved_notepad=self._open_saved_notepad, preview_last_output=self._preview_last_output,
+                attach_text_file=self._attach_text_file, clear_text_attachment=self._clear_text_attachment,
                 inspect_target=self._inspect_target, confirm_target=self._confirm_target,
-                cancel_target=self._cancel_target,
+                cancel_target=self._cancel_target, csv_report=self._submit_csv_report,
+                csv_save=self._submit_csv_save, csv_compare=self._submit_csv_comparison,
+                select_document_export=self._observe_document_export if self._experimental_exports else None,
+                save_document_export=self._submit_document_export if self._experimental_exports else None,
+                csv_combine=self._submit_csv_combine,
+                workbook_compare=(self._submit_workbook_comparison if self._workbook_report_decoder is not None
+                                  else None),
+                select_rename_file=self._select_rename_file,
+                rename_selected_file=self._submit_selected_rename, select_move_file=self._select_relocation_file,
+                select_move_destination=self._select_move_destination, move_selected_file=self._submit_selected_move,
+                undo_move=self._undo_selected_move, quarantine_selected_file=self._submit_selected_quarantine,
+                watch_selected_folder=self._submit_folder_watch,
+                search_folder_content=self._submit_folder_search,
             )
             self.view.frame.pack(fill="both", expand=True)
             for turn in history:
@@ -397,11 +732,23 @@ class DesktopSession:
                     self._messages.append(Message(Speaker.USER, turn.request.text))
                 if turn.reply:
                     self._messages.append(Message(Speaker.JARVIS, turn.reply))
+        elif code == "verified_move":
+            self._last_move = None if self._closed.is_set() else value
+            if self.view is not None:
+                self.view.offer_move_undo(self._last_move is not None)
         elif code == "clear_saved_text":
             with self._confirmation_lock:
                 current = self._document_ticket is value
             if current and not self._closed.is_set() and self.view is not None:
                 self.view.offer_saved_text(False, verify_only=False)
+        elif code == "verified_output":
+            saved, ticket = value
+            with self._confirmation_lock:
+                accepted = (ticket is not None and self._document_ticket is ticket and not self._closed.is_set())
+                if accepted:
+                    self._last_saved_output = saved
+            if accepted and self.view is not None:
+                self.view.offer_last_output(True)
         elif code == "saved_text":
             if not self._closed.is_set():
                 saved, verify_only, ticket = value
@@ -434,6 +781,47 @@ class DesktopSession:
                 self.view.offer_calculator_result(value)
                 self._status = ("Hesap Makinesi sonucu do\u011frulanamad\u0131." if value is None
                                 else "Hesap sonucu al\u0131nd\u0131. Hen\u00fcz kaydedilmedi.")
+        elif code in ("selected_file_result", "selected_folder_result"):
+            folder = code == "selected_folder_result"
+            self._busy = False
+            if not self._closed.is_set():
+                if folder:
+                    value, entries = value
+                    self._show_inventory_files(entries if value is not None else ())
+                if value is None:
+                    self._status = (f"Klasör doğrulanamadı veya {FOLDER_PREVIEW_MAX_ENTRIES} öğe sınırı aşıldı." if folder else
+                                    "Seçilen dosya okunamadı. Dosya değişmiş, büyük veya biçimi desteklenmiyor olabilir.")
+                else:
+                    self._status = "Sonuç yalnızca bu oturumda, yerelde gösteriliyor."
+                    header = "Yerel klasör envanteri" if folder else "Yerel dosya önizlemesi"
+                    self._messages.append(Message(Speaker.JARVIS, header + "\n" + value))
+        elif code == "folder_watch_result":
+            self._busy = False
+            if not self._closed.is_set():
+                self._status = ("Klasör değişikliği doğrulanamadı." if value is None else
+                                "Klasör sonucu yalnızca bu oturumda gösteriliyor.")
+                if value is not None:
+                    self._messages.append(Message(Speaker.JARVIS, "Yerel klasör izleme\n" + value))
+        elif code == "folder_search_result":
+            self._busy = False
+            if not self._closed.is_set():
+                self._status = ("Klasör içeriği aranamadı. Klasör değişmiş veya öğe sınırı aşılmış olabilir."
+                                if value is None else "Arama sonucu yalnızca bu oturumda gösteriliyor.")
+                if value is not None:
+                    self._messages.append(Message(Speaker.JARVIS, "Yerel klasör içerik araması\n" + value))
+        elif code == "csv_report_result":
+            self._busy = False
+            value, preview = value
+            if not self._closed.is_set():
+                self._csv_preview = preview
+                if self.view is not None:
+                    self.view.offer_csv_save(preview is not None)
+                self._status = ("Rapor doğrulanamadı." if value is None else
+                                "Yerel önizleme hazır. Dosyaya kaydedilmedi.")
+                if value is not None:
+                    title = "Excel raporu" if (preview is not None and
+                                               isinstance(preview.selection, WorkbookReportInput)) else "CSV raporu"
+                    self._messages.append(Message(Speaker.JARVIS, title + " önizlemesi\n" + value))
         elif code == "result":
             self._messages.append(Message(Speaker.JARVIS, value))
         elif code == "after_render":

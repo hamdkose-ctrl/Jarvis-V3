@@ -1,0 +1,56 @@
+"""One explicit desktop conversion through the real Core and Windows Worker."""
+from contextlib import redirect_stdout
+from datetime import datetime, timezone
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
+import sys
+import time
+import unittest
+
+from jarvis.__main__ import text_session
+from jarvis.desktop_session import DesktopSession
+from jarvis.memory import Memory
+from jarvis.paths import ProfilePaths
+
+
+@unittest.skipUnless(sys.platform == "win32", "native Windows file effect")
+class DesktopExportTests(unittest.TestCase):
+    def test_explicit_csv_export_uses_bound_source_and_verified_output(self):
+        try:
+            from openpyxl import load_workbook
+        except ImportError:
+            self.skipTest("developer workbook codec is optional")
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve()
+            src=root/"data.csv"
+            raw=b'Key,Amount\n0012,=2+2\n'
+            src.write_bytes(raw)
+            target=root/"amounts.xlsx"
+            self.assertFalse(DesktopSession(Mock())._submit_document_export(str(src),str(target)))
+            session=DesktopSession(Mock(),experimental_exports=True)
+            output_identities=[]
+            def submitted(saved, *, ticket):
+                output_identities.append(saved)
+            session.verified_document_export=submitted
+            profile=ProfilePaths(root/"profile")
+            conversation=Memory(profile).create_conversation(datetime.now(timezone.utc))
+            def configure(origin,*unused):
+                session._text_origin=origin
+                self.assertTrue(session._submit_document_export(str(src),str(target)))
+                session._requests.put(None)
+            session.configure=configure
+            with redirect_stdout(StringIO()), patch("jarvis.__main__.brain_decide") as brain:
+                self.assertEqual(text_session(profile,time.perf_counter(),hub=None,desktop=session,
+                                              conversation_id=conversation),0)
+            brain.assert_not_called()
+            self.assertEqual(len(output_identities),1)
+            self.assertEqual(output_identities[0].selection.path,target)
+            self.assertEqual(src.read_bytes(),raw)
+            book=load_workbook(target,data_only=False)
+            try:
+                self.assertEqual(book.active["A2"].value,"0012")
+                self.assertEqual((book.active["B2"].value,book.active["B2"].data_type),("=2+2","s"))
+            finally:
+                book.close()

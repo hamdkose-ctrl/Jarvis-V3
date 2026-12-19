@@ -1,0 +1,107 @@
+// Developer-only offline PDF reader. The caller supplies both byte buffers.
+'use strict';
+const {createHash} = require('node:crypto');
+const WASM_LENGTH = 5298237;
+const WASM_SHA256 = 'beeaf5bbff216d555fecec7cd486072838c4632a2272d31b52ef1fd05008fe7c';
+
+function readPdfPage(moduleBytes, input, page) {
+    if (!Buffer.isBuffer(moduleBytes) || moduleBytes.length !== WASM_LENGTH ||
+        createHash('sha256').update(moduleBytes).digest('hex') !== WASM_SHA256) {
+        throw Error('unverified_pdfium_module');
+    }
+    if (!Buffer.isBuffer(input) || input.length < 1 || input.length > 65536 ||
+        !Number.isSafeInteger(page) || page < 1 || page > 100) {
+        throw Error('invalid_pdf_preview_input');
+    }
+
+    const module = new WebAssembly.Module(moduleBytes);
+    const imports = Object.create(null);
+    let e;
+    const blocked = new Set();
+    for (const i of WebAssembly.Module.imports(module)) {
+        if (i.kind !== 'function') throw Error('unexpected_module_import');
+        (imports[i.module] ??= Object.create(null))[i.name] = (...args) => {
+            if (i.module === 'wasi_snapshot_preview1' && i.name === 'environ_sizes_get') {
+                const v = new DataView(e.memory.buffer);
+                v.setUint32(args[0], 0, true);
+                v.setUint32(args[1], 0, true);
+                return 0;
+            }
+            if (i.module === 'wasi_snapshot_preview1' && i.name === 'environ_get') return 0;
+            if (i.module === 'env' && (i.name === 'emscripten_resize_heap' ||
+                                      i.name === 'emscripten_date_now')) return 0;
+            if (i.module === 'env' && i.name.startsWith('invoke_')) {
+                return e.__indirect_function_table.get(args[0])(...args.slice(1));
+            }
+            blocked.add(i.module + '.' + i.name);
+            if (i.module === 'env' && i.name.startsWith('__syscall_')) return -13;
+            if (i.module === 'wasi_snapshot_preview1' && i.name.startsWith('fd_')) return 76;
+            throw Error('unavailable_pdfium_host_capability');
+        };
+    }
+    e = new WebAssembly.Instance(module, imports).exports;
+    (e._initialize || e.__wasm_call_ctors)?.();
+    const malloc = e.malloc || e._malloc;
+    const free = e.free || e._free;
+    e.FPDF_InitLibrary();
+    let ptr, doc, handle, textHandle;
+    try {
+        ptr = malloc(input.length);
+        if (!ptr) throw Error('pdf_preview_allocation_failed');
+        new Uint8Array(e.memory.buffer, ptr, input.length).set(input);
+        doc = e.FPDF_LoadMemDocument(ptr, input.length, 0);
+        if (!doc) throw Error('pdf_preview_unreadable');
+        const pageCount = e.FPDF_GetPageCount(doc);
+        if (page > pageCount) throw Error('pdf_preview_page_unavailable');
+        handle = e.FPDF_LoadPage(doc, page - 1);
+        if (!handle) throw Error('pdf_preview_page_unavailable');
+        textHandle = e.FPDFText_LoadPage(handle);
+        if (!textHandle) throw Error('pdf_preview_text_unavailable');
+        const count = e.FPDFText_CountChars(textHandle);
+        if (count < 0 || count > 4096) throw Error('pdf_preview_text_unavailable');
+        const text = Array.from({length: count}, (_, index) =>
+            String.fromCodePoint(e.FPDFText_GetUnicode(textHandle, index))).join('');
+        if (Buffer.byteLength(text, 'utf8') > 16384) throw Error('pdf_preview_text_too_large');
+        return {page, pageCount, text, hostCallsRefused: [...blocked], memoryBytes: e.memory.buffer.byteLength};
+    } finally {
+        if (textHandle) e.FPDFText_ClosePage(textHandle);
+        if (handle) e.FPDF_ClosePage(handle);
+        if (doc) e.FPDF_CloseDocument(doc);
+        if (ptr) free(ptr);
+        e.FPDF_DestroyLibrary();
+    }
+}
+
+module.exports = {readPdfPage};
+
+function pdf(){
+ const objs=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << /Font << /F1 5 0 R >> >> /Contents 7 0 R >>','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
+ for(const x of ['Page one marker','Page two marker']){const c='BT /F1 12 Tf 20 100 Td ('+x+') Tj ET';objs.push('<< /Length '+c.length+' >>\nstream\n'+c+'\nendstream')}
+ let pdf='%PDF-1.4\n',offsets=[];
+ objs.forEach((x,i)=>{offsets.push(pdf.length);pdf+=(i+1)+' 0 obj\n'+x+'\nendobj\n'});
+ const start=pdf.length;pdf+='xref\n0 '+(objs.length+1)+'\n0000000000 65535 f \n'+offsets.map(i=>String(i).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size '+(objs.length+1)+' /Root 1 0 R >>\nstartxref\n'+start+'\n%%EOF\n';
+ return Buffer.from(pdf,'ascii');
+}
+
+if (require.main === module) {
+    const fs = require('node:fs');
+    const buf = Buffer.alloc(WASM_LENGTH + 1);
+    let length = 0;
+    while (length < buf.length) {
+        const n = fs.readSync(0, buf, length, buf.length - length);
+        if (!n) break;
+        length += n;
+    }
+    const bytes = buf.subarray(0, length);
+    const {text, ...info} = readPdfPage(bytes, pdf(), 2);
+    if (text !== 'Page two marker' || info.pageCount !== 2) throw Error('page_source_mismatch');
+    let malformedRejected = false;
+    try {
+        readPdfPage(bytes, Buffer.from('not a PDF'), 1);
+    } catch (error) {
+        if (error.message !== 'pdf_preview_unreadable') throw error;
+        malformedRejected = true;
+    }
+    if (!malformedRejected) throw Error('invalid_pdf_accepted');
+    console.log(JSON.stringify({...info, matchingText: true, malformedRejected}));
+}

@@ -31,6 +31,10 @@ from .memory import HistoryTurn, Memory
 from .brain import BrainContractError, decide as brain_decide, recall_allowed, task_preview
 from .datapolicy import contains_secret
 from .context import MAX_HISTORY, build_context, with_recall
+from .document_session import (
+    attached_text_context, present_attached_text, present_csv_save, present_document_export, present_document_transfer, present_selected_document,
+    present_file_move, present_selected_rename,
+)
 from .capability import EffectKind, ValueKind
 from .core import Authorization, Instruction, Mismatch, Receipt, Refusal, Refused, TrustedScope, describe as core_describe
 from .core_goals import (
@@ -42,8 +46,8 @@ from .plan_model import PlanUnavailable, propose_plan
 from .planning import PlanProposal, PlanStep, StepInput
 from .resource_probe import WindowsResourceProbe
 from .scheduler import SchedulerSession
-from .desktop_session import (DesktopCalculatorRead, DesktopNewText, DesktopSavedNotepad,
-                              DesktopTargetControl, DesktopWindowReturn, FIND_VISIBLE_TEXT)
+from .desktop_session import (DesktopAttachedText, DesktopCalculatorRead, DesktopCsvSave, DesktopDocumentExport, DesktopNewText, DesktopSavedNotepad, DesktopDocumentRead,
+                              DesktopFileMove, DesktopSelectedRename, DesktopTargetControl, DesktopWindowReturn, FIND_VISIBLE_TEXT)
 from .windows_device import WindowsDevice
 from .windows_worker import (CALCULATOR_DOCUMENT_SCOPE, FOREGROUND_FORM, FOREGROUND_INVOKE, FOREGROUND_SELECT, FOREGROUND_WRITE,
                              FORM_PREVIEW, MENU_EXPAND, MENU_PREVIEW,
@@ -441,11 +445,9 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                                origin=goal_origin, catalog=execution_catalog)
                 ticket = desktop.track_document_transfer()
 
-                def offer_recheck(final):
-                    saved, opened = final.steps
-                    if (saved.step_id == save.step_id and saved.lifecycle is GoalLifecycle.SUCCEEDED
-                            and opened.step_id == opening.step_id and opened.lifecycle is GoalLifecycle.UNKNOWN):
-                        desktop.saved_text(path, receipt.observed, saved.observed, verify_only=True, ticket=ticket)
+                offer_recheck = partial(
+                    present_document_transfer, desktop=desktop, path=path, text=receipt.observed,
+                    save_id=save.step_id, open_id=opening.step_id, ticket=ticket)
 
                 if plans.submit_document(state, request, conversation_id, origin=goal_origin,
                                          approved_path=path, approved_text=receipt.observed, document_token=token,
@@ -456,6 +458,12 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
         except (GoalConflict, GoalStorageError, ValueError):
             pass
         request_status("Dosya i\u015flemi ba\u015flat\u0131lamad\u0131.")
+
+    def report_selected_read(received, decision, action_catalog, local_scope, *, instruction=None):
+        _, receipt, _ = report_core_verdict(
+            log, decision, action_catalog, local_scope, received, instruction=instruction,
+            workers=worker.registry, verifiers=worker.verifiers, on_working=on_working)
+        return receipt
 
     def show_notice(message, state=None):
         print("JARVIS: " + message, flush=True)
@@ -542,10 +550,11 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
             del pending_results
             for item in requests:
                 received = perf_counter()
+                attached = desktop is not None and type(item) is DesktopAttachedText
                 captured = type(item) is FinalSpeech and voice_model_dir is not None
                 desktop_control = desktop is not None and type(item) in (
                     DesktopCalculatorRead, DesktopNewText, DesktopSavedNotepad,
-                    DesktopTargetControl, DesktopWindowReturn)
+                    DesktopDocumentRead, DesktopCsvSave, DesktopDocumentExport, DesktopFileMove, DesktopSelectedRename, DesktopTargetControl, DesktopWindowReturn)
                 if desktop_control and type(item) is DesktopTargetControl and item.target is None:
                     try:
                         operation = item.request.ui.action_id
@@ -606,7 +615,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     if not item.verify_stop.is_set():
                         desktop.request_status(status)
                     continue
-                request = (item.request if desktop_control else
+                request = (item.request if desktop_control or attached else
                            request_from_final(item, voice_origin) if captured else item)
                 request_origin = (ui_origin if desktop_control else
                                   voice_origin if request.source is RequestSource.VOICE else text_origin)
@@ -619,6 +628,18 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     continue
                 if desktop_control:
                     record(log, session_id, "request.received", "ok", received, request=request)
+                    if type(item) in (DesktopCsvSave, DesktopDocumentExport, DesktopSelectedRename, DesktopFileMove):
+                        handler = {DesktopCsvSave: present_csv_save, DesktopDocumentExport: present_document_export,
+                                   DesktopSelectedRename: present_selected_rename,
+                                   DesktopFileMove: present_file_move}[type(item)]
+                        handler(item, desktop=desktop, worker=worker,
+                                         publish=lambda request, proposal, catalog, **options:
+                                         publish_direct(log, request, proposal, catalog, ui_origin, received, **options))
+                        continue
+                    if type(item) is DesktopDocumentRead:
+                        present_selected_document(item, desktop=desktop, worker=worker, scope=scope,
+                                                  report=partial(report_selected_read, received))
+                        continue
                     if type(item) is DesktopCalculatorRead:
                         proposal = control_proposal(READ_CALCULATOR_RESULT, "calculator")
                         _, receipt, _ = report_core_verdict(
@@ -674,7 +695,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     continue
                 # A context-free protocol command cannot consume a pending question.
                 reflex_started = perf_counter()
-                proposal = propose_reflex(request)
+                proposal = None if attached else propose_reflex(request)
                 if proposal is not None:
                     reflex_finished = perf_counter()
                     record(log, session_id, "request.received", "ok", received, request=request)
@@ -696,7 +717,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 recorded = None
                 cards, more, questions, goal_store_failed = (), False, (), False
                 goal_observation = None
-                if route is not None:
+                if route is not None and not attached:
                     try:
                         # Reconcile a committed Core answer before the model sees the old question.
                         pending = memory.open_question(conversation_id)
@@ -719,10 +740,13 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 goal_origin = replace(request_origin, available_references=tuple(dict.fromkeys(
                     request_origin.available_references + tuple(item.reference for item in cards + questions))))
                 # Memory supplies one atomic snapshot of the observed conversation sources.
-                context = build_context(memory, conversation_id, request, origin=goal_origin,
-                                        history_limit=MAX_HISTORY, observe_outputs=True,
-                                        goal_cards=cards, goal_questions=questions, more_goal_cards=more)
-                if recall_allowed(route, allow_remote_recall, allow_alternative) and not goal_store_failed:
+                if attached:
+                    context = attached_text_context(conversation_id, request)
+                else:
+                    context = build_context(memory, conversation_id, request, origin=goal_origin,
+                                            history_limit=MAX_HISTORY, observe_outputs=True,
+                                            goal_cards=cards, goal_questions=questions, more_goal_cards=more)
+                if not attached and recall_allowed(route, allow_remote_recall, allow_alternative) and not goal_store_failed:
                     try:
                         delivered = background_history(goal_core, conversation_id, context.history[-MAX_HISTORY:])
                     except GoalStorageError:
@@ -741,18 +765,19 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 if route is None:
                     request_status(f"İstek alındı ({request.request_id}); henüz işlenemiyor.")
                     continue
-                brain_catalog = (desktop_brain_catalog if desktop_brain_catalog is not None
+                brain_catalog = (worker.attached_text_catalog if attached else
+                                 desktop_brain_catalog if desktop_brain_catalog is not None
                                  and request.source is RequestSource.TEXT else catalog)
                 level_experiment = (ingress is not None and allow_direct_model
                                     and (route.provider_id, route.model_id) == _WINDOWS_DIRECT_ENGINE)
                 try:
                     turn = asyncio.run(brain_decide(
                         hub, profile, context, brain_catalog, route=route,
-                        allow_alternative=allow_alternative, allow_remote_recall=allow_remote_recall,
-                        **({"allow_level_slots": True} if level_experiment else {}),
-                        lookup_record=lambda target: memory.match_record(
+                        allow_alternative=allow_alternative, allow_remote_recall=allow_remote_recall and not attached,
+                        **({"allow_level_slots": True} if level_experiment and not attached else {}),
+                        lookup_record=None if attached else lambda target: memory.match_record(
                             conversation_id, request, label=target.label, mention=target.mention),
-                        load_recall=lambda: with_recall(memory, context, include_local_only=local_only),
+                        load_recall=None if attached else lambda: with_recall(memory, context, include_local_only=local_only),
                         on_event=lambda event: write_event(log, event)))
                 except ProviderError as error:
                     record(log, session_id, "model.failed", "error", received,
@@ -773,6 +798,10 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     request_status("Model geçerli bir karar üretemedi. Bu istek için işlem yapılmadı.")
                 else:
                     decision = turn.decision
+                    if attached:
+                        present_attached_text(item, decision, context, desktop=desktop, worker=worker, scope=scope,
+                                              report=partial(report_selected_read, received), status=request_status)
+                        continue
                     document_seed = ActionProposal(
                         READ_CALCULATOR_RESULT, (Argument("scope", CALCULATOR_DOCUMENT_SCOPE),))
                     calculator_document = decision.plan_seed is not None

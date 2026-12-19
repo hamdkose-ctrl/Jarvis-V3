@@ -1,0 +1,85 @@
+// One developer-only child entry point for the offline readers.
+// Run in the existing bounded Windows Job with synthetic documents only.
+'use strict';
+
+const fs = require('node:fs');
+const {createHash} = require('node:crypto');
+const {readPdfPage} = require('./probe_pdfium_wasm.cjs');
+const {readWorkbookCells} = require('./probe_xlsx_wasm.cjs');
+
+function boundedRead(name, maxBytes) {
+  const fd = fs.openSync(name, 'r');
+  try {
+    const data = Buffer.alloc(maxBytes + 1);
+    let length = 0;
+    while (length < data.length) {
+      const n = fs.readSync(fd, data, length, data.length - length);
+      if (!n) break;
+      length += n;
+    }
+    if (!length || length > maxBytes) throw Error('invalid_document_asset_size');
+    return data.subarray(0, length);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function columnLabel(column) {
+  let out = '';
+  for (let n = column; n > 0; n = Math.floor((n - 1) / 26)) {
+    out = String.fromCharCode(65 + (n - 1) % 26) + out;
+  }
+  return out;
+}
+
+function main([kind, ...selector]) {
+  const [major, minor] = process.versions.node.split('.').map(Number);
+  // Network permissions were added in v26.7. Do not silently fall back.
+  if (major < 26 || (major === 26 && minor < 7) ||
+      !process.permission || process.permission.has('net')) {
+    throw Error('restricted_preview_runtime_required');
+  }
+  const document = boundedRead('input.bin', 65536);
+  let rows;
+  const limitations = [];
+  if (kind === 'pdf' && selector.length === 1) {
+    const result = readPdfPage(boundedRead('pdf.wasm', 8 * 1024 * 1024), document, Number(selector[0]));
+    rows = [{location: 'page:' + result.page, text: result.text, kind: 'text'}];
+    if (result.text.length === 0) limitations.push('pdf_selected_page_no_text');
+  } else if (kind === 'xlsx' && selector.length === 5) {
+    const [sheet, firstRow, firstColumn, lastRow, lastColumn] = selector;
+    const result = readWorkbookCells(boundedRead('xlsx.wasm', 8 * 1024 * 1024), document, sheet, {
+      firstRow: Number(firstRow), firstColumn: Number(firstColumn), lastRow: Number(lastRow),
+      lastColumn: Number(lastColumn)
+    });
+    rows = [];
+    for (const cell of result.cells) {
+      const value = cell.value?.value;
+      if (value == null) continue;
+      if (!['string', 'number', 'boolean'].includes(typeof value) ||
+          (typeof value === 'number' && !Number.isFinite(value))) throw Error('unknown_xlsx_cell_value');
+      const formula = typeof cell.formula === 'string';
+      if (formula && !limitations.length) limitations.push('cached_formula_value_not_recalculated');
+      rows.push({location: result.sheet + '!' + columnLabel(cell.column) + cell.row,
+        text: String(value), kind: formula ? 'formula' : typeof value === 'string' ? 'text' : typeof value});
+    }
+  } else if (kind === 'docx' && selector.length === 0) {
+    const {readWordBody} = require('./probe_docx_wasm.cjs');
+    rows = readWordBody(boundedRead('docx.wasm', 8 * 1024 * 1024), document);
+    limitations.push('docx_body_paragraphs_and_tables_only');
+  } else {
+    throw Error('unsupported_document_preview');
+  }
+  const receipt = JSON.stringify({schema: 1, source_sha256: createHash('sha256').update(document).digest('hex'),
+    values: rows, limitations});
+  if (Buffer.byteLength(receipt, 'utf8') > 16384) throw Error('document_receipt_too_large');
+  fs.writeFileSync('preview.json', receipt, {encoding: 'utf8', flag: 'wx'});
+}
+
+try {
+  main(process.argv.slice(2));
+} catch {
+  // No raw file content or external paths on stderr.
+  process.stderr.write('local_document_preview_failed\n');
+  process.exitCode = 1;
+}

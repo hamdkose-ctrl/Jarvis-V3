@@ -6,6 +6,14 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Callable
 
+from .file_changes import local_search_key
+
+
+def inventory_matches(names, query):
+    """Literal local lookup. Keep the original row identity through filtering."""
+    needle = local_search_key(query.strip())
+    return tuple((index, name) for index, name in enumerate(names) if needle in local_search_key(name))
+
 
 def choose_new_text_path(parent, title):
     from tkinter import filedialog
@@ -143,10 +151,22 @@ class ConversationView:
                  return_to_notepad: Callable[[], bool] | None = None,
                  save_new_text: Callable[[str, str], bool] | None = None,
                  read_calculator_result: Callable[[], bool] | None = None,
+                 read_selected_file: Callable[[str], bool] | None = None,
+                 structured_file_preview: bool = False,
+                 list_selected_folder: Callable[[str], bool] | None = None,
                  open_saved_notepad: Callable[[], bool] | None = None,
+                 preview_last_output: Callable[[], bool] | None = None,
+                 attach_text_file: Callable[[str], bool] | None = None,
+                 clear_text_attachment: Callable[[], None] | None = None,
                  inspect_target: Callable[[str], bool] | None = None,
                  confirm_target: Callable[[], bool] | None = None,
-                 cancel_target: Callable[[], None] | None = None):
+                 cancel_target: Callable[[], None] | None = None,
+                 csv_report: Callable[[tuple[str, ...], str, str], bool] | None = None,
+                 csv_save: Callable[[str], bool] | None = None,
+                 select_rename_file=None, rename_selected_file=None, select_move_file=None,
+                 select_move_destination=None, move_selected_file=None, undo_move=None, quarantine_selected_file=None,
+                 watch_selected_folder=None, csv_compare=None, search_folder_content=None, csv_combine=None, workbook_compare=None,
+                 select_document_export=None, save_document_export=None):
         import tkinter as tk
         from tkinter import ttk
         self.binding = ViewBinding(profile_id, session_id)
@@ -200,6 +220,247 @@ class ConversationView:
             self.save_text = ttk.Button(compose, text='Yeni dosyaya kaydet', command=self._save_entry)
             self.save_text.grid(row=0, column=2, padx=(6, 0))
             self.save_text.state(['disabled'])
+        if (read_selected_file is not None or list_selected_folder is not None
+                or preview_last_output is not None or attach_text_file is not None or csv_report is not None
+                or csv_save is not None or select_rename_file is not None
+                or csv_compare is not None or csv_combine is not None or workbook_compare is not None
+                or (select_document_export is not None and save_document_export is not None)):
+            documents = ttk.Frame(self.frame)
+            documents.grid(row=8, column=0, sticky="w", pady=(6, 0))
+        self.selected_file = None
+        if read_selected_file is not None:
+            from tkinter import filedialog
+
+            def choose_file():
+                path = filedialog.askopenfilename(
+                    parent=self.frame,
+                    title="Yerel belge seç" if structured_file_preview else "Yerel metin dosyası seç",
+                    filetypes=([("Desteklenen belgeler", "*.txt *.md *.csv *.pdf *.xlsx")]
+                               if structured_file_preview else [("Metin dosyaları", "*.txt *.md *.csv")]),
+                )
+                if path:
+                    read_selected_file(path)
+
+            label = "Belge oku" if structured_file_preview else "Metin dosyası oku"
+            self.selected_file = ttk.Button(documents, text=label, command=choose_file)
+            self.selected_file.pack(side="left", padx=(0, 6))
+            self.selected_file.state(["disabled"])
+        self.csv_report = self.csv_compare = self.csv_combine = self.workbook_compare = None
+        if any(handler is not None for handler in (csv_report, csv_compare, csv_combine, workbook_compare)):
+            from tkinter import filedialog, simpledialog
+
+            def report_button(title, submit, prompts=(), *, extension="csv"):
+                def choose():
+                    label = extension.upper()
+                    paths = filedialog.askopenfilenames(parent=self.frame, title=f"2-8 {label} dosyası seç",
+                                                        filetypes=[(label, "*." + extension)])
+                    if not paths:
+                        return
+                    values = []
+                    for prompt in prompts:
+                        value = simpledialog.askstring(title, prompt, parent=self.frame)
+                        if value is None:
+                            return
+                        values.append(value)
+                    submit(tuple(paths), *values)
+
+                button = ttk.Button(documents, text=title, command=choose, state="disabled")
+                button.pack(side="left", padx=(0, 6))
+                return button
+
+            if csv_report is not None:
+                self.csv_report = report_button("CSV raporu", csv_report, ("Grup sütununun tam adı:",
+                                                                           "Toplanacak sütunun tam adı:"))
+            comparison_prompts = ("Eşleştirme sütununun tam adı:", "Karşılaştırılacak sütunun tam adı:")
+            if csv_compare is not None:
+                self.csv_compare = report_button("CSV karşılaştır", csv_compare, comparison_prompts)
+            if csv_combine is not None:
+                self.csv_combine = report_button("CSV birleştir", csv_combine)
+            if workbook_compare is not None:
+                self.workbook_compare = report_button("Excel karşılaştır", workbook_compare,
+                    ("Çalışma sayfasının tam adı:", *comparison_prompts), extension="xlsx")
+        self.document_export = None
+        if select_document_export is not None and save_document_export is not None:
+            from tkinter import filedialog
+
+            def choose_export():
+                pattern = "*.csv *.docx *.pdf *.xlsx" if structured_file_preview else "*.csv"
+                source_path = filedialog.askopenfilename(parent=self.frame, title="Dönüştürülecek belgeyi seç",
+                                                         filetypes=[("Belgeler", pattern)])
+                if not source_path:
+                    return
+                choice = select_document_export(source_path)
+                if choice is None:
+                    return
+                source, suffix = choice
+                target = filedialog.asksaveasfilename(
+                    parent=self.frame, title=f"Yeni {suffix.upper()[1:]} dosyasına dönüştür",
+                    defaultextension=suffix, filetypes=[(suffix.upper()[1:], "*" + suffix)],
+                    confirmoverwrite=False,
+                )
+                if target:
+                    save_document_export(source, target)
+
+            self.document_export = ttk.Button(documents, text="Belgeyi dönüştür", command=choose_export)
+            self.document_export.pack(side="left", padx=(0, 6))
+            self.document_export.state(["disabled"])
+        self.csv_save = None
+        self._csv_save_available = False
+        if csv_save is not None:
+            from tkinter import filedialog
+
+            def choose_csv_output():
+                path = filedialog.asksaveasfilename(parent=self.frame, title="Raporu yeni dosyaya kaydet",
+                                                     defaultextension=".json", filetypes=[("JSON", "*.json")],
+                                                     confirmoverwrite=False)
+                if path:
+                    csv_save(path)
+
+            self.csv_save = ttk.Button(documents, text="Raporu kaydet", command=choose_csv_output)
+            self.csv_save.pack(side="left", padx=(0, 6))
+            self.csv_save.state(["disabled"])
+        self.rename_file = None
+        if select_rename_file is not None and rename_selected_file is not None:
+            from tkinter import filedialog, simpledialog
+
+            def choose_rename():
+                path = filedialog.askopenfilename(parent=self.frame, title="Yeniden adlandırılacak TXT dosyasını seç",
+                                                  filetypes=[("TXT", "*.txt")])
+                if not path:
+                    return
+                selected = select_rename_file(path)
+                if selected is None:
+                    return
+                new_name = simpledialog.askstring("Dosyayı yeniden adlandır",
+                    f"{selected.path.name} → aynı klasörde yeni .txt adı:",
+                    parent=self.frame, initialvalue=selected.path.name)
+                rename_selected_file(selected, new_name)
+
+            self.rename_file = ttk.Button(documents, text="Yeniden adlandır", command=choose_rename)
+            self.rename_file.pack(side="left", padx=(0, 6))
+            self.rename_file.state(["disabled"])
+        self.move_file = self.undo_move = self.quarantine_file = None
+        self._move_undo_available = False
+        if all(callback is not None for callback in (
+                select_move_file, select_move_destination, move_selected_file, undo_move)):
+            from tkinter import filedialog, messagebox
+
+            def choose_relocation(submit, *, title, destination_title, explanation=""):
+                path = filedialog.askopenfilename(parent=self.frame, title=title,
+                                                  filetypes=[("TXT", "*.txt")])
+                source = select_move_file(path) if path else None
+                if source is None:
+                    return
+                path = filedialog.askdirectory(parent=self.frame, title=destination_title, mustexist=True)
+                folder = select_move_destination(source, path) if path else None
+                if folder is not None and messagebox.askokcancel(
+                        title, f"{source.path}\n→ {folder.path / source.path.name}{explanation}", parent=self.frame):
+                    submit(source, folder)
+                else:
+                    submit(source, None)
+
+            relocation = ttk.Frame(self.frame)
+            relocation.grid(row=10, column=0, sticky="w", pady=(4, 0))
+            self.move_file = ttk.Button(
+                relocation, text="TXT taşı", state="disabled",
+                command=lambda: choose_relocation(
+                    move_selected_file, title="Taşınacak TXT dosyasını seç", destination_title="Hedef klasörü seç"))
+            self.move_file.pack(side="left", padx=(0, 6))
+            if quarantine_selected_file is not None:
+                self.quarantine_file = ttk.Button(
+                    relocation, text="TXT ayır (silmeden)", state="disabled",
+                    command=lambda: choose_relocation(
+                        quarantine_selected_file, title="Ayrılacak TXT dosyasını seç",
+                        destination_title="Ayırma klasörünü seç",
+                        explanation="\nDosya silinmez. Son işlem bu oturumda geri alınabilir."))
+                self.quarantine_file.pack(side="left", padx=(0, 6))
+            self.undo_move = ttk.Button(relocation, text="Son taşıma/ayırmayı geri al", command=undo_move, state="disabled")
+            self.undo_move.pack(side="left")
+        self.last_output = None
+        self._last_output_available = False
+        if preview_last_output is not None:
+            self.last_output = ttk.Button(documents, text="Son çıktıyı oku", command=preview_last_output)
+            self.last_output.pack(side="left", padx=(0, 6))
+            self.last_output.state(["disabled"])
+        self.attachment = None
+        self._has_text_attachment = False
+        if attach_text_file is not None and clear_text_attachment is not None:
+            from tkinter import filedialog
+
+            def toggle_attachment():
+                if self._has_text_attachment:
+                    clear_text_attachment()
+                    return
+                path = filedialog.askopenfilename(
+                    parent=self.frame, title="Sonraki yazılı isteğe yerel metin ekle",
+                    filetypes=[("Metin dosyaları", "*.txt *.md *.csv")],
+                )
+                if path:
+                    attach_text_file(path)
+
+            self.attachment = ttk.Button(documents, text="İsteğe metin ekle", command=toggle_attachment,
+                                         state="disabled")
+            self.attachment.pack(side="left", padx=(0, 6))
+        self.watch_folder = None
+        if watch_selected_folder is not None:
+            from tkinter import filedialog
+
+            def choose_watch_folder():
+                path = filedialog.askdirectory(parent=self.frame, title="Bir kez izlenecek klasörü seç", mustexist=True)
+                if path:
+                    watch_selected_folder(path)
+
+            self.watch_folder = ttk.Button(documents, text="Klasörü bir kez izle", command=choose_watch_folder,
+                                          state="disabled")
+            self.watch_folder.pack(side="left", padx=(0, 6))
+        self.selected_folder = None
+        if list_selected_folder is not None:
+            from tkinter import filedialog
+
+            def choose_folder():
+                path = filedialog.askdirectory(parent=self.frame, title="Envanteri çıkarılacak klasörü seç", mustexist=True)
+                if path:
+                    list_selected_folder(path)
+
+            self.selected_folder = ttk.Button(documents, text="Klasörü listele", command=choose_folder)
+            self.selected_folder.pack(side="left", padx=(0, 6))
+            self.selected_folder.state(["disabled"])
+            search_inventory = ttk.Frame(self.frame)
+            search_inventory.grid(row=9, column=0, sticky="w", pady=(4, 0))
+            ttk.Label(search_inventory, text="Dosya adı ara").pack(side="left", padx=(0, 6))
+            self.inventory_query = tk.StringVar(master=self.frame)
+            self.inventory_search = ttk.Entry(search_inventory, width=19, textvariable=self.inventory_query,
+                                              state="disabled")
+            self.inventory_search.pack(side="left", padx=(0, 6))
+            self.inventory_choice = ttk.Combobox(search_inventory, width=26, state="disabled")
+            self.inventory_choice.pack(side="left", padx=(0, 6))
+            self.inventory_choice.bind("<<ComboboxSelected>>", lambda _: self._sync_inventory_controls())
+            self.inventory_open = ttk.Button(search_inventory, text="Seçileni oku", state="disabled")
+            self.inventory_open.pack(side="left", padx=(0, 6))
+            self.inventory_count = ttk.Label(search_inventory)
+            self.inventory_count.pack(side="left")
+            self.inventory_query.trace_add("write", lambda *_: self._filter_inventory())
+        self.content_search = None
+        if search_folder_content is not None and self.selected_folder is not None:
+            from tkinter import simpledialog
+
+            def choose_content_search():
+                path = filedialog.askdirectory(parent=self.frame, title="İçeriği yerelde aranacak klasörü seç",
+                                               mustexist=True)
+                if not path:
+                    return
+                query = simpledialog.askstring("Dosya içeriği ara",
+                                               "İlk düzeydeki küçük TXT/MD/CSV dosyalarında aranacak metin:",
+                                               parent=self.frame)
+                if query and query.strip():
+                    search_folder_content(path, query)
+
+            self.content_search = ttk.Button(search_inventory, text="Dosya içeriği ara",
+                                             command=choose_content_search, state="disabled")
+            self.content_search.pack(side="left", padx=6)
+        self._inventory_names = ()
+        self._inventory_supported = ()
+        self._inventory_rows = ()
         self.calculator = None
         self._local_result = None
         if read_calculator_result is not None:
@@ -322,6 +583,61 @@ class ConversationView:
             enabled = available and snap is not None and request_available(snap)
             self.saved_notepad.state(['!disabled'] if enabled else ['disabled'])
 
+    def offer_text_attachment(self, attached):
+        self._has_text_attachment = attached
+        if self.attachment is not None:
+            self.attachment.configure(text="Eki kaldır" if attached else "İsteğe metin ekle")
+
+    def offer_csv_save(self, available):
+        self._csv_save_available = bool(available)
+        if self.csv_save is not None:
+            current = self.binding.snapshot
+            self.csv_save.state(["!disabled"] if available and current is not None
+                                and request_available(current) else ["disabled"])
+
+    def offer_last_output(self, available):
+        self._last_output_available = available
+        snapshot = self.binding.snapshot
+        if self.last_output is not None:
+            enabled = available and snapshot is not None and request_available(snapshot)
+            self.last_output.state(["!disabled"] if enabled else ["disabled"])
+
+    def offer_inventory_files(self, labels, preview_supported, submit):
+        if self.selected_folder is None:
+            return
+        self._inventory_names = labels
+        self._inventory_supported = preview_supported
+
+        def open_row():
+            index = self._selected_inventory_row()
+            if index is not None and preview_supported[index]:
+                submit(index)
+
+        self.inventory_open.configure(command=open_row)
+        self.inventory_query.set("")
+
+    def _filter_inventory(self):
+        matches = inventory_matches(self._inventory_names, self.inventory_query.get())
+        self._inventory_rows = tuple(index for index, _ in matches)
+        self.inventory_count.configure(text=f"{len(matches)} eşleşme" if self._inventory_names else "")
+        self.inventory_choice.set("")
+        self.inventory_choice.configure(values=tuple(
+            f"{index + 1}. {name}" for index, name in matches))
+        self._sync_inventory_controls()
+
+    def _selected_inventory_row(self):
+        selected = self.inventory_choice.current()
+        return self._inventory_rows[selected] if 0 <= selected < len(self._inventory_rows) else None
+
+    def _sync_inventory_controls(self):
+        snapshot = self.binding.snapshot
+        ready = snapshot is not None and request_available(snapshot)
+        self.inventory_search.state(["!disabled"] if ready and self._inventory_names else ["disabled"])
+        self.inventory_choice.state(["!disabled", "readonly"] if ready and self._inventory_rows else ["disabled"])
+        index = self._selected_inventory_row()
+        can_open = ready and index is not None and self._inventory_supported[index]
+        self.inventory_open.state(["!disabled"] if can_open else ["disabled"])
+
     def offer_calculator_result(self, text):
         # Keep independently acquired local data out of the conversational input.
         self._local_result = text
@@ -341,6 +657,13 @@ class ConversationView:
         snap = self.binding.snapshot
         if snap is not None:
             self._dispatch(Control.UNMUTE if snap.muted else Control.MUTE)
+
+    def offer_move_undo(self, available):
+        self._move_undo_available = available
+        if self.undo_move is not None:
+            snapshot = self.binding.snapshot
+            enabled = available and snapshot is not None and request_available(snapshot)
+            self.undo_move.state(["!disabled"] if enabled else ["disabled"])
 
     def render(self, snapshot: Snapshot) -> bool:
         previous = self.binding.snapshot
@@ -370,6 +693,38 @@ class ConversationView:
             self.notepad.state(availability)
         if self.saved_notepad is not None:
             self.saved_notepad.state(availability if self._saved_text_available else ['disabled'])
+        if self.selected_file is not None:
+            self.selected_file.state(availability)
+        if self.rename_file is not None:
+            self.rename_file.state(availability)
+        if self.move_file is not None:
+            self.move_file.state(availability)
+            self.undo_move.state(availability if self._move_undo_available else ["disabled"])
+        if self.quarantine_file is not None:
+            self.quarantine_file.state(availability)
+        if self.csv_report is not None:
+            self.csv_report.state(availability)
+        if self.document_export is not None:
+            self.document_export.state(availability)
+        if self.csv_compare is not None:
+            self.csv_compare.state(availability)
+        if self.csv_combine is not None:
+            self.csv_combine.state(availability)
+        if self.workbook_compare is not None:
+            self.workbook_compare.state(availability)
+        if self.csv_save is not None:
+            self.csv_save.state(availability if self._csv_save_available else ["disabled"])
+        if self.attachment is not None:
+            self.attachment.state(availability)
+        if self.last_output is not None:
+            self.last_output.state(availability if self._last_output_available else ["disabled"])
+        if self.watch_folder is not None:
+            self.watch_folder.state(availability)
+        if self.content_search is not None:
+            self.content_search.state(availability)
+        if self.selected_folder is not None:
+            self.selected_folder.state(availability)
+            self._sync_inventory_controls()
         if self.calculator is not None:
             self.calculator.state(availability)
             self.calculator_save.state(availability if self._local_result is not None else ['disabled'])

@@ -1897,9 +1897,9 @@ class WindowsDevice:
                         raise OSError("saved document not verified")
             return identity, self._saved_file_identity(saved)
 
-    def verify_text_file(self, value, expected):
+    def verify_text_file(self, value, expected, *, saved_identity=None):
         """Read and compare an explicit existing file without exposing its data."""
-        with self._checked_text_file(value, expected):
+        with self._checked_text_file(value, expected, saved_identity=saved_identity):
             pass
 
     def open_saved_notepad(self, value, expected, *, admit, cancelled, saved_identity=None):
@@ -1972,9 +1972,10 @@ class WindowsDevice:
             finally:
                 os.close(fd)
 
-    def rename_text_file(self, binding, *, admit):
+    def rename_text_file(self, binding, *, admit, selected=None):
         """Rename the exact open file without replacement, within its pinned folder."""
         import msvcrt
+        from .file_documents import SelectedFile, _identity
         source, sep, destination = binding.partition("|")
         if not sep:
             raise ValueError("both file paths are required")
@@ -2013,6 +2014,14 @@ class WindowsDevice:
                         or current.st_nlink != 1
                         or current.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
                     raise OSError("source changed before admission")
+                # The picker takes its version from lstat. Windows can expose
+                # different ctime values through the open handle and the path.
+                # Match the pinned handle above, then compare like stat sources.
+                if selected is not None and (not isinstance(selected, SelectedFile)
+                                             or _identity(path, current) != selected
+                                             or opened.st_size != current.st_size
+                                             or opened.st_mtime_ns != current.st_mtime_ns):
+                    raise OSError("source no longer matches picker selection")
                 identity = json.dumps([str(path), str(target), opened.st_dev, opened.st_ino],
                                       separators=(",", ":"))
                 if not admit(identity):

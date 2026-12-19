@@ -1,0 +1,164 @@
+"""15.2: explicit lossy, source-labelled text export, not layout conversion."""
+from dataclasses import dataclass, field
+from hashlib import sha256
+import json
+from pathlib import Path
+
+from .file_documents import (DocumentRead, FileObservationError, SelectedFile,
+                             SelectedStructuredPreview, TEXT_PREVIEW_MAX_BYTES, read_document, read_selected_bytes)
+from .file_changes import ChangeInput, ContentIdentity, FolderIdentity, prepare_create, select_folder_preview
+
+
+@dataclass(frozen=True, slots=True)
+class TextExport:
+    data: bytes
+    limitations: tuple[str, ...]
+
+
+def prepare_text_export(document, folder, name, *, byte_budget):
+    """Create a new UTF-8 text export; keep original source intact."""
+    if not isinstance(document, DocumentRead) or not document.values:
+        raise FileObservationError("observed_document_required")
+    if not isinstance(name, str) or not name.casefold().endswith(".txt"):
+        raise FileObservationError("text_destination_required")
+    if type(byte_budget) is not int or byte_budget <= 0:
+        raise FileObservationError("invalid_budget")
+    limitations = (*document.limitations, "text_export_does_not_preserve_layout")
+    out = bytearray()
+
+    def emit(text):
+        encoded = (text + "\n").encode("utf-8")
+        if len(out) + len(encoded) > byte_budget:
+            raise FileObservationError("budget_exceeded")
+        out.extend(encoded)
+
+    emit("SOURCE SHA256: " + document.digest)
+    emit("LIMITATIONS: " + json.dumps(limitations, ensure_ascii=False))
+    for value in document.values:
+        # JSON strings keep embedded newlines and control characters from
+        # impersonating new source labels in the exported text.
+        emit(json.dumps({"location": value.location, "text": value.text},
+                        ensure_ascii=False, allow_nan=False))
+    payload = TextExport(bytes(out), limitations)
+    return prepare_create(folder, name, payload.data, byte_budget=byte_budget), payload
+
+
+EXPORT_SOURCE_MAX_BYTES = 64 * 1024
+EXPORT_MAX_BYTES = 128 * 1024
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedDocumentExport:
+    source: ContentIdentity = field(repr=False)
+    change: ChangeInput = field(repr=False)
+    data: bytes = field(repr=False)
+
+
+def export_suffix(source):
+    if isinstance(source, SelectedStructuredPreview):
+        return ".txt"
+    if isinstance(source, SelectedFile) and source.path.suffix.casefold() == ".csv":
+        return ".xlsx"
+    raise FileObservationError("unsupported_document_export")
+
+
+@dataclass(slots=True)
+class DocumentExportSelection:
+    source: SelectedStructuredPreview | SelectedFile = field(repr=False)
+    folder: FolderIdentity = field(repr=False)
+    name: str = field(repr=False)
+    observed: ContentIdentity | None = field(init=False, default=None, repr=False)
+
+    @property
+    def path(self):
+        return self.folder.path / self.name
+
+
+def bind_export_destination(source, destination):
+    target = Path(destination)
+    if not target.is_absolute() or ".." in target.parts or target.suffix.casefold() != export_suffix(source):
+        raise FileObservationError("document_export_destination_required")
+    return DocumentExportSelection(source, select_folder_preview(target.parent), target.name)
+
+
+def prepare_selected_export(selection, destination, *, folder=None):
+    """Prepare one explicit conversion without writing or granting authority."""
+    target = Path(destination)
+    if not target.is_absolute() or ".." in target.parts:
+        raise FileObservationError("absolute_export_destination_required")
+    suffix = target.suffix.casefold()
+    if isinstance(selection, SelectedStructuredPreview) and suffix == ".txt":
+        document = selection.observe()
+        writer = prepare_text_export
+        options = {"byte_budget": EXPORT_MAX_BYTES}
+    elif (isinstance(selection, SelectedFile) and selection.path.suffix.casefold() == ".csv"
+          and suffix == ".xlsx"):
+        from .structured_documents import StructuredLimits
+        from .workbook_conversion import prepare_csv_workbook
+
+        document = read_document(selection, byte_budget=EXPORT_SOURCE_MAX_BYTES)
+        writer = prepare_csv_workbook
+        options = {"output_budget": EXPORT_MAX_BYTES,
+                   "limits": StructuredLimits(4_000_000, 256, 8192, 65536, 1)}
+    else:
+        raise FileObservationError("unsupported_document_export")
+    if folder is None:
+        folder = select_folder_preview(target.parent)
+    elif not isinstance(folder, FolderIdentity) or folder.path != target.parent:
+        raise FileObservationError("document_export_destination_required")
+    change, payload = writer(document, folder, target.name, **options)
+    return PreparedDocumentExport(ContentIdentity(document.source, document.digest), change, payload.data)
+
+
+def save_selected_export(binding, *, admit):
+    """Only a still-verified source and the exact admitted output can be saved."""
+    from .windows_file_effects import execute_candidate
+
+    if not isinstance(binding, PreparedDocumentExport) or not callable(admit):
+        raise FileObservationError("document_export_binding_required")
+
+    def source_current():
+        data = read_selected_bytes(binding.source.selection, byte_budget=EXPORT_SOURCE_MAX_BYTES)
+        return sha256(data).hexdigest() == binding.source.digest
+
+    if not source_current():
+        raise FileObservationError("document_export_source_changed")
+
+    def fence(actual):
+        if actual != binding.change or not admit(str(actual.output_path)):
+            return False
+        return source_current()
+
+    observed = execute_candidate(binding.change, data=binding.data, byte_budget=EXPORT_MAX_BYTES,
+                                 fence=fence)
+    return observed.output
+
+
+def reopen_selected_export(saved):
+    """Read exact saved identity and bytes; never silently open a replacement."""
+    if not isinstance(saved, ContentIdentity) or saved.selection.path.suffix.casefold() not in (".txt", ".xlsx"):
+        raise FileObservationError("document_export_identity_required")
+    data = read_selected_bytes(saved.selection, byte_budget=EXPORT_MAX_BYTES)
+    if sha256(data).hexdigest() != saved.digest:
+        raise FileObservationError("document_export_output_changed")
+    return data
+
+
+def read_saved_document_export(saved):
+    data = reopen_selected_export(saved)
+    if saved.selection.path.suffix.casefold() == ".xlsx":
+        return "Excel dosyası yeniden okunarak doğrulandı."
+    lines = ["Metin dosyası yeniden okunarak doğrulandı."]
+    remaining = TEXT_PREVIEW_MAX_BYTES - len(lines[0].encode("utf-8")) - 64
+    for row in data.decode("utf-8").split("\n")[2:]:
+        if not row:
+            continue
+        value = json.loads(row)
+        label = f"{value['location']}: {value['text']}"
+        size = len(label.encode("utf-8")) + 1
+        if size > remaining:
+            lines.append("(Gösterim sınırı: devamı dosyada.)")
+            break
+        lines.append(label)
+        remaining -= size
+    return "\n".join(lines)
