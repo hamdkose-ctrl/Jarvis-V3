@@ -12,6 +12,8 @@
 
 ## Aktif kart - 15.1 Dosya ve Belge uzmanı (18 Aralık 2026, yerel aday)
 
+- 15.2 CSV desktop feedback: an ambiguous export previously emitted only a generic failure. The existing Worker now returns a fixed delimiter error without creating a file; normal result presentation says how to re-export. The same desktop session path verified the warning, unchanged source, no output and no model call. 45/45 focused Windows tests; no CI, push or merge.
+
 - 15.2 CSV dialect: two native export regressions reproduced malformed columns and a wrongly accepted ambiguous export. The existing common CSV reader now accepts consistently delimited semicolon tables with an unambiguous header, preserves decimal commas and quoted fields, and rejects a competing delimiter before writing. New tests RED 2/2 then GREEN, selected Windows document/file package 85/85, exit 0. Source bytes, formula-like literal cells, and exact reopened file remain verified. No change to reader isolation; no live UI test, CI, push, merge or Stage 16.
 
 - 15.2 Read-only Windows WFP check: the native filtering-engine API FwpmEngineOpen0 returned Win32 5 (access denied) in the current session before any event enumeration. This is not a network denial for the reader. Microsoft documents that a Windows 11 5157 record can identify its Filter Origin, distinguishing an AppContainer loopback drop from an unrelated firewall rule. On a disposable Windows test host with pre-existing diagnostic access, match the fixture PID/image, destination and interval and verify the filter origin. Do not change firewall, audit policy or privileges on the user PC; do not retry the same timeout or treat missing/misattributed events as PASS. Normal startup remains closed; no production change.

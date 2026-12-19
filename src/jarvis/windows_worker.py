@@ -11,7 +11,7 @@ from time import monotonic
 from .capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
 from .candidates import CandidateKind
 from .file_changes import SelectedTextRename, read_document_preview, read_folder_preview, read_folder_search, valid_folder_preview
-from .file_documents import SelectedStructuredPreview, valid_text_preview
+from .file_documents import FileObservationError, SelectedStructuredPreview, valid_text_preview
 from .file_changes import ContentIdentity
 from .document_conversion import (DocumentExportSelection, prepare_selected_export,
                                   read_saved_document_export, save_selected_export)
@@ -577,7 +577,12 @@ class WindowsWorker:
                             or authorization.correlation.goal is None
                             or authorization.correlation.goal.goal_id != request.request_id):
                         return failure("document_export_binding_invalid")
-                    prepared = prepare_selected_export(binding.source, binding.path, folder=binding.folder)
+                    try:
+                        prepared = prepare_selected_export(binding.source, binding.path, folder=binding.folder)
+                    except FileObservationError as error:
+                        if str(error) == "ambiguous_csv_delimiter":
+                            return failure("ambiguous_csv_delimiter")
+                        raise
                     binding.observed = save_selected_export(prepared, admit=authorize_selection)
                     selected = str(binding.observed.selection.path)
                 elif key == SAVE_CSV_REPORT:

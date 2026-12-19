@@ -54,3 +54,31 @@ class DesktopExportTests(unittest.TestCase):
                 self.assertEqual((book.active["B2"].value,book.active["B2"].data_type),("=2+2","s"))
             finally:
                 book.close()
+
+    def test_ambiguous_csv_in_desktop_explains_how_to_continue(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            source = root / "input.csv"
+            raw = b"a,b;c\nd,e;f\n"
+            source.write_bytes(raw)
+            target = root / "output.xlsx"
+            session = DesktopSession(Mock(), experimental_exports=True)
+            profile = ProfilePaths(root / "profile")
+            conversation = Memory(profile).create_conversation(datetime.now(timezone.utc))
+
+            def configure(origin, *unused):
+                session._text_origin = origin
+                self.assertTrue(session._submit_document_export(str(source), str(target)))
+                session._requests.put(None)
+
+            session.configure = configure
+            output = StringIO()
+            with redirect_stdout(output), patch("jarvis.__main__.brain_decide") as brain:
+                self.assertEqual(text_session(profile, time.perf_counter(), hub=None, desktop=session,
+                                              conversation_id=conversation), 0)
+            brain.assert_not_called()
+            self.assertIn("CSV ayıracı belirsiz", output.getvalue())
+            self.assertIn("Dosya oluşturulmadı", output.getvalue())
+            self.assertNotIn(str(root), output.getvalue())
+            self.assertFalse(target.exists())
+            self.assertEqual(source.read_bytes(), raw)

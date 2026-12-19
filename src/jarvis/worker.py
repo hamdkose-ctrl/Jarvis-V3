@@ -110,5 +110,9 @@ def describe(step: Step) -> str:
         return ("Yapıldı: " + step.authorization.capability.capability_id
                 + "; gözlenen=" + str(step.observed))
     if isinstance(step, Mismatch):
+        if (step.result is not None and step.result.problem is not None
+                and step.result.problem.code == "ambiguous_csv_delimiter"):
+            return ("CSV ayıracı belirsiz. Dosya oluşturulmadı. "
+                    "CSV’yi tek bir ayraçla (virgül veya noktalı virgül) dışa aktarıp tekrar seç.")
         return "Sonuç kabul edilmedi: " + step.reason
     return "Yürütülmedi: " + step.detail
