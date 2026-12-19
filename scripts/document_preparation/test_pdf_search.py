@@ -105,6 +105,58 @@ class SelectedPdfSearchTests(unittest.TestCase):
                 with self.assertRaisesRegex(FileObservationError, "selection_changed"):
                     self.search(selection, "Pressure test")
 
+    def test_selected_spec_reports_scanned_page_and_never_searches_neighbor(self):
+        from pypdf import PdfWriter
+        from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject, NumberObject
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            target = root / "spec.pdf"
+            make_pdf(target, ["General conditions", None, "7.4 Acceptance: pressure test log."])
+            writer = PdfWriter(clone_from=target)
+            image = DecodedStreamObject()
+            image.update({
+                NameObject("/Type"): NameObject("/XObject"),
+                NameObject("/Subtype"): NameObject("/Image"),
+                NameObject("/Width"): NumberObject(2),
+                NameObject("/Height"): NumberObject(2),
+                NameObject("/ColorSpace"): NameObject("/DeviceGray"),
+                NameObject("/BitsPerComponent"): NumberObject(8),
+            })
+            image.set_data(bytes((0, 255, 255, 0)))
+            page = writer.pages[1]
+            page[NameObject("/Resources")] = DictionaryObject({
+                NameObject("/XObject"): DictionaryObject({NameObject("/Scan"): writer._add_object(image)}),
+            })
+            contents = DecodedStreamObject()
+            contents.set_data(b"q 200 0 0 200 40 40 cm /Scan Do Q")
+            page[NameObject("/Contents")] = writer._add_object(contents)
+            writer.write(target)
+            writer.close()
+            neighbor = root / "related-spec.pdf"
+            make_pdf(neighbor, ["8.1 Calibration log."])
+
+            before = {file: file.read_bytes() for file in (target, neighbor)}
+            selection = preview.observe_read_candidate(target)
+            match = self.search(selection, "pressure test log")
+            self.assertEqual([(row.location, row.text) for row in match.matches],
+                             [("page:3", "7.4 Acceptance: pressure test log.")])
+            absent = self.search(selection, "calibration log")
+            self.assertEqual((absent.matches, absent.page_count, absent.unsearched_pages), ((), 3, 1))
+            self.assertEqual({file: file.read_bytes() for file in before}, before)
+
+    def test_page_budget_never_turns_unsearched_tail_into_no_match(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp).resolve() / "long-spec.pdf"
+            make_pdf(path, [None] * 63 + ["8.1 Calibration log."])
+            result = self.search(preview.observe_read_candidate(path), "calibration log")
+            self.assertEqual([(row.location, row.text) for row in result.matches],
+                             [("page:64", "8.1 Calibration log.")])
+            self.assertEqual((result.page_count, result.unsearched_pages), (64, 63))
+            make_pdf(path, [None] * 64 + ["8.1 Calibration log."])
+            with self.assertRaisesRegex(FileObservationError, "preview_child_failed"):
+                self.search(preview.observe_read_candidate(path), "calibration log")
+
     def test_rejects_corrupt_pdf_and_caps_match_count(self):
         with TemporaryDirectory() as tmp:
             path = Path(tmp).resolve() / "spec.pdf"
