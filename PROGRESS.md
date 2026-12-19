@@ -12,6 +12,8 @@
 
 ## Aktif kart - 15.1 Dosya ve Belge uzmanı (18 Aralık 2026, yerel aday)
 
+- 15.2 Desktop read/export dress rehearsal: synthetic PDF page 2, Word paragraph/table, and Excel Energy!D7=137 were read through the real desktop widgets, exported to new location-labelled TXT outputs, and reopened. Exact source digests, unchanged originals, and zero model calls verified. Separate developer literal PDF search matched the same page. Repeated window closure exposed a stale Tk refresh callback; cancel the pending refresh before destroy. Recheck: three real windows clean, 21/21 selected-file regressions. Development-only pinned readers; not release isolation or general PDF search from the normal UI.
+
 - 15.2 Isolation evidence guard: a simulated correlated Windows event with unknown filter origin formerly upgraded a timeout to denial. The diagnostic still reports record IDs but cannot upgrade the observed result. No real Security event, Windows permission, firewall change, or reader enablement. Release remains blocked until the exact reader and AppContainer Filter Origin can be observed on a disposable host.
 
 - 15.1 Selected-folder plain-text search now finds a literal phrase split across nonblank lines and reports the physical starting line. Blank paragraph breaks and CSV record breaks remain boundaries. Windows: 9 focused tests and normal desktop button accepted with synthetic files, no model, source unchanged; structured readers remain closed.

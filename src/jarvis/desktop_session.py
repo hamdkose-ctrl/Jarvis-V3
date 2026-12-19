@@ -119,6 +119,7 @@ class DesktopSession:
         self._requests = Queue()
         self._events = SimpleQueue()
         self._after_render = deque()
+        self._refresh_timer = None
         self._messages = deque(maxlen=40)
         self._audio_lock = RLock()
         self._closed = Event()
@@ -703,6 +704,9 @@ class DesktopSession:
         # End UI input and close the window immediately. The application
         # thread still owns its scheduler drain after mainloop returns.
         self.close()
+        if self._refresh_timer is not None:
+            self.root.after_cancel(self._refresh_timer)
+            self._refresh_timer = None
         self.root.destroy()
 
     def _consume(self, code, value):
@@ -876,6 +880,7 @@ class DesktopSession:
             self._audio_busy = False
 
     def _refresh(self, thread):
+        self._refresh_timer = None
         # Render each durable delivery before draining the next one. A full
         # bounded history must never evict an unseen message before its ack.
         while not self._events.empty() and not self._after_render:
@@ -923,7 +928,7 @@ class DesktopSession:
                 messagebox.showerror("JARVIS", "Konuşma oturumu başlatılamadı.", parent=self.root)
             self.root.destroy()
         else:
-            self.root.after(30, self._refresh, thread)
+            self._refresh_timer = self.root.after(30, self._refresh, thread)
 
     def run(self, session):
         def work():
