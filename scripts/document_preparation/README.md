@@ -171,6 +171,35 @@ build with a WASM-target dependency ledger, corresponding license texts,
 binary digest and repeatable Windows fixture results. No toolchain was
 installed for this review. The current Word binary stays developer-only.
 
+### Source-built Word candidate (19 December, developer-only)
+
+The public source revision above built with Rust/Cargo 1.88.0 and wasm-bindgen
+0.2.126. The exact Cargo.lock SHA-256 was
+f9d55280135a0d35753a3d5fea7e4f22f84d6a5546f355242831be0cee1e5708.
+From the pinned checkout, the developer steps were:
+
+```sh
+cargo build --locked --release -p docx-wasm --target wasm32-unknown-unknown
+wasm-bindgen --target bundler --out-dir out target/wasm32-unknown-unknown/release/docx_wasm.wasm
+cargo tree --locked --offline -p docx-wasm --target wasm32-unknown-unknown -e normal,no-proc-macro
+```
+
+A second clean target directory built with Cargo --offline. Both outputs
+matched byte-for-byte, SHA-256
+ba9ed4ac3fcb40c7d92d4226f3a3ca0f363c298b8da555c9f6d040f59321a169.
+This is our own candidate, not a match claim for the npm artifact; wasm-opt was
+not used. The runtime dependency graph had 61 entries. The candidate test
+archive included 137 hashed notice files (including Rust standard library
+notices). The ts-rs crate lacked a root license in its crate archive; its MIT
+text was retrieved at the crate's recorded upstream revision. The inventory
+is based on the resolved runtime graph, not a linked-symbol or legal audit.
+
+The candidate retained the exact six host imports. The actual existing Windows
+developer Word test passed 2/2 with a test-process-only digest substitution;
+paragraph/cell locations and corrupt and replaced input rejection held. No
+production pin, normal launcher, OS permission, or GitHub release was changed.
+OS-level file/network confinement and ordinary Windows acceptance remain open.
+
 ### Selected PDF search (developer fixtures only)
 
 Use the pinned local PDFium WASM assets and the same restricted Windows child.
