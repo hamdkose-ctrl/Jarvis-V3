@@ -120,7 +120,8 @@ def run_probe(profile, executable, approved_root, private_root, *, memory_bytes,
                 status, records = "security_log_unavailable", ()
             result["loopback"]["security_audit"] = status
             result["loopback"]["matching_block_records"] = records
-            result["loopback_denied"] |= bool(records)
+            # Correlation alone does not establish the filter origin. Keep
+            # record IDs diagnostic; a timeout is not a verified denial.
         if sentinel.read_bytes() != b"private fixture":
             raise JobFailure("protected_fixture_changed")
         return result

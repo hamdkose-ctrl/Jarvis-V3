@@ -12,6 +12,8 @@
 
 ## Aktif kart - 15.1 Dosya ve Belge uzmanı (18 Aralık 2026, yerel aday)
 
+- 15.2 Isolation evidence guard: a simulated correlated Windows event with unknown filter origin formerly upgraded a timeout to denial. The diagnostic still reports record IDs but cannot upgrade the observed result. No real Security event, Windows permission, firewall change, or reader enablement. Release remains blocked until the exact reader and AppContainer Filter Origin can be observed on a disposable host.
+
 - 15.1 Selected-folder plain-text search now finds a literal phrase split across nonblank lines and reports the physical starting line. Blank paragraph breaks and CSV record breaks remain boundaries. Windows: 9 focused tests and normal desktop button accepted with synthetic files, no model, source unchanged; structured readers remain closed.
 
 - 15.2 Normal desktop CSV export: the locked documents extra enables the existing converter without enabling structured inputs. Fresh Windows environments verified base disabled and optional converter enabled, normal save and exact readback, unchanged source and no model call. Four focused checks passed; previous full Windows suite: 769 run, 768 passed, one expected skip. No CI, push or merge.

@@ -125,7 +125,8 @@ Optional `--audit-security-log` is read-only. It tries to correlate an already
 recorded [Windows Security event 5157](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-5157)
 with the exact child PID, mapped native image path, outbound TCP loopback
 endpoint, and short UTC run window. It prints only the result and matched
-record IDs, not event bodies. A timeout, missing event, unreadable log, or
+record IDs, not event bodies. Even a correlated event does not promote a
+timeout to denial: the probe does not verify Filter Origin. A timeout, missing event, unreadable log, or
 failed baseline does not establish denial. This option does not elevate or
 enable auditing. On the test PC, the normal desktop session could not read
 Security or enumerate WFP network events.
