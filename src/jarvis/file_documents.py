@@ -263,12 +263,13 @@ def _read_csv_rows(text):
     semi_nonempty = [row for row in (semicolon or ()) if row]
     if semi_nonempty and len(semi_nonempty[0]) > 1:
         width = len(semi_nonempty[0])
-        comma_header = next((row for row in (comma or ()) if row), ())
+        comma_nonempty = [row for row in (comma or ()) if row]
+        comma_header = comma_nonempty[0] if comma_nonempty else ()
         if len(semi_nonempty) > 1 and all(len(row) == width for row in semi_nonempty):
             if len(comma_header) > 1:
                 raise FileObservationError("ambiguous_csv_delimiter")
             return semicolon
-        if len(comma_header) < 2:
+        if len(comma_header) < 2 or any(len(row) != len(comma_header) for row in comma_nonempty):
             raise FileObservationError("ambiguous_csv_delimiter")
 
     if comma is None:

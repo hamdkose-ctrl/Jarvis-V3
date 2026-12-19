@@ -12,6 +12,8 @@
 
 ## Aktif kart - 15.1 Dosya ve Belge uzmanı (18 Aralık 2026, yerel aday)
 
+- 15.2 CSV mixed separators: a file with inconsistent widths under both dialects previously saved a misleading workbook. The shared reader now rejects it without writing and retains valid comma CSV with a literal semicolon in a header. Windows: 9/9 export regressions; full suite 767 run, 766 passed, one expected skip, exit 0. CSV export still developer-only; no isolation, startup, CI, push or merge change.
+
 - 15.2 CSV desktop feedback: an ambiguous export previously emitted only a generic failure. The existing Worker now returns a fixed delimiter error without creating a file; normal result presentation says how to re-export. The same desktop session path verified the warning, unchanged source, no output and no model call. 45/45 focused Windows tests; no CI, push or merge.
 
 - 15.2 CSV dialect: two native export regressions reproduced malformed columns and a wrongly accepted ambiguous export. The existing common CSV reader now accepts consistently delimited semicolon tables with an unambiguous header, preserves decimal commas and quoted fields, and rejects a competing delimiter before writing. New tests RED 2/2 then GREEN, selected Windows document/file package 85/85, exit 0. Source bytes, formula-like literal cells, and exact reopened file remain verified. No change to reader isolation; no live UI test, CI, push, merge or Stage 16.

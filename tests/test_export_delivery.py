@@ -103,6 +103,25 @@ class ExportDeliveryTests(unittest.TestCase):
         self.assertFalse(target.exists())
         self.assertEqual(source.read_bytes(), raw)
 
+    def test_mixed_irregular_csv_never_guesses_a_delimiter_or_writes(self):
+        source = self.root / "mixed.csv"
+        raw = b"Ad, Aciklama;Miktar\nA;12,50;fazla\nB;13\n"
+        source.write_bytes(raw)
+        target = self.root / "report.xlsx"
+        with self.assertRaisesRegex(FileObservationError, "ambiguous_csv_delimiter"):
+            chosen = prepare_selected_export(select_text_preview(source), target)
+            save_selected_export(chosen, admit=lambda _path: True)
+        self.assertFalse(target.exists())
+        self.assertEqual(source.read_bytes(), raw)
+
+    def test_regular_comma_csv_keeps_literal_semicolon_in_header(self):
+        source = self.root / "comma.csv"
+        source.write_bytes(b"Name;internal,Value\nA,12\nB,13\n")
+        from jarvis.file_documents import read_document
+        values = read_document(select_text_preview(source), byte_budget=1024).values
+        self.assertEqual([value.text for value in values],
+                         ["Name;internal", "Value", "A", "12", "B", "13"])
+
     def test_structured_preview_rejects_selection_replaced_during_read(self):
         path=self.root/"selected.pdf"
         raw=b"fixture page bytes"
