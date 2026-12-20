@@ -143,7 +143,7 @@ class SandboxDesktopScenario:
         from tkinter import filedialog, messagebox, simpledialog
 
         sources = [fixture_dir / ("test." + ext) for ext in ("pdf", "docx", "xlsx")]
-        word_label = "Word metni:" if ready_tools else "body:block:1:paragraph:"
+        word_label = "body:block:1:text:" if ready_tools else "body:block:1:paragraph:"
         expectations = ("page:1:", "page:2:", word_label, "Energy!D7: 137", "Energy!D8: 246")
         reads = len(expectations)
         originals = [digest(path.read_bytes()) for path in sources]

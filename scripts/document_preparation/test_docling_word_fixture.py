@@ -8,7 +8,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 from codec_protocol import digest, encode_response
-from docling_word_fixture import WORD_LOCATION, read_word
+from docling_word_fixture import read_word
 from jarvis.file_documents import FileObservationError
 
 
@@ -30,14 +30,16 @@ class DoclingWordTests(TestCase):
                 self.assertEqual(options["appcontainer_profile"], "Jarvis.Readers.Fixture")
                 self.assertTrue(options["fresh_environment"])
                 self.assertEqual((root / "input.bin").read_bytes(), raw)
-                rows = [{"location": WORD_LOCATION, "text": "Su yal\u0131t\u0131m\u0131 15 cm", "kind": "text"}]
+                rows = [{"location": "body:block:1:text", "text": "Section heading", "kind": "text"},
+                        {"location": "body:block:2:text", "text": "Su yalıtımı 15 cm", "kind": "text"}]
                 (root / "docling.json").write_bytes(encode_response(digest(raw), rows, [], output_budget=16384))
                 return 0
 
             with (patch("docling_word_fixture.staging_directory", return_value=nullcontext(root)),
                   patch("docling_word_fixture.run_job", side_effect=run) as invoked):
                 rows, flags = read_word(root, raw)
-                self.assertEqual(rows[0]["text"], "Su yal\u0131t\u0131m\u0131 15 cm")
+                self.assertEqual([row["location"] for row in rows], ["body:block:1:text", "body:block:2:text"])
+                self.assertEqual(rows[1]["text"], "Su yal\u0131t\u0131m\u0131 15 cm")
                 self.assertEqual(flags, [])
                 invoked.assert_called_once()
                 invoked.side_effect = None

@@ -11,14 +11,14 @@ from probe_staging import read_staged_input, staging_directory
 from windows_job_probe import JobFailure, run_job
 from jarvis.windows_file_effects import observe_read_candidate
 
-WORD_LOCATION = "Word metni"
+WORD_VALUE_LIMIT = 32
 INPUT_BYTES = 64 * 1024
 OUTPUT_BYTES = 16 * 1024
 TEXT_LIMIT = 8192
 
 
 def read_word(lab, raw):
-    return _read_isolated(lab, raw, WORD_LOCATION, (), "docling_word_failed")
+    return _read_isolated(lab, raw, None, (), "docling_word_failed")
 
 
 def read_pdf_page(lab, raw, page):
@@ -44,10 +44,18 @@ def _read_isolated(lab, raw, location, selector, failure):
                 raise FileObservationError(failure)
             response = read_selected_bytes(observe_read_candidate(root / "docling.json"),
                                            byte_budget=OUTPUT_BYTES)
-            rows, flags = decode_response(response, source_digest=digest(raw),
-                                          output_budget=OUTPUT_BYTES, value_budget=1, character_budget=TEXT_LIMIT)
-            if (flags or len(rows) != 1 or rows[0]["location"] != location or rows[0]["kind"] != "text"
-                    or not valid_text_preview(rows[0]["text"])):
+            rows, flags = decode_response(
+                response, source_digest=digest(raw), output_budget=OUTPUT_BYTES,
+                value_budget=WORD_VALUE_LIMIT if location is None else 1, character_budget=TEXT_LIMIT,
+            )
+            if (flags or not rows or
+                    any(row["kind"] != "text" or not valid_text_preview(row["text"]) for row in rows)):
+                raise FileObservationError("invalid_ready_document_result")
+            if location is None:
+                for index, row in enumerate(rows, 1):
+                    if row["location"] not in (f"body:block:{index}:text", f"body:block:{index}:table"):
+                        raise FileObservationError("invalid_ready_document_result")
+            elif len(rows) != 1 or rows[0]["location"] != location:
                 raise FileObservationError("invalid_ready_document_result")
             return rows, flags
     except (OSError, ProbeProtocolError, JobFailure) as exc:
@@ -73,6 +81,30 @@ def _read_pdf_page(raw, page):
     return text
 
 
+def _word_rows(document):
+    from docling_core.types.doc import TableItem, TextItem
+
+    rows = []
+    characters = 0
+    for item, _ in document.iterate_items():
+        if isinstance(item, TableItem):
+            text, kind = item.export_to_markdown(doc=document), "table"
+        elif isinstance(item, TextItem):
+            text, kind = item.text, "text"
+        else:
+            continue
+        if not text.strip():
+            continue
+        characters += len(text)
+        if (len(rows) == WORD_VALUE_LIMIT or characters > TEXT_LIMIT
+                or not valid_text_preview(text)):
+            raise FileObservationError("docling_word_output_limit")
+        rows.append({"location": f"body:block:{len(rows) + 1}:{kind}", "text": text, "kind": "text"})
+    if not rows:
+        raise FileObservationError("docling_word_text_unavailable")
+    return rows
+
+
 def _child(expected_bytes, page=None):
     from jarvis.structured_documents import StructuredLimits, _office_preflight
 
@@ -93,13 +125,10 @@ def _child(expected_bytes, page=None):
             converted = DocumentConverter(allowed_formats=[InputFormat.DOCX]).convert(
                 DocumentStream(name="selected.docx", stream=data), raises_on_error=True,
                 max_file_size=INPUT_BYTES)
-        text = converted.document.export_to_markdown()
-        if not 1 <= len(text) <= TEXT_LIMIT or not valid_text_preview(text):
-            raise FileObservationError("docling_word_output_limit")
-        location = WORD_LOCATION
+        rows = _word_rows(converted.document)
     else:
         text, location = _read_pdf_page(raw, page), f"page:{page}"
-    rows = [{"location": location, "text": text, "kind": "text"}]
+        rows = [{"location": location, "text": text, "kind": "text"}]
     with (root / "docling.json").open("xb") as output:
         output.write(encode_response(digest(raw), rows, [], output_budget=OUTPUT_BYTES))
 
