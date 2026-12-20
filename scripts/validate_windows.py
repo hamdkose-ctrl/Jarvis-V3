@@ -710,7 +710,7 @@ def run_suite(repo):
     return 0 if summary["policy_error"] is None else 1
 
 
-def validate(repo, sha, uv, offline):
+def validate(repo, sha, uv, offline, offline_cache=None):
     started = time.monotonic()
     report = {"schema_version": 1, "sha": sha, "validation": {"exit_code": 1},
               "runtime": runtime(), "stages": []}
@@ -742,12 +742,17 @@ def validate(repo, sha, uv, offline):
             env["LOCALAPPDATA"] = str(workspace / "profile")
             env["PYTHONIOENCODING"] = "utf-8"
             flags = ["--no-python-downloads", "--python", sys.executable]
+            # Do not inherit ambient uv settings or change the online CI path.
+            uv_env = env
+            if offline_cache is not None:
+                uv_env = env | {"UV_CACHE_DIR": str(offline_cache)}
+                report["explicit_offline_cache"] = True
             stage = "lock_check"
-            checked([uv, "lock", "--check", "--offline", *flags], repo, env, 60, stage)
+            checked([uv, "lock", "--check", "--offline", *flags], repo, uv_env, 60, stage)
             report["stages"].append({"name": stage, "status": "ok"})
             stage = "locked_sync"
             checked([uv, "sync", "--locked", "--extra", "documents", *flags, *(["--offline"] if offline else [])],
-                    repo, env, 180, stage)
+                    repo, uv_env, 180, stage)
             report["stages"].append({"name": stage, "status": "ok"})
             stage = "tests"
             python = workspace / "venv" / "Scripts" / "python.exe"
@@ -803,8 +808,20 @@ def main():
     parser.add_argument("--sha", required=True)
     parser.add_argument("--uv", required=True, help="Path to approved uv 0.13.13 executable")
     parser.add_argument("--offline", action="store_true", help="Require cached build dependencies")
+    parser.add_argument("--offline-cache", type=Path, help="Existing absolute uv cache, only with --offline")
     args = parser.parse_args()
-    return validate(args.repo.resolve(), args.sha, args.uv, args.offline)
+    repo = args.repo.resolve()
+    cache = args.offline_cache
+    if cache is not None:
+        if not args.offline or not cache.is_absolute():
+            parser.error("--offline-cache requires --offline and an absolute path")
+        try:
+            cache = cache.resolve(strict=True)
+        except (OSError, RuntimeError):
+            parser.error("--offline-cache must be an existing directory")
+        if not cache.is_dir() or cache.is_relative_to(repo) or repo.is_relative_to(cache):
+            parser.error("--offline-cache must be outside and separate from the checkout")
+    return validate(repo, args.sha, args.uv, args.offline, cache)
 
 
 if __name__ == "__main__":
