@@ -113,6 +113,10 @@ def prepare_bundle(base, wheelhouse, ocr, repo, revision, destination):
     with TemporaryDirectory(prefix="jarvis-doc-build-", dir=destination.parent) as scratch:
         stage = Path(scratch) / "package"
         _stage_verified_package(base, stage, pins["base"])
+        # This bundle uses Docling and OpenPyXL. The old standalone fixtures
+        # still keep their WASM readers; retain PDF WASM for the search path.
+        for superseded in ("docx.wasm", "xlsx.wasm"):
+            (stage / "assets" / superseded).unlink()
         for name, expected in sorted(pins["wheels"].items()):
             native = name.startswith(("pillow-", "pypdfium2-"))
             for member, data in _wheel_files(_checked_file(wheelhouse / name, expected), expected):
