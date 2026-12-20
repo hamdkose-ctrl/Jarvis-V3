@@ -33,7 +33,8 @@ class SelectedFileSessionTests(unittest.TestCase):
                 source.write_bytes(bytes([index]))
             def try_decode(raw):
                 if raw == b"\0":
-                    return (SourceValue("sheet:1:Energy:D7", "November electricity consumption"),)
+                    return (SourceValue("sheet:1:Energy:D7",
+                        "UNRELATED_START " + "Straße " * 30 + "November electricity consumption 137 kWh"),)
                 if raw == b"\1":
                     raise FileObservationError("unreadable_fixture")
                 self.fail("unselected workbook was decoded")
@@ -55,6 +56,8 @@ class SelectedFileSessionTests(unittest.TestCase):
             text = result.call_args.args[0]
             self.assertIn("Energy!D7", text)
             self.assertIn("opaque-a.xlsx", text)
+            self.assertIn("electricity consumption 137 kWh", text)
+            self.assertNotIn("UNRELATED_START", text)
             self.assertIn("opaque-b.xlsx", text)
             self.assertIn("Kısmi", text)
             self.assertNotIn("unselected.xlsx", text)

@@ -80,6 +80,26 @@ def _observe_workbook_sources(paths):
     return sources
 
 
+def _workbook_match_excerpt(text, query):
+    """Map a case-fold match back to the unchanged original cell characters."""
+    folded_query = query.casefold()
+    start = text.casefold().find(folded_query)
+    if start < 0:
+        raise FileObservationError("workbook_search_match_invalid")
+    stop = start + len(folded_query)
+    offset = 0
+    first = None
+    for index, char in enumerate(text):
+        offset += len(char.casefold())
+        if first is None and offset > start:
+            first = index
+        if offset >= stop:
+            left = max(0, first - 48)
+            right = min(len(text), index + 1 + 48)
+            return ("…" if left else "") + text[left:right] + ("…" if right < len(text) else "")
+    raise FileObservationError("workbook_search_match_invalid")
+
+
 @dataclass(frozen=True, slots=True)
 class SelectedWorkbookSearch:
     sources: tuple[SelectedFile, ...] = field(repr=False)
@@ -111,6 +131,7 @@ class SelectedWorkbookSearch:
                      for failure in report.failures)
         if not report.matches:
             lines.append("Okunan hücrelerde eşleşme yok.")
+        displayed = 0
         for item in report.matches[:12]:
             loc = item.value.location
             parts = loc.split(":", 2)
@@ -118,9 +139,15 @@ class SelectedWorkbookSearch:
                 sheet, sep, cell = parts[2].rpartition(":")
                 if sep:
                     loc = sheet + "!" + cell
-            lines.append(f"{labels[item.source]} · {loc}: {item.value.text[:160]}")
-        if len(report.matches) > 12:
-            lines.append(f"{len(report.matches)} eşleşmenin ilk 12'si gösteriliyor.")
+            excerpt = _workbook_match_excerpt(item.value.text, self.query)
+            row = f"{labels[item.source]} · {loc}: {excerpt}"
+            notice = f"{len(report.matches)} eşleşmeden {displayed + 1} tanesi gösteriliyor."
+            if not valid_text_preview("\n".join((*lines, row, notice))):
+                break
+            lines.append(row)
+            displayed += 1
+        if len(report.matches) > displayed:
+            lines.append(f"{len(report.matches)} eşleşmeden {displayed} tanesi gösteriliyor.")
         output = "\n".join(lines)
         if not valid_text_preview(output):
             raise FileObservationError("workbook_search_output_invalid")
