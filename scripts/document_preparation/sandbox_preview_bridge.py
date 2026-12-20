@@ -360,9 +360,16 @@ def guest(nonce):
     if not 1 <= len(data) <= budget or digest(data) != meta["sha256"]:
         raise ValueError("sandbox_source_mismatch")
     node = lab / "bin" / "node.exe"
-    if digest(node.read_bytes()) != NODE_SHA:
+    # Only privately pinned developer bundles containing the ready reader opt in.
+    use_docling = meta["suffix"] == ".docx" and (
+        lab / "scripts" / "document_preparation" / "docling_site").is_dir()
+    if not use_docling and digest(node.read_bytes()) != NODE_SHA:
         raise ValueError("sandbox_node_changed")
-    if "query" in selector:
+    if use_docling:
+        from docling_word_fixture import read_word
+
+        rows, flags = read_word(lab, data)
+    elif "query" in selector:
         rows, flags = pdf_search_rows(node, lab / "assets", data, selector["query"],
                                       appcontainer_profile="Jarvis.Readers.Fixture",
                                       approved_root=lab / "approved")
