@@ -19,7 +19,7 @@ from probe_staging import approved_directory
 from wasm_preview_session import (PDF_SEARCH_INPUT_BUDGET, _column_label, parse_pdf_search_result,
                                   pdf_search_query_bytes, render_pdf_search_result)
 from jarvis.document_conversion import (EXPORT_MAX_BYTES, PDF_PNG_MAX_BYTES, PDF_PNG_MAX_PIXELS,
-                                        PDF_PNG_SOURCE_MAX_BYTES, PdfEditableDocx)
+                                        PDF_PNG_SOURCE_MAX_BYTES, PdfEditableDocx, PdfTableWorkbook)
 from jarvis.file_documents import DocumentIsolationUnavailable, FileObservationError, LocalStructuredPreview, SourceValue, read_selected_bytes
 from jarvis.image_pdf import IMAGE_INPUT_MAX_BYTES, IMAGE_PDF_MAX_BYTES, IMAGE_PDF_MAX_PIXELS, IMAGE_SUFFIXES
 from jarvis.windows_file_effects import observe_read_candidate
@@ -88,6 +88,7 @@ class SandboxFixturePreview(LocalStructuredPreview):
     pdf_raster: Callable | None = None
     image_pdf: Callable | None = None
     pdf_docx: Callable | None = None
+    pdf_table: Callable | None = None
 
     def supports(self, path):
         return Path(path).suffix.casefold() in FORMATS
@@ -160,6 +161,12 @@ def sandbox_fixture_preview(cli, sandbox_id, inbox, outbox, *, choose_target):
 
 
 def fixture_input_budget(suffix, coordinates):
+    if "pdf_table" in coordinates:
+        table = coordinates["pdf_table"]
+        if (suffix != ".pdf" or set(coordinates) != {"pdf_table"} or type(table) is not list or len(table) != 2
+                or any(type(value) is not int or not 1 <= value <= limit for value, limit in zip(table, (100, 16)))):
+            raise FileObservationError("invalid_sandbox_pdf_table_operation")
+        return PDF_PNG_SOURCE_MAX_BYTES
     if "pdf_docx" in coordinates:
         if suffix != ".pdf" or set(coordinates) != {"pdf_docx"} or coordinates["pdf_docx"] is not True:
             raise FileObservationError("invalid_sandbox_pdf_docx_operation")
@@ -209,14 +216,15 @@ def sandbox_fixture_transport(cli, sandbox_id, inbox, outbox):
         receipt = outbox / (nonce + ".json")
         image = outbox / (nonce + ".png")
         image_pdf = outbox / (nonce + ".pdf")
-        word = outbox / (nonce + ".docx")
+        export_operation = next((key for key in ("pdf_docx", "pdf_table") if key in coordinates), None)
+        export = outbox / (nonce + ".office")
         with lock:
             owned = []
             try:
                 listed = _invoke(cli, ["list"]).get("WindowsSandboxEnvironments")
                 if listed != [{"Id": sandbox_id}]:
                     raise FileObservationError("sandbox_fixture_not_current")
-                if receipt.exists() or image.exists() or image_pdf.exists() or word.exists():
+                if receipt.exists() or image.exists() or image_pdf.exists() or export.exists():
                     raise FileObservationError("sandbox_receipt_already_exists")
                 with source.open("xb") as f:
                     owned.append(source)
@@ -229,8 +237,8 @@ def sandbox_fixture_transport(cli, sandbox_id, inbox, outbox):
                     owned.append(image)
                 if "image_pdf" in coordinates:
                     owned.append(image_pdf)
-                if "pdf_docx" in coordinates:
-                    owned.append(word)
+                if export_operation is not None:
+                    owned.append(export)
                 outcome = _invoke(cli, ["exec", "--id", sandbox_id, "--run-as", "ExistingLogin",
                                         "--command", _guarded_guest_command(nonce)],
                                   timeout=32 if "query" in coordinates else 15)
@@ -269,16 +277,18 @@ def sandbox_fixture_transport(cli, sandbox_id, inbox, outbox):
                     w, h = decode_raster_response(rows[0]["text"].encode("utf-8"), png, source_digest=digest(data),
                                                   page=page, pixel_budget=PDF_PNG_MAX_PIXELS, png_budget=PDF_PNG_MAX_BYTES)
                     return w, h, png
-                if "pdf_docx" in coordinates:
+                if export_operation is not None:
                     identity = digest(data)
+                    table = coordinates.get("pdf_table")
+                    location = f"page:{table[0]}:table:{table[1]}" if table else "document"
                     rows, flags = decode_response(raw, source_digest=identity, output_budget=OUTPUT_LIMIT,
                                                   value_budget=1, character_budget=64)
-                    docx = read_selected_bytes(observe_read_candidate(word), byte_budget=EXPORT_MAX_BYTES)
-                    if (flags != [PROOF, nonce, "pdf_docx"]
-                            or rows != [{"location": "document", "kind": "text", "text": digest(docx)}]
-                            or not docx.startswith(bytes.fromhex("504b0304"))):
-                        raise FileObservationError("sandbox_pdf_docx_receipt_invalid")
-                    return PdfEditableDocx(identity, docx)
+                    payload = read_selected_bytes(observe_read_candidate(export), byte_budget=EXPORT_MAX_BYTES)
+                    if (flags != [PROOF, nonce, export_operation]
+                            or rows != [{"location": location, "kind": "text", "text": digest(payload)}]
+                            or not payload.startswith(bytes.fromhex("504b0304"))):
+                        raise FileObservationError("sandbox_pdf_export_receipt_invalid")
+                    return PdfTableWorkbook(*table, identity, payload) if table else PdfEditableDocx(identity, payload)
                 if "workbook_cells" in coordinates:
                     return parse_workbook_receipt(raw, data, nonce)
                 return parse_receipt(raw, data, nonce, location=location)
@@ -340,9 +350,12 @@ def fixture_preview(choose_target, decode):
     def pdf_docx(data):
         return decode(".pdf", data, {"pdf_docx": True}, None)
 
+    def pdf_table(data, page, table):
+        return decode(".pdf", data, {"pdf_table": [page, table]}, None)
+
     return SandboxFixturePreview(unbound, pdf_search=search, bind_target=bind_target,
                                  workbook_cells=workbook_cells, pdf_raster=raster, image_pdf=image_pdf,
-                                 pdf_docx=pdf_docx)
+                                 pdf_docx=pdf_docx, pdf_table=pdf_table)
 
 
 def _workbook_cells(lab, data):
@@ -457,13 +470,16 @@ def guest(nonce):
         rows, flags = [{"location":"image:1", "text":json.dumps(details), "kind":"text"}], ["image_pdf"]
         with (outbox / (nonce + ".pdf")).open("xb") as output:
             output.write(art.pdf)
-    elif "pdf_docx" in selector:
-        from probe_codec import probe_pdf_docx
+    elif "pdf_docx" in selector or "pdf_table" in selector:
+        from probe_codec import probe_pdf_export
 
-        docx = probe_pdf_docx(data, appcontainer_profile="Jarvis.Readers.Fixture", approved_root=lab / "approved")
-        with (outbox / (nonce + ".docx")).open("xb") as output:
-            output.write(docx)
-        rows, flags = [{"location": "document", "text": digest(docx), "kind": "text"}], ["pdf_docx"]
+        table = selector.get("pdf_table")
+        payload = probe_pdf_export(data, table=table, appcontainer_profile="Jarvis.Readers.Fixture",
+                                   approved_root=lab / "approved")
+        with (outbox / (nonce + ".office")).open("xb") as output:
+            output.write(payload)
+        location = f"page:{table[0]}:table:{table[1]}" if table else "document"
+        rows, flags = [{"location": location, "text": digest(payload), "kind": "text"}], list(selector)
     elif "raster_page" in selector:
         from probe_codec import probe_raster
         from probe_staging import staging_directory

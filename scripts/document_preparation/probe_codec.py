@@ -30,8 +30,8 @@ _SUFFIXES = (".pdf", ".docx", ".xlsx")
 
 def child(root):
     request = json.loads((root / "request.json").read_text(encoding="utf-8"))
-    if request.get("operation") == "pdf-docx":
-        from pdf_editable_docx_codec import convert_pdf_editable_docx
+    if request.get("operation") in ("pdf-docx", "pdf-table"):
+        from pdf_editable_docx_codec import convert_pdf_editable_docx, convert_pdf_table_xlsx
 
         if request["suffix"] != ".pdf" or not 1 <= request["input_bytes"] <= PDF_PNG_SOURCE_MAX_BYTES:
             raise ProbeProtocolError("invalid_document_format")
@@ -39,8 +39,10 @@ def child(root):
         if digest(raw) != request["source_sha256"]:
             raise ProbeProtocolError("staged_source_changed")
         sys.path.insert(0, str(HERE / "docling_site"))
-        with (root / "result.docx").open("xb") as stream:
-            stream.write(convert_pdf_editable_docx(raw))
+        table = request.get("table")
+        payload = convert_pdf_table_xlsx(raw, *table) if request["operation"] == "pdf-table" else convert_pdf_editable_docx(raw)
+        with (root / "result.bin").open("xb") as stream:
+            stream.write(payload)
         return
     if request.get("operation") == "raster":
         if request["suffix"] != ".pdf":
@@ -167,7 +169,7 @@ def probe_image_pdf(selection, *, appcontainer_profile, approved_root):
     return ObservedImagePdf(selection, ImagePdf(identity, meta["width"], meta["height"], pdf))
 
 
-def probe_pdf_docx(raw, *, appcontainer_profile, approved_root):
+def probe_pdf_export(raw, *, appcontainer_profile, approved_root, table=None):
     if not appcontainer_profile or approved_root is None or sys.platform != "win32":
         raise ProbeProtocolError("pdf_docx_isolation_required")
     if type(raw) is not bytes or not 1 <= len(raw) <= PDF_PNG_SOURCE_MAX_BYTES:
@@ -176,10 +178,12 @@ def probe_pdf_docx(raw, *, appcontainer_profile, approved_root):
     with staging_directory(appcontainer_profile, approved_root) as root:
         (root / "input.bin").write_bytes(raw)
         request = {"operation": "pdf-docx", "suffix": ".pdf", "input_bytes": len(raw), "source_sha256": digest(raw)}
+        if table is not None:
+            request.update(operation="pdf-table", table=table)
         (root / "request.json").write_text(json.dumps(request), encoding="ascii")
         _launch_child(root, memory_bytes=512 * 1024 * 1024, timeout_ms=6000,
                       appcontainer_profile=appcontainer_profile)
-        return read_selected_bytes(select_file(root / "result.docx"), byte_budget=EXPORT_MAX_BYTES)
+        return read_selected_bytes(select_file(root / "result.bin"), byte_budget=EXPORT_MAX_BYTES)
 
 
 def probe(path, *, limits, input_budget, output_budget, memory_bytes, timeout_ms,

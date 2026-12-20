@@ -23,7 +23,8 @@ def document_desktop(cli, package, *, expected_digest, editable_pdf=False):
                 root, structured_preview=reader, experimental_exports=True,
                 workbook_report_decoder=reader.workbook_cells,
                 experimental_pdf_png=True, experimental_image_pdf=True,
-                **({"pdf_docx_converter": reader.pdf_docx} if editable_pdf is True else {}),
+                **({"pdf_docx_converter": reader.pdf_docx, "pdf_table_converter": reader.pdf_table}
+                   if editable_pdf is True else {}),
             ).run(session)
 
     return run

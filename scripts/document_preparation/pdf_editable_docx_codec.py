@@ -1,4 +1,4 @@
-"""Developer-only, bounded PDF reconstruction. Run inside the offline document guest."""
+"""Bounded PDF reconstruction and table export, inside the offline document guest."""
 
 from collections import Counter
 from io import BytesIO
@@ -23,6 +23,19 @@ def _table_edge(edge, cell):
     return False
 
 
+def _ruled_tables(page):
+    return sorted(page.find_tables({"vertical_strategy": "lines", "horizontal_strategy": "lines"}),
+                  key=lambda item: (item.bbox[1], item.bbox[0]))
+
+
+def _clear_grid(table):
+    rows = table.extract()
+    if not rows or len(rows) > 100 or not 1 <= len(rows[0]) <= 32 or any(
+            len(row) != len(rows[0]) or any(type(cell) is not str for cell in row) for row in rows):
+        raise ValueError("uncertain table grid")
+    return tuple(tuple(row) for row in rows)
+
+
 def _page_blocks(page):
     if page.images or page.rotation or not page.chars or len(page.chars) > 6000:
         raise ValueError("image-only, mixed-image or unsupported page")
@@ -30,8 +43,7 @@ def _page_blocks(page):
         raise ValueError("unsupported text orientation")
     if len(page.edges) > 1200:
         raise ValueError("page geometry limit")
-    tables = sorted(page.find_tables({"vertical_strategy": "lines", "horizontal_strategy": "lines"}),
-                    key=lambda item: (item.bbox[1], item.bbox[0]))
+    tables = _ruled_tables(page)
     if len(tables) > 12:
         raise ValueError("table limit")
     boxes = [table.bbox for table in tables]
@@ -60,11 +72,7 @@ def _page_blocks(page):
         if line["text"].strip():
             entries.append((line["top"], line["x0"], "paragraph", line["text"]))
     for table in tables:
-        rows = table.extract()
-        if not rows or len(rows) > 100 or not 1 <= len(rows[0]) <= 32 or any(
-                len(row) != len(rows[0]) or any(cell is None for cell in row) for row in rows):
-            raise ValueError("uncertain table grid")
-        entries.append((table.bbox[1], table.bbox[0], "table", tuple(tuple(row) for row in rows)))
+        entries.append((table.bbox[1], table.bbox[0], "table", _clear_grid(table)))
     if not entries:
         raise ValueError("no editable text")
     expected = _characters("".join(char["text"] for char in page.chars))
@@ -74,6 +82,61 @@ def _page_blocks(page):
     if found != expected:
         raise ValueError("source text could not be fully represented")
     return tuple((kind,value) for _,_,kind,value in sorted(entries,key=lambda item: item[:2]))
+
+
+def convert_pdf_table_xlsx(data, page, index):
+    """Export only the requested ruled table, retaining source cell text."""
+    if (type(data) is not bytes or not 8 <= len(data) <= 2 * 1024**2 or not data.startswith(b"%PDF-")
+            or type(page) is not int or not 1 <= page <= 100
+            or type(index) is not int or not 1 <= index <= 16):
+        raise ValueError("invalid PDF table selection")
+    import pdfplumber
+    from openpyxl import Workbook, load_workbook
+
+    with pdfplumber.open(BytesIO(data)) as document:
+        if page > len(document.pages):
+            raise ValueError("PDF table page missing")
+        selected = document.pages[page - 1]
+        if selected.rotation or not 1 <= len(selected.chars) <= 6000 or len(selected.edges) > 1200:
+            raise ValueError("unsupported PDF table page")
+        tables = _ruled_tables(selected)
+        if not index <= len(tables) <= 16:
+            raise ValueError("PDF table missing")
+        table = tables[index - 1]
+        x0, y0, x1, y1 = table.bbox
+        chars = [c for c in selected.chars if x0 <= (c["x0"] + c["x1"]) / 2 <= x1
+                 and y0 <= (c["top"] + c["bottom"]) / 2 <= y1]
+        grid = _clear_grid(table)
+        text = "".join(cell for row in grid for cell in row)
+        if (not chars or any(not c.get("upright") for c in chars) or not text.strip() or len(text) > 30_000
+                or _characters(text) != _characters("".join(c["text"] for c in chars))):
+            raise ValueError("PDF table text could not be fully represented")
+    out = BytesIO()
+    book = Workbook()
+    try:
+        sheet = book.active
+        sheet.title = f"PDF {page}-{index}"
+        for row, values in enumerate(grid, 1):
+            for col, value in enumerate(values, 1):
+                cell = sheet.cell(row, col, value)
+                cell.data_type = "s"
+        book.save(out)
+    finally:
+        book.close()
+    result = out.getvalue()
+    if not 0 < len(result) <= 128 * 1024:
+        raise ValueError("output budget")
+    restored = load_workbook(BytesIO(result), data_only=False, keep_links=False)
+    try:
+        sheet = restored.active
+        if ((sheet.max_row, sheet.max_column) != (len(grid), len(grid[0]))
+                or any((cell.value or "") != original or (original and cell.data_type != "s")
+                       for cells, values in zip(sheet.rows, grid)
+                       for cell, original in zip(cells, values))):
+            raise ValueError("Excel readback differs")
+    finally:
+        restored.close()
+    return result
 
 
 def convert_pdf_editable_docx(data):

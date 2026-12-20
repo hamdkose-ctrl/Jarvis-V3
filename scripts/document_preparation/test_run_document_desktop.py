@@ -66,6 +66,9 @@ class DocumentDesktopEntryTests(TestCase):
             self.assertEqual(seen, [])
             self.assertIs(convert(request), artifact)
             self.assertEqual(seen, [(".pdf", request, {"pdf_docx": True}, None)])
+            table = desktop.call_args.kwargs["pdf_table_converter"]
+            self.assertIs(table(request, 1, 2), artifact)
+            self.assertEqual(seen[-1], (".pdf", request, {"pdf_table": [1, 2]}, None))
 
     def test_unpinned_request_is_rejected_before_desktop(self):
         with self.assertRaises(ValueError):
