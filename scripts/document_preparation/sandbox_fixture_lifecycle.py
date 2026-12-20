@@ -126,7 +126,7 @@ def _stop_owned(cli, sandbox_id):
 
 
 @contextmanager
-def owned_sandbox_fixture_preview(cli, package, *, pdf_page, xlsx_sheet, xlsx_range):
+def owned_sandbox_fixture_preview(cli, package, *, choose_target):
     """Use a fresh Windows guest, never adopt or terminate anybody else's."""
     cli = Path(cli)
     package = approved_directory(package)
@@ -152,8 +152,7 @@ def owned_sandbox_fixture_preview(cli, package, *, pdf_page, xlsx_sheet, xlsx_ra
             sandbox_id = _wait_for_own_guest(cli, outbox, boot_nonce)
             _provision(cli, sandbox_id, outbox)
             yield sandbox_id, sandbox_fixture_preview(cli, sandbox_id, inbox, outbox,
-                                                      pdf_page=pdf_page, xlsx_sheet=xlsx_sheet,
-                                                      xlsx_range=xlsx_range)
+                                                      choose_target=choose_target)
         finally:
             if sandbox_id is not None and sandbox_id in _listing(cli):
                 _stop_owned(cli, sandbox_id)

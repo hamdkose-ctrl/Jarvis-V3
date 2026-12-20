@@ -32,8 +32,7 @@ class SandboxLifetimeTests(TestCase):
                   patch("sandbox_fixture_lifecycle._invoke") as command,
                   patch("sandbox_fixture_lifecycle._launch_config") as launch):
                 with self.assertRaisesRegex(FileObservationError, "foreign_sandbox_running"):
-                    with owned_sandbox_fixture_preview(cli, package, pdf_page=2,
-                                                       xlsx_sheet="Energy", xlsx_range=(7,4,7,4)):
+                    with owned_sandbox_fixture_preview(cli, package, choose_target=lambda _: 2):
                         self.fail("foreign Sandbox was reused")
             launch.assert_not_called()
             command.assert_not_called()
@@ -52,7 +51,6 @@ class SandboxLifetimeTests(TestCase):
                   patch("sandbox_fixture_lifecycle._stop_owned") as command,
                   patch("sandbox_fixture_lifecycle._launch_config")):
                 with self.assertRaisesRegex(FileObservationError,"boot_rejected"):
-                    with owned_sandbox_fixture_preview(cli,package,pdf_page=2,
-                                                       xlsx_sheet="Energy",xlsx_range=(7,4,7,4)):
+                    with owned_sandbox_fixture_preview(cli, package, choose_target=lambda _: 2):
                         self.fail("bootstrap failure was ignored")
             command.assert_called_once_with(cli,owned)

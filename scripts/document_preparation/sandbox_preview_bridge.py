@@ -4,13 +4,14 @@ Only generated fixtures may use this lab adapter. No normal Jarvis startup
 integration, session provisioning, or unprotected fallback lives here.
 """
 from base64 import b64encode
-from dataclasses import asdict
+from dataclasses import asdict, dataclass, replace
 import json
 from pathlib import Path
 import re
 import subprocess
 import sys
 from threading import Lock
+from typing import Callable
 from uuid import UUID, uuid4
 
 from codec_protocol import decode_response, digest, encode_response
@@ -28,16 +29,57 @@ PROOF = "network_off_readonly_input"
 NODE_SHA = "f5109dc868ec38703ad8f305e0aceece717cb60d4889873f434017af4e96cccb"
 
 
+def request_target(suffix, target):
+    """Return only the requested coordinates and their original location."""
+    if suffix == ".docx" and target is None:
+        return {}, None
+    if suffix == ".pdf" and type(target) is int and 1 <= target <= 100:
+        return {"page": target}, f"page:{target}"
+    if suffix == ".xlsx" and type(target) is str and len(target) <= 44:
+        sheet, sep, cell = target.rpartition("!")
+        match = re.fullmatch(r"([A-Za-z]{1,3})([1-9][0-9]{0,6})", cell)
+        if sep and 1 <= len(sheet) <= 31 and sheet.isprintable() and match:
+            label, row = match.group(1).upper(), int(match.group(2))
+            col = 0
+            for char in label:
+                col = col * 26 + ord(char) - ord("A") + 1
+            if row <= 1048576 and col <= 16384:
+                return {"sheet": sheet, "range": (row, col, row, col)}, f"{sheet}!{label}{row}"
+    raise FileObservationError("sandbox_document_target_required")
+
+
+def tk_fixture_target(root, path):
+    from tkinter import simpledialog
+
+    if path.suffix.casefold() == ".pdf":
+        return simpledialog.askinteger("PDF sayfas\u0131", "Hangi sayfa? (1-100)",
+                                       minvalue=1, maxvalue=100, parent=root)
+    return simpledialog.askstring("Excel h\u00fccresi", "Sayfa ad\u0131 ve h\u00fccre (\u00f6r. Energy!D7):",
+                                  parent=root)
+
+
+@dataclass(frozen=True, slots=True)
 class SandboxFixturePreview(LocalStructuredPreview):
+    bind_target: Callable | None = None
+
     def supports(self, path):
         return Path(path).suffix.casefold() in FORMATS
 
+    def select(self, path):
+        selected = super(SandboxFixturePreview, self).select(path)
+        if self.bind_target is None:
+            return selected
+        decode = self.bind_target(selected.source.path)
+        return replace(selected, reader=replace(self, decode=decode, bind_target=None))
 
-def parse_receipt(raw, data, nonce):
+
+def parse_receipt(raw, data, nonce, *, location=None):
     rows, flags = decode_response(raw, source_digest=digest(data), output_budget=OUTPUT_LIMIT,
                                   value_budget=32, character_budget=8192)
     if flags != [PROOF, nonce]:
         raise FileObservationError("sandbox_receipt_unbound")
+    if location is not None and any(row["location"] != location for row in rows):
+        raise FileObservationError("sandbox_result_wrong_location")
     return tuple(SourceValue(**row) for row in rows)
 
 
@@ -72,7 +114,7 @@ def _invoke(cli, args, *, timeout=15):
     return envelope
 
 
-def sandbox_fixture_preview(cli, sandbox_id, inbox, outbox, *, pdf_page, xlsx_sheet, xlsx_range):
+def sandbox_fixture_preview(cli, sandbox_id, inbox, outbox, *, choose_target):
     """Bind the existing read path to only the explicitly provisioned lab VM."""
     if sys.platform != "win32":
         raise FileObservationError("sandbox_windows_required")
@@ -85,7 +127,19 @@ def sandbox_fixture_preview(cli, sandbox_id, inbox, outbox, *, pdf_page, xlsx_sh
     sandbox_id = str(UUID(sandbox_id))
     lock = Lock()
 
-    def decode(suffix, data):
+    def bind_target(path):
+        suffix = path.suffix.casefold()
+        target = None if suffix == ".docx" else choose_target(path)
+        coordinates, location = request_target(suffix, target)
+
+        def bound_decode(actual_suffix, data):
+            if actual_suffix != suffix:
+                raise FileObservationError("sandbox_target_format_changed")
+            return decode(actual_suffix, data, coordinates, location)
+
+        return bound_decode
+
+    def decode(suffix, data, coordinates, location):
         if suffix not in FORMATS or type(data) is not bytes or not 1 <= len(data) <= INPUT_LIMIT:
             raise FileObservationError("invalid_sandbox_fixture_input")
         nonce = uuid4().hex
@@ -105,22 +159,24 @@ def sandbox_fixture_preview(cli, sandbox_id, inbox, outbox, *, pdf_page, xlsx_sh
                     f.write(data)
                 with request.open("x", encoding="utf-8") as f:
                     owned.append(request)
-                    json.dump({"suffix": suffix, "sha256": digest(data), "page": pdf_page,
-                               "sheet": xlsx_sheet, "range": xlsx_range}, f, ensure_ascii=True)
+                    json.dump({"suffix": suffix, "sha256": digest(data), **coordinates}, f, ensure_ascii=True)
                 owned.append(receipt)
                 outcome = _invoke(cli, ["exec", "--id", sandbox_id, "--run-as", "ExistingLogin",
                                         "--command", _guarded_guest_command(nonce)])
                 if type(outcome.get("ExitCode")) is not int or outcome["ExitCode"] != 0:
                     raise FileObservationError("sandbox_fixture_failed")
                 raw = read_selected_bytes(observe_read_candidate(receipt), byte_budget=OUTPUT_LIMIT)
-                return parse_receipt(raw, data, nonce)
+                return parse_receipt(raw, data, nonce, location=location)
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
                 raise FileObservationError("sandbox_fixture_failed") from exc
             finally:
                 for leaf in reversed(owned):
                     leaf.unlink(missing_ok=True)
 
-    return SandboxFixturePreview(decode)
+    def unbound(suffix, data):
+        raise FileObservationError("sandbox_document_target_required")
+
+    return SandboxFixturePreview(unbound, bind_target=bind_target)
 
 
 def guest(nonce):
@@ -149,8 +205,9 @@ def guest(nonce):
     node = lab / "bin" / "node.exe"
     if digest(node.read_bytes()) != NODE_SHA:
         raise ValueError("sandbox_node_changed")
-    reader = synthetic_preview(node, lab / "assets", pdf_page=meta["page"],
-                               xlsx_sheet=meta["sheet"], xlsx_range=tuple(meta["range"]),
+    reader = synthetic_preview(node, lab / "assets", pdf_page=meta["page"] if meta["suffix"] == ".pdf" else 1,
+                               xlsx_sheet=meta["sheet"] if meta["suffix"] == ".xlsx" else "Sheet1",
+                               xlsx_range=tuple(meta["range"]) if meta["suffix"] == ".xlsx" else (1, 1, 1, 1),
                                include_docx=True, appcontainer_profile="Jarvis.Readers.Fixture",
                                approved_root=lab / "approved")
     values = reader.decode(meta["suffix"], data)
