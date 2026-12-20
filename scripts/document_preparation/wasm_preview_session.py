@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
+import json
 import re
 
 from codec_protocol import ProbeProtocolError, decode_response, digest
@@ -46,6 +47,61 @@ def _verified_module(root, kind):
     return module
 
 
+READER_BUNDLE_SHA256 = "6cde113c934a7c444cbc90213ecb3c018e9404e36a9f25d479caa9c8c562cd37"
+READER_BOOTSTRAP = r"""
+const fs = require('node:fs'), crypto = require('node:crypto'), vm = require('node:vm');
+if (!process.permission || process.permission.has('net')) process.exit(21);
+const [digest, ...args] = process.argv.slice(1);
+const fd = fs.openSync('reader.bundle.cjs', 'r');
+const data = Buffer.alloc(65537);
+let length = 0;
+try {
+  while (length < data.length) {
+    const count = fs.readSync(fd, data, length, data.length - length);
+    if (!count) break;
+    length += count;
+  }
+} finally { fs.closeSync(fd); }
+const bundle = data.subarray(0, length);
+if (!length || length === data.length || crypto.createHash('sha256').update(bundle).digest('hex') !== digest)
+  process.exit(22);
+const holder = {exports: {}};
+// Only the fixed, verified application bundle is compiled. Document bytes
+// are always separate input data. OS and Node permissions enforce isolation.
+vm.compileFunction(bundle.toString('utf8'), ['module'], {filename: 'verified-reader-bundle'})(holder);
+const allowed = Object.freeze({'node:fs': fs, 'node:crypto': crypto});
+const loaded = new Map();
+function load(name) {
+  if (Object.hasOwn(allowed, name)) return allowed[name];
+  if (loaded.has(name)) return loaded.get(name).exports;
+  if (!Object.hasOwn(holder.exports, name)) throw Error('unapproved_local_reader_module');
+  const module = {exports: {}};
+  loaded.set(name, module);
+  holder.exports[name](load, module, module.exports);
+  return module.exports;
+}
+process.argv = [process.argv[0], 'verified-reader-bundle', ...args];
+load('main');
+"""
+
+
+def _verified_reader_bundle():
+    """Deterministically assemble only the fixed, reviewed fixture source modules."""
+    modules = (
+        ("main", "wasm_preview_child.cjs"),
+        ("./probe_pdfium_wasm.cjs", "probe_pdfium_wasm.cjs"),
+        ("./probe_xlsx_wasm.cjs", "probe_xlsx_wasm.cjs"),
+        ("./probe_docx_wasm.cjs", "probe_docx_wasm.cjs"),
+    )
+    bundle = ("module.exports = {" + ",".join(
+        json.dumps(key) + ": function(require,module,exports){\n"
+        + (HERE / leaf).read_text(encoding="utf-8") + "\n}"
+        for key, leaf in modules) + "};\n").encode("utf-8")
+    if len(bundle) > 65536 or sha256(bundle).hexdigest() != READER_BUNDLE_SHA256:
+        raise FileObservationError("unverified_reader_bundle")
+    return bundle
+
+
 def _preview_rows(node, assets, kind, data, selector, *, query=None,
                   appcontainer_profile=None, approved_root=None):
     try:
@@ -53,16 +109,15 @@ def _preview_rows(node, assets, kind, data, selector, *, query=None,
             module = _verified_module(assets, kind)
             (root / "input.bin").write_bytes(data)
             (root / (kind + ".wasm")).write_bytes(module)
-            parser = {"pdf": "probe_pdfium_wasm.cjs", "xlsx": "probe_xlsx_wasm.cjs",
-                      "docx": "probe_docx_wasm.cjs"}[kind]
-            readable = (HERE / "wasm_preview_child.cjs", HERE / parser,
-                        root / "input.bin", root / (kind + ".wasm"))
+            package = root / "reader.bundle.cjs"
+            package.write_bytes(_verified_reader_bundle())
+            readable = (package, root / "input.bin", root / (kind + ".wasm"))
             if query is not None:
                 query_file = root / "query.txt"
                 query_file.write_bytes(query)
                 readable += (query_file,)
             args = ("--permission", *(f"--allow-fs-read={path}" for path in readable),
-                    f"--allow-fs-write={root / 'preview.json'}", str(readable[0]),
+                    f"--allow-fs-write={root / 'preview.json'}", "-e", READER_BOOTSTRAP, READER_BUNDLE_SHA256,
                     "pdf-search" if query is not None else kind, *selector)
             if run_job(node, args, cwd=root,
                        memory_bytes=192 * 1024 * 1024, timeout_ms=3000, fresh_environment=True,

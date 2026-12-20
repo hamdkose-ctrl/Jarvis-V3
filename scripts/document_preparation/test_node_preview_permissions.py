@@ -14,7 +14,7 @@ from windows_job_probe import run_job
 
 
 class NodePreviewPermissionsTests(unittest.TestCase):
-    def test_reader_is_only_granted_its_own_parser_script(self):
+    def test_reader_is_only_granted_bundle_and_its_selected_inputs(self):
         cases = (
             ("pdf", ("2",), {}),
             ("pdf", (), {"query": b"clause"}),
@@ -29,11 +29,30 @@ class NodePreviewPermissionsTests(unittest.TestCase):
                     with self.assertRaisesRegex(FileObservationError, "preview_child_failed"):
                         preview._preview_rows(root / "node.exe", root, kind, b"fixture", selectors, **options)
                 args = launch.call_args.args[1]
-                scripts = {pathlib.Path(arg.split("=", 1)[1]).name for arg in args
-                           if arg.startswith("--allow-fs-read=") and arg.endswith(".cjs")}
-                expect = {"pdf": "probe_pdfium_wasm.cjs", "xlsx": "probe_xlsx_wasm.cjs",
-                          "docx": "probe_docx_wasm.cjs"}
-                self.assertEqual(scripts, {"wasm_preview_child.cjs", expect[kind]})
+                readable = {pathlib.Path(arg.split("=", 1)[1]).name for arg in args
+                            if arg.startswith("--allow-fs-read=")}
+                expected = {"reader.bundle.cjs", "input.bin", kind + ".wasm"}
+                if options:
+                    expected.add("query.txt")
+                self.assertEqual(readable, expected)
+                self.assertIn("-e", args)
+                self.assertNotIn("--allow-net", args)
+                self.assertEqual(args[args.index("-e") + 2], preview.READER_BUNDLE_SHA256)
+
+    @unittest.skipUnless(os.name == "nt" and os.environ.get("JARVIS_FIXTURE_NODE"),
+                         "explicit developer Windows Node 26.7+ required")
+    def test_bundle_changed_after_staging_is_rejected_before_execution(self):
+        node = pathlib.Path(os.environ["JARVIS_FIXTURE_NODE"])
+        with tempfile.TemporaryDirectory() as t:
+            root = pathlib.Path(t).resolve()
+            bundle = root / "reader.bundle.cjs"
+            bundle.write_bytes(preview._verified_reader_bundle() + b"\nthrow Error('must not execute');")
+            result = run_job(node, ("--permission", f"--allow-fs-read={bundle}", "-e",
+                                    preview.READER_BOOTSTRAP, preview.READER_BUNDLE_SHA256, "pdf", "2"),
+                             cwd=root, memory_bytes=192 * 1024 * 1024, timeout_ms=3000,
+                             fresh_environment=True)
+            self.assertEqual(result, 22)
+            self.assertFalse((root / "preview.json").exists())
 
     @unittest.skipUnless(os.name == "nt", "Windows staging contract")
     def test_appcontainer_preview_has_no_fallback_on_launch_failure(self):

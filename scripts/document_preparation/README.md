@@ -150,6 +150,8 @@ to a held working-directory handle; it does not need read access to ancestor
 directories. The parent still verifies the original selection and source hash
 and refuses malformed or oversized child results.
 
+The developer preview uses one deterministic application bundle from the fixed four reader sources, for both ordinary and explicitly contained runs. The expected digest is pinned in the launcher; it is verified again in the child before the application code is loaded. The per-file read scope includes only the bundle, selected synthetic input, associated WASM module, and optional PDF query; the only permitted write is the bounded receipt. This avoids separate on-disk CommonJS resolution inside AppContainer without widening permissions. This developer path cannot enable normal Jarvis reading.
+
 The synthetic Node preview and PDF search accept explicit `appcontainer_profile` and `approved_root` together. Both use the same existing executable, permission switches, staging rules and suspended-token Job Object launcher. An incomplete configuration or launch failure stops; it never retries without Windows isolation. Do not enable this in normal Jarvis or combine it with the separate OCR callback. This is the exact document path for a future pre-provisioned disposable host run, not a successful protected launch or proof of OS network denial.
 
 The optional AppContainer branch of the existing Job Object probe accepts a developer-provisioned profile name. It requests zero capabilities and verifies the actual suspended token's AppContainer flag, SID and capability count before resuming; it uses a minimal environment and no inherited handles. Launch failure is not downgraded. Do not create or grant permissions to user directories from this script.
