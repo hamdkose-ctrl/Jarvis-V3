@@ -1062,3 +1062,8 @@ AGENTS.md protokolü geçerli. Yeni ajan gerçek main/PR/HEAD ve kanıtı kontro
 - The optional protected desktop exposes Kaynakli ozet for PDF/Word. It reuses the Core-authorized selected-file read, retains typed source observations, sends only bounded excerpts to the selected local provider, and shows original quotes in the existing transcript. With a remote route it refuses before reading. Ordinary startup and isolation settings are unchanged.
 - 48/48 focused Windows tests. The real desktop widget, one network-off Sandbox and a controlled provider reply produced PDF page 2 / 15 cm and Word block 2 / two signatures, at 22.62 and 29.29 seconds cumulative. Sources unchanged and owned Sandbox closed.
 - Live local Qwen did not return a verified excerpt for the PDF under the generic button request, despite prior diagnostic success with a focused request. Do not count live desktop quality or daily deployment as accepted. No push or merge.
+### 2026-12-20: focused summary from the protected desktop (6191efd)
+
+- Kaynakli ozet accepts an optional focus after picking the document; cancel does not read it, blank keeps the general option. The focus travels only with the local document request, not as a Brain action or chat input.
+- Live local Qwen 7B with the desktop button, generated documents, and one network-off Sandbox: focused PDF returned physical page 2 / 15 cm at 25.39 s cumulative, focused Word returned block 2 / two signatures at 33.59 s cumulative. No cloud, no Brain call; original bytes unchanged and owned guest/server stopped. 48/48 focused Windows tests.
+- Focused developer use is verified; general-summary reliability, normal installation and network acceptance, translation and GitHub CI remain open. No push or merge.
