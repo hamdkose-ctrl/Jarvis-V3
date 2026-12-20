@@ -105,6 +105,33 @@ class SelectedFileSessionTests(unittest.TestCase):
             self.assertNotIn(str(root), output)
 
 
+    def test_excel_search_shows_each_matching_file_before_extra_cells(self):
+        from jarvis.document_report import select_workbook_search
+        from jarvis.file_documents import SourceValue
+
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory).resolve()
+            (folder / "a.xlsx").write_bytes(b"A")
+            (folder / "b.xlsx").write_bytes(b"B")
+            (folder / "no-match.xlsx").write_bytes(b"C")
+
+            def decode(raw):
+                if raw == b"A":
+                    return tuple(SourceValue(f"sheet:1:Ocak:A{i}", f"elektrik {i} kWh")
+                                 for i in range(1, 14))
+                if raw == b"B":
+                    return (SourceValue("sheet:1:Şubat:C8", "elektrik 137 kWh"),)
+                return (SourceValue("sheet:1:Mart:D7", "su 19 m³"),)
+
+            notice = select_workbook_search(folder, "elektrik", decode=decode).read()
+            self.assertIn("2 dosyada eşleşme", notice)
+            self.assertIn("[1] a.xlsx · Ocak!A1: elektrik 1 kWh", notice)
+            self.assertIn("[2] b.xlsx · Şubat!C8: elektrik 137 kWh", notice)
+            self.assertLess(notice.index("Şubat!C8"), notice.index("Ocak!A2"))
+            self.assertNotIn("no-match.xlsx", notice)
+            self.assertIn("14 eşleşmeden 12", notice)
+
+
     @unittest.skipUnless(sys.platform == "win32", "real Windows selected-file identity")
     def test_selected_summary_uses_typed_read_and_local_provider_only(self):
         from jarvis.file_documents import LocalStructuredPreview, SourceValue

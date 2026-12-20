@@ -3,6 +3,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from hashlib import sha256
+from itertools import islice, zip_longest
 import json
 import sys
 from pathlib import Path
@@ -149,10 +150,18 @@ class SelectedWorkbookSearch:
                   for i, source in enumerate(sources, 1)}
         lines.extend(f"{labels[failure.source]}: okunamadı; aramaya dahil değil."
                      for failure in report.failures)
-        if not report.matches:
+        by_source = {}
+        for item in report.matches:
+            by_source.setdefault(item.source, []).append(item)
+        if by_source:
+            lines.append(f"{len(by_source)} dosyada eşleşme; hiçbir dosya otomatik seçilmedi.")
+        else:
             lines.append("Okunan hücrelerde eşleşme yok.")
+        # Show each source's first matching cell before spending the budget on
+        # more matches from one file. Source order remains deterministic.
+        balanced = (item for group in zip_longest(*by_source.values()) for item in group if item is not None)
         displayed = 0
-        for item in report.matches[:12]:
+        for item in islice(balanced, 12):
             loc = item.value.location
             parts = loc.split(":", 2)
             if len(parts) == 3 and parts[0] == "sheet" and parts[1].isdigit():
