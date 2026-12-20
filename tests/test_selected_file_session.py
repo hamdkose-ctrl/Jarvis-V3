@@ -752,8 +752,11 @@ class SelectedFileSessionTests(unittest.TestCase):
             body = result.call_args.args[0]
             entries = result.call_args.kwargs["entries"]
             self.assertEqual([entry.file.path.name for entry in entries], ["first.txt", "last.txt"])
-            self.assertEqual(read.call_args_list, [call(entry, byte_budget=file_changes.FOLDER_SEARCH_MAX_FILE_BYTES)
-                                                  for entry in entries])
+            self.assertEqual(read.call_args_list, [
+                call(file_changes.ListedFile(entry.folder, entry.file),
+                     byte_budget=file_changes.FOLDER_SEARCH_MAX_FILE_BYTES)
+                for entry in entries
+            ])
             self.assertIn("first.txt (sat\u0131r 2)", body)
             self.assertIn("last.txt (sat\u0131r 2)", body)
             self.assertIn("3 filtre d\u0131\u015f\u0131", body)
@@ -815,7 +818,7 @@ class SelectedFileSessionTests(unittest.TestCase):
                 folder = root / "chosen"
                 folder.mkdir()
                 match = folder / "match.txt"
-                content = b"ORIGINAL_MATCH"
+                content = b"DO NOT SHOW\nORIGINAL_MATCH\nAlso do not show"
                 large = mode in ("large", "large_replaced")
                 match.write_bytes(b"unrelated\n" * 4000 + b"7.3 ORIGINAL_MATCH\n  continues here\nDO NOT SHOW"
                                   if large else content)
@@ -867,7 +870,8 @@ class SelectedFileSessionTests(unittest.TestCase):
                     self.assertNotIn("DO NOT SHOW", text)
                     self.assertNotIn("unrelated", text)
                 elif mode in ("valid", "replaced", "large_replaced"):
-                    preview.assert_called_once_with(content.decode() if mode == "valid" else None)
+                    preview.assert_called_once_with(
+                        "match.txt (sat\u0131r 2)\nORIGINAL_MATCH" if mode == "valid" else None)
                 else:
                     preview.assert_not_called()
 

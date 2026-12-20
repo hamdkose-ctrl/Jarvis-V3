@@ -331,10 +331,9 @@ def read_folder_search(request):
         read += 1
         span = _first_search_span(text, request.query, wrapped=file.path.suffix.casefold() == ".txt")
         if span is not None:
-            # Small hits use the existing full preview; large hits expose only verified matching lines.
-            if file.size > TEXT_PREVIEW_MAX_BYTES:
-                match = TextMatch(*span, sha256(text.encode("utf-8")).hexdigest())
-                selection = ListedFile(request.folder, file, match)
+            # A search row is a reference to its evidence, not a full preview.
+            match = TextMatch(*span, sha256(text.encode("utf-8")).hexdigest())
+            selection = ListedFile(request.folder, file, match)
             entries.append(selection)
             rows.append(f"{selection.label} (satır {span[0]})")
     if select_folder_preview(request.folder.path) != request.folder:
