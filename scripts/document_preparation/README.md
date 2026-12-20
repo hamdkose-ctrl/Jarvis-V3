@@ -271,3 +271,24 @@ settings are unchanged. This is not a complete release notice set. The source-bu
 from an isolated copy with only that binary and its package-local pin replaced.
 All 137 candidate notices matched their manifest. The ordinary fixture pin is
 unchanged. Reconcile the remaining bundled runtime notices before release.
+
+### Installer-free official Python candidate (20 December)
+
+The [official Python 3.14.11 x64 embeddable archive](https://www.python.org/downloads/release/python-31411/)
+was verified against the published checksum. It contains the two required runtime
+DLLs, the standard-library ZIP, and its own license. Preserve the upstream bytes
+and license, with the sole configuration exception of adding these trusted guest
+locations to `python314._pth` without enabling site initialization:
+
+```text
+python314.zip
+.
+C:\JarvisLab\src
+C:\JarvisLab\scripts\document_preparation
+```
+
+Use only a fresh developer package and pass the separately expected package
+digest through the existing exact-file verification gate. The resulting package
+passed the real network-off Sandbox user-interface fixture, with no standalone
+VC++ installer or host install. This is not a redistribution approval and does
+not enable the normal launcher.
