@@ -160,12 +160,12 @@ def observe_inventory_folder(path):
         return folder
 
 
-def read_listed_text(selection):
+def read_listed_text(selection, *, byte_budget):
     folder = selection.folder
     with _open_inventory_folder(folder.path) as native_id:
         if native_id != (folder.device, folder.inode):
             raise FileObservationError("selected_folder_changed")
-        return read_text_preview(selection.file)
+        return read_text_preview(selection.file, byte_budget=byte_budget)
 
 
 def read_folder_inventory(folder):

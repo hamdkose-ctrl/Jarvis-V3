@@ -644,7 +644,9 @@ class SelectedFileSessionTests(unittest.TestCase):
                 root = Path(directory).resolve()
                 folder = root / "chosen"
                 folder.mkdir()
-                (folder / "evidence.txt").write_text("first\nPRIVATE_15_SNIPPET", encoding="utf-8")
+                (folder / "evidence.txt").write_text("General terms.\n" * 1600 + "PRIVATE_15_SNIPPET",
+                                                       encoding="utf-8")
+                (folder / "unreadable.pdf").write_bytes(b"%PDF")
                 profile = ProfilePaths(root / "profile")
                 session = DesktopSession(Mock())
                 result = session.folder_search_result = Mock(wraps=session.folder_search_result)
@@ -666,7 +668,8 @@ class SelectedFileSessionTests(unittest.TestCase):
                 brain.assert_not_called()
                 if mode == "valid":
                     body = result.call_args.args[0]
-                    self.assertIn("evidence.txt", body)
+                    self.assertIn("evidence.txt (sat\u0131r 1601)", body)
+                    self.assertIn("Tarama eksik", body)
                     self.assertNotIn("PRIVATE_15", body)
                     self.assertNotIn(str(folder), body)
                 elif mode == "stale":

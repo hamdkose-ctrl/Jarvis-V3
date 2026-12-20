@@ -50,6 +50,33 @@ class FileDocumentTests(unittest.TestCase):
         self.assertNotIn("15 cm", result)
         self.assertEqual(target.read_bytes(), raw)
 
+    def test_folder_search_can_find_clause_beyond_preview_without_displaying_contents(self):
+        from jarvis.file_changes import read_folder_search, select_folder_search
+        from jarvis.file_documents import select_text_preview, read_text_preview
+
+        data = b"General terms.\n" * 1600 + b"7.3 Membrane goes 15 cm up the wall."
+        target = self.make("spec.txt", data)
+        self.make("unreadable.txt", b"\xff")
+        self.make("unsupported.pdf", b"%PDF")
+        result = read_folder_search(select_folder_search(self.root, "membrane goes"))
+        self.assertIn("spec.txt (sat\u0131r 1601)", result)
+        self.assertIn("Tarama eksik", result)
+        self.assertNotIn("15 cm", result)
+        with self.assertRaises(FileObservationError):
+            read_text_preview(select_text_preview(target))
+        self.assertEqual(target.read_bytes(), data)
+
+    def test_folder_search_marks_budget_exhaustion_and_does_not_claim_full_coverage(self):
+        from jarvis.file_changes import read_folder_search, select_folder_search
+
+        filler = b"x" * (128 * 1024)
+        for n in range(8):
+            self.make(f"{n}.txt", filler)
+        self.make("9.txt", b"only hit")
+        result = read_folder_search(select_folder_search(self.root, "only hit"))
+        self.assertIn("0 e\u015fle\u015fen dosya, 8 okunan dosya, 1 atlanan \u00f6\u011fe", result)
+        self.assertIn("Tarama eksik", result)
+
     def test_csv_cells_and_digest(self):
         raw = 'ad,değer\r\n"iki\nsatır",12\r\n'.encode()
         path = self.make("tablo.csv", raw)

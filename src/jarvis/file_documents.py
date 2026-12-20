@@ -103,21 +103,25 @@ def select_text_preview(path):
     return select_file(path)
 
 
-def read_text_preview(selection):
+def read_text_preview(selection, *, byte_budget=TEXT_PREVIEW_MAX_BYTES):
     if not isinstance(selection, SelectedFile) or selection.path.suffix.lower() not in TEXT_PREVIEW_SUFFIXES:
         raise FileObservationError("unsupported_preview_format")
     try:
-        text = read_selected_bytes(selection, byte_budget=TEXT_PREVIEW_MAX_BYTES).decode("utf-8-sig")
+        text = read_selected_bytes(selection, byte_budget=byte_budget).decode("utf-8-sig")
     except UnicodeDecodeError as exc:
         raise FileObservationError("unsupported_preview_encoding") from exc
-    if not valid_text_preview(text):
+    if not _valid_preview_characters(text):
         raise FileObservationError("unsupported_preview_text")
     return text
 
 
+def _valid_preview_characters(text):
+    return all(ch.isprintable() or ch in "\r\n\t" for ch in text)
+
+
 def valid_text_preview(text):
     return (type(text) is str and len(text.encode("utf-8")) <= TEXT_PREVIEW_MAX_BYTES
-            and all(ch.isprintable() or ch in "\r\n\t" for ch in text))
+            and _valid_preview_characters(text))
 
 
 @dataclass(frozen=True, slots=True)

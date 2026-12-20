@@ -13,7 +13,7 @@ from unicodedata import normalize
 import stat
 import sys
 
-from .file_documents import (FileObservationError, SelectedFile, TEXT_PREVIEW_SUFFIXES, _checked_stat,
+from .file_documents import (FileObservationError, SelectedFile, TEXT_PREVIEW_MAX_BYTES, TEXT_PREVIEW_SUFFIXES, _checked_stat,
                              inventory, read_selected_bytes, read_text_preview, select_file)
 
 
@@ -121,6 +121,8 @@ def observe_folder(path):
 
 FOLDER_PREVIEW_MAX_ENTRIES = 64
 FOLDER_PREVIEW_MAX_BYTES = 72 * 1024
+FOLDER_SEARCH_MAX_FILE_BYTES = 128 * 1024
+FOLDER_SEARCH_MAX_TOTAL_BYTES = FOLDER_PREVIEW_MAX_ENTRIES * TEXT_PREVIEW_MAX_BYTES
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,17 +150,17 @@ def display_name(name):
     return "".join(ch if ch.isprintable() else f"\\u{ord(ch):04x}" for ch in name)
 
 
-def read_document_preview(selection):
+def read_document_preview(selection, *, byte_budget=TEXT_PREVIEW_MAX_BYTES):
     if not isinstance(selection, ListedFile):
-        return read_text_preview(selection)
+        return read_text_preview(selection, byte_budget=byte_budget)
     if selection.file.path.parent != selection.folder.path:
         raise FileObservationError("listed_file_outside_folder")
     if sys.platform == "win32":
         from .windows_file_effects import read_listed_text
-        return read_listed_text(selection)
+        return read_listed_text(selection, byte_budget=byte_budget)
     if observe_folder(selection.folder.path) != selection.folder:
         raise FileObservationError("selected_folder_changed")
-    text = read_text_preview(selection.file)
+    text = read_text_preview(selection.file, byte_budget=byte_budget)
     if observe_folder(selection.folder.path) != selection.folder:
         raise FileObservationError("selected_folder_changed")
     return text
@@ -231,19 +233,21 @@ def _first_search_line(text, query, *, wrapped):
 
 
 def read_folder_search(request):
-    """Search first-level UTF-8 previews, returning only names and first line numbers."""
+    """Search bounded first-level UTF-8 files; report names and first line numbers."""
     if not isinstance(request, FolderContentSearch):
         raise FileObservationError("folder_selection_required")
     files, rejected = _selected_folder_inventory(request.folder)
     rows = []
     skipped, read = len(rejected), 0
+    remaining = FOLDER_SEARCH_MAX_TOTAL_BYTES
     for file in files:
         selection = ListedFile(request.folder, file)
-        if not selection.preview_supported:
+        if not selection.preview_supported or file.size > min(remaining, FOLDER_SEARCH_MAX_FILE_BYTES):
             skipped += 1
             continue
+        remaining -= file.size
         try:
-            text = read_document_preview(selection)
+            text = read_document_preview(selection, byte_budget=FOLDER_SEARCH_MAX_FILE_BYTES)
         except FileObservationError as exc:
             if str(exc) == "selected_folder_changed":
                 raise
@@ -255,7 +259,10 @@ def read_folder_search(request):
             rows.append(f"{selection.label} (satır {number})")
     if select_folder_preview(request.folder.path) != request.folder:
         raise FileObservationError("selected_folder_changed")
-    result = "\n".join((f"{len(rows)} eşleşen dosya, {read} okunan dosya, {skipped} atlanan öğe.", *rows))
+    summary = f"{len(rows)} eşleşen dosya, {read} okunan dosya, {skipped} atlanan öğe."
+    if skipped:
+        summary += " Tarama eksik; atlanan öğeler için sonuç bilinmiyor."
+    result = "\n".join((summary, *rows))
     if not valid_folder_preview(result):
         raise FileObservationError("inventory_display_limit_exceeded")
     return result
