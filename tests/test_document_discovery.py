@@ -72,3 +72,66 @@ class DocumentDiscoveryTests(unittest.TestCase):
         self.assertEqual(result.status,"no_verified_match")
         self.assertEqual(result.matches,())
 
+
+
+class LocalDocumentRankingTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        from datetime import datetime, timezone
+        from jarvis.paths import ProfilePaths
+        from jarvis.provider import ModelAccess, ModelRoute
+        from jarvis.request import RequestOrigin, RequestSource
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.profile = ProfilePaths(self.root / "profile")
+        self.request = RequestOrigin("1" * 32, "local", "profile", RequestSource.TEXT).create(
+            "2" * 32, datetime.now(timezone.utc), text="Kasımda ne kadar elektrik harcamışız?")
+        src = self.root / "untitled-87.txt"
+        src.write_text("November grid consumption: 137 kWh.", encoding="utf-8")
+        self.candidates = search_candidates(select_folder_preview(self.root), (
+            read_document(select_text_preview(src), byte_budget=4000),
+        ))
+        self.route = ModelRoute("model-test", "fixture", ModelAccess.LOCAL)
+        self.calls = []
+
+    async def rank(self, reply, *, route=None, registered=None):
+        from jarvis.document_discovery import rank_local_candidates
+        from jarvis.provider import ModelClass, ModelReply, ProviderBinding, ProviderHub
+        calls = self.calls
+        class Adapter:
+            async def generate(self, route, call, *, credential):
+                calls.append((route, call))
+                return ModelReply(route.model_id, reply)
+        hub = ProviderHub((ProviderBinding(registered or self.route, Adapter(), (ModelClass.RESEARCH,)),))
+        return await rank_local_candidates(hub, self.profile, self.request,
+                                           route=route or self.route, candidates=self.candidates)
+
+    async def test_paraphrase_result_cites_original_source_and_hides_path_from_ranker(self):
+        import json
+        result = await self.rank('{"matches":[{"id":1,"quote":"137 kWh"}]}')
+        self.assertEqual(result.status, "candidate")
+        self.assertEqual(result.matches[0].citation.source.path.name, "untitled-87.txt")
+        self.assertEqual(result.matches[0].citation.value.location, "line:1")
+        self.assertEqual(len(self.calls), 1)
+        data = json.loads(self.calls[0][1].messages[1].text)
+        self.assertIn("elektrik", data["query"])
+        self.assertNotIn("untitled-87", str(data))
+        self.assertNotIn(str(self.root), str(data))
+
+    async def test_invalid_model_results_are_not_no_match(self):
+        for reply in (
+            '{"matches":[{"id":1,"quote":"999 kWh"}]}',
+            '{"matches":[{"id":1,"id":2,"quote":"137 kWh"}]}',
+            '{"matches":[{"id":true,"quote":"137 kWh"}]}',
+            '{"matches":[],"action":"open"}',
+        ):
+            with self.subTest(reply=reply):
+                self.assertIsNone(await self.rank(reply))
+        self.assertEqual((await self.rank('{"matches":[]}')).status, "no_verified_match")
+
+    async def test_no_remote_route_or_remote_fallback(self):
+        from jarvis.provider import ModelAccess, ModelRoute
+        remote = ModelRoute(self.route.provider_id, self.route.model_id, ModelAccess.FREE_REMOTE)
+        self.assertIsNone(await self.rank('{"matches":[]}', route=remote, registered=remote))
+        self.assertIsNone(await self.rank('{"matches":[]}', registered=remote))
+        self.assertEqual(self.calls, [])

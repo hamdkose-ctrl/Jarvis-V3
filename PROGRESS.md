@@ -1031,3 +1031,7 @@ AGENTS.md protokolü geçerli. Yeni ajan gerçek main/PR/HEAD ve kanıtı kontro
 
 - Bind the shortlist and no-match to all observed files, including unranked files and files without excerpts. If one changes, do not return the stale result. All three new regression scenarios failed before the fix and passed afterwards; 43/43 focused Windows tests with the documents extra.
 - This hardens existing result validation only. Folder indexing, model ranking in daily Jarvis, summaries and translation remain open. Existing network-isolation acceptance is unchanged. No push or merge.
+### 2026-12-20: 15.1 optional local semantic candidate ranking
+
+- The existing provider hub can rank already observed excerpts via one explicitly selected local research route, with no remote fallback. Only the query and bounded excerpts are sent, not paths or filenames. Output must name valid observations and exact quotations, and is rechecked against source identities. Invalid output is not reported as no match.
+- 49/49 focused Windows tests with the documents extra; provider responses were simulated. Folder-wide discovery and normal input integration, live model quality, summaries, translation, and Windows release acceptance remain open. No push or merge.
