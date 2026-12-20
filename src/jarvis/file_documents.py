@@ -10,11 +10,16 @@ from dataclasses import dataclass, field
 from hashlib import sha256
 from itertools import islice
 from pathlib import Path
+from unicodedata import normalize
 import csv
 import io
 import os
 import stat
 import sys
+
+
+def local_search_key(value):
+    return normalize("NFC", value).casefold().replace("i\u0307", "i").replace("\u0131", "i")
 
 
 class FileObservationError(ValueError):

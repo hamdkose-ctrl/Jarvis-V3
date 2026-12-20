@@ -10,12 +10,12 @@ from datetime import date, datetime
 from hashlib import sha256
 from pathlib import Path
 from enum import StrEnum
-from unicodedata import normalize
 import stat
 import sys
 
 from .file_documents import (FileObservationError, SelectedFile, TEXT_PREVIEW_MAX_BYTES, TEXT_PREVIEW_SUFFIXES, _checked_stat,
-                             display_name, inventory, read_selected_bytes, read_text_preview, select_file, valid_text_preview)
+                             display_name, inventory, local_search_key, read_selected_bytes, read_text_preview,
+                             select_file, valid_text_preview)
 
 
 class ChangeKind(StrEnum):
@@ -209,10 +209,6 @@ def checked_folder_inventory(folder):
     if observe_folder(folder.path) != folder:
         raise FileObservationError("selected_folder_changed")
     return files, rejected
-
-
-def local_search_key(value):
-    return normalize("NFC", value).casefold().replace("i\u0307", "i").replace("\u0131", "i")
 
 
 @dataclass(slots=True)

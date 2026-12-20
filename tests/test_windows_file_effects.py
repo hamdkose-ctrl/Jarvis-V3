@@ -199,6 +199,26 @@ class WindowsFileEffectTests(unittest.TestCase):
         self.assertEqual(json.loads(lines[4]), {"location": "record:2:column:1", "text": "two\nlines"})
         self.assertEqual(source.read_bytes(), raw)
 
+    def test_csv_report_save_rechecks_sources_after_final_admission(self):
+        paths = (self.source / "alpha.csv", self.source / "beta.csv")
+        for path, amount in zip(paths, (10, 20), strict=True):
+            path.write_text(f"team,amount\nA,{amount}\n", encoding="utf-8")
+        read = CsvReportRead(select_csv_report(paths, "team", "amount"))
+        read_csv_report_preview(read)
+        output = self.dest / "report.json"
+        binding = select_csv_report_destination(output, read.preview)
+
+        def admit(path):
+            self.assertEqual(path, str(output))
+            paths[1].write_text("team,amount\nA,109\n", encoding="utf-8")
+            return True
+
+        with self.assertRaisesRegex(FileObservationError, "csv_report_sources_changed"):
+            save_csv_report(binding, admit=admit)
+        self.assertIsNone(binding.observed)
+        self.assertFalse(output.exists())
+
+
     def test_csv_report_save_rejects_a_replaced_source_until_fresh_preview(self):
         paths = (self.source / "alpha.csv", self.source / "beta.csv")
         inputs = (b"team,amount\nA,0.1\n", b"team,amount\nA,0.2\n")

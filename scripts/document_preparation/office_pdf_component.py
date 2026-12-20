@@ -3,7 +3,6 @@ from hashlib import file_digest, sha256
 from io import BytesIO
 from pathlib import Path
 import os
-import shutil
 from stat import S_ISREG
 import subprocess
 from tempfile import TemporaryDirectory

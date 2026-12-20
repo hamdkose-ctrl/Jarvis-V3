@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 
-from .file_documents import DocumentRead, ReadFailure, SelectedFile, SourceValue
+from .file_documents import DocumentRead, ReadFailure, SelectedFile, SourceValue, local_search_key
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,14 +73,14 @@ def literal_matches(reads, needle):
     if not docs:
         raise ValueError("observed_documents_required")
     matches, failures, limitations = [], [], []
-    query = needle.casefold()
+    query = local_search_key(needle)
     for doc in docs:
         if isinstance(doc, ReadFailure):
             failures.append(doc)
         elif isinstance(doc, DocumentRead):
             limitations.extend((doc.source, item) for item in doc.limitations)
             matches.extend(CitedValue(doc.source, doc.digest, value)
-                           for value in doc.values if query in value.text.casefold())
+                           for value in doc.values if query in local_search_key(value.text))
         else:
             raise ValueError("observed_documents_required")
     return SearchReport(tuple(matches), tuple(failures), tuple(limitations))

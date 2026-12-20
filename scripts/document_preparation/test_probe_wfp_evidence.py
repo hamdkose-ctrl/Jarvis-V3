@@ -1,6 +1,5 @@
 from datetime import datetime, timezone
 import unittest
-from xml.sax.saxutils import escape
 
 from probe_wfp_evidence import ConnectionAttempt, matching_block_records
 

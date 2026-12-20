@@ -6,8 +6,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Callable
 
-from .file_changes import RELOCATION_SUFFIXES, folder_search_filters, local_search_key
-from .file_documents import FileObservationError
+from .file_changes import RELOCATION_SUFFIXES, folder_search_filters
+from .file_documents import FileObservationError, local_search_key
 
 
 def inventory_matches(names, query):

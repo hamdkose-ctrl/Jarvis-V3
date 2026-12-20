@@ -12,6 +12,8 @@
 
 ## Aktif kart — 15 Dosya ve belge uzmanı (20 Aralık 2026, yerel aday)
 
+- 21 Aralık, 15.1/15.3 denetim düzeltmesi: TXT ve Excel araması tek Türkçe arama anahtarını kullanır; özgün hücre metni ve birleşik Unicode işaretleri korunur. CSV/Excel raporu, mevcut son yazma onayından sonra kaynak kimliği ve varsa içerik özetini tekrar doğrular; değişiklik varsa çıktı oluşturulmaz. İki yeni regresyon önce başarısız, düzeltme ile başarılı; odaklı Windows koşusu 51 başarılı, 1 beklenen atlama. Kurulum, düşük donanım ve genel belge kabulü açık; merge yok.
+
 - **Doğrulandı:** seçili PDF sayfası, Word bölümü, Excel hücresi, yerel OCR ve odaklı kaynaklı özet; geliştirici ekranında korumalı dönüşümler ve çıktıyı yeniden açma. Önceki cihaz kayıtlarında çoklu CSV raporu, dosya taşıma/ad değiştirme/geri alma ve tek seferlik klasör olayı var. Bunlar normal kurulum kabulü değildir.
 - **CI:** Taslak PR #67'nin `8c45910` sürümü, Windows CI 8/8; 801 başarılı, 1 beklenen atlama, 0 hata. Aynı sürümde temiz kurulu Jarvis ve ayrı belge bağlantısı, ilk belgede tek ağsız test oturumuyla PDF/Word/Excel okuyup çıktıyı yeniden açtı. Normal kurulum otomatik olarak bu bağlantıyı yüklemiyor.
 - **Ayıklama:** Ürün yoluna hiç bağlanmayan model sıralama/çeviri, deneysel Word düzenleme, metin sürüm ilişkilendirme ve Excel toplama taslakları çıkarıldı. Kaynaklı özet, Excel/CSV karşılaştırma, seçili dosya ve ağ yalıtımı yolları korunuyor. Denemeler eski Git geçmişinde duruyor, açık yol haritası kapsamı değişmedi.

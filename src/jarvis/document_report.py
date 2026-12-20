@@ -1,4 +1,5 @@
 """Local CSV report preview and lossless report payload. No file effects here."""
+from bisect import bisect_left
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -13,7 +14,8 @@ from .document_analysis import (CitedValue, CombinedCsv, KeyedComparison, Search
 from .file_changes import (ChangeKind, ChangeObservation, ContentIdentity, FolderIdentity,
                            _selected_folder_inventory, prepare_create, select_folder_preview)
 from .file_documents import (DocumentIsolationUnavailable, DocumentRead, FileObservationError, ReadFailure, SelectedFile, SourceValue,
-                             display_name, read_documents, read_selected_bytes, select_file, select_text_preview, valid_text_preview)
+                             display_name, local_search_key, read_documents, read_selected_bytes, select_file,
+                             select_text_preview, valid_text_preview)
 
 
 class CsvOperation(StrEnum):
@@ -84,23 +86,21 @@ def _observe_workbook_sources(paths):
 
 
 def _workbook_match_excerpt(text, query):
-    """Map a case-fold match back to the unchanged original cell characters."""
-    folded_query = query.casefold()
-    start = text.casefold().find(folded_query)
+    """Use the same search key while displaying unchanged source characters."""
+    folded_query = local_search_key(query)
+    start = local_search_key(text).find(folded_query)
     if start < 0:
         raise FileObservationError("workbook_search_match_invalid")
-    stop = start + len(folded_query)
-    offset = 0
-    first = None
-    for index, char in enumerate(text):
-        offset += len(char.casefold())
-        if first is None and offset > start:
-            first = index
-        if offset >= stop:
-            left = max(0, first - 48)
-            right = min(len(text), index + 1 + 48)
-            return ("…" if left else "") + text[left:right] + ("…" if right < len(text) else "")
-    raise FileObservationError("workbook_search_match_invalid")
+    prefixes = range(1, len(text) + 1)
+
+    def key_width(count):
+        return len(local_search_key(text[:count]))
+
+    first = bisect_left(prefixes, start + 1, key=key_width)
+    last = bisect_left(prefixes, start + len(folded_query), key=key_width)
+    left = max(0, first - 48)
+    right = min(len(text), last + 1 + 48)
+    return ("…" if left else "") + text[left:right] + ("…" if right < len(text) else "")
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,15 +114,15 @@ class WorkbookRowFilter:
         if (not valid(self.result_column) or type(self.conditions) is not tuple or not 1 <= len(self.conditions) <= 4
                 or any(type(pair) is not tuple or len(pair) != 2 or not all(valid(x) for x in pair)
                        for pair in self.conditions)
-                or len({key.casefold() for key, _ in self.conditions}) != len(self.conditions)):
+                or len({local_search_key(key) for key, _ in self.conditions}) != len(self.conditions)):
             raise FileObservationError("invalid_workbook_row_filter")
 
 
 def _filtered_workbook_rows(reads, row_filter):
     matches, failures, limits = [], [], []
-    keys = tuple(name.casefold() for name, _ in row_filter.conditions)
-    wanted = tuple(value.casefold() for _, value in row_filter.conditions)
-    output_key = row_filter.result_column.casefold()
+    keys = tuple(local_search_key(name) for name, _ in row_filter.conditions)
+    wanted = tuple(local_search_key(value) for _, value in row_filter.conditions)
+    output_key = local_search_key(row_filter.result_column)
     for doc in reads:
         if isinstance(doc, ReadFailure):
             failures.append(doc)
@@ -135,7 +135,7 @@ def _filtered_workbook_rows(reads, row_filter):
         for sheet in sheets:
             try:
                 records = _xlsx_records(doc, sheet)
-                headings = tuple((cell.text.strip().casefold(), column)
+                headings = tuple((local_search_key(cell.text.strip()), column)
                                  for column, cell in records.pop(1, {}).items())
                 header = dict(headings)
                 if len(header) != len(headings) or any(key not in header for key in (*keys, output_key)):
@@ -146,7 +146,7 @@ def _filtered_workbook_rows(reads, row_filter):
             columns = tuple(header[key] for key in keys)
             for row in records.values():
                 terms = [row.get(column) for column in columns]
-                actual = tuple(cell.text.strip().casefold() if cell and cell.kind not in ("formula", "error")
+                actual = tuple(local_search_key(cell.text.strip()) if cell and cell.kind not in ("formula", "error")
                                and cell.text.strip() else None for cell in terms)
                 if any(got is not None and got != expected for got, expected in zip(actual, wanted, strict=True)):
                     continue
@@ -466,8 +466,27 @@ def save_csv_report(binding, *, admit):
                                             byte_budget=CSV_REPORT_FILE_MAX_BYTES)
     if payload.digest != binding.preview.digest:
         raise FileObservationError("csv_report_sources_changed")
-    observed = execute_candidate(change, data=payload.data, byte_budget=CSV_REPORT_FILE_MAX_BYTES,
-                                 fence=lambda actual: actual == change and admit(str(change.output_path)))
+
+    def fence(actual):
+        if actual != change or not admit(str(change.output_path)):
+            return False
+        # Recheck bounded source bytes after admission, without decoding or
+        # recalculating the report while the native write fence is active.
+        try:
+            for entry in report.sources:
+                source = entry.source
+                if entry.digest is None:
+                    if select_file(source.path) != source:
+                        break
+                elif sha256(read_selected_bytes(source, byte_budget=source.size)).hexdigest() != entry.digest:
+                    break
+            else:
+                return True
+        except FileObservationError as exc:
+            raise FileObservationError("csv_report_sources_changed") from exc
+        raise FileObservationError("csv_report_sources_changed")
+
+    observed = execute_candidate(change, data=payload.data, byte_budget=CSV_REPORT_FILE_MAX_BYTES, fence=fence)
     if not report_output_matches(observed, payload):
         raise EffectUncertain("csv_report_reopen_unverified")
     binding.observed = SavedCsvReport(observed.output, binding.preview.text)

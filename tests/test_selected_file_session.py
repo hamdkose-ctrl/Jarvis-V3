@@ -105,6 +105,31 @@ class SelectedFileSessionTests(unittest.TestCase):
             self.assertNotIn(str(root), output)
 
 
+    def test_excel_literal_and_row_search_share_turkish_search_keys(self):
+        from jarvis.document_report import WorkbookRowFilter, select_workbook_search
+        from jarvis.file_documents import SourceValue
+
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory).resolve()
+            (folder / "sample.xlsx").write_bytes(b"fixture")
+            cells = (
+                SourceValue("sheet:1:Test:A1", "CİHAZ"),
+                SourceValue("sheet:1:Test:B1", "ÖLÇÜM BİRİMİ"),
+                SourceValue("sheet:1:Test:A2", "ELEKTRİK"),
+                SourceValue("sheet:1:Test:B2", "137 kWh"),
+                SourceValue("sheet:1:Test:A3", "ß" * 65 + " ELEKTRI\u0307K " + "y" * 65),
+            )
+            decode = lambda _: cells
+            literal = select_workbook_search(folder, "elektrik", decode=decode).read()
+            self.assertIn("Test!A2: ELEKTRİK", literal)
+            self.assertIn("ELEKTRI\u0307K", literal)
+            filtered = select_workbook_search(folder, "", decode=decode, row_filter=WorkbookRowFilter(
+                (("cihaz", "elektrik"),), "ölçüm birimi")).read()
+            self.assertIn("Test!B2: 137 kWh", filtered)
+            with self.assertRaisesRegex(ValueError, "invalid_workbook_row_filter"):
+                WorkbookRowFilter((("CİHAZ", "elektrik"), ("cihaz", "su")), "ölçüm birimi")
+
+
     def test_excel_search_shows_each_matching_file_before_extra_cells(self):
         from jarvis.document_report import select_workbook_search
         from jarvis.file_documents import SourceValue
