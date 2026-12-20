@@ -154,7 +154,8 @@ class ConversationView:
                  read_selected_file: Callable[[str], bool] | None = None,
                  structured_file_suffixes: tuple[str, ...] = (), structured_export: bool = False,
                  worksheet_csv_export: bool = False, pdf_png_export: bool = False,
-                 image_pdf_export: bool = False, office_pdf_suffixes: tuple[str, ...] = (), search_selected_pdf=None,
+                 image_pdf_export: bool = False, office_pdf_suffixes: tuple[str, ...] = (), pdf_table_export: bool = False,
+                 search_selected_pdf=None,
                  list_selected_folder: Callable[[str], bool] | None = None,
                  open_saved_notepad: Callable[[], bool] | None = None,
                  preview_last_output: Callable[[], bool] | None = None,
@@ -310,6 +311,8 @@ class ConversationView:
                 for suffix in office_pdf_suffixes:
                     if '*' + suffix not in pattern.split():
                         pattern += ' *' + suffix
+                if pdf_table_export and '*.pdf' not in pattern.split():
+                    pattern += ' *.pdf'
                 if worksheet_csv_export and '*.xlsx' not in pattern.split():
                     pattern += ' *.xlsx'
                 source_path = filedialog.askopenfilename(parent=self.frame, title="Dönüştürülecek belgeyi seç",
@@ -337,8 +340,25 @@ class ConversationView:
                     )
                     if sheet is None:
                         return
+                pdf_table = None
+                if pdf_table_export and source_suffix == ".pdf":
+                    export_table = (True if '*.pdf' not in structured_patterns.split() and not pdf_png_export else
+                                    messagebox.askyesnocancel("PDF tablosu", "Excel i\u00e7in Evet, di\u011fer bi\u00e7imler i\u00e7in Hay\u0131r.",
+                                                              parent=self.frame))
+                    if export_table is None:
+                        return
+                    if export_table:
+                        page = simpledialog.askinteger("PDF sayfas\u0131", "Sayfa (1-100):", minvalue=1, maxvalue=100,
+                                                       parent=self.frame)
+                        if page is None:
+                            return
+                        table = simpledialog.askinteger("PDF tablosu", "Tablo s\u0131ras\u0131 (yukar\u0131dan a\u015fa\u011f\u0131ya, 1-16):",
+                                                        minvalue=1, maxvalue=16, parent=self.frame)
+                        if table is None:
+                            return
+                        pdf_table = (page, table)
                 png_page = None
-                if pdf_png_export and Path(source_path).suffix.casefold() == ".pdf":
+                if pdf_table is None and pdf_png_export and source_suffix == ".pdf":
                     png = messagebox.askyesnocancel(
                         "PDF d\u00f6n\u00fc\u015ft\u00fcr", "PNG g\u00f6rsel i\u00e7in Evet, TXT metin i\u00e7in Hay\u0131r.",
                         parent=self.frame,
@@ -351,7 +371,9 @@ class ConversationView:
                         )
                         if png_page is None:
                             return
-                if office_pdf:
+                if pdf_table is not None:
+                    choice = select_document_export(source_path, pdf_table=pdf_table)
+                elif office_pdf:
                     choice = select_document_export(source_path, office_pdf=True)
                 elif png_page is not None:
                     choice = select_document_export(source_path, png_page=png_page)

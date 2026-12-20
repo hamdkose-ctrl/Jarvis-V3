@@ -188,3 +188,31 @@ class DesktopExportTests(unittest.TestCase):
             self.assertEqual(src.read_bytes(),raw)
             excel.assert_called_once_with(raw)
             word.assert_not_called()
+
+    def test_pdf_table_xlsx_requires_exact_page_index_and_source(self):
+        from hashlib import sha256
+        from jarvis.document_conversion import (PdfTableWorkbook, select_pdf_table_xlsx,
+                                                prepare_selected_export, save_selected_export)
+        from jarvis.file_documents import FileObservationError
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve()
+            src=root/"fixture.pdf"; src.write_bytes(b"%PDF-1.4\nfixture")
+            dst=root/"table.xlsx"
+            digest=sha256(src.read_bytes()).hexdigest()
+            convert=Mock(return_value=PdfTableWorkbook(1,1,digest,b"PK\x03\x04receipt"))
+            binding=select_pdf_table_xlsx(src,1,2,convert=convert)
+            convert.assert_not_called()
+            with self.assertRaisesRegex(FileObservationError,"invalid_pdf_table_output"):
+                prepare_selected_export(binding,dst)
+            convert.return_value=PdfTableWorkbook(1,2,"0"*64,b"PK\x03\x04receipt")
+            with self.assertRaisesRegex(FileObservationError,"invalid_pdf_table_output"):
+                prepare_selected_export(binding,dst)
+            self.assertFalse(dst.exists())
+            with self.assertRaises(FileObservationError):
+                select_pdf_table_xlsx(src,1,0,convert=convert)
+            convert.return_value=PdfTableWorkbook(1,2,digest,b"PK\x03\x04receipt")
+            result=prepare_selected_export(binding,dst)
+            src.write_bytes(b"%PDF-1.4\nreplaced")
+            with self.assertRaises(FileObservationError):
+                save_selected_export(result,admit=lambda _target: True)
+            self.assertFalse(dst.exists())
