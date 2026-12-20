@@ -1072,3 +1072,7 @@ AGENTS.md protokolü geçerli. Yeni ajan gerçek main/PR/HEAD ve kanıtı kontro
 - Reuses the local document provider path for one current, explicitly selected excerpt with an explicit Turkish or English target. Keeps the original quotation and location apart from the unverified model wording. Invalid payloads do not become a translation; no remote route or fallback. 50/50 focused Windows tests.
 - Two synthetic live Qwen 7B translations retained quantities (12 kW and 15 cm), May 7 and the negative conditions, but produced incorrect technical terms for safety valves and overlap. Translation quality did not pass. Do not enable a desktop translation action on this evidence.
 - No production deployment, push or merge; general summary and daily Windows acceptance remain open.
+### 2026-12-20: technical translation glossary diagnostic
+
+- Offline A/B with the same installed Qwen 7B and four new synthetic technical excerpts. Judged full source meaning, not exact wording: 1/4 without terminology and 2/4 with approved equivalents. The glossary fixed pressure relief valve and preserved backflow-preventer meaning, but one result turned do-not-puncture into do-not-overlap, and another omitted the sealant restriction.
+- The glossary experiment changed no runtime code; do not enable technical translation on this evidence. Keep original-text readings and source-bound summaries separate from unverified translation. Temporary local server stopped; no cloud, push, merge, or daily activation.
