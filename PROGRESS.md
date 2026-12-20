@@ -953,3 +953,9 @@ AGENTS.md protokolü geçerli. Yeni ajan gerçek main/PR/HEAD ve kanıtı kontro
 - #55 canlı Windows CPU kontrolü: pinned b13085 ile mevcut Qwen 7B bulundu. İşlem anındaki CPU kapasitesi açılıştan düşükse mevcut Scheduler yalnız ölçüme sığan daha az çekirdeği ayırır. Adapter gerçek iş parçacığı sayısıyla belleği tekrar ölçer ve ölçüm ayrılan sınırı aşarsa çalışmaz. Aynı model seçili kalır; yerel oturum buluta geçmez.
 
 - #55 özel API: görev sınıfına göre şifreli kaydet/listele/sil ve tek açık yazılı çağrı eklendi. OpenAI uyumlu bağlantı biçimi, rol sınırı, ücretsiz varsayılanın korunması ve hata sonrası ikinci ücretli çağrı olmaması sahte yanıt ve Windows DPAPI ile sınandı. Canlı sağlayıcı çağrısı veya ödeme yapılmadı.
+
+
+### 15.2 ready-tool developer fixture: exact PDF page (20 Dec 2026)
+
+- The opt-in verified bundle reads text on only the selected physical page with its bundled PDFium (also used by the separate Docling readiness experiment). It uses the existing isolated Word worker staging, AppContainer, network-off Sandbox, and verified receipt. Legacy search/OCR behavior and ordinary Jarvis startup are unchanged. Neither blank pages nor malformed documents trigger a fallback.
+- Windows developer acceptance: the existing Jarvis desktop session / Core / Worker returned `page:2: 7.3 Membrane 15 cm` from a generated three-page PDF; page 1 returned its own text only, and textless, missing, and malformed inputs were refused. First read including Sandbox launch took 18.96 s; reuse and shutdown, source unchanged, and no model call verified. Package SHA-256 `52e26e5428cb6dbb522be9e7450645f042554a8201a0dbeda405e94078ea9fa4`; 17 focused Windows tests passed. Not final production, OCR, multi-page search, or conversion acceptance.

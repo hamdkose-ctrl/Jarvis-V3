@@ -1,4 +1,5 @@
 """Opt-in Windows desktop acceptance for the network-off fixture bridge."""
+from importlib.util import find_spec
 import os
 from pathlib import Path
 import sys
@@ -34,6 +35,22 @@ class SandboxTargetTests(unittest.TestCase):
             with self.subTest(suffix=suffix, target=target):
                 with self.assertRaises(FileObservationError):
                     request_target(suffix, target)
+
+
+@unittest.skipUnless(find_spec("pypdfium2") and find_spec("pypdf"), "explicit PDF codecs required")
+class ReadyPdfPageTests(unittest.TestCase):
+    def test_exact_physical_page_and_missing_or_textless_page(self):
+        from docling_word_fixture import _read_pdf_page
+        from test_pdf_search import make_pdf
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "spec.pdf"
+            make_pdf(path, ["Page one decoy", "7.3 Membrane 15 cm", None], padding=1)
+            raw = path.read_bytes()
+            self.assertEqual(_read_pdf_page(raw, 2), "7.3 Membrane 15 cm")
+            for page in (3, 4, 0, True):
+                with self.subTest(page=page), self.assertRaises(FileObservationError):
+                    _read_pdf_page(raw, page)
 
 
 class SandboxReceiptTests(unittest.TestCase):
