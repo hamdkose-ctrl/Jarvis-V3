@@ -216,3 +216,34 @@ class DesktopExportTests(unittest.TestCase):
             with self.assertRaises(FileObservationError):
                 save_selected_export(result,admit=lambda _target: True)
             self.assertFalse(dst.exists())
+
+    def test_pdf_docx_deferred_and_binds_reopened_result(self):
+        from hashlib import sha256
+        from jarvis.document_conversion import (PdfEditableDocx, prepare_selected_export,
+                                                save_selected_export, reopen_selected_export)
+        from jarvis.file_documents import FileObservationError
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve()
+            src=root/"fixture.pdf"
+            raw=b"%PDF-1.4\nfixture"
+            src.write_bytes(raw)
+            target=root/"output.docx"
+            taken=root/"taken.docx"; taken.write_bytes(b"keep")
+            convert=Mock(return_value=PdfEditableDocx("0"*64, b"PK\x03\x04test artifact"))
+            standard=DesktopSession(Mock(),pdf_docx_converter=convert)
+            self.assertIsNone(standard._observe_document_export(src,pdf_docx=True))
+            test=DesktopSession(Mock(),experimental_exports=True,pdf_docx_converter=convert)
+            choice, suffix=test._observe_document_export(src,pdf_docx=True)
+            self.assertEqual(suffix,".docx")
+            self.assertFalse(test._submit_document_export(choice,taken))
+            self.assertIsNone(test._observe_document_export(src,pdf_docx=True,pdf_table=(1,1)))
+            convert.assert_not_called()
+            with self.assertRaisesRegex(FileObservationError,"invalid_pdf_docx_output"):
+                prepare_selected_export(choice,target)
+            data=b"PK\x03\x04test artifact"
+            convert.return_value=PdfEditableDocx(sha256(raw).hexdigest(),data)
+            candidate=prepare_selected_export(choice,target)
+            result=save_selected_export(candidate,admit=lambda _target: True)
+            self.assertEqual(reopen_selected_export(result),data)
+            self.assertEqual(src.read_bytes(),raw)
+            self.assertEqual(taken.read_bytes(),b"keep")

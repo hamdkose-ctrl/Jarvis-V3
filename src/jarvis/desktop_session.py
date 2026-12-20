@@ -17,8 +17,8 @@ from .file_documents import (FileObservationError, LocalStructuredPreview, Selec
                              select_text_preview)
 from .file_changes import ContentIdentity
 from .document_conversion import (OFFICE_PDF_SUFFIXES, DocumentExportSelection, SelectedImagePdf,
-                                  SelectedOfficePdf, SelectedPdfPng, SelectedPdfTableXlsx, SelectedWorkbookCsv, bind_export_destination,
-                                  export_suffix, select_image_pdf, select_office_pdf, select_pdf_png,
+                                  SelectedOfficePdf, SelectedPdfDocx, SelectedPdfPng, SelectedPdfTableXlsx, SelectedWorkbookCsv, bind_export_destination,
+                                  export_suffix, select_image_pdf, select_office_pdf, select_pdf_docx, select_pdf_png,
                                   select_pdf_table_xlsx, select_workbook_csv)
 from .document_report import (CsvOperation, CsvReportInput, CsvReportSave, SavedCsvReport, select_csv_report,
                               select_csv_report_destination, select_workbook_comparison, WorkbookReportInput)
@@ -110,7 +110,7 @@ class DesktopTargetControl:
 class DesktopSession:
     def __init__(self, root, *, structured_preview: LocalStructuredPreview | None = None,
                  workbook_report_decoder=None, experimental_exports=False, experimental_pdf_png=False,
-                 experimental_image_pdf=False, office_pdf_converters=None, pdf_table_converter=None):
+                 experimental_image_pdf=False, office_pdf_converters=None, pdf_table_converter=None, pdf_docx_converter=None):
         self.root = root
         self._structured_preview = structured_preview
         self._experimental_exports = experimental_exports is True
@@ -118,6 +118,8 @@ class DesktopSession:
         self._workbook_report_decoder = workbook_report_decoder
         self._experimental_pdf_png = experimental_pdf_png and experimental_exports
         self._experimental_image_pdf = experimental_image_pdf and experimental_exports
+        self._pdf_docx_converter = (pdf_docx_converter if self._experimental_exports
+                                    and callable(pdf_docx_converter) else None)
         self._pdf_table_converter = (pdf_table_converter if self._experimental_exports
                                      and callable(pdf_table_converter) else None)
         self._office_pdf_converters = {}
@@ -428,12 +430,17 @@ class DesktopSession:
         self._clear_csv_preview()
         return self._submit_document_read(paths, READ_CSV_REPORT, observe)
 
-    def _observe_document_export(self, path, *, sheet=None, png_page=None, office_pdf=False, pdf_table=None):
+    def _observe_document_export(self, path, *, sheet=None, png_page=None, office_pdf=False, pdf_table=None, pdf_docx=False):
         if not path or not self._document_export_enabled or not self.local_effect_allowed():
             return None
         try:
             reader = self._structured_preview
-            if pdf_table is not None:
+            if pdf_docx:
+                if (pdf_docx is not True or office_pdf or sheet is not None or png_page is not None
+                        or pdf_table is not None or self._pdf_docx_converter is None):
+                    return None
+                source = select_pdf_docx(path, convert=self._pdf_docx_converter)
+            elif pdf_table is not None:
                 if (office_pdf or sheet is not None or png_page is not None or self._pdf_table_converter is None
                         or type(pdf_table) is not tuple or len(pdf_table) != 2):
                     return None
@@ -486,6 +493,8 @@ class DesktopSession:
             return False
         if (isinstance(source, SelectedOfficePdf) and source.convert is not
                 self._office_pdf_converters.get(source.source.path.suffix.casefold())):
+            return False
+        if isinstance(source, SelectedPdfDocx) and source.convert is not self._pdf_docx_converter:
             return False
         if isinstance(source, SelectedPdfTableXlsx) and source.convert is not self._pdf_table_converter:
             return False
@@ -776,6 +785,7 @@ class DesktopSession:
                 image_pdf_export=self._experimental_image_pdf and callable(getattr(self._structured_preview, "image_pdf", None)),
                 office_pdf_suffixes=tuple(self._office_pdf_converters),
                 pdf_table_export=self._pdf_table_converter is not None,
+                pdf_docx_export=self._pdf_docx_converter is not None,
                 search_selected_pdf=(self._submit_pdf_search if reader is not None and reader.pdf_search is not None
                                      and '.pdf' in suffixes else None),
                 open_saved_notepad=self._open_saved_notepad, preview_last_output=self._preview_last_output,

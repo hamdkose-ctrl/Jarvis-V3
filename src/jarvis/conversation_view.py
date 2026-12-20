@@ -155,7 +155,7 @@ class ConversationView:
                  structured_file_suffixes: tuple[str, ...] = (), structured_export: bool = False,
                  worksheet_csv_export: bool = False, pdf_png_export: bool = False,
                  image_pdf_export: bool = False, office_pdf_suffixes: tuple[str, ...] = (), pdf_table_export: bool = False,
-                 search_selected_pdf=None,
+                 pdf_docx_export: bool = False, search_selected_pdf=None,
                  list_selected_folder: Callable[[str], bool] | None = None,
                  open_saved_notepad: Callable[[], bool] | None = None,
                  preview_last_output: Callable[[], bool] | None = None,
@@ -311,7 +311,7 @@ class ConversationView:
                 for suffix in office_pdf_suffixes:
                     if '*' + suffix not in pattern.split():
                         pattern += ' *' + suffix
-                if pdf_table_export and '*.pdf' not in pattern.split():
+                if (pdf_table_export or pdf_docx_export) and '*.pdf' not in pattern.split():
                     pattern += ' *.pdf'
                 if worksheet_csv_export and '*.xlsx' not in pattern.split():
                     pattern += ' *.xlsx'
@@ -340,9 +340,27 @@ class ConversationView:
                     )
                     if sheet is None:
                         return
+                pdf_docx = False
+                if pdf_docx_export and source_suffix == ".pdf":
+                    choices = ("DOCX",) + (("XLSX",) if pdf_table_export else ()) + (
+                        ("PNG",) if pdf_png_export else ()) + (("TXT",) if '*.pdf' in structured_patterns.split() else ())
+                    if len(choices) == 1:
+                        output_format = "DOCX"
+                    else:
+                        output_format = simpledialog.askstring(
+                            "PDF d\u00f6n\u00fc\u015ft\u00fcr", "Bi\u00e7imi se\u00e7: " + " / ".join(choices),
+                            parent=self.frame,
+                        )
+                        if output_format is None or output_format.strip().upper() not in choices:
+                            return
+                        output_format = output_format.strip().upper()
+                    pdf_docx = output_format == "DOCX"
+                else:
+                    output_format = None
                 pdf_table = None
-                if pdf_table_export and source_suffix == ".pdf":
-                    export_table = (True if '*.pdf' not in structured_patterns.split() and not pdf_png_export else
+                if not pdf_docx and pdf_table_export and source_suffix == ".pdf":
+                    export_table = (output_format == "XLSX" if output_format is not None else
+                                    True if '*.pdf' not in structured_patterns.split() and not pdf_png_export else
                                     messagebox.askyesnocancel("PDF tablosu", "Excel i\u00e7in Evet, di\u011fer bi\u00e7imler i\u00e7in Hay\u0131r.",
                                                               parent=self.frame))
                     if export_table is None:
@@ -358,8 +376,8 @@ class ConversationView:
                             return
                         pdf_table = (page, table)
                 png_page = None
-                if pdf_table is None and pdf_png_export and source_suffix == ".pdf":
-                    png = messagebox.askyesnocancel(
+                if not pdf_docx and pdf_table is None and pdf_png_export and source_suffix == ".pdf":
+                    png = output_format == "PNG" if output_format is not None else messagebox.askyesnocancel(
                         "PDF d\u00f6n\u00fc\u015ft\u00fcr", "PNG g\u00f6rsel i\u00e7in Evet, TXT metin i\u00e7in Hay\u0131r.",
                         parent=self.frame,
                     )
@@ -371,7 +389,9 @@ class ConversationView:
                         )
                         if png_page is None:
                             return
-                if pdf_table is not None:
+                if pdf_docx:
+                    choice = select_document_export(source_path, pdf_docx=True)
+                elif pdf_table is not None:
                     choice = select_document_export(source_path, pdf_table=pdf_table)
                 elif office_pdf:
                     choice = select_document_export(source_path, office_pdf=True)

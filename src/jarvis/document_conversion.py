@@ -164,7 +164,32 @@ def select_pdf_table_xlsx(path, page, table, *, convert):
     return SelectedPdfTableXlsx(observe_read_candidate(Path(path)), page, table, convert)
 
 
+@dataclass(frozen=True, slots=True)
+class PdfEditableDocx:
+    source_digest: str = field(repr=False)
+    docx: bytes = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class SelectedPdfDocx:
+    source: SelectedFile = field(repr=False)
+    convert: Callable[[bytes], PdfEditableDocx] = field(repr=False, compare=False)
+
+    def __post_init__(self):
+        if (not isinstance(self.source, SelectedFile) or self.source.path.suffix.casefold() != ".pdf"
+                or not 1 <= self.source.size <= PDF_PNG_SOURCE_MAX_BYTES or not callable(self.convert)):
+            raise FileObservationError("invalid_pdf_docx_selection")
+
+
+def select_pdf_docx(path, *, convert):
+    from .windows_file_effects import observe_read_candidate
+
+    return SelectedPdfDocx(observe_read_candidate(Path(path)), convert)
+
+
 def export_suffix(source):
+    if isinstance(source, SelectedPdfDocx):
+        return ".docx"
     if isinstance(source, SelectedPdfTableXlsx):
         return ".xlsx"
     if isinstance(source, (SelectedImagePdf, SelectedOfficePdf)):
@@ -182,7 +207,7 @@ def export_suffix(source):
 
 @dataclass(slots=True)
 class DocumentExportSelection:
-    source: SelectedStructuredPreview | SelectedFile | SelectedWorkbookCsv | SelectedPdfPng | SelectedImagePdf | SelectedOfficePdf | SelectedPdfTableXlsx = field(repr=False)
+    source: SelectedStructuredPreview | SelectedFile | SelectedWorkbookCsv | SelectedPdfPng | SelectedImagePdf | SelectedOfficePdf | SelectedPdfTableXlsx | SelectedPdfDocx = field(repr=False)
     folder: FolderIdentity = field(repr=False)
     name: str = field(repr=False)
     observed: ContentIdentity | None = field(init=False, default=None, repr=False)
@@ -197,7 +222,7 @@ def bind_export_destination(source, destination):
     if not target.is_absolute() or ".." in target.parts or target.suffix.casefold() != export_suffix(source):
         raise FileObservationError("document_export_destination_required")
     folder = select_folder_preview(target.parent)
-    if isinstance(source, (SelectedOfficePdf, SelectedPdfTableXlsx)):
+    if isinstance(source, (SelectedOfficePdf, SelectedPdfTableXlsx, SelectedPdfDocx)):
         # Validate the new target without starting the optional converter.
         prepare_create(folder, target.name, b"", byte_budget=0)
     return DocumentExportSelection(source, folder, target.name)
@@ -209,6 +234,23 @@ def prepare_selected_export(selection, destination, *, folder=None):
     if not target.is_absolute() or ".." in target.parts:
         raise FileObservationError("absolute_export_destination_required")
     suffix = target.suffix.casefold()
+    if isinstance(selection, SelectedPdfDocx) and suffix == ".docx":
+        if folder is None:
+            folder = select_folder_preview(target.parent)
+        elif not isinstance(folder, FolderIdentity) or folder.path != target.parent:
+            raise FileObservationError("document_export_destination_required")
+        prepare_create(folder, target.name, b"", byte_budget=0)
+        raw = read_selected_bytes(selection.source, byte_budget=PDF_PNG_SOURCE_MAX_BYTES)
+        if not raw.startswith(b"%PDF-"):
+            raise FileObservationError("invalid_pdf_docx_source")
+        digest = sha256(raw).hexdigest()
+        result = selection.convert(raw)
+        if (type(result) is not PdfEditableDocx or type(result.source_digest) is not str
+                or result.source_digest != digest or type(result.docx) is not bytes
+                or not 4 < len(result.docx) <= EXPORT_MAX_BYTES or not result.docx.startswith(bytes.fromhex("504b0304"))):
+            raise FileObservationError("invalid_pdf_docx_output")
+        change = prepare_create(folder, target.name, result.docx, byte_budget=EXPORT_MAX_BYTES)
+        return PreparedDocumentExport(ContentIdentity(selection.source, digest), change, result.docx)
     if isinstance(selection, SelectedPdfTableXlsx) and suffix == ".xlsx":
         if folder is None:
             folder = select_folder_preview(target.parent)
@@ -363,7 +405,7 @@ def save_selected_export(binding, *, admit):
         source_budget, output_budget = OFFICE_PDF_SOURCE_MAX_BYTES, OFFICE_PDF_MAX_BYTES
     elif png:
         source_budget, output_budget = PDF_PNG_SOURCE_MAX_BYTES, PDF_PNG_MAX_BYTES
-    elif (binding.change.output_path.suffix.casefold() == ".xlsx"
+    elif (binding.change.output_path.suffix.casefold() in (".xlsx", ".docx")
           and binding.source.selection.path.suffix.casefold() == ".pdf"):
         source_budget, output_budget = PDF_PNG_SOURCE_MAX_BYTES, EXPORT_MAX_BYTES
     elif image_pdf:
@@ -390,7 +432,7 @@ def save_selected_export(binding, *, admit):
 
 def reopen_selected_export(saved):
     """Read exact saved identity and bytes; never silently open a replacement."""
-    if not isinstance(saved, ContentIdentity) or saved.selection.path.suffix.casefold() not in (".txt", ".xlsx", ".csv", ".png", ".pdf"):
+    if not isinstance(saved, ContentIdentity) or saved.selection.path.suffix.casefold() not in (".txt", ".xlsx", ".csv", ".png", ".pdf", ".docx"):
         raise FileObservationError("document_export_identity_required")
     suffix = saved.selection.path.suffix.casefold()
     budget = {".png": PDF_PNG_MAX_BYTES, ".pdf": max(IMAGE_PDF_MAX_BYTES, OFFICE_PDF_MAX_BYTES)}.get(suffix, EXPORT_MAX_BYTES)
@@ -402,6 +444,8 @@ def reopen_selected_export(saved):
 
 def read_saved_document_export(saved):
     data = reopen_selected_export(saved)
+    if saved.selection.path.suffix.casefold() == ".docx":
+        return "Word dosyas\u0131 yeniden okunarak do\u011fruland\u0131."
     if saved.selection.path.suffix.casefold() == ".pdf":
         return "PDF dosyas\u0131 yeniden okunarak do\u011fruland\u0131."
     if saved.selection.path.suffix.casefold() == ".png":
