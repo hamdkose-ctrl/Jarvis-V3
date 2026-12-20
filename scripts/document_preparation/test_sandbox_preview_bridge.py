@@ -13,7 +13,7 @@ from jarvis.__main__ import main
 from jarvis.desktop_session import DesktopSession
 from jarvis.file_documents import FileObservationError
 from jarvis.paths import ProfilePaths
-from sandbox_fixture_lifecycle import _listing, owned_sandbox_fixture_preview
+from sandbox_fixture_lifecycle import _listing, lazy_sandbox_fixture_preview
 from sandbox_preview_bridge import PROOF, parse_receipt, sandbox_fixture_preview, tk_fixture_target
 
 
@@ -169,19 +169,18 @@ class OwnedSandboxDesktopTests(SandboxDesktopScenario, unittest.TestCase):
         def relay(path):
             return choose_target(path)
 
-        with owned_sandbox_fixture_preview(
+        with lazy_sandbox_fixture_preview(
             cli, os.environ["OWNED_PACKAGE"], expected_digest=os.environ["OWNED_PACKAGE_SHA256"],
             choose_target=relay,
-        ) as (owned, reader):
-            ready = perf_counter()
-
+        ) as reader:
             def preview_reader(choose):
                 nonlocal choose_target
+                self.assertEqual(_listing(cli), set())
                 choose_target = choose
                 return reader
 
             self.preview_reader = preview_reader
             self.exercise_jarvis_screen(Path(os.environ["BRIDGE_FIXTURES"]))
-            self.assertEqual(_listing(cli), {owned})
-        self.assertNotIn(owned, _listing(cli))
-        print(f"Owned Sandbox: ready {ready-started:.2f}s, closed {perf_counter()-started:.2f}s", flush=True)
+            self.assertEqual(len(_listing(cli)), 1)
+        self.assertEqual(_listing(cli), set())
+        print(f"On-demand Sandbox desktop scenario: {perf_counter()-started:.2f}s through close", flush=True)

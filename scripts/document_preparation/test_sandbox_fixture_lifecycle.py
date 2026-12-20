@@ -1,4 +1,5 @@
 """Fail-closed policies for the developer Sandbox lifetime."""
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -6,7 +7,7 @@ from unittest.mock import patch
 from xml.etree.ElementTree import fromstring
 
 from jarvis.file_documents import FileObservationError
-from sandbox_fixture_lifecycle import configuration, owned_sandbox_fixture_preview
+from sandbox_fixture_lifecycle import _owned_sandbox_transport, configuration, lazy_sandbox_fixture_preview
 
 
 def _expected_package(*files):
@@ -39,7 +40,7 @@ class SandboxLifetimeTests(TestCase):
                   patch("sandbox_fixture_lifecycle._invoke") as command,
                   patch("sandbox_fixture_lifecycle._launch_config") as launch):
                 with self.assertRaisesRegex(FileObservationError, "foreign_sandbox_running"):
-                    with owned_sandbox_fixture_preview(cli, package, expected_digest=_expected_package(("source.zip", b"")), choose_target=lambda _: 2):
+                    with _owned_sandbox_transport(cli, package, expected_digest=_expected_package(("source.zip", b""))):
                         self.fail("foreign Sandbox was reused")
             launch.assert_not_called()
             command.assert_not_called()
@@ -58,7 +59,7 @@ class SandboxLifetimeTests(TestCase):
                   patch("sandbox_fixture_lifecycle._stop_owned") as command,
                   patch("sandbox_fixture_lifecycle._launch_config")):
                 with self.assertRaisesRegex(FileObservationError,"boot_rejected"):
-                    with owned_sandbox_fixture_preview(cli, package, expected_digest=_expected_package(("source.zip", b"")), choose_target=lambda _: 2):
+                    with _owned_sandbox_transport(cli, package, expected_digest=_expected_package(("source.zip", b""))):
                         self.fail("bootstrap failure was ignored")
             command.assert_called_once_with(cli,owned)
     def test_unapproved_package_never_launches(self):
@@ -78,8 +79,8 @@ class SandboxLifetimeTests(TestCase):
                 with (patch("sandbox_fixture_lifecycle._listing", return_value=set()),
                       patch("sandbox_fixture_lifecycle._launch_config") as launch):
                     with self.assertRaisesRegex(FileObservationError, "sandbox_fixture_package"):
-                        with owned_sandbox_fixture_preview(package / "wsb.exe", package,
-                                                           expected_digest=digest, choose_target=lambda _: 2):
+                        with _owned_sandbox_transport(package / "wsb.exe", package,
+                                                           expected_digest=digest):
                             self.fail("unapproved package reached the guest")
                     launch.assert_not_called()
 
@@ -98,6 +99,66 @@ class SandboxLifetimeTests(TestCase):
             with (patch("sandbox_fixture_lifecycle._listing", return_value=set()),
                   patch("sandbox_fixture_lifecycle._launch_config", side_effect=examine_config)):
                 with self.assertRaisesRegex(FileObservationError, "checked_config"):
-                    with owned_sandbox_fixture_preview(package / "wsb.exe", package,
-                                                       expected_digest=digest, choose_target=lambda _: 2):
+                    with _owned_sandbox_transport(package / "wsb.exe", package,
+                                                       expected_digest=digest):
                         self.fail("test never launches a guest")
+
+
+class LazySandboxPreviewTests(TestCase):
+    def test_nothing_starts_until_decode_and_then_same_guest_is_reused(self):
+        events = []
+
+        @contextmanager
+        def transport(*args, **kwargs):
+            events.append("open")
+            try:
+                def decode(suffix, data, coordinates, location):
+                    events.append((suffix, coordinates, location))
+                    return data
+                yield "guest", decode
+            finally:
+                events.append("close")
+
+        with patch("sandbox_fixture_lifecycle._owned_sandbox_transport", side_effect=transport) as start:
+            with lazy_sandbox_fixture_preview("wsb.exe", "package", expected_digest="pin",
+                                              choose_target=lambda _: 2) as reader:
+                self.assertTrue(reader.supports(Path("doc.pdf")))
+                self.assertFalse(reader.supports(Path("plain.txt")))
+                decode = reader.bind_target(Path("doc.pdf"))
+                start.assert_not_called()
+                with self.assertRaisesRegex(FileObservationError, "format_changed"):
+                    decode(".docx", b"x")
+                start.assert_not_called()
+                self.assertEqual(decode(".pdf", b"x"), b"x")
+                self.assertEqual(reader.bind_target(Path("doc.docx"))(".docx", b"y"), b"y")
+                start.assert_called_once()
+            self.assertEqual(events, ["open", (".pdf", {"page": 2}, "page:2"),
+                                      (".docx", {}, None), "close"])
+            with self.assertRaisesRegex(FileObservationError, "preview_closed"):
+                decode(".pdf", b"z")
+            start.assert_called_once()
+
+    def test_cancelled_target_and_unused_scope_never_launch(self):
+        with patch("sandbox_fixture_lifecycle._owned_sandbox_transport") as start:
+            with lazy_sandbox_fixture_preview("wsb.exe", "package", expected_digest="pin",
+                                              choose_target=lambda _: None) as reader:
+                with self.assertRaises(FileObservationError):
+                    reader.bind_target(Path("cancelled.pdf"))
+                start.assert_not_called()
+            start.assert_not_called()
+
+    def test_failed_boot_never_retries_or_decodes_unsafely(self):
+        @contextmanager
+        def unavailable(*args, **kwargs):
+            raise FileObservationError("guest_failed")
+            yield
+
+        with patch("sandbox_fixture_lifecycle._owned_sandbox_transport", side_effect=unavailable) as start:
+            with lazy_sandbox_fixture_preview("wsb.exe", "package", expected_digest="pin",
+                                              choose_target=lambda _: 2) as reader:
+                decode = reader.bind_target(Path("doc.pdf"))
+                with self.assertRaisesRegex(FileObservationError, "guest_failed"):
+                    decode(".pdf", b"x")
+                with self.assertRaisesRegex(FileObservationError, "startup_failed"):
+                    decode(".pdf", b"x")
+                start.assert_called_once()

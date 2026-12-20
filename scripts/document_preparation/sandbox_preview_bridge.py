@@ -115,6 +115,10 @@ def _invoke(cli, args, *, timeout=15):
 
 
 def sandbox_fixture_preview(cli, sandbox_id, inbox, outbox, *, choose_target):
+    return fixture_preview(choose_target, sandbox_fixture_transport(cli, sandbox_id, inbox, outbox))
+
+
+def sandbox_fixture_transport(cli, sandbox_id, inbox, outbox):
     """Bind the existing read path to only the explicitly provisioned lab VM."""
     if sys.platform != "win32":
         raise FileObservationError("sandbox_windows_required")
@@ -126,18 +130,6 @@ def sandbox_fixture_preview(cli, sandbox_id, inbox, outbox, *, choose_target):
     inbox, outbox = map(approved_directory, (inbox, outbox))
     sandbox_id = str(UUID(sandbox_id))
     lock = Lock()
-
-    def bind_target(path):
-        suffix = path.suffix.casefold()
-        target = None if suffix == ".docx" else choose_target(path)
-        coordinates, location = request_target(suffix, target)
-
-        def bound_decode(actual_suffix, data):
-            if actual_suffix != suffix:
-                raise FileObservationError("sandbox_target_format_changed")
-            return decode(actual_suffix, data, coordinates, location)
-
-        return bound_decode
 
     def decode(suffix, data, coordinates, location):
         if suffix not in FORMATS or type(data) is not bytes or not 1 <= len(data) <= INPUT_LIMIT:
@@ -172,6 +164,22 @@ def sandbox_fixture_preview(cli, sandbox_id, inbox, outbox, *, choose_target):
             finally:
                 for leaf in reversed(owned):
                     leaf.unlink(missing_ok=True)
+
+    return decode
+
+
+def fixture_preview(choose_target, decode):
+    def bind_target(path):
+        suffix = path.suffix.casefold()
+        target = None if suffix == ".docx" else choose_target(path)
+        coordinates, location = request_target(suffix, target)
+
+        def bound_decode(actual_suffix, data):
+            if actual_suffix != suffix:
+                raise FileObservationError("sandbox_target_format_changed")
+            return decode(actual_suffix, data, coordinates, location)
+
+        return bound_decode
 
     def unbound(suffix, data):
         raise FileObservationError("sandbox_document_target_required")

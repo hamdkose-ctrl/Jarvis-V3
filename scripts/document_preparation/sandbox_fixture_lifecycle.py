@@ -1,6 +1,6 @@
 """Developer-only lifetime for one explicitly provisioned document Sandbox."""
 from base64 import b64encode
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from hashlib import sha256
 import json
 from ntpath import isreserved
@@ -10,14 +10,14 @@ import shutil
 from stat import S_ISDIR, S_ISREG
 import subprocess
 from tempfile import TemporaryDirectory
+from threading import Lock
 from time import monotonic, sleep
 from uuid import UUID, uuid4
 from xml.etree.ElementTree import Element, SubElement, tostring
 
 from jarvis.file_documents import FileObservationError
 from probe_staging import approved_directory
-from sandbox_preview_bridge import _invoke
-from sandbox_preview_bridge import sandbox_fixture_preview
+from sandbox_preview_bridge import FORMATS, INPUT_LIMIT, _invoke, fixture_preview, sandbox_fixture_transport
 
 HERE = Path(__file__).resolve().parent
 PACKAGE = r"C:\JarvisPackage"
@@ -175,7 +175,7 @@ def _stage_verified_package(package, staged, expected_digest):
 
 
 @contextmanager
-def owned_sandbox_fixture_preview(cli, package, *, expected_digest, choose_target):
+def _owned_sandbox_transport(cli, package, *, expected_digest):
     """Use a fresh Windows guest, never adopt or terminate anybody else's."""
     cli = Path(cli)
     package = approved_directory(package)
@@ -202,8 +202,7 @@ def owned_sandbox_fixture_preview(cli, package, *, expected_digest, choose_targe
             _launch_config(config)
             sandbox_id = _wait_for_own_guest(cli, outbox, boot_nonce)
             _provision(cli, sandbox_id, outbox)
-            yield sandbox_id, sandbox_fixture_preview(cli, sandbox_id, inbox, outbox,
-                                                      choose_target=choose_target)
+            yield sandbox_id, sandbox_fixture_transport(cli, sandbox_id, inbox, outbox)
         finally:
             if sandbox_id is not None and sandbox_id in _listing(cli):
                 _stop_owned(cli, sandbox_id)
@@ -212,3 +211,40 @@ def owned_sandbox_fixture_preview(cli, package, *, expected_digest, choose_targe
                     if monotonic() >= deadline:
                         raise FileObservationError("sandbox_stop_unconfirmed")
                     sleep(0.4)
+
+
+@contextmanager
+def lazy_sandbox_fixture_preview(cli, package, *, expected_digest, choose_target):
+    """Keep one isolated test guest per document scope, not per selection."""
+    lock = Lock()
+    closed = attempted = False
+    transport = None
+    stack = ExitStack()
+
+    def decode(suffix, data, coordinates, location):
+        nonlocal attempted, transport
+        if suffix not in FORMATS or type(data) is not bytes or not 1 <= len(data) <= INPUT_LIMIT:
+            raise FileObservationError("invalid_sandbox_fixture_input")
+        with lock:
+            if closed:
+                raise FileObservationError("sandbox_preview_closed")
+            if transport is None:
+                if attempted:
+                    raise FileObservationError("sandbox_startup_failed")
+                attempted = True
+                try:
+                    _, transport = stack.enter_context(_owned_sandbox_transport(
+                        cli, package, expected_digest=expected_digest,
+                    ))
+                except FileObservationError:
+                    raise
+                except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                    raise FileObservationError("sandbox_startup_failed") from exc
+            return transport(suffix, data, coordinates, location)
+
+    try:
+        yield fixture_preview(choose_target, decode)
+    finally:
+        with lock:
+            closed = True
+            stack.close()
