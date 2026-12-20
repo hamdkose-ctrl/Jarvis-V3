@@ -1067,3 +1067,8 @@ AGENTS.md protokolü geçerli. Yeni ajan gerçek main/PR/HEAD ve kanıtı kontro
 - Kaynakli ozet accepts an optional focus after picking the document; cancel does not read it, blank keeps the general option. The focus travels only with the local document request, not as a Brain action or chat input.
 - Live local Qwen 7B with the desktop button, generated documents, and one network-off Sandbox: focused PDF returned physical page 2 / 15 cm at 25.39 s cumulative, focused Word returned block 2 / two signatures at 33.59 s cumulative. No cloud, no Brain call; original bytes unchanged and owned guest/server stopped. 48/48 focused Windows tests.
 - Focused developer use is verified; general-summary reliability, normal installation and network acceptance, translation and GitHub CI remain open. No push or merge.
+### 2026-12-20: single selected excerpt translation draft
+
+- Reuses the local document provider path for one current, explicitly selected excerpt with an explicit Turkish or English target. Keeps the original quotation and location apart from the unverified model wording. Invalid payloads do not become a translation; no remote route or fallback. 50/50 focused Windows tests.
+- Two synthetic live Qwen 7B translations retained quantities (12 kW and 15 cm), May 7 and the negative conditions, but produced incorrect technical terms for safety valves and overlap. Translation quality did not pass. Do not enable a desktop translation action on this evidence.
+- No production deployment, push or merge; general summary and daily Windows acceptance remain open.

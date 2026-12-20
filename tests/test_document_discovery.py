@@ -94,8 +94,8 @@ class LocalDocumentRankingTests(unittest.IsolatedAsyncioTestCase):
         self.route = ModelRoute("model-test", "fixture", ModelAccess.LOCAL)
         self.calls = []
 
-    async def rank(self, reply, *, route=None, registered=None, summary=False):
-        from jarvis.document_discovery import rank_local_candidates, summarize_local_document
+    async def rank(self, reply, *, route=None, registered=None, summary=False, translate_to=None):
+        from jarvis.document_discovery import rank_local_candidates, summarize_local_document, translate_local_excerpt
         from jarvis.provider import ModelClass, ModelReply, ProviderBinding, ProviderHub
         calls = self.calls
         class Adapter:
@@ -103,6 +103,9 @@ class LocalDocumentRankingTests(unittest.IsolatedAsyncioTestCase):
                 calls.append((route, call))
                 return ModelReply(route.model_id, reply)
         hub = ProviderHub((ProviderBinding(registered or self.route, Adapter(), (ModelClass.RESEARCH,)),))
+        if translate_to is not None:
+            return await translate_local_excerpt(hub, self.profile, self.request, route=route or self.route,
+                                                 candidates=self.candidates, excerpt_id=1, target=translate_to)
         operation = summarize_local_document if summary else rank_local_candidates
         return await operation(hub, self.profile, self.request,
                                            route=route or self.route, candidates=self.candidates)
@@ -162,3 +165,22 @@ class LocalDocumentRankingTests(unittest.IsolatedAsyncioTestCase):
         previous = len(self.calls)
         self.assertIsNone(await self.rank('{"matches":[]}', summary=True))
         self.assertEqual(len(self.calls), previous)
+
+    async def test_translation_is_draft_bound_to_original_location(self):
+        draft = await self.rank('{"translation":"Kasım ayı şebeke tüketimi: 137 kWh."}', translate_to="tr")
+        self.assertEqual(draft.target, "tr")
+        self.assertEqual(draft.translation, "Kasım ayı şebeke tüketimi: 137 kWh.")
+        self.assertEqual(draft.original.citation.value.location, "line:1")
+        self.assertEqual(draft.original.quote, "November grid consumption: 137 kWh.")
+        self.assertIn("model_translation_not_verified", draft.limitations)
+
+    async def test_translation_rejects_malformed_reply_and_remote_session(self):
+        from jarvis.provider import ModelAccess, ModelRoute
+        for reply in ('{"translation":"", "next":"open"}','{"translation":"one","translation":"two"}',
+                      '{"translation":"   "}'):
+            self.assertIsNone(await self.rank(reply, translate_to="tr"))
+        before = len(self.calls)
+        remote = ModelRoute(self.route.provider_id, self.route.model_id, ModelAccess.FREE_REMOTE)
+        self.assertIsNone(await self.rank('{"translation":"not sent"}', translate_to="tr", route=remote, registered=remote))
+        self.assertIsNone(await self.rank('{"translation":"not sent"}', translate_to="zz"))
+        self.assertEqual(len(self.calls), before)
