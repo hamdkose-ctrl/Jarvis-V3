@@ -10,7 +10,7 @@ from .core_goals import GoalLifecycle
 from .decision import ActionProposal, Argument, DecisionKind, GoalRelation, TaskShape
 from .file_changes import ChangeKind, FolderPreviewRead, select_folder_preview
 from .file_documents import DOCUMENT_ISOLATION_UNAVAILABLE, FileObservationError, SelectedSummaryPreview, display_name
-from .document_discovery import search_candidates, summarize_local_document
+from .document_discovery import draft_workbook_filter, search_candidates, summarize_local_document
 from .provider import ModelAccess, ModelClass, ModelRoute, ProviderError
 from .file_events import FolderWatchRead
 from .document_report import CsvReportRead, WorkbookReportInput
@@ -59,6 +59,14 @@ def _document_summary(desktop, selection, request, hub, route, profile):
             label += " (OCR)"
         lines.append(f"{label}: {match.quote}")
     return "\n".join(lines)
+
+
+def present_workbook_draft(item, *, desktop, hub, route, profile):
+    result = None
+    if desktop.local_effect_allowed():
+        result = run(draft_workbook_filter(hub, profile, route, item.request, item.text))
+    if desktop.local_effect_allowed():
+        desktop.workbook_draft_result(result)
 
 
 def present_selected_document(item, *, desktop, worker, scope, report,

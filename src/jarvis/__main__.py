@@ -33,7 +33,7 @@ from .datapolicy import contains_secret
 from .context import MAX_HISTORY, build_context, with_recall
 from .document_session import (
     attached_text_context, present_attached_text, present_csv_save, present_document_export, present_document_transfer, present_selected_document,
-    present_file_move,
+    present_file_move, present_workbook_draft,
 )
 from .capability import EffectKind, ValueKind
 from .core import Authorization, Instruction, Mismatch, Receipt, Refusal, Refused, TrustedScope, describe as core_describe
@@ -47,7 +47,7 @@ from .planning import PlanProposal, PlanStep, StepInput
 from .resource_probe import WindowsResourceProbe
 from .scheduler import SchedulerSession
 from .desktop_session import (DesktopAttachedText, DesktopCalculatorRead, DesktopCsvSave, DesktopDocumentExport, DesktopNewText, DesktopSavedNotepad, DesktopDocumentRead,
-                              DesktopFileMove, DesktopTargetControl, DesktopWindowReturn, FIND_VISIBLE_TEXT)
+                              DesktopFileMove, DesktopTargetControl, DesktopWindowReturn, DesktopWorkbookDraft, FIND_VISIBLE_TEXT)
 from .windows_device import WindowsDevice
 from .windows_worker import (CALCULATOR_DOCUMENT_SCOPE, FOREGROUND_FORM, FOREGROUND_INVOKE, FOREGROUND_SELECT, FOREGROUND_WRITE,
                              FORM_PREVIEW, MENU_EXPAND, MENU_PREVIEW,
@@ -558,7 +558,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 captured = type(item) is FinalSpeech and voice_model_dir is not None
                 desktop_control = desktop is not None and type(item) in (
                     DesktopCalculatorRead, DesktopNewText, DesktopSavedNotepad,
-                    DesktopDocumentRead, DesktopCsvSave, DesktopDocumentExport, DesktopFileMove, DesktopTargetControl, DesktopWindowReturn)
+                    DesktopDocumentRead, DesktopCsvSave, DesktopDocumentExport, DesktopFileMove, DesktopTargetControl,
+                    DesktopWindowReturn, DesktopWorkbookDraft)
                 if desktop_control and type(item) is DesktopTargetControl and item.target is None:
                     try:
                         operation = item.request.ui.action_id
@@ -638,6 +639,9 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         handler(item, desktop=desktop, worker=worker,
                                          publish=lambda request, proposal, catalog, **options:
                                          publish_direct(log, request, proposal, catalog, ui_origin, received, **options))
+                        continue
+                    if type(item) is DesktopWorkbookDraft:
+                        present_workbook_draft(item, desktop=desktop, hub=hub, route=route, profile=profile)
                         continue
                     if type(item) is DesktopDocumentRead:
                         present_selected_document(item, desktop=desktop, worker=worker, scope=scope,

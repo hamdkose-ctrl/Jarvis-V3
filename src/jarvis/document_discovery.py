@@ -193,3 +193,42 @@ async def _local_document_json(hub, profile, request, route, *, system, data, ex
     if len(reply.text) > 2048:
         return None
     return json.loads(reply.text, object_pairs_hook=_unique_object)
+
+
+_WORKBOOK_DRAFT_SYSTEM = (
+    "Propose editable Excel row filters from only the user's sentence. You have no file, "
+    "workbook headers, past conversation, or chosen row. Give at most four positive exact "
+    "column/value pairs and one result column. Suggest probable column labels in the user's "
+    "language. Include every clearly requested constraint. Never expand the scope or infer "
+    "a month, site, quantity, or a reference such as 'this depot'. Do not transform a sum, "
+    "OR, comparison, or unresolved request into a filter. Use the user’s explicit absolute "
+    "date; a relative date not supplied as an absolute date is unresolved. "
+    'Return only JSON {"output":"column","filters":{"column":"exact value"}}. If clarification '
+    'is required or exact equality cannot express it, return {"output":null,"filters":{}}.'
+)
+
+
+async def draft_workbook_filter(hub, profile, route, request, text):
+    """Translate an opt-in sentence, never workbook data or action authority."""
+    from .document_report import WorkbookRowFilter
+
+    if (hub is None or profile is None or not isinstance(route, ModelRoute)
+            or (route.provider_id, route.model_id, route.access) != (
+                "gemini", "gemini-3.5-flash-lite", ModelAccess.FREE_REMOTE)
+            or request.source is not RequestSource.UI or request.text is not None
+            or type(text) is not str or not 1 <= len(text.strip()) <= 500 or not text.isprintable()):
+        return None
+    try:
+        call = ModelCall(request, (ModelMessage(MessageRole.SYSTEM, _WORKBOOK_DRAFT_SYSTEM),
+                                   ModelMessage(MessageRole.USER, text.strip())),
+                         OutputMode.JSON, ModelClass.BRAIN)
+        reply = await hub.generate(call, profile=profile, provider_id=route.provider_id,
+                                   model_id=route.model_id, allow_alternative=False)
+        if len(reply.text) > 2048:
+            return None
+        parsed = json.loads(reply.text, object_pairs_hook=_unique_object)
+        if type(parsed) is not dict or parsed.keys() != {"output", "filters"} or type(parsed["filters"]) is not dict:
+            return None
+        return WorkbookRowFilter(tuple(parsed["filters"].items()), parsed["output"])
+    except (ProviderError, ValueError, RecursionError, FileObservationError):
+        return None

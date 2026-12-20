@@ -65,6 +65,12 @@ class DesktopCalculatorRead:
 
 
 @dataclass(frozen=True)
+class DesktopWorkbookDraft:
+    request: Request
+    text: str = field(repr=False)
+
+
+@dataclass(frozen=True)
 class DesktopDocumentRead:
     request: Request
     selection: (SelectedFile | FolderIdentity | ListedFile | SavedTextPreview | CsvReportInput
@@ -419,6 +425,16 @@ class DesktopSession:
 
     def _submit_csv_comparison(self, paths, key_column, value_column):
         return self._submit_csv_analysis(paths, key_column, value_column, operation=CsvOperation.COMPARE)
+
+    def _submit_workbook_draft(self, text):
+        if (self._workbook_report_decoder is None or type(text) is not str
+                or not 1 <= len(text.strip()) <= 500 or not text.isprintable() or contains_secret(text)):
+            return False
+        return self._submit_control("document.workbook_filter_draft",
+                                    lambda request: DesktopWorkbookDraft(request, text.strip()))
+
+    def workbook_draft_result(self, draft):
+        self._events.put(("workbook_draft_result", draft))
 
     def _submit_workbook_search(self, paths, query, *, row_filter=None):
         if self._workbook_report_decoder is None:
@@ -823,6 +839,7 @@ class DesktopSession:
                 save_document_export=self._submit_document_export if self._document_export_enabled else None,
                 csv_combine=self._submit_csv_combine,
                 search_workbooks=(self._submit_workbook_search if self._workbook_report_decoder is not None else None),
+                draft_workbook_search=(self._submit_workbook_draft if self._workbook_report_decoder is not None else None),
                 workbook_compare=(self._submit_workbook_comparison if self._workbook_report_decoder is not None
                                   else None),
                 select_rename_file=self._select_rename_file,
@@ -887,6 +904,12 @@ class DesktopSession:
                 self.view.offer_calculator_result(value)
                 self._status = ("Hesap Makinesi sonucu do\u011frulanamad\u0131." if value is None
                                 else "Hesap sonucu al\u0131nd\u0131. Hen\u00fcz kaydedilmedi.")
+        elif code == "workbook_draft_result":
+            self._busy = False
+            if self.view is not None and not self._closed.is_set():
+                self.view.offer_workbook_draft(value)
+                self._status = ("Filtre taslağı hazır. Klasörde Excel ara ile kontrol edip uygulayabilirsin."
+                                if value is not None else "Taslak çıkmadı. İsteği netleştir veya sütunları elle gir.")
         elif code == "document_summary_result":
             self._busy = False
             if not self._closed.is_set():

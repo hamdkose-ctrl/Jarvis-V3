@@ -180,6 +180,76 @@ class SelectedFileSessionTests(unittest.TestCase):
             self.assertNotIn("161", output)
 
 
+    @unittest.skipUnless(sys.platform == "win32", "real Windows desktop route")
+    def test_workbook_model_draft_cannot_start_a_file_read(self):
+        from jarvis.provider import ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding, ProviderHub
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            calls = []
+
+            class Adapter:
+                async def generate(self, route, call, *, credential):
+                    calls.append(call)
+                    return ModelReply(route.model_id, '{"output":"Değer","filters":{"Ay":"Şubat","Şube":"Bursa"}}')
+
+            route = ModelRoute("gemini", "gemini-3.5-flash-lite", ModelAccess.FREE_REMOTE)
+            hub = ProviderHub((ProviderBinding(route, Adapter(), (ModelClass.BRAIN,)),))
+            decoder = Mock()
+            session = DesktopSession(Mock(), workbook_report_decoder=decoder)
+            result = session.workbook_draft_result = Mock()
+            example = "Şubat ayının Bursa şubesindeki değerini göster."
+
+            def configure(origin, *_):
+                session._text_origin = origin
+                submit = getattr(session, "_submit_workbook_draft", lambda *_: False)
+                self.assertTrue(submit(example))
+                session._requests.put(None)
+
+            session.configure = configure
+            with redirect_stdout(StringIO()), patch("jarvis.__main__.brain_decide") as brain, patch(
+                    "jarvis.provider.ProfileSecrets.read", return_value="fixture-key"):
+                self.assertEqual(text_session(ProfilePaths(root / "profile"), perf_counter(),
+                                              hub=hub, route=route, desktop=session), 0)
+            brain.assert_not_called()
+            decoder.assert_not_called()
+            assert len(calls) == 1
+            self.assertEqual(calls[0].messages[1].text, example)
+            self.assertIsNone(calls[0].request.text)
+            result.assert_called_once()
+            review = result.call_args.args[0]
+            self.assertEqual(review.conditions, (("Ay", "Şubat"), ("Şube", "Bursa")))
+            self.assertEqual(review.result_column, "Değer")
+
+
+    def test_workbook_draft_refuses_unknown_scope_and_local_only_never_calls_remote(self):
+        from asyncio import run
+        from jarvis.document_discovery import draft_workbook_filter
+        from jarvis.provider import ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding, ProviderHub
+
+        with tempfile.TemporaryDirectory() as directory:
+            profile = ProfilePaths(Path(directory).resolve() / "test")
+            origin = RequestOrigin(uuid4().hex, "local", profile.root.name, RequestSource.UI)
+            request = origin.create(uuid4().hex, datetime.now(timezone.utc),
+                                    ui=UIInput("document.workbook_filter_draft"))
+            calls = []
+
+            class Adapter:
+                async def generate(self, route, call, *, credential):
+                    calls.append(call)
+                    return ModelReply(route.model_id, '{"output":null,"filters":{}}')
+
+            gemini = ModelRoute("gemini", "gemini-3.5-flash-lite", ModelAccess.FREE_REMOTE)
+            local = ModelRoute("llama.cpp", "local-fixture", ModelAccess.LOCAL)
+            hub = ProviderHub((ProviderBinding(gemini, Adapter(), (ModelClass.BRAIN,)),))
+            query = "Bu deponun miktarını bul."
+            with patch("jarvis.provider.ProfileSecrets.read", return_value="fixture-key"):
+                self.assertIsNone(run(draft_workbook_filter(hub, profile, local, request, query)))
+                self.assertEqual(calls, [])
+                self.assertIsNone(run(draft_workbook_filter(hub, profile, gemini, request, query)))
+            self.assertEqual(len(calls), 1)
+
+
     @unittest.skipUnless(sys.platform == "win32", "real Windows selected-file identity")
     def test_selected_summary_uses_typed_read_and_local_provider_only(self):
         from jarvis.file_documents import LocalStructuredPreview, SourceValue

@@ -52,7 +52,7 @@ def choose_folder_search_options(parent):
     return SearchDialog(parent, "Dosya içeriği ara").result
 
 
-def choose_workbook_folder_options(parent):
+def choose_workbook_folder_options(parent, draft=None):
     """One dialog for cell text lookup or explicit row filters."""
     from tkinter import messagebox, simpledialog, ttk
 
@@ -76,6 +76,13 @@ def choose_workbook_folder_options(parent):
             self.output = ttk.Entry(frame)
             ttk.Label(frame, text="Gösterilecek sütunun başlığı").grid(row=7, column=0, sticky="w", padx=4, pady=5)
             self.output.grid(row=7, column=1, sticky="ew", padx=4, pady=5)
+            if draft is not None:
+                ttk.Label(frame, text="Gemini taslağı: başlık ve değerleri kontrol et; istersen değiştir.").grid(
+                    row=8, column=0, columnspan=2, sticky="w", padx=4, pady=4)
+                for pair, values in zip(self.criteria, draft.conditions):
+                    for entry, value in zip(pair, values, strict=True):
+                        entry.insert(0, value)
+                self.output.insert(0, draft.result_column)
             return self.query
 
         def validate(self):
@@ -257,7 +264,7 @@ class ConversationView:
                  select_rename_file=None, rename_selected_file=None, select_move_file=None,
                  select_move_destination=None, move_selected_file=None, undo_move=None, quarantine_selected_file=None,
                  watch_selected_folder=None, csv_compare=None, search_folder_content=None, csv_combine=None, workbook_compare=None,
-                 select_document_export=None, save_document_export=None, search_workbooks=None):
+                 select_document_export=None, save_document_export=None, search_workbooks=None, draft_workbook_search=None):
         import tkinter as tk
         from tkinter import ttk
         self.binding = ViewBinding(profile_id, session_id)
@@ -357,7 +364,8 @@ class ConversationView:
             self.document_summary = ttk.Button(documents, text="Kaynaklı özet", command=choose_summary)
             self.document_summary.pack(side="left", padx=(0, 6))
             self.document_summary.state(["disabled"])
-        self.workbook_search = self.workbook_folder_search = None
+        self.workbook_search = self.workbook_folder_search = self.workbook_draft_button = None
+        self._workbook_draft = None
         if search_workbooks is not None:
             from tkinter import filedialog, simpledialog
 
@@ -377,7 +385,9 @@ class ConversationView:
                 folder = filedialog.askdirectory(parent=self.frame, title="Excel dosyalarının aranacağı klasörü seç",
                                                  mustexist=True)
                 if folder:
-                    options = choose_workbook_folder_options(self.frame)
+                    draft = self._workbook_draft
+                    self.offer_workbook_draft(None)
+                    options = choose_workbook_folder_options(self.frame, draft) if draft else choose_workbook_folder_options(self.frame)
                     if options is not None:
                         query, row_filter = options
                         search_workbooks(folder, query, row_filter=row_filter)
@@ -385,6 +395,23 @@ class ConversationView:
             self.workbook_folder_search = ttk.Button(documents, text="Klasörde Excel ara", command=choose_workbook_folder)
             self.workbook_folder_search.pack(side="left", padx=(0, 6))
             self.workbook_folder_search.state(["disabled"])
+            if draft_workbook_search is not None:
+                def ask_workbook_draft():
+                    text = simpledialog.askstring(
+                        "Gemini ile filtre taslağı",
+                        "Yalnız yazdığın cümle Gemini’ye gider. Özel bilgi yazma. Dosya okunmaz.",
+                        parent=self.frame,
+                    )
+                    if text and text.strip():
+                        if draft_workbook_search(text):
+                            self.offer_workbook_draft(None)
+                        else:
+                            from tkinter import messagebox
+                            messagebox.showwarning("Excel filtresi", "Kısa bir cümle gir ve özel bilgi kullanma.",
+                                                   parent=self.frame)
+                self.workbook_draft_button = ttk.Button(documents, text="Excel filtre taslağı", command=ask_workbook_draft)
+                self.workbook_draft_button.pack(side="left", padx=(0, 6))
+                self.workbook_draft_button.state(["disabled"])
         self.pdf_search = None
         if search_selected_pdf is not None and read_selected_file is not None:
             from tkinter import simpledialog
@@ -846,6 +873,11 @@ class ConversationView:
             enabled = available and snapshot is not None and request_available(snapshot)
             self.last_output.state(["!disabled"] if enabled else ["disabled"])
 
+    def offer_workbook_draft(self, draft):
+        self._workbook_draft = draft
+        if self.workbook_folder_search is not None:
+            self.workbook_folder_search.configure(text="Excel taslağını incele" if draft else "Klasörde Excel ara")
+
     def offer_inventory_files(self, labels, preview_supported, submit):
         if self.selected_folder is None:
             return
@@ -944,6 +976,8 @@ class ConversationView:
         if self.workbook_search is not None:
             self.workbook_search.state(availability)
             self.workbook_folder_search.state(availability)
+        if self.workbook_draft_button is not None:
+            self.workbook_draft_button.state(availability)
         if self.pdf_search is not None:
             self.pdf_search.state(availability)
         if self.rename_file is not None:
