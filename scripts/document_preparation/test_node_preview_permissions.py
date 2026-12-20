@@ -35,6 +35,30 @@ class NodePreviewPermissionsTests(unittest.TestCase):
                           "docx": "probe_docx_wasm.cjs"}
                 self.assertEqual(scripts, {"wasm_preview_child.cjs", expect[kind]})
 
+    @unittest.skipUnless(os.name == "nt", "Windows staging contract")
+    def test_appcontainer_preview_has_no_fallback_on_launch_failure(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = pathlib.Path(t).resolve()
+            with (patch.object(preview, "_verified_module", return_value=b"fixture module"),
+                  patch.object(preview, "run_job", side_effect=preview.JobFailure("launch failed")) as launch):
+                with self.assertRaisesRegex(FileObservationError, "preview_child_failed"):
+                    preview._preview_rows(root / "node.exe", root, "pdf", b"synthetic", ("1",),
+                                          appcontainer_profile="Jarvis.Fixture", approved_root=root)
+            launch.assert_called_once()
+            self.assertEqual(launch.call_args.kwargs["appcontainer_profile"], "Jarvis.Fixture")
+            self.assertEqual(launch.call_args.kwargs["cwd"].parent, root)
+            self.assertEqual(list(root.iterdir()), [])
+
+    def test_incomplete_isolation_config_is_rejected_before_module_or_launch(self):
+        node = pathlib.Path("node.exe")
+        with (patch.object(preview, "_verified_module") as module,
+              patch.object(preview, "run_job") as launch):
+            with self.assertRaisesRegex(ValueError, "profile_and_approved_root_required_together"):
+                preview._preview_rows(node, node.parent, "pdf", b"synthetic", ("1",),
+                                      appcontainer_profile="Jarvis.Fixture")
+        module.assert_not_called()
+        launch.assert_not_called()
+
     @unittest.skipUnless(os.name == "nt" and os.environ.get("JARVIS_FIXTURE_NODE"),
                          "explicit developer Windows Node 26.7+ required")
     def test_unrelated_files_and_live_loopback_are_denied(self):

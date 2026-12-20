@@ -7,7 +7,7 @@ import re
 
 from codec_protocol import ProbeProtocolError, decode_response, digest
 from prepare_wasm_readers import ASSETS
-from probe_staging import approved_directory, staging_directory
+from probe_staging import approved_directory, isolation_root, staging_directory
 from windows_job_probe import JobFailure, run_job
 
 from jarvis.file_documents import FileObservationError, LocalStructuredPreview, SelectedFile, SourceValue, read_selected_bytes
@@ -46,10 +46,11 @@ def _verified_module(root, kind):
     return module
 
 
-def _preview_rows(node, assets, kind, data, selector, *, query=None):
+def _preview_rows(node, assets, kind, data, selector, *, query=None,
+                  appcontainer_profile=None, approved_root=None):
     try:
-        module = _verified_module(assets, kind)
-        with staging_directory() as root:
+        with staging_directory(appcontainer_profile, approved_root) as root:
+            module = _verified_module(assets, kind)
             (root / "input.bin").write_bytes(data)
             (root / (kind + ".wasm")).write_bytes(module)
             parser = {"pdf": "probe_pdfium_wasm.cjs", "xlsx": "probe_xlsx_wasm.cjs",
@@ -64,7 +65,8 @@ def _preview_rows(node, assets, kind, data, selector, *, query=None):
                     f"--allow-fs-write={root / 'preview.json'}", str(readable[0]),
                     "pdf-search" if query is not None else kind, *selector)
             if run_job(node, args, cwd=root,
-                       memory_bytes=192 * 1024 * 1024, timeout_ms=3000, fresh_environment=True) != 0:
+                       memory_bytes=192 * 1024 * 1024, timeout_ms=3000, fresh_environment=True,
+                       appcontainer_profile=appcontainer_profile) != 0:
                 raise FileObservationError("preview_child_failed")
             output = observe_read_candidate(root / "preview.json")
             receipt = read_selected_bytes(output, byte_budget=OUTPUT_BUDGET)
@@ -90,7 +92,7 @@ class PdfFixtureSearchResult:
     more_matches: bool
 
 
-def search_pdf_fixture(node, assets, selection, query):
+def search_pdf_fixture(node, assets, selection, query, *, appcontainer_profile=None, approved_root=None):
     """Search one explicitly selected PDF fixture without changing the normal preview path."""
     node, assets = _fixture_runtime(node, assets)
     if not isinstance(selection, SelectedFile) or selection.path.suffix.casefold() != ".pdf":
@@ -99,7 +101,8 @@ def search_pdf_fixture(node, assets, selection, query):
         raise FileObservationError("invalid_pdf_search_query")
     encoded_query = query.strip().encode("utf-8")
     data = read_selected_bytes(selection, byte_budget=PDF_SEARCH_INPUT_BUDGET)
-    rows, flags = _preview_rows(node, assets, "pdf", data, (), query=encoded_query)
+    rows, flags = _preview_rows(node, assets, "pdf", data, (), query=encoded_query,
+                                appcontainer_profile=appcontainer_profile, approved_root=approved_root)
     if (len(flags) not in (3, 4) or flags[0] != f"query:{digest(encoded_query)}"
             or not re.fullmatch(r"pages:[1-9][0-9]?", flags[1])
             or not re.fullmatch(r"unsearched:(?:0|[1-9][0-9]?)", flags[2])
@@ -122,9 +125,13 @@ def search_pdf_fixture(node, assets, selection, query):
     return PdfFixtureSearchResult(tuple(SourceValue(**row) for row in rows), count, unsearched, len(flags) == 4)
 
 
-def synthetic_preview(node, assets, *, pdf_page, xlsx_sheet, xlsx_range, include_docx=False, pdf_ocr=None):
+def synthetic_preview(node, assets, *, pdf_page, xlsx_sheet, xlsx_range, include_docx=False, pdf_ocr=None,
+                      appcontainer_profile=None, approved_root=None):
     """Build a reader for generated fixtures, never load it at normal startup."""
     node, assets = _fixture_runtime(node, assets)
+    isolation_root(appcontainer_profile, approved_root)
+    if appcontainer_profile is not None and pdf_ocr is not None:
+        raise ValueError("separate_ocr_isolation_acceptance_required")
     if type(include_docx) is not bool:
         raise ValueError("explicit_docx_fixture_flag_required")
     if pdf_ocr is not None and not callable(pdf_ocr):
@@ -154,7 +161,9 @@ def synthetic_preview(node, assets, *, pdf_page, xlsx_sheet, xlsx_range, include
             kind, selector, allowed = "docx", (), None
         else:
             raise FileObservationError("unsupported_preview_format")
-        rows, limitations = _preview_rows(node, assets, kind, data, selector)
+        rows, limitations = _preview_rows(node, assets, kind, data, selector,
+                                          appcontainer_profile=appcontainer_profile,
+                                          approved_root=approved_root)
         if kind == "docx":
             valid = all(row["kind"] == "text" and DOCX_LOCATION.fullmatch(row["location"]) for row in rows)
         else:
@@ -175,7 +184,8 @@ def synthetic_preview(node, assets, *, pdf_page, xlsx_sheet, xlsx_range, include
         return tuple(SourceValue(**row) for row in rows)
 
     def render_pdf_search(selection, query):
-        result = search_pdf_fixture(node, assets, selection, query)
+        result = search_pdf_fixture(node, assets, selection, query,
+                                    appcontainer_profile=appcontainer_profile, approved_root=approved_root)
         count = len(result.matches)
         header = (f"En az {count}" if result.more_matches else str(count)) + " e\u015fle\u015fen sayfa"
         coverage = f"{result.page_count - result.unsearched_pages}/{result.page_count} sayfa tarand\u0131"
