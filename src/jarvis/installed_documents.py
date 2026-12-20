@@ -2,6 +2,7 @@
 from hashlib import sha256
 from importlib import import_module
 from io import BytesIO
+import os
 from pathlib import Path
 from stat import S_ISDIR, S_ISREG
 import sys
@@ -43,6 +44,41 @@ def _plain(path, predicate):
     return predicate(info.st_mode) and not getattr(info, "st_file_attributes", 0) & 0x400
 
 
+def _verified_component(path, expected, maximum, *, exact_size=None):
+    try:
+        if not _plain(path, S_ISREG):
+            return False
+        digest = sha256()
+        with path.open("rb") as stream:
+            size = os.fstat(stream.fileno()).st_size
+            if not 0 < size <= maximum or (exact_size is not None and size != exact_size):
+                return False
+            remaining = size
+            while remaining:
+                block = stream.read(min(remaining, 1024**2))
+                if not block:
+                    return False
+                digest.update(block)
+                remaining -= len(block)
+            return not stream.read(1) and digest.hexdigest() == expected
+    except OSError:
+        return False
+
+
+def _optional_office(slot):
+    # Pin and limits come from the already verified bridge, never from the profile.
+    office = import_module("office_pdf_component")
+    path = slot / office.ARCHIVE
+    if not _verified_component(path, office.ARCHIVE_PIN, office.ARCHIVE_SIZE, exact_size=office.ARCHIVE_SIZE):
+        return {}
+    if office.RUNTIME:
+        windows = os.environ.get("SystemRoot")
+        if not windows or not all(_verified_component(Path(windows) / "System32" / name, pin, 2 * 1024**2)
+                                  for name, pin in office.RUNTIME.items()):
+            return {}
+    return {"office_archive": path}
+
+
 def installed_document_runner(slot):
     """Return the installed bridge only when its exact trusted archive is present."""
     bridge, guest = slot / "bridge.zip", slot / "guest"
@@ -77,6 +113,7 @@ def installed_document_runner(slot):
             try:
                 runner = import_module("run_document_desktop").document_desktop(
                     cli, guest, expected_digest=GUEST_SHA256, editable_pdf=True,
+                    **(_optional_office(slot) if "office_pdf_component" in module_names else {}),
                 )
                 return runner(root, session)
             finally:

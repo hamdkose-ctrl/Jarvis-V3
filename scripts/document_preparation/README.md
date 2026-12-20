@@ -318,8 +318,14 @@ normal document path. This is developer preparation, not release authorization.
 
 ### Optional Office PDF conversion
 
-Pass an explicit local Office archive to the developer desktop runner with
-`office_archive=Path(...)`. The separate verified LibreOffice fixture is not
+In a separately provisioned test profile, standard desktop startup checks
+`documents/bridge.zip` and `documents/guest` against the fixed reviewed
+`ab6a021` artifacts. An optional `documents/writer-engine.zip` enables
+Office-to-PDF only after its identity and local runtime files are verified.
+A missing or mismatched Office archive does not disable the other readers.
+The developer runner can also take `office_archive=Path(...)` explicitly.
+
+The separate verified LibreOffice fixture is not
 included in the reader bundle. With no archive, Word/Excel PDF options stay
 off. Nothing downloads or installs automatically. The runner verifies and
 copies the pinned 26.8.3 archive and the expected local Microsoft runtime into
@@ -328,5 +334,5 @@ on its first Office conversion and reuses it until that guest closes.
 
 The trial supports DOCX and XLSX only. Its Office preflight rejects external
 relationships and active/embedded packages; unknown or mismatched components
-are refused. The normal launcher is unchanged and this procedure does not
-authorize redistributing the engine or runtime.
+are refused. No normal profile is provisioned automatically; this procedure
+does not authorize redistributing the engine or runtime.
