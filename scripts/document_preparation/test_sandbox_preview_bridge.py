@@ -138,12 +138,13 @@ _KEYS = ("BRIDGE_WSB", "BRIDGE_ID", "BRIDGE_IN", "BRIDGE_OUT", "BRIDGE_FIXTURES"
 
 
 class SandboxDesktopScenario:
-    def exercise_jarvis_screen(self, fixture_dir, *, search_first=False):
+    def exercise_jarvis_screen(self, fixture_dir, *, search_first=False, ready_tools=False):
         import tkinter as tk
         from tkinter import filedialog, simpledialog
 
         sources = [fixture_dir / ("test." + ext) for ext in ("pdf", "docx", "xlsx")]
-        expectations = ("page:1:", "page:2:", "body:block:1:paragraph:", "Energy!D7: 137", "Energy!D8: 246")
+        word_label = "Word metni:" if ready_tools else "body:block:1:paragraph:"
+        expectations = ("page:1:", "page:2:", word_label, "Energy!D7: 137", "Energy!D8: 246")
         reads = len(expectations)
         originals = [digest(path.read_bytes()) for path in sources]
         with tempfile.TemporaryDirectory(prefix="Jarvis15-SandboxUI-") as tmp:
@@ -169,7 +170,7 @@ class SandboxDesktopScenario:
             session = None
             state, errors = 0, []
             reader = self.preview_reader(lambda path: tk_fixture_target(root, path))
-            deadline = perf_counter() + 50
+            deadline = perf_counter() + (75 if ready_tools else 50)
 
             def poll():
                 nonlocal state, search_started, search_finished
@@ -219,7 +220,8 @@ class SandboxDesktopScenario:
                 return session
 
             with (patch.object(tk, "Tk", return_value=root),
-                  patch.object(sys, "argv", ["jarvis", "--desktop", "--local-only"]),
+                  patch.object(sys, "argv", ["jarvis", "--desktop"] if ready_tools
+                               else ["jarvis", "--desktop", "--local-only"]),
                   patch("jarvis.__main__.development_profile", return_value=profile),
                   patch("jarvis.desktop_session.DesktopSession", side_effect=desktop_for_test) as desktop,
                   patch.object(filedialog, "askopenfilename", side_effect=list(map(str, paths))),
@@ -281,7 +283,8 @@ class OwnedSandboxDesktopTests(SandboxDesktopScenario, unittest.TestCase):
                 return reader
 
             self.preview_reader = preview_reader
-            self.exercise_jarvis_screen(Path(os.environ["BRIDGE_FIXTURES"]), search_first=True)
+            self.exercise_jarvis_screen(Path(os.environ["BRIDGE_FIXTURES"]), search_first=True,
+                                        ready_tools=os.environ.get("OWNED_READY_TOOLS") == "1")
             self.assertEqual(len(_listing(cli)), 1)
         self.assertEqual(_listing(cli), set())
         print(f"On-demand Sandbox desktop scenario: {perf_counter()-started:.2f}s through close", flush=True)
