@@ -105,3 +105,65 @@ class DesktopExportTests(unittest.TestCase):
             self.assertNotIn(str(root), output.getvalue())
             self.assertFalse(target.exists())
             self.assertEqual(source.read_bytes(), raw)
+
+
+    def test_word_pdf_defers_until_worker_and_reopens_exact_bytes(self):
+        from jarvis.document_conversion import reopen_selected_export
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            src, target = root / "fixture.docx", root / "fixture.pdf"
+            raw = b"PK\x03\x04synthetic selected document"
+            src.write_bytes(raw)
+            occupied = root / "occupied.pdf"
+            occupied.write_bytes(b"keep")
+            pdf = b"%PDF-1.7\nsynthetic adapter output\n%%EOF\n"
+            engine = Mock(return_value=pdf)
+            normal = DesktopSession(Mock(), word_pdf_converter=engine)
+            self.assertIsNone(normal._observe_document_export(src, word_pdf=True))
+            test = DesktopSession(Mock(), experimental_exports=True, word_pdf_converter=engine)
+            self.assertIsNone(test._observe_document_export(src))
+            choice, suffix = test._observe_document_export(src, word_pdf=True)
+            self.assertEqual(suffix, ".pdf")
+            self.assertFalse(test._submit_document_export(choice, root / "wrong.txt"))
+            self.assertFalse(test._submit_document_export(choice, occupied))
+            engine.assert_not_called()
+            saved = []
+            test.verified_document_export = lambda result, **_: saved.append(result)
+            profile = ProfilePaths(root / "profile")
+            cid = Memory(profile).create_conversation(datetime.now(timezone.utc))
+
+            def configure(origin, *unused):
+                test._text_origin = origin
+                self.assertTrue(test._submit_document_export(choice, target))
+                engine.assert_not_called()
+                test._requests.put(None)
+
+            test.configure = configure
+            with redirect_stdout(StringIO()), patch("jarvis.__main__.brain_decide") as brain:
+                self.assertEqual(text_session(profile, time.perf_counter(), hub=None, desktop=test,
+                                              conversation_id=cid), 0)
+            brain.assert_not_called()
+            engine.assert_called_once_with(raw)
+            self.assertEqual(reopen_selected_export(saved[0]), pdf)
+            self.assertEqual(src.read_bytes(), raw)
+            self.assertEqual(occupied.read_bytes(), b"keep")
+
+    def test_word_pdf_invalid_result_and_changed_source(self):
+        from jarvis.document_conversion import prepare_selected_export, save_selected_export
+        from jarvis.file_documents import FileObservationError
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            src = root / "fixture.docx"
+            src.write_bytes(b"PK\x03\x04fixture")
+            out = root / "out.pdf"
+            engine = Mock(return_value=b"%PDF-1.7\ntruncated")
+            test = DesktopSession(Mock(), experimental_exports=True, word_pdf_converter=engine)
+            choice, _ = test._observe_document_export(src, word_pdf=True)
+            with self.assertRaisesRegex(FileObservationError, "invalid_word_pdf_output"):
+                prepare_selected_export(choice, out)
+            engine.return_value = b"%PDF-1.7\nsynthetic receipt\n%%EOF\n"
+            prepared = prepare_selected_export(choice, out)
+            src.write_bytes(b"PK\x03\x04replacement")
+            with self.assertRaises(FileObservationError):
+                save_selected_export(prepared, admit=Mock(return_value=True))
+            self.assertFalse(out.exists())

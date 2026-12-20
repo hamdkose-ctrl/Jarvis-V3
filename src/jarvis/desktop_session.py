@@ -16,7 +16,7 @@ from .file_changes import (FOLDER_PREVIEW_MAX_ENTRIES, FolderContentSearch, Fold
 from .file_documents import (FileObservationError, LocalStructuredPreview, SelectedFile, SelectedPdfSearch,
                              select_text_preview)
 from .file_changes import ContentIdentity
-from .document_conversion import (DocumentExportSelection, SelectedImagePdf, SelectedPdfPng, SelectedWorkbookCsv, bind_export_destination,
+from .document_conversion import (DocumentExportSelection, SelectedImagePdf, SelectedPdfPng, SelectedWordPdf, SelectedWorkbookCsv, bind_export_destination,
                                   export_suffix, select_image_pdf, select_pdf_png, select_workbook_csv)
 from .document_report import (CsvOperation, CsvReportInput, CsvReportSave, SavedCsvReport, select_csv_report,
                               select_csv_report_destination, select_workbook_comparison, WorkbookReportInput)
@@ -28,6 +28,7 @@ from .windows_worker import (FOREGROUND_FORM, FOREGROUND_SELECT, MENU_EXPAND, OP
                              RENAME_SELECTED_FILE, RESTORE_SELECTED_MOVE, SAVE_CSV_REPORT, SAVE_DOCUMENT_EXPORT, SAVE_NEW_TEXT,
                              SEARCH_FOLDER_CONTENT, WATCH_SELECTED_FOLDER, WINDOW_ACTIVATE, SavedTextPreview)
 from .voice_input import VoiceInputError, capture, open_microphone
+from .document_conversion import select_word_pdf
 from .workbook_conversion import csv_workbook_available
 
 
@@ -108,7 +109,7 @@ class DesktopTargetControl:
 class DesktopSession:
     def __init__(self, root, *, structured_preview: LocalStructuredPreview | None = None,
                  workbook_report_decoder=None, experimental_exports=False, experimental_pdf_png=False,
-                 experimental_image_pdf=False):
+                 experimental_image_pdf=False, word_pdf_converter=None):
         self.root = root
         self._structured_preview = structured_preview
         self._experimental_exports = experimental_exports is True
@@ -116,6 +117,8 @@ class DesktopSession:
         self._workbook_report_decoder = workbook_report_decoder
         self._experimental_pdf_png = experimental_pdf_png and experimental_exports
         self._experimental_image_pdf = experimental_image_pdf and experimental_exports
+        self._word_pdf_converter = (word_pdf_converter if self._experimental_exports
+                                    and callable(word_pdf_converter) else None)
         self._requests = Queue()
         self._events = SimpleQueue()
         self._after_render = deque()
@@ -420,12 +423,16 @@ class DesktopSession:
         self._clear_csv_preview()
         return self._submit_document_read(paths, READ_CSV_REPORT, observe)
 
-    def _observe_document_export(self, path, *, sheet=None, png_page=None):
+    def _observe_document_export(self, path, *, sheet=None, png_page=None, word_pdf=False):
         if not path or not self._document_export_enabled or not self.local_effect_allowed():
             return None
         try:
             reader = self._structured_preview
-            if png_page is not None:
+            if word_pdf:
+                if word_pdf is not True or sheet is not None or png_page is not None or self._word_pdf_converter is None:
+                    return None
+                source = select_word_pdf(path, convert=self._word_pdf_converter)
+            elif png_page is not None:
                 render = getattr(reader, "pdf_raster", None)
                 if sheet is not None or not self._experimental_pdf_png or not callable(render):
                     return None
@@ -465,6 +472,8 @@ class DesktopSession:
             return False
         if isinstance(source, SelectedImagePdf) and (not self._experimental_image_pdf
                 or source.convert is not getattr(self._structured_preview, "image_pdf", None)):
+            return False
+        if isinstance(source, SelectedWordPdf) and source.convert is not self._word_pdf_converter:
             return False
         if isinstance(source, SelectedPdfPng) and (not self._experimental_pdf_png
                 or source.render is not getattr(self._structured_preview, "pdf_raster", None)):
@@ -751,6 +760,7 @@ class DesktopSession:
                 worksheet_csv_export=self._experimental_exports and self._workbook_report_decoder is not None,
                 pdf_png_export=self._experimental_pdf_png and callable(getattr(self._structured_preview, "pdf_raster", None)),
                 image_pdf_export=self._experimental_image_pdf and callable(getattr(self._structured_preview, "image_pdf", None)),
+                word_pdf_export=self._word_pdf_converter is not None,
                 search_selected_pdf=(self._submit_pdf_search if reader is not None and reader.pdf_search is not None
                                      and '.pdf' in suffixes else None),
                 open_saved_notepad=self._open_saved_notepad, preview_last_output=self._preview_last_output,

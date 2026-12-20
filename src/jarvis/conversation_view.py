@@ -154,7 +154,7 @@ class ConversationView:
                  read_selected_file: Callable[[str], bool] | None = None,
                  structured_file_suffixes: tuple[str, ...] = (), structured_export: bool = False,
                  worksheet_csv_export: bool = False, pdf_png_export: bool = False,
-                 image_pdf_export: bool = False, search_selected_pdf=None,
+                 image_pdf_export: bool = False, word_pdf_export: bool = False, search_selected_pdf=None,
                  list_selected_folder: Callable[[str], bool] | None = None,
                  open_saved_notepad: Callable[[], bool] | None = None,
                  preview_last_output: Callable[[], bool] | None = None,
@@ -307,6 +307,8 @@ class ConversationView:
                 pattern = ('*.csv ' + structured_patterns).rstrip() if structured_export else '*.csv'
                 if image_pdf_export:
                     pattern += ' *.png *.jpg *.jpeg'
+                if word_pdf_export and '*.docx' not in pattern.split():
+                    pattern += ' *.docx'
                 if worksheet_csv_export and '*.xlsx' not in pattern.split():
                     pattern += ' *.xlsx'
                 source_path = filedialog.askopenfilename(parent=self.frame, title="Dönüştürülecek belgeyi seç",
@@ -320,6 +322,17 @@ class ConversationView:
                     )
                     if sheet is None:
                         return
+                word_pdf = False
+                if word_pdf_export and Path(source_path).suffix.casefold() == ".docx":
+                    if '*.docx' not in structured_patterns.split():
+                        word_pdf = True
+                    else:
+                        word_pdf = messagebox.askyesnocancel(
+                            "Word d\u00f6n\u00fc\u015ft\u00fcr", "PDF i\u00e7in Evet, TXT i\u00e7in Hay\u0131r.",
+                            parent=self.frame,
+                        )
+                        if word_pdf is None:
+                            return
                 png_page = None
                 if pdf_png_export and Path(source_path).suffix.casefold() == ".pdf":
                     png = messagebox.askyesnocancel(
@@ -334,7 +347,9 @@ class ConversationView:
                         )
                         if png_page is None:
                             return
-                if png_page is not None:
+                if word_pdf:
+                    choice = select_document_export(source_path, word_pdf=True)
+                elif png_page is not None:
                     choice = select_document_export(source_path, png_page=png_page)
                 elif sheet:
                     choice = select_document_export(source_path, sheet=sheet)
