@@ -80,6 +80,31 @@ class SandboxWorkbookCellsTests(unittest.TestCase):
             with self.subTest(coordinates=coordinates), self.assertRaises(FileObservationError):
                 fixture_input_budget(fmt, coordinates)
 
+    def test_ready_workbook_result_preserves_exact_sheet_cell_and_text(self):
+        from sandbox_preview_bridge import _selected_workbook_cell
+
+        selector = {"sheet": "Energy", "range": (7, 4, 7, 4)}
+        rows = [
+            {"location": "sheet:1:Archive:D7", "text": "99", "kind": "number"},
+            {"location": "sheet:2:Energy:D6", "text": "decoy", "kind": "text"},
+            {"location": "sheet:2:Energy:D7", "text": "0012", "kind": "text"},
+        ]
+        self.assertEqual(_selected_workbook_cell(rows, selector),
+                         [{"location": "Energy!D7", "text": "0012", "kind": "text"}])
+        with self.assertRaisesRegex(FileObservationError, "workbook_cell_unavailable"):
+            _selected_workbook_cell(rows[:-1], selector)
+        with self.assertRaisesRegex(FileObservationError, "workbook_cell_unavailable"):
+            _selected_workbook_cell([*rows, rows[-1]], selector)
+
+    def test_ready_workbook_result_does_not_present_a_formula_as_its_value(self):
+        from sandbox_preview_bridge import _selected_workbook_cell
+
+        rows = [{"location": "sheet:1:Energy:D7:formula", "text": "=1+2", "kind": "formula"}]
+        cell, = _selected_workbook_cell(rows, {"sheet": "Energy", "range": [7, 4, 7, 4]})
+        self.assertEqual(cell["location"], "Energy!D7")
+        self.assertEqual(cell["kind"], "formula")
+        self.assertIn("=1+2", cell["text"])
+
     def test_workbook_receipt_cannot_be_used_for_cell_preview(self):
         from sandbox_preview_bridge import parse_workbook_receipt
         src = b"source"

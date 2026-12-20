@@ -16,7 +16,7 @@ from uuid import UUID, uuid4
 
 from codec_protocol import decode_raster_response, decode_response, digest, encode_response
 from probe_staging import approved_directory
-from wasm_preview_session import (PDF_SEARCH_INPUT_BUDGET, parse_pdf_search_result,
+from wasm_preview_session import (PDF_SEARCH_INPUT_BUDGET, _column_label, parse_pdf_search_result,
                                   pdf_search_query_bytes, render_pdf_search_result)
 from jarvis.document_conversion import PDF_PNG_MAX_BYTES, PDF_PNG_MAX_PIXELS, PDF_PNG_SOURCE_MAX_BYTES
 from jarvis.file_documents import FileObservationError, LocalStructuredPreview, SourceValue, read_selected_bytes
@@ -334,6 +334,29 @@ def _workbook_cells(lab, data):
     return result["values"], ["workbook_cells"]
 
 
+def _selected_workbook_cell(rows, selector):
+    area, sheet = selector.get("range"), selector.get("sheet")
+    if (set(selector) != {"sheet", "range"} or not isinstance(sheet, str)
+            or not 1 <= len(sheet) <= 31 or not sheet.isprintable()
+            or not isinstance(area, (list, tuple)) or len(area) != 4
+            or any(type(n) is not int for n in area)
+            or area[:2] != area[2:] or not 1 <= area[0] <= 1048576 or not 1 <= area[1] <= 16384):
+        raise FileObservationError("sandbox_document_target_required")
+    cell = f"{_column_label(area[1])}{area[0]}"
+    reference = f"{sheet}:{cell}"
+    matches = []
+    for row in rows:
+        prefix, _, address = row["location"].partition(":")
+        number, _, address = address.partition(":")
+        suffix = ":formula" if row["kind"] == "formula" else ""
+        if prefix == "sheet" and number.isdecimal() and address == reference + suffix:
+            text = row["text"] if not suffix else f"{row['text']} (formül, hesaplanmadı)"
+            matches.append({"location": f"{sheet}!{cell}", "text": text, "kind": row["kind"]})
+    if len(matches) != 1:
+        raise FileObservationError("workbook_cell_unavailable")
+    return matches
+
+
 def guest(nonce):
     from wasm_preview_session import pdf_search_rows, synthetic_preview
 
@@ -361,14 +384,18 @@ def guest(nonce):
         raise ValueError("sandbox_source_mismatch")
     node = lab / "bin" / "node.exe"
     # Only privately pinned developer bundles containing the ready reader opt in.
-    use_docling = meta["suffix"] == ".docx" and (
-        lab / "scripts" / "document_preparation" / "docling_site").is_dir()
-    if not use_docling and digest(node.read_bytes()) != NODE_SHA:
+    use_ready_tools = (lab / "scripts" / "document_preparation" / "docling_site").is_dir()
+    use_docling = use_ready_tools and meta["suffix"] == ".docx"
+    use_openpyxl = use_ready_tools and meta["suffix"] == ".xlsx" and set(selector) == {"sheet", "range"}
+    if not (use_docling or use_openpyxl) and digest(node.read_bytes()) != NODE_SHA:
         raise ValueError("sandbox_node_changed")
     if use_docling:
         from docling_word_fixture import read_word
 
         rows, flags = read_word(lab, data)
+    elif use_openpyxl:
+        values, _ = _workbook_cells(lab, data)
+        rows, flags = _selected_workbook_cell(values, selector), []
     elif "query" in selector:
         rows, flags = pdf_search_rows(node, lab / "assets", data, selector["query"],
                                       appcontainer_profile="Jarvis.Readers.Fixture",

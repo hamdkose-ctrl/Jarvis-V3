@@ -7,6 +7,7 @@ mandatory. No runtime dispatch.
 import argparse
 from dataclasses import asdict
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -65,6 +66,12 @@ def child(root):
     raw = read_staged_input(root, "input.bin", expected_bytes=request["input_bytes"])
     if len(raw) != request["input_bytes"] or digest(raw) != request["source_sha256"]:
         raise ProbeProtocolError("staged_source_changed")
+    bundled_site = HERE / "docling_site"
+    if request["suffix"] == ".xlsx" and bundled_site.is_dir():
+        # Only the explicitly staged, verified developer bundle supplies this.
+        # The bundled numerical library may also be loaded indirectly by OpenPyXL.
+        os.environ["OPENBLAS_NUM_THREADS"] = "1"
+        sys.path.insert(0, str(bundled_site))
     values, limitations = decode_structured(raw, request["suffix"], limits)
     response = encode_response(request["source_sha256"], [asdict(v) for v in values],
                                list(limitations), output_budget=request["output_budget"])
