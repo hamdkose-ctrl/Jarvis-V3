@@ -14,7 +14,7 @@ import stat
 import sys
 
 from .file_documents import (FileObservationError, SelectedFile, TEXT_PREVIEW_MAX_BYTES, TEXT_PREVIEW_SUFFIXES, _checked_stat,
-                             inventory, read_selected_bytes, read_text_preview, select_file)
+                             inventory, read_selected_bytes, read_text_preview, select_file, valid_text_preview)
 
 
 class ChangeKind(StrEnum):
@@ -126,9 +126,17 @@ FOLDER_SEARCH_MAX_TOTAL_BYTES = FOLDER_PREVIEW_MAX_ENTRIES * TEXT_PREVIEW_MAX_BY
 
 
 @dataclass(frozen=True, slots=True)
+class TextMatch:
+    first_line: int
+    last_line: int
+    digest: str = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
 class ListedFile:
     folder: FolderIdentity = field(repr=False)
     file: SelectedFile = field(repr=False)
+    match: TextMatch | None = field(default=None, repr=False)
 
     @property
     def label(self):
@@ -137,6 +145,11 @@ class ListedFile:
     @property
     def preview_supported(self):
         return self.file.path.suffix.lower() in TEXT_PREVIEW_SUFFIXES
+
+    @property
+    def preview_available(self):
+        limit = TEXT_PREVIEW_MAX_BYTES if self.match is None else FOLDER_SEARCH_MAX_FILE_BYTES
+        return self.preview_supported and self.file.size <= limit
 
 
 @dataclass(slots=True)
@@ -150,9 +163,28 @@ def display_name(name):
     return "".join(ch if ch.isprintable() else f"\\u{ord(ch):04x}" for ch in name)
 
 
-def read_document_preview(selection, *, byte_budget=TEXT_PREVIEW_MAX_BYTES):
+def read_document_preview(selection):
     if not isinstance(selection, ListedFile):
-        return read_text_preview(selection, byte_budget=byte_budget)
+        return read_text_preview(selection)
+    match = selection.match
+    if match is None:
+        return _read_listed_document(selection, byte_budget=TEXT_PREVIEW_MAX_BYTES)
+
+    text = _read_listed_document(selection, byte_budget=FOLDER_SEARCH_MAX_FILE_BYTES)
+    if sha256(text.encode("utf-8")).hexdigest() != match.digest:
+        raise FileObservationError("selection_changed")
+    lines = text.splitlines()
+    first, last = match.first_line, match.last_line
+    if not 1 <= first <= last <= len(lines):
+        raise FileObservationError("selected_match_unavailable")
+    location = str(first) if first == last else f"{first}-{last}"
+    result = f"{selection.label} (sat\u0131r {location})\n" + "\n".join(lines[first - 1:last])
+    if not valid_text_preview(result):
+        raise FileObservationError("selected_match_preview_limit")
+    return result
+
+
+def _read_listed_document(selection, *, byte_budget):
     if selection.file.path.parent != selection.folder.path:
         raise FileObservationError("listed_file_outside_folder")
     if sys.platform == "win32":
@@ -207,10 +239,10 @@ def _selected_folder_inventory(folder):
     return checked_folder_inventory(folder)
 
 
-def _first_search_line(text, query, *, wrapped):
+def _first_search_span(text, query, *, wrapped):
     lines = text.splitlines()
     if not wrapped:
-        return next((number for number, line in enumerate(lines, 1)
+        return next(((number, number) for number, line in enumerate(lines, 1)
                      if query in local_search_key(line)), None)
 
     # Match literal text across adjacent non-empty lines of one plain-text
@@ -226,7 +258,9 @@ def _first_search_line(text, query, *, wrapped):
         elif parts:
             match = " ".join(parts).find(query)
             if match >= 0:
-                return origins[bisect_right(origins, (match, number)) - 1][1]
+                last_char = match + len(query) - 1
+                return (origins[bisect_right(origins, (match, number)) - 1][1],
+                        origins[bisect_right(origins, (last_char, number)) - 1][1])
             parts.clear()
             origins.clear()
             length = 0
@@ -249,17 +283,21 @@ def read_folder_search(request):
             continue
         remaining -= file.size
         try:
-            text = read_document_preview(selection, byte_budget=FOLDER_SEARCH_MAX_FILE_BYTES)
+            text = _read_listed_document(selection, byte_budget=FOLDER_SEARCH_MAX_FILE_BYTES)
         except FileObservationError as exc:
             if str(exc) == "selected_folder_changed":
                 raise
             skipped += 1
             continue
         read += 1
-        number = _first_search_line(text, request.query, wrapped=file.path.suffix.casefold() == ".txt")
-        if number is not None:
+        span = _first_search_span(text, request.query, wrapped=file.path.suffix.casefold() == ".txt")
+        if span is not None:
+            # Small hits use the existing full preview; large hits expose only verified matching lines.
+            if file.size > TEXT_PREVIEW_MAX_BYTES:
+                match = TextMatch(*span, sha256(text.encode("utf-8")).hexdigest())
+                selection = ListedFile(request.folder, file, match)
             entries.append(selection)
-            rows.append(f"{selection.label} (satır {number})")
+            rows.append(f"{selection.label} (satır {span[0]})")
     if select_folder_preview(request.folder.path) != request.folder:
         raise FileObservationError("selected_folder_changed")
     summary = f"{len(rows)} eşleşen dosya, {read} okunan dosya, {skipped} atlanan öğe."

@@ -685,14 +685,16 @@ class SelectedFileSessionTests(unittest.TestCase):
                         self.assertNotIn(b"evidence.txt", entry.read_bytes())
 
     def test_search_row_previews_only_the_current_verified_match(self):
-        for mode in ("valid", "replaced", "new_search", "large"):
+        for mode in ("valid", "replaced", "new_search", "large", "large_replaced"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory).resolve()
                 folder = root / "chosen"
                 folder.mkdir()
                 match = folder / "match.txt"
                 content = b"ORIGINAL_MATCH"
-                match.write_bytes((b"other\n" * 4000 if mode == "large" else b"") + content)
+                large = mode in ("large", "large_replaced")
+                match.write_bytes(b"unrelated\n" * 4000 + b"7.3 ORIGINAL_MATCH\n  continues here\nDO NOT SHOW"
+                                  if large else content)
                 (folder / "other.txt").write_bytes(b"UNRELATED")
                 session = DesktopSession(Mock())
                 preview = session.selected_file_result = Mock(wraps=session.selected_file_result)
@@ -714,16 +716,16 @@ class SelectedFileSessionTests(unittest.TestCase):
                             self.assertTrue(session._submit_folder_search(str(folder), "nonexistent"))
                             self.assertIsNone(session._folder_ticket)
                             return
-                        if mode == "replaced":
+                        if mode in ("replaced", "large_replaced"):
                             replacement = root / "other-version.txt"
                             replacement.write_bytes(b"REPLACED_MATCH")
                             replacement.replace(match)
-                        self.assertEqual(session._submit_inventory_row(ticket, 0), mode != "large")
+                        self.assertTrue(session._submit_inventory_row(ticket, 0))
                     session._requests.put(None)
 
                 def configure(origin, *_):
                     session._text_origin = origin
-                    self.assertTrue(session._submit_folder_search(str(folder), "original_match"))
+                    self.assertTrue(session._submit_folder_search(str(folder), "original_match continues" if large else "original_match"))
 
                 session.configure = configure
                 session.folder_search_result = search_result
@@ -732,7 +734,15 @@ class SelectedFileSessionTests(unittest.TestCase):
                                                   hub=None, desktop=session), 0)
                 brain.assert_not_called()
                 self.assertNotIn("ORIGINAL_MATCH", stdout.getvalue())
-                if mode in ("valid", "replaced"):
+                if mode == "large":
+                    preview.assert_called_once()
+                    text = preview.call_args.args[0]
+                    self.assertIn("4001", text)
+                    self.assertIn("4002", text)
+                    self.assertIn("7.3 ORIGINAL_MATCH\n  continues here", text)
+                    self.assertNotIn("DO NOT SHOW", text)
+                    self.assertNotIn("unrelated", text)
+                elif mode in ("valid", "replaced", "large_replaced"):
                     preview.assert_called_once_with(content.decode() if mode == "valid" else None)
                 else:
                     preview.assert_not_called()

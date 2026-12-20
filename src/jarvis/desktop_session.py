@@ -13,7 +13,7 @@ from .conversation_view import Activity, Control, ConversationView, Message, Sna
 from .file_changes import (FOLDER_PREVIEW_MAX_ENTRIES, FolderContentSearch, FolderIdentity, ListedFile, SelectedFileMove,
                            select_folder_preview, select_folder_search,
                            select_relocation_source)
-from .file_documents import (TEXT_PREVIEW_MAX_BYTES, FileObservationError, LocalStructuredPreview, SelectedFile, SelectedPdfSearch,
+from .file_documents import (FileObservationError, LocalStructuredPreview, SelectedFile, SelectedPdfSearch,
                              select_text_preview)
 from .file_changes import ContentIdentity
 from .document_conversion import DocumentExportSelection, bind_export_destination, export_suffix
@@ -356,16 +356,12 @@ class DesktopSession:
     def folder_watch_result(self, text):
         self._events.put(("folder_watch_result", text))
 
-    @staticmethod
-    def _can_preview_listed(entry):
-        return entry.preview_supported and entry.file.size <= TEXT_PREVIEW_MAX_BYTES
-
     def _show_inventory_files(self, entries):
         self._folder_ticket = ticket = object() if entries else None
         self._folder_entries = entries
         if self.view is not None:
             self.view.offer_inventory_files(tuple(entry.label for entry in entries),
-                                            tuple(self._can_preview_listed(entry) for entry in entries),
+                                            tuple(entry.preview_available for entry in entries),
                                             lambda index: self._submit_inventory_row(ticket, index))
 
     def _submit_inventory_row(self, ticket, index):
@@ -373,7 +369,7 @@ class DesktopSession:
                 or not 0 <= index < len(self._folder_entries)):
             return False
         selection = self._folder_entries[index]
-        if not self._can_preview_listed(selection):
+        if not selection.preview_available:
             return False
         return self._submit_control(READ_SELECTED_TEXT, lambda request: DesktopDocumentRead(request, selection))
 

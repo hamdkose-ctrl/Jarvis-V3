@@ -12,6 +12,8 @@
 
 ## Aktif kart - 15.1 Dosya ve Belge uzmanı (18 Aralık 2026, yerel aday)
 
+- 20 December, 15.1 large search matches now open the original matching lines only (including a clause wrapped across lines) through the same local preview. Rechecks the selected path, Windows native identity and matched text digest; the preview budget and normal small-file preview are unchanged. Windows session: lines 4001-4002 displayed, neighboring text omitted, replacement rejected, no model or external open. PDF/Word/Excel and network isolation remain outside this change.
+
 - 20 December, 15.1 search results now populate the existing local file picker with verified matches only. Selecting a row uses the same Core/Worker preview, rejects an edited or replaced source, and cannot use a previous search list after a new search is submitted. Files beyond the preview budget remain listed with their matching line but are not offered for preview. No auto-open, cloud model, new operation or release of structured readers. Windows session regressions cover match, replacement, superseded search and large input.
 
 - 20 December, 15.1 local folder content search: the old desktop preview cap skipped every UTF-8 text file above 16 KiB, including a generated clause at line 1601. Search now reads up to 128 KiB per file within the prior 1 MiB aggregate bound, still first level and at most 64 entries. Uses the same selected folder/file, native read and local Core/Worker chain; preview remains at 16 KiB, and results show only filenames and physical lines. Skipped or unreadable entries explicitly leave coverage incomplete. No parser, model, push or merge. Structured-document isolation and semantic search release remain open.
