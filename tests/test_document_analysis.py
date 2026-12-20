@@ -6,6 +6,7 @@ import unittest
 
 from jarvis.document_analysis import group_csv, literal_matches
 from jarvis.file_documents import read_documents, select_file
+from jarvis.document_report import CsvOperation, CsvReportRead, read_csv_report_preview, select_csv_report
 
 
 class DocumentAnalysisTests(unittest.TestCase):
@@ -81,6 +82,31 @@ class DocumentAnalysisTests(unittest.TestCase):
         self.assertEqual(result.failures[0].reason, "unreadable_text")
         with self.assertRaisesRegex(ValueError, "observed_documents_required"):
             literal_matches((), "ankara")
+
+    def test_header_only_reports_explain_no_data_and_cannot_be_saved(self):
+        paths = (self.root / "a.csv", self.root / "b.csv")
+        for path in paths:
+            path.write_bytes(b"team,amount\n")
+        for operation in CsvOperation:
+            with self.subTest(operation=operation):
+                fields = () if operation is CsvOperation.COMBINE else ("team", "amount")
+                binding = CsvReportRead(select_csv_report(paths, *fields, operation=operation))
+                preview = read_csv_report_preview(binding)
+                self.assertIn("geçerli veri satırı yok", preview)
+                self.assertIn("a.csv", preview)
+                self.assertIn("b.csv", preview)
+                self.assertIsNone(binding.preview)
+                self.assertFalse(tuple(self.root.glob("*.json")))
+
+    def test_matching_rows_can_still_be_saved_as_a_comparison(self):
+        paths = (self.root / "a.csv", self.root / "b.csv")
+        for path in paths:
+            path.write_bytes(b"team,amount\nA,2\n")
+        binding = CsvReportRead(select_csv_report(paths, "team", "amount", operation=CsvOperation.COMPARE))
+        preview = read_csv_report_preview(binding)
+        self.assertIn("Durum: Tam", preview)
+        self.assertIn("0 farklı değer grubu", preview)
+        self.assertIsNotNone(binding.preview)
 
     def test_empty_table_input_is_not_success(self):
         with self.assertRaisesRegex(ValueError, "observed_documents_required"):

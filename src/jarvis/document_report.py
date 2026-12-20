@@ -175,7 +175,11 @@ def read_csv_report_preview(binding):
     binding.preview = None
     selection = binding.selection
     report = _calculate_csv_report(selection)
-    lines = ["Durum: Tam" if report.complete else "Durum: Kısmi - bazı kaynaklar veya satırlar işlenemedi."]
+    has_rows = bool(report.rows if isinstance(report, CombinedCsv) else report.groups)
+    if not has_rows:
+        lines = ["Sonuç yok: geçerli veri satırı yok."]
+    else:
+        lines = ["Durum: Tam" if report.complete else "Durum: Kısmi - bazı kaynaklar veya satırlar işlenemedi."]
     if isinstance(report, KeyedComparison):
         lines.append(f"{len(report.conflicts)} farklı değer grubu. Sürüm seçilmedi; birim dönüşümü yapılmadı.")
     elif isinstance(report, CombinedCsv):
@@ -207,7 +211,7 @@ def read_csv_report_preview(binding):
     preview = "\n".join(lines)
     if not valid_text_preview(preview):
         raise FileObservationError("csv_report_preview_too_large")
-    if isinstance(report, CombinedCsv) and not report.rows:
+    if not has_rows:
         return preview
     try:
         payload = encode_report(report, byte_budget=CSV_REPORT_FILE_MAX_BYTES)
