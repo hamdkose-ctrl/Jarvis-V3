@@ -17,7 +17,8 @@ from xml.etree.ElementTree import Element, SubElement, tostring
 
 from jarvis.file_documents import FileObservationError
 from probe_staging import approved_directory
-from sandbox_preview_bridge import (FORMATS, NETWORK_OFF_GUARD, _invoke, fixture_input_budget,
+from sandbox_preview_bridge import (FORMATS, NETWORK_OFF_GUARD, SandboxNetworkIsolationLost,
+                                    _invoke, fixture_input_budget,
                                     fixture_preview, sandbox_fixture_transport)
 
 HERE = Path(__file__).resolve().parent
@@ -108,6 +109,8 @@ def _provision(cli, sandbox_id, outbox):
     outcome = _invoke(cli, ["exec", "--id", sandbox_id, "--run-as", "ExistingLogin",
                             "--command", _bootstrap_command(sandbox_id)], timeout=55)
     marker = outbox / "guest.json"
+    if type(outcome.get("ExitCode")) is int and outcome["ExitCode"] == 82:
+        raise SandboxNetworkIsolationLost("sandbox_network_not_isolated")
     if outcome.get("ExitCode") != 0 or not marker.is_file():
         error = outbox / "boot-error.txt"
         if error.is_file():
@@ -216,18 +219,20 @@ def _owned_sandbox_transport(cli, package, *, expected_digest):
 def lazy_sandbox_fixture_preview(cli, package, *, expected_digest, choose_target):
     """Keep one isolated test guest per document scope, not per selection."""
     lock = Lock()
-    closed = attempted = False
+    closed = attempted = network_refused = False
     transport = None
     stack = ExitStack()
 
     def decode(suffix, data, coordinates, location):
-        nonlocal attempted, transport
+        nonlocal attempted, network_refused, transport
         if ((suffix not in FORMATS and coordinates.get("image_pdf") is not True)
                 or type(data) is not bytes or not 1 <= len(data) <= fixture_input_budget(suffix, coordinates)):
             raise FileObservationError("invalid_sandbox_fixture_input")
         with lock:
             if closed:
                 raise FileObservationError("sandbox_preview_closed")
+            if network_refused:
+                raise SandboxNetworkIsolationLost("sandbox_network_not_isolated")
             if transport is None:
                 if attempted:
                     raise FileObservationError("sandbox_startup_failed")
@@ -236,11 +241,19 @@ def lazy_sandbox_fixture_preview(cli, package, *, expected_digest, choose_target
                     _, transport = stack.enter_context(_owned_sandbox_transport(
                         cli, package, expected_digest=expected_digest,
                     ))
+                except SandboxNetworkIsolationLost:
+                    network_refused = True
+                    raise
                 except FileObservationError:
                     raise
                 except (OSError, ValueError, subprocess.SubprocessError) as exc:
                     raise FileObservationError("sandbox_startup_failed") from exc
-            return transport(suffix, data, coordinates, location)
+            try:
+                return transport(suffix, data, coordinates, location)
+            except SandboxNetworkIsolationLost:
+                network_refused = True
+                stack.close()
+                raise
 
     try:
         yield fixture_preview(choose_target, decode)

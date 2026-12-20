@@ -47,6 +47,10 @@ try {
 """
 
 
+class SandboxNetworkIsolationLost(FileObservationError):
+    """Windows did not verify isolation; stop this document session."""
+
+
 def request_target(suffix, target):
     """Return only the requested coordinates and their original location."""
     if suffix == ".docx" and target is None:
@@ -221,7 +225,10 @@ def sandbox_fixture_transport(cli, sandbox_id, inbox, outbox):
                 outcome = _invoke(cli, ["exec", "--id", sandbox_id, "--run-as", "ExistingLogin",
                                         "--command", _guarded_guest_command(nonce)],
                                   timeout=32 if "query" in coordinates else 15)
-                if type(outcome.get("ExitCode")) is not int or outcome["ExitCode"] != 0:
+                code = outcome.get("ExitCode")
+                if type(code) is int and code == 82:
+                    raise SandboxNetworkIsolationLost("sandbox_network_not_isolated")
+                if type(code) is not int or code != 0:
                     raise FileObservationError("sandbox_fixture_failed")
                 raw = read_selected_bytes(observe_read_candidate(receipt), byte_budget=OUTPUT_LIMIT)
                 if "query" in coordinates:
@@ -256,6 +263,8 @@ def sandbox_fixture_transport(cli, sandbox_id, inbox, outbox):
                 if "workbook_cells" in coordinates:
                     return parse_workbook_receipt(raw, data, nonce)
                 return parse_receipt(raw, data, nonce, location=location)
+            except FileObservationError:
+                raise
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
                 raise FileObservationError("sandbox_fixture_failed") from exc
             finally:

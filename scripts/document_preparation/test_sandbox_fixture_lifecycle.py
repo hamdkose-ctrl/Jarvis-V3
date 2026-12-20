@@ -169,6 +169,50 @@ class LazySandboxPreviewTests(TestCase):
                 start.assert_called_once()
 
 
+    def test_lost_isolation_closes_owned_guest_and_never_retries(self):
+        from sandbox_preview_bridge import SandboxNetworkIsolationLost, sandbox_fixture_transport
+
+        identifier = "12345678-1234-4321-8899-0123456789ab"
+        events = []
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            inbox, output = root / "in", root / "out"
+            inbox.mkdir()
+            output.mkdir()
+            exe = root / "wsb.exe"
+
+            @contextmanager
+            def owned(*args, **kwargs):
+                try:
+                    yield identifier, sandbox_fixture_transport(exe, identifier, inbox, output)
+                finally:
+                    self.assertEqual(list(inbox.iterdir()), [])
+                    self.assertEqual(list(output.iterdir()), [])
+                    events.append("stopped")
+
+            def invoke(_cli, args, **options):
+                if args == ["list"]:
+                    return {"WindowsSandboxEnvironments": [{"Id": identifier}]}
+                self.assertEqual(args[:3], ["exec", "--id", identifier])
+                self.assertEqual(len(tuple(inbox.glob("*.bin"))), 1)
+                events.append("network_guard_refused")
+                return {"ExitCode": 82}
+
+            with (patch("sandbox_preview_bridge.sys.platform", "win32"),
+                  patch("sandbox_preview_bridge._invoke", side_effect=invoke) as command,
+                  patch("sandbox_fixture_lifecycle._owned_sandbox_transport", side_effect=owned) as start,
+                  lazy_sandbox_fixture_preview(exe, root, expected_digest="pin", choose_target=lambda _: 2) as reader):
+                decode = reader.bind_target(Path("report.pdf"))
+                with self.assertRaises(SandboxNetworkIsolationLost):
+                    decode(".pdf", b"synthetic PDF")
+                self.assertEqual(events, ["network_guard_refused", "stopped"])
+                with self.assertRaises(SandboxNetworkIsolationLost):
+                    decode(".pdf", b"new synthetic PDF")
+                self.assertEqual(command.call_count, 2)
+                start.assert_called_once()
+            self.assertEqual(events, ["network_guard_refused", "stopped"])
+
+
 class SandboxNetworkGuardTests(TestCase):
     @skipUnless(sys.platform == "win32", "fixed Windows PowerShell network guard")
     def test_blocks_each_network_condition_and_query_failure(self):
