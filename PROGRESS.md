@@ -1035,3 +1035,7 @@ AGENTS.md protokolü geçerli. Yeni ajan gerçek main/PR/HEAD ve kanıtı kontro
 
 - The existing provider hub can rank already observed excerpts via one explicitly selected local research route, with no remote fallback. Only the query and bounded excerpts are sent, not paths or filenames. Output must name valid observations and exact quotations, and is rechecked against source identities. Invalid output is not reported as no match.
 - 49/49 focused Windows tests with the documents extra; provider responses were simulated. Folder-wide discovery and normal input integration, live model quality, summaries, translation, and Windows release acceptance remain open. No push or merge.
+### 2026-12-20: live local ranking diagnostic (source 0c7fa01)
+
+- Existing Qwen2.5-Coder 7B via a temporary offline Ollama lab adapter, current Jarvis ProviderHub and exact-quote binding, generated text only. Strict score 3/5: correct English evidence for Turkish grid consumption and solar production, and no verified match for natural gas. It returned no candidate for a foundation-waterproofing question with a basement exterior membrane excerpt (the subject equivalence is debatable). The clear failure: it also recommended solar production after an explicit exclusion.
+- Cold 6.47 s, warm 0.38–1.67 s. Synthetic sources unchanged and owned local server stopped. Do not promote this model to the default ranker on this evidence. Developer diagnostic only, not Windows Sandbox isolation, production adapter, UI acceptance, or CI. No push or merge.
