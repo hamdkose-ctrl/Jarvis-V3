@@ -167,17 +167,20 @@ async def rank_local_candidates(hub, profile, request, *, route, candidates):
     return await _local_excerpt_request(hub, profile, request, route=route, candidates=candidates, summary=False)
 
 
-async def summarize_local_document(hub, profile, request, *, route, candidates):
+async def summarize_local_document(hub, profile, request, *, route, candidates, focus=""):
     """Return source excerpts, not generated claims or a full-document guarantee."""
-    if type(candidates) is not SearchCandidates or len(candidates.sources) != 1:
+    if (type(candidates) is not SearchCandidates or len(candidates.sources) != 1
+            or type(focus) is not str or len(focus) > 500
+            or (focus and (request.source is not RequestSource.UI or not focus.isprintable()))):
         return None
-    return await _local_excerpt_request(hub, profile, request, route=route, candidates=candidates, summary=True)
+    return await _local_excerpt_request(hub, profile, request, route=route, candidates=candidates,
+                                        summary=True, focus=focus.strip())
 
 
-async def _local_excerpt_request(hub, profile, request, *, route, candidates, summary):
+async def _local_excerpt_request(hub, profile, request, *, route, candidates, summary, focus=""):
     query = request.text
     if summary and request.source is RequestSource.UI and request.ui is not None:
-        query = "Seçili bölümün önemli koşullarını özgün alıntılarla özetle."
+        query = focus or "Seçili bölümün önemli koşullarını özgün alıntılarla özetle."
     if (type(candidates) is not SearchCandidates or not isinstance(route, ModelRoute)
             or route.access is not ModelAccess.LOCAL
             or not (request.source is RequestSource.TEXT or (summary and request.source is RequestSource.UI))

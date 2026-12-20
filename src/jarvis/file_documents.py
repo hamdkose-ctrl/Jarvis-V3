@@ -192,6 +192,7 @@ class SelectedPdfSearch:
 @dataclass(slots=True)
 class SelectedSummaryPreview:
     selection: "SelectedStructuredPreview" = field(repr=False)
+    focus: str = field(default="", repr=False)
     observed: "DocumentRead | None" = field(default=None, init=False, repr=False)
 
     def read(self):

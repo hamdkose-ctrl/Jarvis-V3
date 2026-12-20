@@ -45,7 +45,7 @@ class SelectedFileSessionTests(unittest.TestCase):
 
                 def configure(origin, *_):
                     session._text_origin = origin
-                    self.assertTrue(session._submit_document_summary(path))
+                    self.assertTrue(session._submit_document_summary(path, focus='Yalıtım ölçüsünü göster.'))
                     session._requests.put(None)
 
                 session.configure = configure
@@ -57,6 +57,8 @@ class SelectedFileSessionTests(unittest.TestCase):
                 if access is ModelAccess.LOCAL:
                     decode.assert_called_once()
                     self.assertEqual(len(calls), 1)
+                    self.assertIn('Yalıtım ölçüsünü göster.', calls[0].messages[1].text)
+                    self.assertIsNone(calls[0].request.text)
                     self.assertIn("Sayfa 2: 15 cm", result.call_args.args[0])
                 else:
                     decode.assert_not_called()

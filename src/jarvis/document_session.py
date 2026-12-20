@@ -38,7 +38,8 @@ def _document_summary(desktop, selection, request, hub, route, profile):
     try:
         observed = selection.observed
         candidates = search_candidates(select_folder_preview(observed.source.path.parent), (observed,))
-        result = run(summarize_local_document(hub, profile, request, route=route, candidates=candidates))
+        result = run(summarize_local_document(hub, profile, request, route=route, candidates=candidates,
+                                              focus=selection.focus))
     except FileObservationError:
         result = None
     if result is None or not result.matches or not desktop.local_effect_allowed():

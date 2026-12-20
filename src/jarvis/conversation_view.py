@@ -289,7 +289,7 @@ class ConversationView:
             self.selected_file.state(["disabled"])
         self.document_summary = None
         if summarize_document is not None:
-            from tkinter import filedialog
+            from tkinter import filedialog, simpledialog
 
             def choose_summary():
                 patterns = " ".join("*" + suffix for suffix in structured_file_suffixes
@@ -297,7 +297,11 @@ class ConversationView:
                 path = filedialog.askopenfilename(parent=self.frame, title="Özetlenecek belgeyi seç",
                                                   filetypes=[("PDF ve Word", patterns)])
                 if path:
-                    summarize_document(path)
+                    focus = simpledialog.askstring(
+                        "Kaynaklı özet", "Neye odaklanayım? Genel özet için boş bırak.", parent=self.frame,
+                    )
+                    if focus is not None:
+                        summarize_document(path, focus=focus)
 
             self.document_summary = ttk.Button(documents, text="Kaynaklı özet", command=choose_summary)
             self.document_summary.pack(side="left", padx=(0, 6))
