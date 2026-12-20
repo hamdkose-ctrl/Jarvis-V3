@@ -140,7 +140,7 @@ _KEYS = ("BRIDGE_WSB", "BRIDGE_ID", "BRIDGE_IN", "BRIDGE_OUT", "BRIDGE_FIXTURES"
 class SandboxDesktopScenario:
     def exercise_jarvis_screen(self, fixture_dir, *, search_first=False, ready_tools=False, desktop_runner=None):
         import tkinter as tk
-        from tkinter import filedialog, simpledialog
+        from tkinter import filedialog, messagebox, simpledialog
 
         sources = [fixture_dir / ("test." + ext) for ext in ("pdf", "docx", "xlsx")]
         word_label = "Word metni:" if ready_tools else "body:block:1:paragraph:"
@@ -233,6 +233,7 @@ class SandboxDesktopScenario:
                   patch.object(simpledialog, "askinteger", side_effect=[1, 2, 2]) as page,
                   patch.object(simpledialog, "askstring", side_effect=(["15 cm"] if search_first else []) + ["Energy!D7", "Energy!D8"]) as cell,
                   patch.object(filedialog, "asksaveasfilename", return_value=str(output)),
+                  patch.object(messagebox, "askyesnocancel", return_value=False),
                   patch("jarvis.__main__.brain_decide") as brain):
                 code = main(desktop_runner=desktop_runner)
             desktop.assert_called_once()

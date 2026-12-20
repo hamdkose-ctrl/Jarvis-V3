@@ -19,6 +19,10 @@ def document_desktop(cli, package, *, expected_digest):
             cli, package, expected_digest=expected_digest,
             choose_target=lambda path: tk_fixture_target(root, path),
         ) as reader:
-            return DesktopSession(root, structured_preview=reader, experimental_exports=True).run(session)
+            return DesktopSession(
+                root, structured_preview=reader, experimental_exports=True,
+                workbook_report_decoder=reader.workbook_cells,
+                experimental_pdf_png=True, experimental_image_pdf=True,
+            ).run(session)
 
     return run

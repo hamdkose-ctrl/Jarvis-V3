@@ -12,6 +12,7 @@ class DocumentDesktopEntryTests(TestCase):
         cli = Path("C:/Windows/System32/wsb.exe")
         package = Path("C:/fixture/package")
         fingerprint = "a" * 64
+        reader.workbook_cells = Mock()
 
         @contextmanager
         def lazy(actual_cli, actual_package, *, expected_digest, choose_target):
@@ -34,7 +35,10 @@ class DocumentDesktopEntryTests(TestCase):
             runner = document_desktop(cli, package, expected_digest=fingerprint)
             self.assertEqual(events, [])
             self.assertEqual(runner(root, Mock()), 17)
-        factory.assert_called_once_with(root, structured_preview=reader, experimental_exports=True)
+        factory.assert_called_once_with(
+            root, structured_preview=reader, experimental_exports=True, workbook_report_decoder=reader.workbook_cells,
+            experimental_pdf_png=True, experimental_image_pdf=True,
+        )
         self.assertEqual(events, ["reader", "desktop", "closed"])
 
     def test_unpinned_request_is_rejected_before_desktop(self):

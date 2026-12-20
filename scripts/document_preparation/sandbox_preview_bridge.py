@@ -444,7 +444,8 @@ def guest(nonce):
             path = work / "selected.pdf"
             with path.open("xb") as stream:
                 stream.write(data)
-            raster = probe_raster(observe_read_candidate(path), page=page, dpi=144,
+            # 144 DPI would put even a standard A4 page over the fixed 2M pixel budget.
+            raster = probe_raster(observe_read_candidate(path), page=page, dpi=140,
                                   input_budget=PDF_PNG_SOURCE_MAX_BYTES, pixel_budget=PDF_PNG_MAX_PIXELS,
                                   png_budget=PDF_PNG_MAX_BYTES, memory_bytes=512 * 1024 * 1024,
                                   timeout_ms=5000, appcontainer_profile=profile, approved_root=approved)
