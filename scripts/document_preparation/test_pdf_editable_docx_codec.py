@@ -36,4 +36,3 @@ class PdfEditableGuardTests(unittest.TestCase):
 
     def test_plain_paragraph_remains_editable_content(self):
         self.assertEqual(_page_blocks(self.page), (("paragraph", "AB"),))
-
