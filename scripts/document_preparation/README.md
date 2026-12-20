@@ -267,6 +267,7 @@ For the 615-file package accepted with the local integrity gate:
 
 The six matched files are staged alongside a SHA-256 inventory, not inside the
 verified fixture. The running package, runtime pins, default launch, and Windows
-settings are unchanged. This is not a complete release notice set. Next: verify
-the source-built Word binary in the real offline Sandbox before changing the
-Word pin; reconcile remaining bundled runtime notices before release.
+settings are unchanged. This is not a complete release notice set. The source-built Word candidate passed the real offline Sandbox desktop test
+from an isolated copy with only that binary and its package-local pin replaced.
+All 137 candidate notices matched their manifest. The ordinary fixture pin is
+unchanged. Reconcile the remaining bundled runtime notices before release.
