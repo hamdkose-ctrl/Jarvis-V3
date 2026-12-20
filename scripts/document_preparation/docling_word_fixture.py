@@ -1,5 +1,6 @@
 """Explicit developer-only DOCX adapter. Docling owns document parsing."""
 from io import BytesIO
+import os
 from pathlib import Path
 import sys
 
@@ -50,6 +51,8 @@ def _child(expected_bytes):
     root = Path.cwd()
     raw = read_staged_input(root, "input.bin", expected_bytes=expected_bytes)
     _office_preflight(raw, StructuredLimits(4_000_000, 512, 32, TEXT_LIMIT, 1))
+    # OpenBLAS must not fan out during the bounded AppContainer startup.
+    os.environ["OPENBLAS_NUM_THREADS"] = "1"
     sys.path.insert(0, str(Path(__file__).with_name("docling_site")))
     from docling.datamodel.base_models import InputFormat
     from docling.datamodel.document import DocumentStream
