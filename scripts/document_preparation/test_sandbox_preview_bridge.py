@@ -1,18 +1,17 @@
 """Opt-in Windows desktop acceptance for the network-off fixture bridge."""
 from dataclasses import replace
-from datetime import datetime, timezone
 import os
 from pathlib import Path
+import sys
 import tempfile
 from time import perf_counter
 import unittest
 from unittest.mock import patch
 
 from codec_protocol import ProbeProtocolError, digest, encode_response
-from jarvis.__main__ import text_session
+from jarvis.__main__ import main
 from jarvis.desktop_session import DesktopSession
 from jarvis.file_documents import FileObservationError
-from jarvis.memory import Memory
 from jarvis.paths import ProfilePaths
 from sandbox_fixture_lifecycle import _listing, owned_sandbox_fixture_preview
 from sandbox_preview_bridge import PROOF, parse_receipt, sandbox_fixture_preview
@@ -34,7 +33,8 @@ _KEYS = ("BRIDGE_WSB", "BRIDGE_ID", "BRIDGE_IN", "BRIDGE_OUT", "BRIDGE_FIXTURES"
 
 class SandboxDesktopScenario:
     def exercise_jarvis_screen(self, reader, fixture_dir):
-        from tkinter import Tk, filedialog
+        import tkinter as tk
+        from tkinter import filedialog
 
         sources = [fixture_dir / ("test." + ext) for ext in ("pdf", "docx", "xlsx")]
         expectations = ("page:2:", "body:block:1:paragraph:", "Energy!D7: 137")
@@ -43,10 +43,9 @@ class SandboxDesktopScenario:
             parent = Path(tmp).resolve()
             output = parent / "local-output.txt"
             profile = ProfilePaths(parent / "profile")
-            conversation = Memory(profile).create_conversation(datetime.now(timezone.utc))
-            root = Tk()
+            root = tk.Tk()
             root.withdraw()
-            session = DesktopSession(root, structured_preview=reader, experimental_exports=True)
+            session = None
             state, errors = 0, []
             deadline = perf_counter() + 50
 
@@ -77,12 +76,22 @@ class SandboxDesktopScenario:
                     errors.append(exc)
                     session._detach()
 
-            with (patch.object(filedialog, "askopenfilename", side_effect=[*map(str,sources),str(sources[0])]),
+            def desktop_for_test(window):
+                nonlocal session
+                self.assertIs(window, root)
+                session = DesktopSession(window, structured_preview=reader, experimental_exports=True)
+                root.after(25, poll)
+                return session
+
+            with (patch.object(tk, "Tk", return_value=root),
+                  patch.object(sys, "argv", ["jarvis", "--desktop"]),
+                  patch("jarvis.__main__.development_profile", return_value=profile),
+                  patch("jarvis.desktop_session.DesktopSession", side_effect=desktop_for_test) as desktop,
+                  patch.object(filedialog, "askopenfilename", side_effect=[*map(str, sources), str(sources[0])]),
                   patch.object(filedialog, "asksaveasfilename", return_value=str(output)),
                   patch("jarvis.__main__.brain_decide") as brain):
-                root.after(25, poll)
-                code = session.run(lambda desktop: text_session(
-                    profile, perf_counter(), hub=None, desktop=desktop, conversation_id=conversation))
+                code = main()
+            desktop.assert_called_once_with(root)
             if errors:
                 raise errors[0]
             self.assertEqual((code, state), (0, 6))
