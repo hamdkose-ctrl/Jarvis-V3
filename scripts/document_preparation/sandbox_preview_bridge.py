@@ -61,8 +61,8 @@ exit $LASTEXITCODE
     return f"powershell.exe -NoProfile -NonInteractive -EncodedCommand {token}"
 
 
-def _invoke(cli, args):
-    result = subprocess.run([str(cli), *args, "--raw"], capture_output=True, timeout=15,
+def _invoke(cli, args, *, timeout=15):
+    result = subprocess.run([str(cli), *args, "--raw"], capture_output=True, timeout=timeout,
                             creationflags=subprocess.CREATE_NO_WINDOW, check=False)
     if result.returncode != 0 or not 1 <= len(result.stdout) <= 65536:
         raise FileObservationError("sandbox_cli_failed")
