@@ -12,6 +12,12 @@
 
 ## Aktif kart - 15.1 Dosya ve Belge uzmanı (18 Aralık 2026, yerel aday)
 
+- 20 December, 15.2 cloud lab only (synthetic inputs): PNG plus EXIF-rotated JPEG converted to two ordered PDF pages; transparency rendered white, colored corner markers were intact. Selected PDF pages reopened as PNG at 144 DPI; rotated crop geometry matched, invalid page and pixel budget were refused. Original inputs unchanged. This is not proof of Windows PDFium raster acceptance or a shipped image converter.
+
+- 20 December, 15.2 cloud lab only: ruled digital PDF with two tables on one page required explicit table selection. Selected 4-by-3 table reopened from a new XLSX with source page/digest, blank cells, and 0012 / 12,50 / formula-shaped literal strings intact. Scanned, borderless and merged-cell examples deliberately refused; no OCR or generalized PDF-table claim. Candidate extraction library was not added to Jarvis.
+
+- 20 December, 15.2 cloud lab only: synthetic DOCX and XLSX exported to PDF with LibreOffice's Writer and Calc filters. Inspected rendered pages: two Word pages with A4 size, header/footer, page break, Turkish characters and aligned table; one landscape A4 Excel page retained its print area and 137.25 kWh display. Sources unchanged. No converter found at inspected home PC Office/LibreOffice locations; no Windows install, protected runtime or UI integration claimed.
+
 - 20 December, 15.2 Excel to CSV developer candidate: explicit single observed sheet, bounded rows and output, original positions and textual values, formula and unsafe CSV cell refusal. Three focused tests passed. A generated real XLSX was decoded with the existing development reader; the resulting CSV was written and reopened through the Windows file-effects path. Second sheet excluded, blank positions and 0012 preserved in CSV bytes, existing destination refused, original unchanged. CSV does not preserve formatting or guarantee Excel will interpret text as text on import. This is not normal Jarvis integration or isolated reader acceptance. No CI, push or merge.
 
 - 20 December, 15.3: header-only CSV inputs no longer appear complete in group, compare, or combine. No valid rows means no save offer; equal real rows remain a valid zero-difference comparison. The three empty modes failed before the fix. After the fix, 47 focused Windows checks passed including real file effects and selected-file sessions. No parser activation, CI, push or merge.
