@@ -17,7 +17,8 @@ from xml.etree.ElementTree import Element, SubElement, tostring
 
 from jarvis.file_documents import FileObservationError
 from probe_staging import approved_directory
-from sandbox_preview_bridge import FORMATS, INPUT_LIMIT, NETWORK_OFF_GUARD, _invoke, fixture_preview, sandbox_fixture_transport
+from sandbox_preview_bridge import (FORMATS, NETWORK_OFF_GUARD, _invoke, fixture_input_budget,
+                                    fixture_preview, sandbox_fixture_transport)
 
 HERE = Path(__file__).resolve().parent
 PACKAGE = r"C:\JarvisPackage"
@@ -221,7 +222,7 @@ def lazy_sandbox_fixture_preview(cli, package, *, expected_digest, choose_target
 
     def decode(suffix, data, coordinates, location):
         nonlocal attempted, transport
-        if suffix not in FORMATS or type(data) is not bytes or not 1 <= len(data) <= INPUT_LIMIT:
+        if suffix not in FORMATS or type(data) is not bytes or not 1 <= len(data) <= fixture_input_budget(suffix, coordinates):
             raise FileObservationError("invalid_sandbox_fixture_input")
         with lock:
             if closed:

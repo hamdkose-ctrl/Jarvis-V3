@@ -332,8 +332,7 @@ class DesktopSession:
         reader = self._structured_preview
         if reader is None or reader.pdf_search is None or not path or Path(path).suffix.casefold() != ".pdf":
             return False
-        return self._submit_document_read(path, READ_SELECTED_TEXT, lambda chosen: SelectedPdfSearch(
-            reader.select(chosen).source, query, reader.pdf_search))
+        return self._submit_document_read(path, READ_SELECTED_TEXT, lambda chosen: reader.select_pdf(chosen, query))
 
     def _submit_selected_folder(self, path):
         if not path or self._closed.is_set() or self._busy or self._capture_stop is not None:

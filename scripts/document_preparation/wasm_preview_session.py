@@ -147,17 +147,22 @@ class PdfFixtureSearchResult:
     more_matches: bool
 
 
-def search_pdf_fixture(node, assets, selection, query, *, appcontainer_profile=None, approved_root=None):
-    """Search one explicitly selected PDF fixture without changing the normal preview path."""
-    node, assets = _fixture_runtime(node, assets)
-    if not isinstance(selection, SelectedFile) or selection.path.suffix.casefold() != ".pdf":
-        raise FileObservationError("selected_pdf_required")
+def pdf_search_query_bytes(query):
     if not isinstance(query, str) or not 1 <= len(query.strip()) <= 160 or not query.isprintable():
         raise FileObservationError("invalid_pdf_search_query")
-    encoded_query = query.strip().encode("utf-8")
-    data = read_selected_bytes(selection, byte_budget=PDF_SEARCH_INPUT_BUDGET)
-    rows, flags = _preview_rows(node, assets, "pdf", data, (), query=encoded_query,
-                                appcontainer_profile=appcontainer_profile, approved_root=approved_root)
+    return query.strip().encode("utf-8")
+
+
+def pdf_search_rows(node, assets, data, query, *, appcontainer_profile=None, approved_root=None):
+    node, assets = _fixture_runtime(node, assets)
+    if type(data) is not bytes or not 1 <= len(data) <= PDF_SEARCH_INPUT_BUDGET:
+        raise FileObservationError("invalid_preview_input")
+    return _preview_rows(node, assets, "pdf", data, (), query=pdf_search_query_bytes(query),
+                         appcontainer_profile=appcontainer_profile, approved_root=approved_root)
+
+
+def parse_pdf_search_result(rows, flags, query):
+    encoded_query = pdf_search_query_bytes(query)
     if (len(flags) not in (3, 4) or flags[0] != f"query:{digest(encoded_query)}"
             or not re.fullmatch(r"pages:[1-9][0-9]?", flags[1])
             or not re.fullmatch(r"unsearched:(?:0|[1-9][0-9]?)", flags[2])
@@ -175,9 +180,30 @@ def search_pdf_fixture(node, assets, selection, query, *, appcontainer_profile=N
         if not previous < page <= count:
             raise FileObservationError("preview_source_mismatch")
         previous = page
+    return PdfFixtureSearchResult(tuple(SourceValue(**row) for row in rows), count, unsearched, len(flags) == 4)
+
+def search_pdf_fixture(node, assets, selection, query, *, appcontainer_profile=None, approved_root=None):
+    """Search one explicitly selected PDF fixture without changing the normal preview path."""
+    if not isinstance(selection, SelectedFile) or selection.path.suffix.casefold() != ".pdf":
+        raise FileObservationError("selected_pdf_required")
+    pdf_search_query_bytes(query)
+    data = read_selected_bytes(selection, byte_budget=PDF_SEARCH_INPUT_BUDGET)
+    rows, flags = pdf_search_rows(node, assets, data, query, appcontainer_profile=appcontainer_profile,
+                                  approved_root=approved_root)
+    result = parse_pdf_search_result(rows, flags, query)
     if read_selected_bytes(selection, byte_budget=PDF_SEARCH_INPUT_BUDGET) != data:
         raise FileObservationError("selection_changed")
-    return PdfFixtureSearchResult(tuple(SourceValue(**row) for row in rows), count, unsearched, len(flags) == 4)
+    return result
+
+
+
+def render_pdf_search_result(result):
+    count = len(result.matches)
+    header = (f"En az {count}" if result.more_matches else str(count)) + " e\u015fle\u015fen sayfa"
+    coverage = f"{result.page_count - result.unsearched_pages}/{result.page_count} sayfa tarand\u0131"
+    lines = [f"{header}; {coverage}; {result.unsearched_pages} taranamayan sayfa."]
+    lines.extend(f"{item.location}: {item.text}" for item in result.matches)
+    return "\n".join(lines)
 
 
 def synthetic_preview(node, assets, *, pdf_page, xlsx_sheet, xlsx_range, include_docx=False, pdf_ocr=None,
@@ -241,11 +267,6 @@ def synthetic_preview(node, assets, *, pdf_page, xlsx_sheet, xlsx_range, include
     def render_pdf_search(selection, query):
         result = search_pdf_fixture(node, assets, selection, query,
                                     appcontainer_profile=appcontainer_profile, approved_root=approved_root)
-        count = len(result.matches)
-        header = (f"En az {count}" if result.more_matches else str(count)) + " e\u015fle\u015fen sayfa"
-        coverage = f"{result.page_count - result.unsearched_pages}/{result.page_count} sayfa tarand\u0131"
-        lines = [f"{header}; {coverage}; {result.unsearched_pages} taranamayan sayfa."]
-        lines.extend(f"{item.location}: {item.text}" for item in result.matches)
-        return "\n".join(lines)
+        return render_pdf_search_result(result)
 
     return (_WordFixturePreview if include_docx else LocalStructuredPreview)(decode, render_pdf_search)

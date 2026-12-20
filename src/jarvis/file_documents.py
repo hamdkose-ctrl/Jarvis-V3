@@ -134,7 +134,7 @@ class LocalStructuredPreview:
     def supports(self, path):
         return Path(path).suffix.casefold() in (".pdf", ".xlsx")
 
-    def select(self, path):
+    def _select_source(self, path):
         path = Path(path)
         if not self.supports(path):
             raise FileObservationError("unsupported_preview_format")
@@ -143,7 +143,16 @@ class LocalStructuredPreview:
             source = observe_read_candidate(path)
         else:
             source = select_file(path)
-        return SelectedStructuredPreview(source, self)
+        return source
+
+
+    def select(self, path):
+        return SelectedStructuredPreview(self._select_source(path), self)
+
+    def select_pdf(self, path, query):
+        if self.pdf_search is None:
+            raise FileObservationError("pdf_search_unavailable")
+        return SelectedPdfSearch(self._select_source(path), query, self.pdf_search)
 
 
 @dataclass(frozen=True, slots=True)

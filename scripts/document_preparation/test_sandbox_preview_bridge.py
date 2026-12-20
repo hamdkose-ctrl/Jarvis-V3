@@ -14,7 +14,7 @@ from jarvis.desktop_session import DesktopSession
 from jarvis.file_documents import FileObservationError
 from jarvis.paths import ProfilePaths
 from sandbox_fixture_lifecycle import _listing, lazy_sandbox_fixture_preview
-from sandbox_preview_bridge import PROOF, parse_receipt, sandbox_fixture_preview, tk_fixture_target
+from sandbox_preview_bridge import PROOF, parse_receipt, parse_search_receipt, sandbox_fixture_preview, tk_fixture_target
 
 
 class SandboxTargetTests(unittest.TestCase):
@@ -48,12 +48,27 @@ class SandboxReceiptTests(unittest.TestCase):
         with self.assertRaisesRegex(FileObservationError, "wrong_location"):
             parse_receipt(raw, b"source", "one", location="page:3")
 
+    def test_search_receipt_binds_query_and_preserves_partial_empty_coverage(self):
+        source, query = b"pdf", "15 cm"
+        query_flag = f"query:{digest(query.encode())}"
+        row = {"location":"page:2", "text":"7.3: 15 cm", "kind":"text"}
+        flags = [PROOF, "one", query_flag, "pages:3", "unsearched:1"]
+        correct = encode_response(digest(source), [row], flags, output_budget=1024)
+        found = parse_search_receipt(correct, source, "one", query)
+        self.assertEqual((found.matches[0].location, found.unsearched_pages), ("page:2", 1))
+        empty = encode_response(digest(source), [], flags, output_budget=1024)
+        self.assertEqual(parse_search_receipt(empty, source, "one", query).matches, ())
+        with self.assertRaises(FileObservationError):
+            parse_search_receipt(correct, source, "one", "5 cm")
+        with self.assertRaises(FileObservationError):
+            parse_search_receipt(correct, source, "stale", query)
+
 
 _KEYS = ("BRIDGE_WSB", "BRIDGE_ID", "BRIDGE_IN", "BRIDGE_OUT", "BRIDGE_FIXTURES")
 
 
 class SandboxDesktopScenario:
-    def exercise_jarvis_screen(self, fixture_dir):
+    def exercise_jarvis_screen(self, fixture_dir, *, search_first=False):
         import tkinter as tk
         from tkinter import filedialog, simpledialog
 
@@ -75,6 +90,9 @@ class SandboxDesktopScenario:
                     target.writestr(name, data)
             initial_workbook = digest(workbook.read_bytes())
             paths = (sources[0], sources[0], sources[1], workbook, workbook, sources[0])
+            if search_first:
+                paths = (sources[0], *paths)
+            search_started = search_finished = False
             profile = ProfilePaths(parent / "profile")
             root = tk.Tk()
             root.withdraw()
@@ -84,12 +102,22 @@ class SandboxDesktopScenario:
             deadline = perf_counter() + 50
 
             def poll():
-                nonlocal state
+                nonlocal state, search_started, search_finished
                 try:
                     self.assertLess(perf_counter(), deadline, f"UI stalled at {state}")
                     view = session.view
                     if view is not None:
                         body = view.history.get("1.0", "end")
+                        if search_first and not search_finished:
+                            self.assertIsNotNone(view.pdf_search)
+                            if not search_started and not view.pdf_search.instate(["disabled"]):
+                                search_started = True
+                                view.pdf_search.invoke()
+                            elif search_started and "page:2:" in body and "15 cm" in body:
+                                page.assert_not_called()
+                                search_finished = True
+                            root.after(25, poll)
+                            return
                         if state < reads and not view.selected_file.instate(["disabled"]) and (
                                 state == 0 or expectations[state - 1] in body):
                             state += 1
@@ -123,7 +151,7 @@ class SandboxDesktopScenario:
                   patch("jarvis.desktop_session.DesktopSession", side_effect=desktop_for_test) as desktop,
                   patch.object(filedialog, "askopenfilename", side_effect=list(map(str, paths))),
                   patch.object(simpledialog, "askinteger", side_effect=[1, 2, 2]) as page,
-                  patch.object(simpledialog, "askstring", side_effect=["Energy!D7", "Energy!D8"]) as cell,
+                  patch.object(simpledialog, "askstring", side_effect=(["15 cm"] if search_first else []) + ["Energy!D7", "Energy!D8"]) as cell,
                   patch.object(filedialog, "asksaveasfilename", return_value=str(output)),
                   patch("jarvis.__main__.brain_decide") as brain):
                 code = main()
@@ -131,7 +159,7 @@ class SandboxDesktopScenario:
             if errors:
                 raise errors[0]
             self.assertEqual((code, state), (0, reads + 3))
-            self.assertEqual((page.call_count, cell.call_count), (3, 2))
+            self.assertEqual((page.call_count, cell.call_count), (3, 3 if search_first else 2))
             self.assertEqual(digest(workbook.read_bytes()), initial_workbook)
             brain.assert_not_called()
             self.assertEqual([digest(path.read_bytes()) for path in sources], originals)
@@ -180,7 +208,7 @@ class OwnedSandboxDesktopTests(SandboxDesktopScenario, unittest.TestCase):
                 return reader
 
             self.preview_reader = preview_reader
-            self.exercise_jarvis_screen(Path(os.environ["BRIDGE_FIXTURES"]))
+            self.exercise_jarvis_screen(Path(os.environ["BRIDGE_FIXTURES"]), search_first=True)
             self.assertEqual(len(_listing(cli)), 1)
         self.assertEqual(_listing(cli), set())
         print(f"On-demand Sandbox desktop scenario: {perf_counter()-started:.2f}s through close", flush=True)

@@ -16,6 +16,8 @@ from uuid import UUID, uuid4
 
 from codec_protocol import decode_response, digest, encode_response
 from probe_staging import approved_directory
+from wasm_preview_session import (PDF_SEARCH_INPUT_BUDGET, parse_pdf_search_result,
+                                  pdf_search_query_bytes, render_pdf_search_result)
 from jarvis.file_documents import FileObservationError, LocalStructuredPreview, SourceValue, read_selected_bytes
 from jarvis.windows_file_effects import observe_read_candidate
 
@@ -97,6 +99,14 @@ def parse_receipt(raw, data, nonce, *, location=None):
     return tuple(SourceValue(**row) for row in rows)
 
 
+def parse_search_receipt(raw, data, nonce, query):
+    rows, flags = decode_response(raw, source_digest=digest(data), output_budget=OUTPUT_LIMIT,
+                                  value_budget=12, character_budget=8192, allow_empty=True)
+    if flags[:2] != [PROOF, nonce]:
+        raise FileObservationError("sandbox_receipt_unbound")
+    return parse_pdf_search_result(rows, flags[2:], query)
+
+
 def _guarded_guest_command(nonce):
     if not re.fullmatch(r"[0-9a-f]{32}", nonce):
         raise ValueError("invalid_sandbox_nonce")
@@ -130,6 +140,15 @@ def sandbox_fixture_preview(cli, sandbox_id, inbox, outbox, *, choose_target):
     return fixture_preview(choose_target, sandbox_fixture_transport(cli, sandbox_id, inbox, outbox))
 
 
+def fixture_input_budget(suffix, coordinates):
+    if "query" not in coordinates:
+        return INPUT_LIMIT
+    if suffix != ".pdf" or set(coordinates) != {"query"}:
+        raise FileObservationError("invalid_pdf_search_target")
+    pdf_search_query_bytes(coordinates["query"])
+    return PDF_SEARCH_INPUT_BUDGET
+
+
 def sandbox_fixture_transport(cli, sandbox_id, inbox, outbox):
     """Bind the existing read path to only the explicitly provisioned lab VM."""
     if sys.platform != "win32":
@@ -144,7 +163,7 @@ def sandbox_fixture_transport(cli, sandbox_id, inbox, outbox):
     lock = Lock()
 
     def decode(suffix, data, coordinates, location):
-        if suffix not in FORMATS or type(data) is not bytes or not 1 <= len(data) <= INPUT_LIMIT:
+        if suffix not in FORMATS or type(data) is not bytes or not 1 <= len(data) <= fixture_input_budget(suffix, coordinates):
             raise FileObservationError("invalid_sandbox_fixture_input")
         nonce = uuid4().hex
         request = inbox / (nonce + ".json")
@@ -170,6 +189,8 @@ def sandbox_fixture_transport(cli, sandbox_id, inbox, outbox):
                 if type(outcome.get("ExitCode")) is not int or outcome["ExitCode"] != 0:
                     raise FileObservationError("sandbox_fixture_failed")
                 raw = read_selected_bytes(observe_read_candidate(receipt), byte_budget=OUTPUT_LIMIT)
+                if "query" in coordinates:
+                    return parse_search_receipt(raw, data, nonce, coordinates["query"])
                 return parse_receipt(raw, data, nonce, location=location)
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
                 raise FileObservationError("sandbox_fixture_failed") from exc
@@ -196,11 +217,18 @@ def fixture_preview(choose_target, decode):
     def unbound(suffix, data):
         raise FileObservationError("sandbox_document_target_required")
 
-    return SandboxFixturePreview(unbound, bind_target=bind_target)
+    def search(selection, query):
+        data = read_selected_bytes(selection, byte_budget=PDF_SEARCH_INPUT_BUDGET)
+        result = decode(".pdf", data, {"query": query}, None)
+        if read_selected_bytes(selection, byte_budget=PDF_SEARCH_INPUT_BUDGET) != data:
+            raise FileObservationError("selection_changed")
+        return render_pdf_search_result(result)
+
+    return SandboxFixturePreview(unbound, pdf_search=search, bind_target=bind_target)
 
 
 def guest(nonce):
-    from wasm_preview_session import synthetic_preview
+    from wasm_preview_session import pdf_search_rows, synthetic_preview
 
     if not re.fullmatch(r"[0-9a-f]{32}", nonce):
         raise ValueError("invalid_sandbox_nonce")
@@ -218,21 +246,28 @@ def guest(nonce):
         raise ValueError("sandbox_input_not_readonly")
     with (inbox / (nonce + ".json")).open("rb") as f:
         meta = json.loads(f.read(4097))
+    selector = {name: value for name, value in meta.items() if name not in ("suffix", "sha256")}
+    budget = fixture_input_budget(meta["suffix"], selector)
     with (inbox / (nonce + ".bin")).open("rb") as f:
-        data = f.read(INPUT_LIMIT + 1)
-    if not 1 <= len(data) <= INPUT_LIMIT or digest(data) != meta["sha256"]:
+        data = f.read(budget + 1)
+    if not 1 <= len(data) <= budget or digest(data) != meta["sha256"]:
         raise ValueError("sandbox_source_mismatch")
     node = lab / "bin" / "node.exe"
     if digest(node.read_bytes()) != NODE_SHA:
         raise ValueError("sandbox_node_changed")
-    reader = synthetic_preview(node, lab / "assets", pdf_page=meta["page"] if meta["suffix"] == ".pdf" else 1,
-                               xlsx_sheet=meta["sheet"] if meta["suffix"] == ".xlsx" else "Sheet1",
-                               xlsx_range=tuple(meta["range"]) if meta["suffix"] == ".xlsx" else (1, 1, 1, 1),
-                               include_docx=True, appcontainer_profile="Jarvis.Readers.Fixture",
-                               approved_root=lab / "approved")
-    values = reader.decode(meta["suffix"], data)
-    payload = encode_response(digest(data), [asdict(v) for v in values], [PROOF, nonce],
-                              output_budget=OUTPUT_LIMIT)
+    if "query" in selector:
+        rows, flags = pdf_search_rows(node, lab / "assets", data, selector["query"],
+                                      appcontainer_profile="Jarvis.Readers.Fixture",
+                                      approved_root=lab / "approved")
+    else:
+        reader = synthetic_preview(node, lab / "assets", pdf_page=meta["page"] if meta["suffix"] == ".pdf" else 1,
+                                   xlsx_sheet=meta["sheet"] if meta["suffix"] == ".xlsx" else "Sheet1",
+                                   xlsx_range=tuple(meta["range"]) if meta["suffix"] == ".xlsx" else (1, 1, 1, 1),
+                                   include_docx=True, appcontainer_profile="Jarvis.Readers.Fixture",
+                                   approved_root=lab / "approved")
+        values = reader.decode(meta["suffix"], data)
+        rows, flags = [asdict(v) for v in values], []
+    payload = encode_response(digest(data), rows, [PROOF, nonce, *flags], output_budget=OUTPUT_LIMIT)
     with (outbox / (nonce + ".json")).open("xb") as f:
         f.write(payload)
 
