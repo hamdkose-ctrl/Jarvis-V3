@@ -3,10 +3,13 @@
 A leading '=' or an Excel error string remains text. No formula execution,
 links, inferred numbers or claims about original visual layout.
 """
+import csv
 from dataclasses import dataclass
-from io import BytesIO
+from io import BytesIO, StringIO
+from re import fullmatch
+from unicodedata import category, normalize
 
-from .document_analysis import _csv_records
+from .document_analysis import _csv_records, _xlsx_records
 from .file_documents import DocumentRead, FileObservationError
 from .file_changes import prepare_create
 from .structured_documents import StructuredLimits, _office_preflight
@@ -115,3 +118,59 @@ def prepare_csv_workbook(document, folder, name, *, output_budget, limits):
         "empty_and_missing_cells_not_distinguished_in_excel",
         "source_layout_not_applicable"))
     return prepare_create(folder, name, data, byte_budget=output_budget), artifact
+
+
+def prepare_workbook_csv(document, folder, name, *, sheet, output_budget, limits):
+    """Developer candidate: export one already observed sheet as plain CSV.
+
+    This does not open a workbook, select a sheet, write a file, or enable
+    any reader. CSV has no cell types and is not a layout-preserving format.
+    """
+    if (not isinstance(document, DocumentRead) or not isinstance(limits, StructuredLimits)
+            or not isinstance(name, str) or not name.casefold().endswith(".csv")
+            or not isinstance(sheet, str) or not sheet or ":" in sheet
+            or type(output_budget) is not int or output_budget <= 0):
+        raise FileObservationError("invalid_workbook_export")
+    try:
+        rows = _xlsx_records(document, sheet)
+    except ValueError as exc:
+        raise FileObservationError(str(exc)) from exc
+    height, width = max(rows), max(max(cells) for cells in rows.values())
+    if (height * width > limits.values
+            or sum(len(v.text) for cells in rows.values() for v in cells.values()) > limits.characters):
+        raise FileObservationError("workbook_cell_budget_exceeded")
+
+    def text(cell):
+        if cell is None:
+            return ""
+        raw = cell.text
+        normalized = normalize("NFKC", raw).lstrip()
+        if (cell.kind not in ("text", "number", "date", "boolean")
+                or any((category(ch) in ("Cc", "Cf") and ch not in "\t\r\n") for ch in raw)
+                or raw.startswith(("\t", "\r", "\n"))
+                or (normalized.startswith(("=", "+", "-", "@"))
+                    and not (cell.kind == "number" and fullmatch(
+                        r"-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?", raw)))):
+            raise FileObservationError("unsafe_csv_cell")
+        return raw
+
+    expected = [[text(rows.get(row, {}).get(col)) for col in range(1, width + 1)]
+                for row in range(1, height + 1)]
+    buffer = StringIO(newline="")
+    writer = csv.writer(buffer, quoting=csv.QUOTE_ALL)
+    data = bytearray()
+    for row in expected:
+        writer.writerow(row)
+        encoded = buffer.getvalue().encode("utf-8")
+        if len(data) + len(encoded) > output_budget:
+            raise FileObservationError("budget_exceeded")
+        data.extend(encoded)
+        buffer.seek(0)
+        buffer.truncate()
+    result = bytes(data)
+    if list(csv.reader(StringIO(result.decode("utf-8"), newline=""), strict=True)) != expected:
+        raise FileObservationError("csv_reopen_mismatch")
+    artifact = WorkbookExport(result, document.digest, (*document.limitations,
+        "selected_sheet_only", "csv_does_not_preserve_workbook_layout_or_types",
+        "blank_and_missing_cells_not_distinguished_in_csv"))
+    return prepare_create(folder, name, result, byte_budget=output_budget), artifact
