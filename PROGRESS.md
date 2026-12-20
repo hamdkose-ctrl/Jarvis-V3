@@ -12,6 +12,7 @@
 
 ## Aktif kart — 15 Dosya ve belge uzmanı (20 Aralık 2026, yerel aday)
 
+- 21 Aralık, 15.2 kurulum pilotu: hazır bridge.zip ve guest dizinini alan tek çevrimdışı komut, sabit köprü ve mevcut Sandbox paket doğrulayıcısı ile doğrular; kurulu paketi değiştirmez, Sandbox başlatmaz ve desteklenmeyen cihazda kurmaz. Aday paket ve temiz profil kabulü ayrı; dağıtım, Office→PDF motoru ve düşük donanım kabulü açık. Merge yok.
 - 21 Aralık, 15.1/15.3 denetim düzeltmesi: TXT ve Excel araması tek Türkçe arama anahtarını kullanır; özgün hücre metni ve birleşik Unicode işaretleri korunur. CSV/Excel raporu, mevcut son yazma onayından sonra kaynak kimliği ve varsa içerik özetini tekrar doğrular; değişiklik varsa çıktı oluşturulmaz. İki yeni regresyon önce başarısız, düzeltme ile başarılı; odaklı Windows koşusu 51 başarılı, 1 beklenen atlama. Kurulum, düşük donanım ve genel belge kabulü açık; merge yok.
 
 - **Doğrulandı:** seçili PDF sayfası, Word bölümü, Excel hücresi, yerel OCR ve odaklı kaynaklı özet; geliştirici ekranında korumalı dönüşümler ve çıktıyı yeniden açma. Önceki cihaz kayıtlarında çoklu CSV raporu, dosya taşıma/ad değiştirme/geri alma ve tek seferlik klasör olayı var. Bunlar normal kurulum kabulü değildir.

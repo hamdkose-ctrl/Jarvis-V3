@@ -73,3 +73,43 @@ RUNTIME = {}
                 archive.write_bytes(b"office")
                 self.assertEqual(installed_document_runner(host)(None, None),
                                  dict(ordinary, office_archive=archive))
+
+    def test_explicit_package_install_is_atomic_and_never_overwrites(self):
+        from jarvis import installed_documents as runtime
+
+        with TemporaryDirectory() as scratch:
+            root = Path(scratch).resolve()
+            source = root / "prepared"
+            source.mkdir()
+            guest = source / "guest"
+            guest.mkdir()
+            payload = guest / "source.zip"
+            payload.write_bytes(b"bad")
+            bridge = source / "bridge.zip"
+            with ZipFile(bridge, "w") as archive:
+                archive.writestr("sandbox_fixture_lifecycle.py", """def _stage_verified_package(source, target, expected):
+    data = (source / 'source.zip').read_bytes()
+    if data != b'good':
+        raise ValueError('fixture mismatch')
+    target.mkdir()
+    (target / 'source.zip').write_bytes(data)
+""")
+            destination = root / "profile" / "documents"
+            with (patch.object(runtime, "BRIDGE_SHA256", sha256(bridge.read_bytes()).hexdigest()),
+                  patch.object(runtime, "BRIDGE_FILES", ("sandbox_fixture_lifecycle.py",)),
+                  patch.object(runtime, "_sandbox_cli", return_value=None) as cli):
+                with self.assertRaisesRegex(ValueError, "sandbox_unavailable"):
+                    runtime.install_document_package(source, destination)
+                self.assertFalse(destination.parent.exists())
+                cli.return_value = root / "wsb.exe"
+                with self.assertRaisesRegex(ValueError, "fixture mismatch"):
+                    runtime.install_document_package(source, destination)
+                self.assertFalse(destination.exists())
+                self.assertEqual(tuple(destination.parent.iterdir()), ())
+                payload.write_bytes(b"good")
+                runtime.install_document_package(source, destination)
+                self.assertEqual((destination / "guest" / "source.zip").read_bytes(), b"good")
+                self.assertEqual((destination / "bridge.zip").read_bytes(), bridge.read_bytes())
+                with self.assertRaisesRegex(ValueError, "already_installed"):
+                    runtime.install_document_package(source, destination)
+                self.assertEqual((destination / "guest" / "source.zip").read_bytes(), b"good")

@@ -44,6 +44,16 @@ Model seçmeden `Saat kaç?` veya `Tarih ne?` ile başlayabilirsin. Bazı açık
 
 Windows'ta kurulu Google Chrome gerekir. `uv sync --locked --extra web --no-python-downloads` ile sabitlenmiş yerel tarayıcı desteği kurulur. Ses de kullanılacaksa `--extra voice` eklenir. Jarvis Chrome'u veya kullanıcı profilini değiştirmez; açık kaynak okumaları ayrı çevrimdışı sekmelerde incelenir. Form taslağı siteye gönderilmez.
 
+## İsteğe bağlı çevrimdışı belge paketi (Aşama 15 pilotu)
+
+Jarvis kuruluysa ve onaylı hazır paket klasörü elindeyse, `bridge.zip` ve `guest` içeren klasörü tek komutla kurabilirsin:
+
+```powershell
+& .\.venv\Scripts\python.exe -m jarvis.installed_documents 'C:\Ornek\JarvisBelgePaketi'
+```
+
+Komut iki bileşeni doğrulamadan kurulumu tamamlamaz; ağdan indirmez, Windows ayarlarını değiştirmez, Sandbox başlatmaz ve önceki kurulumun üzerine yazmaz. Paket yoksa veya gerekli Windows Sandbox komutu kullanılamıyorsa yapılandırılmış belge okuma etkinleşmez; temel Jarvis işlevleri ayrı çalışır. Kurulumdan sonra Jarvis'i yeniden aç. İlk belge işinde ağsız Sandbox açılır. Bu adım hazır okuyucu paketini kurar; paket dağıtımı ve isteğe bağlı Office→PDF motoru ayrı kalır.
+
 ## 05.1 tek Core yetki sınırı (tarihsel geliştirme notu)
 
 `core.authorize(decision, catalog, TrustedScope)` tek yetki girişidir; yalnız `Authorization`, `PendingConfirmation` veya `Refused` döner, hiçbir etki yürütmez.
