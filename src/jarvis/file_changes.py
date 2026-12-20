@@ -6,6 +6,7 @@ record intent before the physical call, and validate the actual result.
 """
 from bisect import bisect_right
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from hashlib import sha256
 from pathlib import Path
 from enum import StrEnum
@@ -222,14 +223,39 @@ def local_search_key(value):
 class FolderContentSearch:
     folder: FolderIdentity = field(repr=False)
     query: str = field(repr=False)
+    suffix: str | None = None
+    modified_from: date | None = None
+    modified_to: date | None = None
     entries: tuple[ListedFile, ...] = field(default=(), init=False, repr=False)
 
 
-def select_folder_search(path, query):
+def folder_search_filters(suffix=None, modified_from=None, modified_to=None):
+    if suffix is not None and (not isinstance(suffix, str) or suffix not in TEXT_PREVIEW_SUFFIXES):
+        raise FileObservationError("invalid_search_file_type")
+
+    def parse(value):
+        if value is None:
+            return None
+        try:
+            day = date.fromisoformat(value)
+        except (TypeError, ValueError):
+            raise FileObservationError("invalid_search_date") from None
+        if value != day.isoformat():
+            raise FileObservationError("invalid_search_date")
+        return day
+
+    start, end = parse(modified_from), parse(modified_to)
+    if start is not None and end is not None and start > end:
+        raise FileObservationError("invalid_search_date_range")
+    return suffix, start, end
+
+
+def select_folder_search(path, query, *, suffix=None, modified_from=None, modified_to=None):
     if (not isinstance(query, str) or not 1 <= len(query.strip()) <= 160
             or not query.isprintable()):
         raise FileObservationError("invalid_content_search")
-    return FolderContentSearch(select_folder_preview(path), local_search_key(query.strip()))
+    filters = folder_search_filters(suffix, modified_from, modified_to)
+    return FolderContentSearch(select_folder_preview(path), local_search_key(query.strip()), *filters)
 
 
 def _selected_folder_inventory(folder):
@@ -274,9 +300,22 @@ def read_folder_search(request):
     request.entries = ()
     files, rejected = _selected_folder_inventory(request.folder)
     rows, entries = [], []
-    skipped, read = len(rejected), 0
+    skipped, read, filtered = len(rejected), 0, 0
     remaining = FOLDER_SEARCH_MAX_TOTAL_BYTES
     for file in files:
+        if request.suffix is not None and file.path.suffix.casefold() != request.suffix:
+            filtered += 1
+            continue
+        if request.modified_from is not None or request.modified_to is not None:
+            try:
+                day = datetime.fromtimestamp(file.modified_ns // 1_000_000_000).date()
+            except (OverflowError, OSError, ValueError):
+                skipped += 1
+                continue
+            if ((request.modified_from is not None and day < request.modified_from)
+                    or (request.modified_to is not None and day > request.modified_to)):
+                filtered += 1
+                continue
         selection = ListedFile(request.folder, file)
         if not selection.preview_supported or file.size > min(remaining, FOLDER_SEARCH_MAX_FILE_BYTES):
             skipped += 1
@@ -301,6 +340,8 @@ def read_folder_search(request):
     if select_folder_preview(request.folder.path) != request.folder:
         raise FileObservationError("selected_folder_changed")
     summary = f"{len(rows)} eşleşen dosya, {read} okunan dosya, {skipped} atlanan öğe."
+    if request.suffix is not None or request.modified_from is not None or request.modified_to is not None:
+        summary += f" {filtered} filtre dışı."
     if skipped:
         summary += " Tarama eksik; atlanan öğeler için sonuç bilinmiyor."
     result = "\n".join((summary, *rows))

@@ -711,6 +711,54 @@ class SelectedFileSessionTests(unittest.TestCase):
                     if entry.is_file():
                         self.assertNotIn(b"zeta.txt", entry.read_bytes())
 
+    def test_folder_search_filters_file_type_and_local_modified_dates(self):
+        from unittest.mock import call
+        from jarvis import file_changes
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            folder = root / "chosen"
+            folder.mkdir()
+            for name, month, day, hour in (
+                ("first.txt", 12, 1, 0), ("last.txt", 12, 20, 23),
+                ("too_early.txt", 11, 30, 23), ("too_late.txt", 12, 21, 0),
+                ("wrong.csv", 12, 20, 8),
+            ):
+                path = folder / name
+                path.write_text("Genel bilgi\nSu yal\u0131t\u0131m\u0131 15 cm", encoding="utf-8")
+                stamp = datetime(2026, month, day, hour).timestamp()
+                os.utime(path, (stamp, stamp))
+
+            session = DesktopSession(Mock())
+            result = session.folder_search_result = Mock(wraps=session.folder_search_result)
+
+            def configure(origin, *_):
+                session._text_origin = origin
+                for bad in ({"suffix": ".pdf"}, {"modified_from": "2026-02-30"},
+                            {"modified_from": "2026-12-21", "modified_to": "2026-12-20"}):
+                    self.assertFalse(session._submit_folder_search(str(folder), "Genel", **bad))
+                self.assertTrue(session._submit_folder_search(
+                    str(folder), "SU YALITIMI", suffix=".txt", modified_from="2026-12-01",
+                    modified_to="2026-12-20"))
+                session._requests.put(None)
+
+            session.configure = configure
+            with (redirect_stdout(StringIO()), patch("jarvis.__main__.brain_decide") as brain,
+                  patch.object(file_changes, "_read_listed_document",
+                               wraps=file_changes._read_listed_document) as read):
+                self.assertEqual(text_session(ProfilePaths(root / "profile"), perf_counter(),
+                                              hub=None, desktop=session), 0)
+            brain.assert_not_called()
+            body = result.call_args.args[0]
+            entries = result.call_args.kwargs["entries"]
+            self.assertEqual([entry.file.path.name for entry in entries], ["first.txt", "last.txt"])
+            self.assertEqual(read.call_args_list, [call(entry, byte_budget=file_changes.FOLDER_SEARCH_MAX_FILE_BYTES)
+                                                  for entry in entries])
+            self.assertIn("first.txt (sat\u0131r 2)", body)
+            self.assertIn("last.txt (sat\u0131r 2)", body)
+            self.assertIn("3 filtre d\u0131\u015f\u0131", body)
+            self.assertNotIn("Tarama eksik", body)
+
     def test_content_search_uses_selected_folder_and_does_not_persist(self):
         from jarvis.windows_worker import SEARCH_FOLDER_CONTENT
         self.assertNotIn(SEARCH_FOLDER_CONTENT,

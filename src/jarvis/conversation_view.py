@@ -6,13 +6,50 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Callable
 
-from .file_changes import RELOCATION_SUFFIXES, local_search_key
+from .file_changes import RELOCATION_SUFFIXES, folder_search_filters, local_search_key
+from .file_documents import FileObservationError
 
 
 def inventory_matches(names, query):
     """Literal local lookup. Keep the original row identity through filtering."""
     needle = local_search_key(query.strip())
     return tuple((index, name) for index, name in enumerate(names) if needle in local_search_key(name))
+
+
+def choose_folder_search_options(parent):
+    from tkinter import messagebox, simpledialog, ttk
+
+    class SearchDialog(simpledialog.Dialog):
+        def body(self, frame):
+            labels = ("Aranacak metin", "Dosya türü (isteğe bağlı)",
+                      "Son değiştirme: başlangıç (YYYY-AA-GG)",
+                      "Son değiştirme: bitiş (YYYY-AA-GG)")
+            self.controls = (ttk.Entry(frame, width=34),
+                             ttk.Combobox(frame, values=("Tümü", "TXT", "MD", "CSV"), state="readonly"),
+                             ttk.Entry(frame), ttk.Entry(frame))
+            self.controls[1].current(0)
+            for row, (label, control) in enumerate(zip(labels, self.controls, strict=True)):
+                ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", padx=4, pady=3)
+                control.grid(row=row, column=1, sticky="ew", padx=4, pady=3)
+            return self.controls[0]
+
+        def validate(self):
+            query, kind, start, end = (control.get().strip() for control in self.controls)
+            suffix = None if self.controls[1].current() == 0 else f".{kind.lower()}"
+            try:
+                folder_search_filters(suffix, start or None, end or None)
+            except FileObservationError:
+                messagebox.showwarning("Arama filtresi",
+                                       "Tarihleri YYYY-AA-GG biçiminde, başlangıçtan bitişe doğru gir.",
+                                       parent=self)
+                return False
+            if not 1 <= len(query) <= 160 or not query.isprintable():
+                messagebox.showwarning("Aranacak metin", "1 ile 160 karakter arasında bir metin gir.", parent=self)
+                return False
+            self.result = (query, dict(suffix=suffix, modified_from=start or None, modified_to=end or None))
+            return True
+
+    return SearchDialog(parent, "Dosya içeriği ara").result
 
 
 def choose_new_text_path(parent, title):
@@ -554,18 +591,15 @@ class ConversationView:
             self.inventory_query.trace_add("write", lambda *_: self._filter_inventory())
         self.content_search = None
         if search_folder_content is not None and self.selected_folder is not None:
-            from tkinter import simpledialog
-
             def choose_content_search():
                 path = filedialog.askdirectory(parent=self.frame, title="İçeriği yerelde aranacak klasörü seç",
                                                mustexist=True)
                 if not path:
                     return
-                query = simpledialog.askstring("Dosya içeriği ara",
-                                               "İlk düzeydeki küçük TXT/MD/CSV dosyalarında aranacak metin:",
-                                               parent=self.frame)
-                if query and query.strip():
-                    search_folder_content(path, query)
+                options = choose_folder_search_options(self.frame)
+                if options is not None:
+                    query, filters = options
+                    search_folder_content(path, query, **filters)
 
             self.content_search = ttk.Button(search_inventory, text="Dosya içeriği ara",
                                              command=choose_content_search, state="disabled")
