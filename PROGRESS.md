@@ -1052,3 +1052,8 @@ AGENTS.md protokolü geçerli. Yeni ajan gerçek main/PR/HEAD ve kanıtı kontro
 
 - With developer source aea5865 and the verified offline reader package, a generated PDF was read in a network-off Windows Sandbox and summarized by the existing live local model. It returned the exact 15 cm minimum overlap from physical page 2, not the 5 cm archive value on page 1. This exercised the reader-to-summary handoff, not desktop presentation or whole-PDF coverage.
 - Word read succeeded but the Docling preview flattens content under one label, so no paragraph coordinate is available. The live Word summary did not return a verified excerpt in this run. Do not count Word as accepted. Owned Sandbox and temporary model server both stopped. No production change, push or merge.
+### 2026-12-20: Word source blocks in the protected summary (f336fbe)
+
+- Existing Docling reader retains separate ordered text blocks and tables inside the existing AppContainer and resource limits. It no longer collapses a Word preview to one undifferentiated label. Coordinates denote observed document blocks, not printed page numbers.
+- Same pinned, network-off guest: synthetic Word retained two text blocks and a table containing 0012; the live local summary cited the second block for the two-signature requirement. PDF again cited the 15 cm minimum on physical page 2. Sources unchanged; owned Sandbox and temporary local model server stopped.
+- Focused tests: 21 passed, three fixture-dependent skips. Protected reader-to-summary handoff verified; daily desktop presentation, translation, normal-host network acceptance and CI remain open. No push or merge.
