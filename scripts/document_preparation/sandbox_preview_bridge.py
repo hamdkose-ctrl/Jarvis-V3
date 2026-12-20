@@ -28,6 +28,20 @@ FORMATS = (".pdf", ".docx", ".xlsx")
 PROOF = "network_off_readonly_input"
 NODE_SHA = "f5109dc868ec38703ad8f305e0aceece717cb60d4889873f434017af4e96cccb"
 
+# Query the same Windows providers directly in each fresh guest process.
+# A failed query is not evidence of an offline guest.
+NETWORK_OFF_GUARD = """
+try {
+    $namespace = 'root/StandardCimv2'
+    $adapters = @(Get-CimInstance -Namespace $namespace -ClassName MSFT_NetAdapter -Property InterfaceOperationalStatus -ErrorAction Stop)
+    $routes = @(Get-CimInstance -Namespace $namespace -ClassName MSFT_NetRoute -Property DestinationPrefix -ErrorAction Stop)
+    $addresses = @(Get-CimInstance -Namespace $namespace -ClassName MSFT_NetIPAddress -Property IPAddress -ErrorAction Stop)
+    if (@($adapters | Where-Object {$null -eq $_.InterfaceOperationalStatus -or $_.InterfaceOperationalStatus -eq 1}).Count -or
+        @($routes | Where-Object {!$_.DestinationPrefix -or $_.DestinationPrefix -in @('0.0.0.0/0','::/0')}).Count -or
+        @($addresses | Where-Object {$_.IPAddress -notin @('127.0.0.1','::1')}).Count) { exit 82 }
+} catch { exit 82 }
+"""
+
 
 def request_target(suffix, target):
     """Return only the requested coordinates and their original location."""
@@ -92,9 +106,7 @@ def _guarded_guest_command(nonce):
 $ErrorActionPreference='Stop'
 $m=[IO.File]::ReadAllText('{RECEIPT}\\guest.json')|ConvertFrom-Json
 if($m.guestBooted -ne $true -or $m.admin -ne $true){{exit 81}}
-if(@(Get-NetAdapter | Where-Object {{$_.Status -eq 'Up'}}).Count -or
-   @(Get-NetRoute | Where-Object {{$_.DestinationPrefix -in @('0.0.0.0/0','::/0')}}).Count -or
-   @(Get-NetIPAddress | Where-Object {{$_.IPAddress -notin @('127.0.0.1','::1')}}).Count){{exit 82}}
+{NETWORK_OFF_GUARD}
 $env:PYTHONPATH='{LAB}\\src;{LAB}\\scripts\\document_preparation'
 & '{LAB}\\py\\python.exe' -B '{INPUT}\\sandbox_preview_bridge.py' --guest '{nonce}'
 exit $LASTEXITCODE

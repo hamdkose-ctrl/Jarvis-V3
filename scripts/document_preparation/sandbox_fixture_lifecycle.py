@@ -17,7 +17,7 @@ from xml.etree.ElementTree import Element, SubElement, tostring
 
 from jarvis.file_documents import FileObservationError
 from probe_staging import approved_directory
-from sandbox_preview_bridge import FORMATS, INPUT_LIMIT, _invoke, fixture_preview, sandbox_fixture_transport
+from sandbox_preview_bridge import FORMATS, INPUT_LIMIT, NETWORK_OFF_GUARD, _invoke, fixture_preview, sandbox_fixture_transport
 
 HERE = Path(__file__).resolve().parent
 PACKAGE = r"C:\JarvisPackage"
@@ -58,9 +58,7 @@ $ErrorActionPreference='Stop'
 [IO.File]::WriteAllText('C:\\JarvisReceipt\\boot-state.txt','entered_logon')
 if (!(Test-Path -LiteralPath '{PACKAGE}\\source.zip')) {{ exit 75 }}
 if (Test-Path -LiteralPath 'C:\\JarvisLab') {{ exit 76 }}
-if (@(Get-NetAdapter | Where-Object {{$_.Status -eq 'Up'}}).Count -or
-    @(Get-NetRoute | Where-Object {{$_.DestinationPrefix -in @('0.0.0.0/0','::/0')}}).Count -or
-    @(Get-NetIPAddress | Where-Object {{$_.IPAddress -notin @('127.0.0.1','::1')}}).Count) {{ exit 82 }}
+{NETWORK_OFF_GUARD}
 [IO.File]::WriteAllText('C:\\JarvisReceipt\\boot-state.txt','network_off')
 & ([ScriptBlock]::Create([IO.File]::ReadAllText('C:\\JarvisBridgeIn\\sandbox_fixture_boot.ps1'))) -SessionId '{sandbox_id}'
 exit $LASTEXITCODE

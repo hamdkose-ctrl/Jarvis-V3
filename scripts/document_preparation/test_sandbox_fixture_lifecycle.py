@@ -1,13 +1,18 @@
 """Fail-closed policies for the developer Sandbox lifetime."""
+from base64 import b64encode
 from contextlib import contextmanager
+import os
+import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest import TestCase
+from unittest import TestCase, skipUnless
 from unittest.mock import patch
 from xml.etree.ElementTree import fromstring
 
 from jarvis.file_documents import FileObservationError
 from sandbox_fixture_lifecycle import _owned_sandbox_transport, configuration, lazy_sandbox_fixture_preview
+from sandbox_preview_bridge import NETWORK_OFF_GUARD
 
 
 def _expected_package(*files):
@@ -162,3 +167,45 @@ class LazySandboxPreviewTests(TestCase):
                 with self.assertRaisesRegex(FileObservationError, "startup_failed"):
                     decode(".pdf", b"x")
                 start.assert_called_once()
+
+
+class SandboxNetworkGuardTests(TestCase):
+    @skipUnless(sys.platform == "win32", "fixed Windows PowerShell network guard")
+    def test_blocks_each_network_condition_and_query_failure(self):
+        windows = Path(os.environ["SystemRoot"])
+        shell = windows / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        fake = r"""
+$case = '@CASE@'
+function Get-CimInstance {
+    param($Namespace, $ClassName, $Property, $ErrorAction)
+    if ($Namespace -ne 'root/StandardCimv2' -or $ErrorAction -ne 'Stop') { throw 'invalid probe' }
+    if ($case -eq 'query_error') { throw 'mock CIM failure' }
+    switch ($ClassName) {
+        'MSFT_NetAdapter' {
+            if ($case -eq 'adapter') { [pscustomobject]@{InterfaceOperationalStatus=1} }
+            else { [pscustomobject]@{InterfaceOperationalStatus=2} }
+        }
+        'MSFT_NetRoute' {
+            if ($case -eq 'route4') { [pscustomobject]@{DestinationPrefix='0.0.0.0/0'} }
+            elseif ($case -eq 'route6') { [pscustomobject]@{DestinationPrefix='::/0'} }
+            else { [pscustomobject]@{DestinationPrefix='127.0.0.0/8'} }
+        }
+        'MSFT_NetIPAddress' {
+            if ($case -eq 'address') { [pscustomobject]@{IPAddress='192.0.2.1'} }
+            else {
+                [pscustomobject]@{IPAddress='127.0.0.1'}
+                [pscustomobject]@{IPAddress='::1'}
+            }
+        }
+        default { throw 'unexpected class' }
+    }
+}
+"""
+        for case, code in (("offline", 0), ("adapter", 82), ("route4", 82), ("route6", 82),
+                           ("address", 82), ("query_error", 82)):
+            with self.subTest(case=case):
+                script = fake.replace("@CASE@", case) + NETWORK_OFF_GUARD + "\nexit 0\n"
+                encoded = b64encode(script.encode("utf-16-le")).decode("ascii")
+                result = subprocess.run([str(shell), "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+                                        capture_output=True, timeout=8, check=False)
+                self.assertEqual(result.returncode, code, result.stderr)
