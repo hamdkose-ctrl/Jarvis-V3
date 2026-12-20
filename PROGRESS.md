@@ -1039,3 +1039,7 @@ AGENTS.md protokolü geçerli. Yeni ajan gerçek main/PR/HEAD ve kanıtı kontro
 
 - Existing Qwen2.5-Coder 7B via a temporary offline Ollama lab adapter, current Jarvis ProviderHub and exact-quote binding, generated text only. Strict score 3/5: correct English evidence for Turkish grid consumption and solar production, and no verified match for natural gas. It returned no candidate for a foundation-waterproofing question with a basement exterior membrane excerpt (the subject equivalence is debatable). The clear failure: it also recommended solar production after an explicit exclusion.
 - Cold 6.47 s, warm 0.38–1.67 s. Synthetic sources unchanged and owned local server stopped. Do not promote this model to the default ranker on this evidence. Developer diagnostic only, not Windows Sandbox isolation, production adapter, UI acceptance, or CI. No push or merge.
+### 2026-12-20: search exclusion follow-up, offline diagnostic
+
+- Same installed Qwen 7B, seven synthetic cases (one original and six new). Existing prompt 5/7; an explicit exclusion-only prompt refinement 3/7. Both returned generation when the query excluded it. Retain the existing prompt; no ranker promotion.
+- Preselecting source scope before sending excerpts prevented excluded files from being returned, but returned the wanted file in only 1/3 cases. This is a scope guard, not a semantic-quality fix. Keep exact local search available and do not automatically open semantic candidates. No production code, push or merge.
