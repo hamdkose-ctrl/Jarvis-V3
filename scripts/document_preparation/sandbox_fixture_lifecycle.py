@@ -222,7 +222,8 @@ def lazy_sandbox_fixture_preview(cli, package, *, expected_digest, choose_target
 
     def decode(suffix, data, coordinates, location):
         nonlocal attempted, transport
-        if suffix not in FORMATS or type(data) is not bytes or not 1 <= len(data) <= fixture_input_budget(suffix, coordinates):
+        if ((suffix not in FORMATS and coordinates.get("image_pdf") is not True)
+                or type(data) is not bytes or not 1 <= len(data) <= fixture_input_budget(suffix, coordinates)):
             raise FileObservationError("invalid_sandbox_fixture_input")
         with lock:
             if closed:

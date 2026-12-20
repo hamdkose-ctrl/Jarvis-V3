@@ -37,3 +37,20 @@ class ImagePdfTests(unittest.TestCase):
         self.assertEqual((rotated.width,rotated.height),(35,60))
         with self.assertRaises(FileObservationError):
             render_image_pdf(exp.getvalue(),suffix=".png")
+
+    def test_image_selection_defers_conversion_until_destination_is_bound(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import Mock
+        from jarvis.document_conversion import bind_export_destination, export_suffix, select_image_pdf
+        with TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            source = root / "picture.png"
+            source.write_bytes(b"synthetic deferred fixture")
+            convert = Mock()
+            choice = select_image_pdf(source, convert=convert)
+            self.assertEqual(export_suffix(choice), ".pdf")
+            self.assertIs(bind_export_destination(choice, root / "picture.pdf").source, choice)
+            with self.assertRaises(FileObservationError):
+                bind_export_destination(choice, root / "wrong.png")
+            convert.assert_not_called()

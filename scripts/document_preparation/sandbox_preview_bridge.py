@@ -20,6 +20,7 @@ from wasm_preview_session import (PDF_SEARCH_INPUT_BUDGET, parse_pdf_search_resu
                                   pdf_search_query_bytes, render_pdf_search_result)
 from jarvis.document_conversion import PDF_PNG_MAX_BYTES, PDF_PNG_MAX_PIXELS, PDF_PNG_SOURCE_MAX_BYTES
 from jarvis.file_documents import FileObservationError, LocalStructuredPreview, SourceValue, read_selected_bytes
+from jarvis.image_pdf import IMAGE_INPUT_MAX_BYTES, IMAGE_PDF_MAX_BYTES, IMAGE_PDF_MAX_PIXELS, IMAGE_SUFFIXES
 from jarvis.windows_file_effects import observe_read_candidate
 
 INPUT = r"C:\JarvisBridgeIn"
@@ -80,6 +81,7 @@ class SandboxFixturePreview(LocalStructuredPreview):
     bind_target: Callable | None = None
     workbook_cells: Callable | None = None
     pdf_raster: Callable | None = None
+    image_pdf: Callable | None = None
 
     def supports(self, path):
         return Path(path).suffix.casefold() in FORMATS
@@ -152,6 +154,12 @@ def sandbox_fixture_preview(cli, sandbox_id, inbox, outbox, *, choose_target):
 
 
 def fixture_input_budget(suffix, coordinates):
+    if "image_pdf" in coordinates:
+        if suffix not in IMAGE_SUFFIXES or coordinates.keys() != {"image_pdf"} or coordinates["image_pdf"] is not True:
+            raise FileObservationError("invalid_sandbox_image_pdf_operation")
+        return IMAGE_INPUT_MAX_BYTES
+    if suffix in IMAGE_SUFFIXES:
+        raise FileObservationError("invalid_sandbox_image_pdf_operation")
     if "raster_page" in coordinates:
         page = coordinates["raster_page"]
         if suffix != ".pdf" or set(coordinates) != {"raster_page"} or type(page) is not int or not 1 <= page <= 100:
@@ -183,20 +191,21 @@ def sandbox_fixture_transport(cli, sandbox_id, inbox, outbox):
     lock = Lock()
 
     def decode(suffix, data, coordinates, location):
-        if suffix not in FORMATS or type(data) is not bytes or not 1 <= len(data) <= fixture_input_budget(suffix, coordinates):
+        if suffix not in (*FORMATS, *IMAGE_SUFFIXES) or type(data) is not bytes or not 1 <= len(data) <= fixture_input_budget(suffix, coordinates):
             raise FileObservationError("invalid_sandbox_fixture_input")
         nonce = uuid4().hex
         request = inbox / (nonce + ".json")
         source = inbox / (nonce + ".bin")
         receipt = outbox / (nonce + ".json")
         image = outbox / (nonce + ".png")
+        image_pdf = outbox / (nonce + ".pdf")
         with lock:
             owned = []
             try:
                 listed = _invoke(cli, ["list"]).get("WindowsSandboxEnvironments")
                 if listed != [{"Id": sandbox_id}]:
                     raise FileObservationError("sandbox_fixture_not_current")
-                if receipt.exists() or image.exists():
+                if receipt.exists() or image.exists() or image_pdf.exists():
                     raise FileObservationError("sandbox_receipt_already_exists")
                 with source.open("xb") as f:
                     owned.append(source)
@@ -207,6 +216,8 @@ def sandbox_fixture_transport(cli, sandbox_id, inbox, outbox):
                 owned.append(receipt)
                 if "raster_page" in coordinates:
                     owned.append(image)
+                if "image_pdf" in coordinates:
+                    owned.append(image_pdf)
                 outcome = _invoke(cli, ["exec", "--id", sandbox_id, "--run-as", "ExistingLogin",
                                         "--command", _guarded_guest_command(nonce)],
                                   timeout=32 if "query" in coordinates else 15)
@@ -215,6 +226,23 @@ def sandbox_fixture_transport(cli, sandbox_id, inbox, outbox):
                 raw = read_selected_bytes(observe_read_candidate(receipt), byte_budget=OUTPUT_LIMIT)
                 if "query" in coordinates:
                     return parse_search_receipt(raw, data, nonce, coordinates["query"])
+                if "image_pdf" in coordinates:
+                    from jarvis.image_pdf import ImagePdf
+
+                    identity = digest(data)
+                    rows, flags = decode_response(raw, source_digest=identity, output_budget=OUTPUT_LIMIT,
+                                                  value_budget=1, character_budget=4096)
+                    if flags != [PROOF, nonce, "image_pdf"] or rows[0]["location"] != "image:1" or rows[0]["kind"] != "text":
+                        raise FileObservationError("sandbox_receipt_unbound")
+                    pdf = read_selected_bytes(observe_read_candidate(image_pdf), byte_budget=IMAGE_PDF_MAX_BYTES)
+                    meta = json.loads(rows[0]["text"])
+                    if (type(meta) is not dict or set(meta) != {"width", "height", "pdf_sha256"}
+                            or any(type(meta[k]) is not int or meta[k] <= 0 for k in ("width", "height"))
+                            or meta["width"] * meta["height"] > IMAGE_PDF_MAX_PIXELS
+                            or meta["pdf_sha256"] != digest(pdf)
+                            or not pdf.startswith(b"%PDF-1.4") or not pdf.endswith(b"%%EOF\n")):
+                        raise FileObservationError("sandbox_image_pdf_receipt_invalid")
+                    return ImagePdf(identity, meta["width"], meta["height"], pdf)
                 if "raster_page" in coordinates:
                     page = coordinates["raster_page"]
                     rows, flags = decode_response(raw, source_digest=digest(data), output_budget=OUTPUT_LIMIT,
@@ -272,8 +300,17 @@ def fixture_preview(choose_target, decode):
             raise FileObservationError("selection_changed")
         return PageRaster(selection, digest(data), page, w, h, png)
 
+    def image_pdf(selection):
+        from jarvis.image_pdf import ObservedImagePdf
+
+        data = read_selected_bytes(selection, byte_budget=IMAGE_INPUT_MAX_BYTES)
+        output = decode(selection.path.suffix.casefold(), data, {"image_pdf": True}, None)
+        if read_selected_bytes(selection, byte_budget=IMAGE_INPUT_MAX_BYTES) != data:
+            raise FileObservationError("selection_changed")
+        return ObservedImagePdf(selection, output)
+
     return SandboxFixturePreview(unbound, pdf_search=search, bind_target=bind_target,
-                                 workbook_cells=workbook_cells, pdf_raster=raster)
+                                 workbook_cells=workbook_cells, pdf_raster=raster, image_pdf=image_pdf)
 
 
 def _workbook_cells(lab, data):
@@ -332,6 +369,23 @@ def guest(nonce):
         if (lab / "assets" / "ocr-fixture-manifest.json").is_file():
             from pdf_fixture_search_ocr import complete_pdf_ocr
             rows, flags = complete_pdf_ocr(lab, data, selector["query"], rows, flags)
+    elif "image_pdf" in selector:
+        from probe_codec import probe_image_pdf
+        from probe_staging import staging_directory
+
+        profile, approved = "Jarvis.Readers.Fixture", lab / "approved"
+        with staging_directory(profile, approved) as work:
+            path = work / ("selected" + meta["suffix"])
+            with path.open("xb") as stream:
+                stream.write(data)
+            observed = probe_image_pdf(observe_read_candidate(path), appcontainer_profile=profile, approved_root=approved)
+        art = observed.artifact
+        if art.source_digest != meta["sha256"]:
+            raise FileObservationError("sandbox_source_mismatch")
+        details = {"width": art.width, "height": art.height, "pdf_sha256": digest(art.pdf)}
+        rows, flags = [{"location":"image:1", "text":json.dumps(details), "kind":"text"}], ["image_pdf"]
+        with (outbox / (nonce + ".pdf")).open("xb") as output:
+            output.write(art.pdf)
     elif "raster_page" in selector:
         from probe_codec import probe_raster
         from probe_staging import staging_directory

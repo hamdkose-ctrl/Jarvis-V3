@@ -98,7 +98,26 @@ def select_pdf_png(path, page, *, render):
     return SelectedPdfPng(observe_read_candidate(Path(path)), page, render)
 
 
+@dataclass(frozen=True, slots=True)
+class SelectedImagePdf:
+    source: SelectedFile = field(repr=False)
+    convert: Callable = field(repr=False, compare=False)
+
+    def __post_init__(self):
+        if (not isinstance(self.source, SelectedFile) or self.source.path.suffix.casefold() not in IMAGE_SUFFIXES
+                or not callable(self.convert)):
+            raise FileObservationError("invalid_image_pdf_selection")
+
+
+def select_image_pdf(path, *, convert):
+    from .windows_file_effects import observe_read_candidate
+
+    return SelectedImagePdf(observe_read_candidate(Path(path)), convert)
+
+
 def export_suffix(source):
+    if isinstance(source, SelectedImagePdf):
+        return ".pdf"
     if isinstance(source, SelectedPdfPng):
         return ".png"
     if isinstance(source, SelectedWorkbookCsv):
@@ -112,7 +131,7 @@ def export_suffix(source):
 
 @dataclass(slots=True)
 class DocumentExportSelection:
-    source: SelectedStructuredPreview | SelectedFile | SelectedWorkbookCsv | SelectedPdfPng = field(repr=False)
+    source: SelectedStructuredPreview | SelectedFile | SelectedWorkbookCsv | SelectedPdfPng | SelectedImagePdf = field(repr=False)
     folder: FolderIdentity = field(repr=False)
     name: str = field(repr=False)
     observed: ContentIdentity | None = field(init=False, default=None, repr=False)
@@ -135,6 +154,13 @@ def prepare_selected_export(selection, destination, *, folder=None):
     if not target.is_absolute() or ".." in target.parts:
         raise FileObservationError("absolute_export_destination_required")
     suffix = target.suffix.casefold()
+    if isinstance(selection, SelectedImagePdf) and suffix == ".pdf":
+        from .image_pdf import ObservedImagePdf
+
+        observation = selection.convert(selection.source)
+        if not isinstance(observation, ObservedImagePdf) or observation.source != selection.source:
+            raise FileObservationError("invalid_image_pdf_export")
+        return prepare_image_pdf_export(observation, target, folder=folder)
     if isinstance(selection, SelectedPdfPng) and suffix == ".png":
         from .pdf_raster import PageRaster
 
@@ -200,7 +226,7 @@ def prepare_pdf_png_export(raster, destination, *, page, folder=None):
     return PreparedDocumentExport(ContentIdentity(raster.source, raster.source_digest), change, raster.png)
 
 
-def prepare_image_pdf_export(observation, destination):
+def prepare_image_pdf_export(observation, destination, *, folder=None):
     """Accept only an image PDF already checked in the isolated codec."""
     from .image_pdf import IMAGE_PDF_MAX_PIXELS, ImagePdf, ObservedImagePdf
 
@@ -220,7 +246,10 @@ def prepare_image_pdf_export(observation, destination):
             or type(artifact.pdf) is not bytes or not artifact.pdf.startswith(b"%PDF-1.4")
             or not artifact.pdf.endswith(b"%%EOF\n")):
         raise FileObservationError("invalid_image_pdf_export")
-    folder = select_folder_preview(target.parent)
+    if folder is None:
+        folder = select_folder_preview(target.parent)
+    elif not isinstance(folder, FolderIdentity) or folder.path != target.parent:
+        raise FileObservationError("document_export_destination_required")
     change = prepare_create(folder, target.name, artifact.pdf, byte_budget=IMAGE_PDF_MAX_BYTES)
     return PreparedDocumentExport(ContentIdentity(observation.source, artifact.source_digest), change, artifact.pdf)
 

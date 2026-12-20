@@ -153,7 +153,8 @@ class ConversationView:
                  read_calculator_result: Callable[[], bool] | None = None,
                  read_selected_file: Callable[[str], bool] | None = None,
                  structured_file_suffixes: tuple[str, ...] = (), structured_export: bool = False,
-                 worksheet_csv_export: bool = False, pdf_png_export: bool = False, search_selected_pdf=None,
+                 worksheet_csv_export: bool = False, pdf_png_export: bool = False,
+                 image_pdf_export: bool = False, search_selected_pdf=None,
                  list_selected_folder: Callable[[str], bool] | None = None,
                  open_saved_notepad: Callable[[], bool] | None = None,
                  preview_last_output: Callable[[], bool] | None = None,
@@ -304,6 +305,8 @@ class ConversationView:
 
             def choose_export():
                 pattern = ('*.csv ' + structured_patterns).rstrip() if structured_export else '*.csv'
+                if image_pdf_export:
+                    pattern += ' *.png *.jpg *.jpeg'
                 if worksheet_csv_export and '*.xlsx' not in pattern.split():
                     pattern += ' *.xlsx'
                 source_path = filedialog.askopenfilename(parent=self.frame, title="Dönüştürülecek belgeyi seç",
