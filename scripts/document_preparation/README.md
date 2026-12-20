@@ -32,8 +32,7 @@ there only. The Job Object is unchanged.
 Keep the environment path for debugging or remove it yourself after review.
 No global Python or repo lock is modified. Missing wheels, mismatches, missing
 dependencies and failures are hard failures, not accepted skips.
-The fixture suite includes the sparse/duplicate worksheet coordinate guard and exercises actual PDF/DOCX/XLSX reading, DOCX run style and
-package retention, CSV-to-XLSX text conversion and PDF rasterization. Separate
+The fixture suite includes the sparse/duplicate worksheet coordinate guard and exercises actual PDF/DOCX/XLSX reading, CSV-to-XLSX text conversion and PDF rasterization. Separate
 process tests check PDF page/raster, DOCX block/table and XLSX sheet/cell/formula
 in the real one-process Job Object, plus corrupt input and input budget refusal.
 Capture exact HEAD, interpreter version, wheel list, complete test counts and

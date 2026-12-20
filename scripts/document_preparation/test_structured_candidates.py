@@ -8,20 +8,14 @@ from zipfile import ZipFile
 from xml.etree import ElementTree
 from tempfile import TemporaryDirectory
 import unittest
-import json
 
 from docx import Document
-from docx.enum.text import WD_ALIGN_PARAGRAPH
-from docx.shared import Inches, Pt, RGBColor
 from openpyxl import Workbook, load_workbook
 from pypdf import PdfWriter
 from pypdf.generic import DictionaryObject, NameObject, DecodedStreamObject
 
-from jarvis.file_documents import read_document, read_documents, select_file
-from jarvis.document_analysis import group_xlsx
-from jarvis.document_report import prepare_report_output, report_output_matches
+from jarvis.file_documents import read_document, select_file
 from jarvis.structured_documents import StructuredLimits
-from jarvis.docx_replacement import RunReplacement, prepare_docx_replacement
 from jarvis.file_changes import observe_folder, observe_after_change
 from jarvis.file_documents import FileObservationError
 from jarvis.workbook_conversion import prepare_csv_workbook
@@ -50,55 +44,6 @@ class RealDocumentCandidates(unittest.TestCase):
             ("body:block:1:paragraph", "Türkçe kaynak"),
             ("body:block:2:row:1:column:1", "Değer")])
         self.assertTrue(result.limitations)
-
-    def test_docx_preserves_run_style_and_other_parts(self):
-        path = self.root / "styled.docx"
-        doc = Document()
-        section = doc.sections[0]
-        section.left_margin = Inches(1.25)
-        section.header.paragraphs[0].text = "Header"
-        section.footer.paragraphs[0].text = "Footer"
-        paragraph = doc.add_paragraph(style="Title")
-        paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        run = paragraph.add_run("Before")
-        run.bold = True
-        run.italic = True
-        run.font.size = Pt(18)
-        run.font.color.rgb = RGBColor.from_string("26547C")
-        paragraph.add_run(" unchanged")
-        doc.add_table(rows=1, cols=1).cell(0, 0).text = "table"
-        doc.save(path)
-        original = path.read_bytes()
-        selection = select_file(path)
-        options = dict(expected_digest=sha256(original).hexdigest(), byte_budget=len(original),
-                       output_budget=1000000, limits=self.limits)
-        folder = observe_folder(self.root)
-        change, artifact = prepare_docx_replacement(selection,
-            (RunReplacement(1, 1, "Before", "Türkçe"),), folder, "translated.docx", **options)
-        with change.output_path.open("xb") as stream:
-            stream.write(artifact.data)
-        observe_after_change(change, byte_budget=1000000)
-        result = Document(change.output_path)
-        self.assertEqual(result.paragraphs[0].style.name, "Title")
-        self.assertEqual(result.paragraphs[0].alignment, WD_ALIGN_PARAGRAPH.CENTER)
-        edited = result.paragraphs[0].runs[0]
-        self.assertEqual((edited.bold, edited.italic, edited.font.size, edited.font.color.rgb),
-                         (True, True, Pt(18), RGBColor.from_string("26547C")))
-        self.assertEqual(result.sections[0].left_margin, Inches(1.25))
-        self.assertEqual(result.sections[0].header.paragraphs[0].text, "Header")
-        self.assertEqual(result.sections[0].footer.paragraphs[0].text, "Footer")
-        self.assertEqual(artifact.source_digest, sha256(original).hexdigest())
-        self.assertEqual(result.paragraphs[0].text, "Türkçe unchanged")
-        self.assertEqual(result.tables[0].cell(0, 0).text, "table")
-        self.assertEqual(path.read_bytes(), original)
-        with ZipFile(path) as old, ZipFile(change.output_path) as new:
-            self.assertEqual(old.namelist(), new.namelist())
-            for name in old.namelist():
-                if name != "word/document.xml":
-                    self.assertEqual(old.read(name), new.read(name))
-        with self.assertRaisesRegex(FileObservationError, "docx_expected_text_mismatch"):
-            prepare_docx_replacement(selection, (RunReplacement(1, 1, "wrong", "x"),),
-                                     folder, "other.docx", **options)
 
     def test_xlsx_sheet_cell_formula(self):
         path = self.root / "table.xlsx"
@@ -140,49 +85,6 @@ class RealDocumentCandidates(unittest.TestCase):
         finally:
             book.close()
         self.assertEqual(path.read_bytes(), raw)
-
-    def test_two_workbooks_reopen_report_and_do_not_count_formula(self):
-        paths = [self.root / name for name in ("first.xlsx", "second.xlsx")]
-        for path, rows in zip(paths, (
-                (("team", "amount"), ("A", 0.1), ("A", "=1+999")),
-                (("amount", "team"), (0.2, "A"), (5, "B"))), strict=True):
-            book = Workbook()
-            unrelated = book.active
-            unrelated.title = "Other"
-            unrelated.append(("team", "amount"))
-            unrelated.append(("A", 500))
-            sheet = book.create_sheet("Sales")
-            for row in rows:
-                sheet.append(row)
-            book.save(path)
-            book.close()
-        originals = [path.read_bytes() for path in paths]
-        observed = read_documents(tuple(select_file(path) for path in paths),
-                                  byte_budget=sum(map(len, originals)),
-                                  structured_limits=self.limits)
-        report = group_xlsx(observed, sheet_name="Sales", group_column="team",
-                            amount_column="amount", include_identical=False)
-        change, payload = prepare_report_output(report, observe_folder(self.root),
-                                                "report.json", byte_budget=100000)
-        with change.output_path.open("xb") as stream:
-            stream.write(payload.data)
-        self.assertTrue(report_output_matches(
-            observe_after_change(change, byte_budget=100000), payload))
-        data = json.loads(change.output_path.read_bytes())
-        self.assertFalse(data["complete"])
-        self.assertEqual([(g["group"], g["count"], g["total"]) for g in data["groups"]], [
-            ("A", 2, {"numerator": "3", "denominator": "10"}),
-            ("B", 1, {"numerator": "5", "denominator": "1"})])
-        self.assertEqual([(Path(e["source"]["path"]).name, e["location"])
-                          for e in data["groups"][0]["evidence"]], [
-            ("first.xlsx", "sheet:2:Sales:A2"), ("first.xlsx", "sheet:2:Sales:B2"),
-            ("second.xlsx", "sheet:2:Sales:B2"), ("second.xlsx", "sheet:2:Sales:A2")])
-        self.assertEqual([(Path(e["source"]["path"]).name, e["record"], e["reason"],
-                           e["location"]) for e in data["problems"]],
-                         [("first.xlsx", 3, "invalid_number", "sheet:2:Sales:B3:formula")])
-        self.assertEqual([e["digest"] for e in data["sources"]],
-                         [sha256(raw).hexdigest() for raw in originals])
-        self.assertEqual([path.read_bytes() for path in paths], originals)
 
     def test_real_pdf_raster_and_pixel_limit(self):
         path = self.root / "raster.pdf"

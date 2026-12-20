@@ -200,13 +200,6 @@ def group_csv(reads, *, group_column, amount_column, include_identical):
     Every input is accounted for, including unsupported/malformed sources.
     No locale guessing, formula evaluation or implicit currency conversion.
     """
-    return _group_tables(reads, group_column=group_column, amount_column=amount_column,
-                         include_identical=include_identical, suffix=".csv",
-                         records_for=_csv_records, numeric_only=False)
-
-
-def _group_tables(reads, *, group_column, amount_column, include_identical,
-                  suffix, records_for, numeric_only):
     if (not isinstance(group_column, str) or not group_column
             or not isinstance(amount_column, str) or not amount_column
             or group_column == amount_column or type(include_identical) is not bool):
@@ -219,7 +212,7 @@ def _group_tables(reads, *, group_column, amount_column, include_identical,
         if isinstance(doc, DocumentRead):
             # Same bytes under a different parser/format are not duplicates
             # for this analysis.
-            if doc.source.path.suffix.casefold() == suffix:
+            if doc.source.path.suffix.casefold() == ".csv":
                 seen.setdefault(doc.digest, []).append(doc.source)
         elif not isinstance(doc, ReadFailure):
             raise ValueError("observed_documents_required")
@@ -231,7 +224,7 @@ def _group_tables(reads, *, group_column, amount_column, include_identical,
             sources.append(TableSource(doc.source, None, "read_failed"))
             continue
         try:
-            records = records_for(doc)
+            records = _csv_records(doc)
             width, group_index, amount_index = _table_columns(records, group_column, amount_column)
         except ValueError as exc:
             problems.append(RowProblem(doc.source, None, str(exc)))
@@ -245,19 +238,17 @@ def _group_tables(reads, *, group_column, amount_column, include_identical,
         for row, cells in sorted(records.items()):
             if row == 1:
                 continue
-            if ((not numeric_only and set(cells) != set(range(1, width + 1)))
+            if (set(cells) != set(range(1, width + 1))
                     or group_index not in cells or amount_index not in cells
                     or any(i > width for i in cells)):
                 problems.append(RowProblem(doc.source, row, "ragged_record"))
                 continue
             group = cells[group_index].text
-            if not group or (numeric_only and cells[group_index].kind not in ("text", "number")):
+            if not group:
                 problems.append(RowProblem(doc.source, row, "empty_group",
                                            cells[group_index].location))
                 continue
             try:
-                if numeric_only and cells[amount_index].kind != "number":
-                    raise ValueError("invalid_number")
                 amount = _amount(cells[amount_index].text)
             except ValueError:
                 problems.append(RowProblem(doc.source, row, "invalid_number",
@@ -301,20 +292,6 @@ def _xlsx_records(doc, sheet_name):
     if any(value.kind != "text" for value in records.get(1, {}).values()):
         raise ValueError("non_text_header")
     return records
-
-
-def group_xlsx(reads, *, sheet_name, group_column, amount_column, include_identical):
-    """Explicit sheet and columns; only observed numeric cells are summed.
-
-    A formula, even one that looks like a number, is not a calculated value.
-    Sparse optional cells are allowed; missing required cells are reported.
-    """
-    if not isinstance(sheet_name, str) or not sheet_name or ":" in sheet_name:
-        raise ValueError("explicit_sheet_required")
-    return _group_tables(reads, group_column=group_column, amount_column=amount_column,
-                         include_identical=include_identical, suffix=".xlsx",
-                         records_for=lambda doc: _xlsx_records(doc, sheet_name),
-                         numeric_only=True)
 
 
 @dataclass(frozen=True, slots=True)
