@@ -251,3 +251,22 @@ partial no-match as absence. This is not production security or UI acceptance.
 
 The Windows fixture test is test_pdf_search.py, run with the existing
 JARVIS_FIXTURE_NODE and JARVIS_FIXTURE_ASSETS variables and test dependencies.
+
+### Slim Sandbox package notice inventory (20 December, developer-only)
+
+For the 615-file package accepted with the local integrity gate:
+
+| Component | Exact binary evidence | Notice evidence |
+| --- | --- | --- |
+| PDFium WASM 3.0.1 | SHA-256 matches the prepared PDF manifest | The two files from the exact package, `pdf-LICENSE.txt` and `pdf-NOTICES.txt`, were copied byte-for-byte to private staging. |
+| XLSX WASM 0.2.0 | SHA-256 matches the prepared XLSX manifest | The two files from the exact package, `xlsx-LICENSE.txt` and `xlsx-NOTICES.txt`, were copied byte-for-byte to private staging. |
+| Node 26.13.1 x64 | The executable in the [official Windows archive](https://nodejs.org/dist/v26.13.1/node-v26.13.1-win-x64.zip) matches the fixture executable and [upstream checksums](https://nodejs.org/dist/v26.13.1/SHASUMS256.txt). | `LICENSE` extracted from that verified release archive, not from the development branch. |
+| CPython 3.14.11 | `python.exe`, `python3.dll` and `python314.dll` match the local distribution used for staging. | Its installed `LICENSE.txt` copied as staged evidence; [upstream license](https://github.com/python/cpython/blob/v3.14.11/LICENSE). Not a complete audit of every bundled DLL. |
+| DOCX WASM | Fixture SHA-256 starts `9eef2299`; the audited source-built binary starts `ba9ed4ac`. | The 137 candidate notices belong to the source-built binary, not the current fixture. Do not reuse them for the npm binary. |
+| Microsoft runtime DLLs | `vcruntime140.dll` and `vcruntime140_1.dll` are present in the slim folder. | Distribution terms still need review for the chosen packaging method; see [Microsoft Visual C++ redistribution](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files/). |
+
+The six matched files are staged alongside a SHA-256 inventory, not inside the
+verified fixture. The running package, runtime pins, default launch, and Windows
+settings are unchanged. This is not a complete release notice set. Next: verify
+the source-built Word binary in the real offline Sandbox before changing the
+Word pin; reconcile remaining bundled runtime notices before release.

@@ -12,6 +12,8 @@
 
 ## Aktif kart - 15.1 Dosya ve Belge uzmanı (18 Aralık 2026, yerel aday)
 
+- 20 December, 15.2 package notice check: staged six exact Node, CPython, PDF and XLSX license/notice files outside the runtime bundle with SHA-256 inventory. Node was matched to the official Windows archive; PDF/XLSX digests matched their preparation manifest. The Word fixture does not match the source-built candidate with 137 notices; the candidate needs a new offline Sandbox test before a pin change. Review bundled runtime notices separately. The i7 Windows 10 PC did not provide the required Sandbox CLI; its test was skipped at the user's direction. No runtime change, push, CI or merge.
+
 - 20 December, 15.2 developer-only package integrity: the managed Sandbox requires a separately pinned digest of sorted relative file names, lengths and SHA-256 values. It maps only a private copy of verified bytes read-only. Mismatched, missing, extra or changed files are rejected before launch. No normal startup path changed.
   The already reviewed 615-file test package had pin `d77ad206f53e2bcafa98934fcec3cc087ba1fd213bf85d514e324217bfea3645`. On the home Windows PC the focused suite passed 9/9, including the real offline desktop test for PDF, DOCX, XLSX, and verified TXT reopen; 18.27 s ready / 46.99 s through close; no guest remained. No GitHub CI, push or merge. This copy has no packaged license/notice inventory and is not a release. Next: assemble pinned provenance/notice inventory and measure on the lower-spec PC with Sandbox available.
 
