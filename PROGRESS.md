@@ -12,6 +12,8 @@
 
 ## Aktif kart - 15.1 Dosya ve Belge uzmanı (18 Aralık 2026, yerel aday)
 
+- 20 December, 15.2 prepared Excel-to-CSV integration: only the existing experimental export option plus an explicitly supplied full workbook decoder exposes the sheet prompt. Uses the existing Core/Worker save, verified file identity and Last Output path. Real Windows Tk test invoked the conversion and reopen buttons with controlled picker responses; selected sheet only, 0012 and -2.5 persisted, input unchanged, no model. Four Windows test groups passed 48/48 and developer CSV checks 3/3. Normal startup, OS network acceptance, CI, push and merge are not changed.
+
 - 20 December, 15.2 cloud lab only (synthetic inputs): PNG plus EXIF-rotated JPEG converted to two ordered PDF pages; transparency rendered white, colored corner markers were intact. Selected PDF pages reopened as PNG at 144 DPI; rotated crop geometry matched, invalid page and pixel budget were refused. Original inputs unchanged. This is not proof of Windows PDFium raster acceptance or a shipped image converter.
 
 - 20 December, 15.2 cloud lab only: ruled digital PDF with two tables on one page required explicit table selection. Selected 4-by-3 table reopened from a new XLSX with source page/digest, blank cells, and 0012 / 12,50 / formula-shaped literal strings intact. Scanned, borderless and merged-cell examples deliberately refused; no OCR or generalized PDF-table claim. Candidate extraction library was not added to Jarvis.

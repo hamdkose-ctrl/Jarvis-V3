@@ -153,7 +153,7 @@ class ConversationView:
                  read_calculator_result: Callable[[], bool] | None = None,
                  read_selected_file: Callable[[str], bool] | None = None,
                  structured_file_suffixes: tuple[str, ...] = (), structured_export: bool = False,
-                 search_selected_pdf=None,
+                 worksheet_csv_export: bool = False, search_selected_pdf=None,
                  list_selected_folder: Callable[[str], bool] | None = None,
                  open_saved_notepad: Callable[[], bool] | None = None,
                  preview_last_output: Callable[[], bool] | None = None,
@@ -299,15 +299,26 @@ class ConversationView:
                     ("Çalışma sayfasının tam adı:", *comparison_prompts), extension="xlsx")
         self.document_export = None
         if select_document_export is not None and save_document_export is not None:
-            from tkinter import filedialog
+            from pathlib import Path
+            from tkinter import filedialog, simpledialog
 
             def choose_export():
                 pattern = ('*.csv ' + structured_patterns).rstrip() if structured_export else '*.csv'
+                if worksheet_csv_export and '*.xlsx' not in pattern.split():
+                    pattern += ' *.xlsx'
                 source_path = filedialog.askopenfilename(parent=self.frame, title="Dönüştürülecek belgeyi seç",
                                                          filetypes=[("Belgeler", pattern)])
                 if not source_path:
                     return
-                choice = select_document_export(source_path)
+                sheet = None
+                if worksheet_csv_export and Path(source_path).suffix.casefold() == ".xlsx":
+                    sheet = simpledialog.askstring(
+                        "Excel dönüştür", "CSV için sayfanın tam adı; TXT için boş bırak:", parent=self.frame,
+                    )
+                    if sheet is None:
+                        return
+                choice = (select_document_export(source_path, sheet=sheet) if sheet
+                          else select_document_export(source_path))
                 if choice is None:
                     return
                 source, suffix = choice

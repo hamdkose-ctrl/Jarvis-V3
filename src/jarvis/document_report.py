@@ -76,6 +76,23 @@ def select_workbook_comparison(paths, sheet, key_column, value_column, *, decode
     return WorkbookReportInput(sources, sheet, key_column, value_column, decode)
 
 
+def observe_workbook_cells(source, decode):
+    if not 0 < source.size <= 64 * 1024:
+        raise FileObservationError("workbook_input_budget")
+    data = read_selected_bytes(source, byte_budget=source.size)
+    values = decode(data)
+    if (type(values) is not tuple or not 1 <= len(values) <= 512
+            or any(type(v) is not SourceValue or type(v.location) is not str
+                   or not 0 < len(v.location) <= 160 or not v.location.isprintable()
+                   or not valid_text_preview(v.text)
+                   or v.kind not in ("text", "number", "formula", "error", "boolean", "date")
+                   for v in values)
+            or len({v.location for v in values}) != len(values)
+            or sum(len(v.text.encode("utf-8")) for v in values) > 16 * 1024):
+        raise FileObservationError("workbook_response_invalid")
+    return DocumentRead(source, sha256(data).hexdigest(), values)
+
+
 def _compare_workbooks(selection):
     remaining = 128 * 1024
     reads = []
@@ -85,18 +102,7 @@ def _compare_workbooks(selection):
             continue
         remaining -= source.size
         try:
-            data = read_selected_bytes(source, byte_budget=source.size)
-            values = selection.decode(data)
-            if (type(values) is not tuple or not 1 <= len(values) <= 512
-                    or any(type(v) is not SourceValue or type(v.location) is not str
-                           or not 0 < len(v.location) <= 160 or not v.location.isprintable()
-                           or not valid_text_preview(v.text)
-                           or v.kind not in ("text", "number", "formula", "error", "boolean", "date")
-                           for v in values)
-                    or len({v.location for v in values}) != len(values)
-                    or sum(len(v.text.encode("utf-8")) for v in values) > 16 * 1024):
-                raise FileObservationError("workbook_response_invalid")
-            reads.append(DocumentRead(source, sha256(data).hexdigest(), values))
+            reads.append(observe_workbook_cells(source, selection.decode))
         except (OSError, ValueError):
             reads.append(ReadFailure(source, "workbook_unavailable"))
     return compare_keyed_tables(reads, sheet_name=selection.sheet,

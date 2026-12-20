@@ -1,4 +1,5 @@
 """15.2: explicit lossy, source-labelled text export, not layout conversion."""
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from hashlib import sha256
 import json
@@ -6,6 +7,7 @@ from pathlib import Path
 
 from .file_documents import (DocumentRead, FileObservationError, SelectedFile,
                              SelectedStructuredPreview, TEXT_PREVIEW_MAX_BYTES, read_document, read_selected_bytes)
+from .document_report import observe_workbook_cells
 from .file_changes import ChangeInput, ContentIdentity, FolderIdentity, prepare_create, select_folder_preview
 
 
@@ -54,7 +56,29 @@ class PreparedDocumentExport:
     data: bytes = field(repr=False)
 
 
+@dataclass(frozen=True, slots=True)
+class SelectedWorkbookCsv:
+    source: SelectedFile = field(repr=False)
+    sheet: str = field(repr=False)
+    decode: Callable = field(repr=False, compare=False)
+
+    def __post_init__(self):
+        if (not isinstance(self.source, SelectedFile) or self.source.path.suffix.casefold() != ".xlsx"
+                or type(self.sheet) is not str or not 0 < len(self.sheet) <= 31
+                or not self.sheet.isprintable() or not self.sheet.strip() or ":" in self.sheet
+                or not callable(self.decode)):
+            raise FileObservationError("invalid_workbook_export")
+
+
+def select_workbook_csv(path, sheet, *, decode):
+    from .windows_file_effects import observe_read_candidate
+
+    return SelectedWorkbookCsv(observe_read_candidate(Path(path)), sheet, decode)
+
+
 def export_suffix(source):
+    if isinstance(source, SelectedWorkbookCsv):
+        return ".csv"
     if isinstance(source, SelectedStructuredPreview):
         return ".txt"
     if isinstance(source, SelectedFile) and source.path.suffix.casefold() == ".csv":
@@ -64,7 +88,7 @@ def export_suffix(source):
 
 @dataclass(slots=True)
 class DocumentExportSelection:
-    source: SelectedStructuredPreview | SelectedFile = field(repr=False)
+    source: SelectedStructuredPreview | SelectedFile | SelectedWorkbookCsv = field(repr=False)
     folder: FolderIdentity = field(repr=False)
     name: str = field(repr=False)
     observed: ContentIdentity | None = field(init=False, default=None, repr=False)
@@ -87,7 +111,15 @@ def prepare_selected_export(selection, destination, *, folder=None):
     if not target.is_absolute() or ".." in target.parts:
         raise FileObservationError("absolute_export_destination_required")
     suffix = target.suffix.casefold()
-    if isinstance(selection, SelectedStructuredPreview) and suffix == ".txt":
+    if isinstance(selection, SelectedWorkbookCsv) and suffix == ".csv":
+        from .structured_documents import StructuredLimits
+        from .workbook_conversion import prepare_workbook_csv
+
+        document = observe_workbook_cells(selection.source, selection.decode)
+        writer = prepare_workbook_csv
+        options = {"sheet": selection.sheet, "output_budget": EXPORT_MAX_BYTES,
+                   "limits": StructuredLimits(4_000_000, 512, 8192, 65536, 8)}
+    elif isinstance(selection, SelectedStructuredPreview) and suffix == ".txt":
         document = selection.observe()
         writer = prepare_text_export
         options = {"byte_budget": EXPORT_MAX_BYTES}
@@ -136,7 +168,7 @@ def save_selected_export(binding, *, admit):
 
 def reopen_selected_export(saved):
     """Read exact saved identity and bytes; never silently open a replacement."""
-    if not isinstance(saved, ContentIdentity) or saved.selection.path.suffix.casefold() not in (".txt", ".xlsx"):
+    if not isinstance(saved, ContentIdentity) or saved.selection.path.suffix.casefold() not in (".txt", ".xlsx", ".csv"):
         raise FileObservationError("document_export_identity_required")
     data = read_selected_bytes(saved.selection, byte_budget=EXPORT_MAX_BYTES)
     if sha256(data).hexdigest() != saved.digest:
@@ -146,6 +178,8 @@ def reopen_selected_export(saved):
 
 def read_saved_document_export(saved):
     data = reopen_selected_export(saved)
+    if saved.selection.path.suffix.casefold() == ".csv":
+        return "CSV dosyası yeniden okunarak doğrulandı."
     if saved.selection.path.suffix.casefold() == ".xlsx":
         return "Excel dosyası yeniden okunarak doğrulandı."
     lines = ["Metin dosyası yeniden okunarak doğrulandı."]

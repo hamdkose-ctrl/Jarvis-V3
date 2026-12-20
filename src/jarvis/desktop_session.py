@@ -16,7 +16,8 @@ from .file_changes import (FOLDER_PREVIEW_MAX_ENTRIES, FolderContentSearch, Fold
 from .file_documents import (FileObservationError, LocalStructuredPreview, SelectedFile, SelectedPdfSearch,
                              select_text_preview)
 from .file_changes import ContentIdentity
-from .document_conversion import DocumentExportSelection, bind_export_destination, export_suffix
+from .document_conversion import (DocumentExportSelection, SelectedWorkbookCsv, bind_export_destination,
+                                  export_suffix, select_workbook_csv)
 from .document_report import (CsvOperation, CsvReportInput, CsvReportSave, SavedCsvReport, select_csv_report,
                               select_csv_report_destination, select_workbook_comparison, WorkbookReportInput)
 from .request import Request, RequestSource, UIInput
@@ -417,12 +418,16 @@ class DesktopSession:
         self._clear_csv_preview()
         return self._submit_document_read(paths, READ_CSV_REPORT, observe)
 
-    def _observe_document_export(self, path):
+    def _observe_document_export(self, path, *, sheet=None):
         if not path or not self._document_export_enabled or not self.local_effect_allowed():
             return None
         try:
             reader = self._structured_preview
-            if Path(path).suffix.casefold() == ".csv":
+            if sheet is not None:
+                if not self._experimental_exports or self._workbook_report_decoder is None:
+                    return None
+                source = select_workbook_csv(path, sheet, decode=self._workbook_report_decoder)
+            elif Path(path).suffix.casefold() == ".csv":
                 source = select_text_preview(path)
             elif self._experimental_exports and reader is not None and reader.supports(path):
                 source = reader.select(path)
@@ -443,6 +448,8 @@ class DesktopSession:
             source, _ = selection
         if not self._experimental_exports and (not isinstance(source, SelectedFile)
                                                or source.path.suffix.casefold() != ".csv"):
+            return False
+        if isinstance(source, SelectedWorkbookCsv) and source.decode is not self._workbook_report_decoder:
             return False
         try:
             binding = bind_export_destination(source, path)
@@ -723,6 +730,7 @@ class DesktopSession:
                 save_new_text=self._save_new_text, read_calculator_result=self._read_calculator_result,
                 read_selected_file=self._submit_selected_file, list_selected_folder=self._submit_selected_folder,
                 structured_file_suffixes=suffixes, structured_export=self._experimental_exports,
+                worksheet_csv_export=self._experimental_exports and self._workbook_report_decoder is not None,
                 search_selected_pdf=(self._submit_pdf_search if reader is not None and reader.pdf_search is not None
                                      and '.pdf' in suffixes else None),
                 open_saved_notepad=self._open_saved_notepad, preview_last_output=self._preview_last_output,
