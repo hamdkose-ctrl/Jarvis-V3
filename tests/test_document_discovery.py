@@ -50,6 +50,23 @@ class DocumentDiscoveryTests(unittest.TestCase):
         with self.assertRaises(FileObservationError):
             bind_search_matches(rank,(SemanticSearchMatch(1,"137"),))
 
+    def test_changed_unranked_source_invalidates_the_shortlist(self):
+        for proposals in ((), (SemanticSearchMatch(1, "137 kWh"),)):
+            with self.subTest(proposals=proposals):
+                other = self.doc(self.root / "opaque-b.txt", "Nothing relevant.")
+                rank = search_candidates(self.folder, (self.first, other))
+                other.source.path.write_text("November electricity consumption 152 kWh.", encoding="utf-8")
+                with self.assertRaises(FileObservationError):
+                    bind_search_matches(rank, proposals)
+
+    def test_changed_source_with_no_excerpts_invalidates_no_match(self):
+        empty = self.doc(self.root / "blank.txt", "\n")
+        rank = search_candidates(self.folder, (empty,))
+        self.assertEqual(rank.model_rows(), ())
+        empty.source.path.write_text("Relevant evidence added.", encoding="utf-8")
+        with self.assertRaises(FileObservationError):
+            bind_search_matches(rank, ())
+
     def test_no_match_does_not_claim_search_is_complete(self):
         result=bind_search_matches(search_candidates(self.folder,(self.first,)),())
         self.assertEqual(result.status,"no_verified_match")

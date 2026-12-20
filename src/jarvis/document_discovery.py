@@ -25,6 +25,7 @@ ALLOWED = (".txt", ".md", ".csv", ".pdf", ".docx", ".xlsx")
 @dataclass(frozen=True, slots=True)
 class SearchCandidates:
     folder: FolderIdentity = field(repr=False)
+    sources: tuple[tuple[SelectedFile, str], ...] = field(repr=False)
     excerpts: tuple[CitedValue, ...] = field(repr=False)
     limitations: tuple[str, ...]
 
@@ -62,6 +63,7 @@ def search_candidates(folder, documents):
     _check_folder(folder)
     if type(documents) is not tuple or not 1 <= len(documents) <= MAX_DOCUMENTS:
         raise FileObservationError("semantic_document_budget")
+    sources = []
     excerpts = []
     names = set()
     count = 0
@@ -75,6 +77,7 @@ def search_candidates(folder, documents):
                 or type(doc.values) is not tuple or not all(type(v) is SourceValue for v in doc.values)):
             raise FileObservationError("semantic_source_out_of_scope")
         names.add(doc.source.path)
+        sources.append((doc.source, doc.digest))
         limitations.extend(doc.limitations)
         for item in coordinate_index(doc).values():
             value = item.value
@@ -87,7 +90,7 @@ def search_candidates(folder, documents):
                 raise FileObservationError("semantic_excerpt_budget")
             excerpts.append(item)
     _check_folder(folder)
-    return SearchCandidates(folder,tuple(excerpts),tuple(dict.fromkeys(limitations)))
+    return SearchCandidates(folder, tuple(sources), tuple(excerpts), tuple(dict.fromkeys(limitations)))
 
 
 def bind_search_matches(candidates, proposals):
@@ -108,11 +111,13 @@ def bind_search_matches(candidates, proposals):
             raise FileObservationError("invalid_semantic_search_reference")
         if proposal.quote not in item.value.text:
             raise FileObservationError("quote_not_in_observed_location")
-        data = read_selected_bytes(item.source, byte_budget=MAX_SOURCE_BYTES)
-        if sha256(data).hexdigest() != item.digest:
-            raise FileObservationError("semantic_source_changed")
         used.add(item.source.path)
         matches.append(BoundSearchMatch(item,proposal.quote))
+    # A changed unranked or empty file can also invalidate a shortlist or no-match.
+    for source, digest in candidates.sources:
+        data = read_selected_bytes(source, byte_budget=MAX_SOURCE_BYTES)
+        if sha256(data).hexdigest() != digest:
+            raise FileObservationError("semantic_source_changed")
     _check_folder(candidates.folder)
     status = ("no_verified_match","candidate","ambiguous")[len(matches)]
     return BoundSearchResult(status,tuple(matches),candidates.limitations)

@@ -1026,3 +1026,8 @@ AGENTS.md protokolü geçerli. Yeni ajan gerçek main/PR/HEAD ve kanıtı kontro
 - DOCX preserved two editable paragraphs and two tables. Editing a title and changing 137 kPa to 140 kPa survived save/reopen in the guest; a scanned PDF was refused. Jarvis reopened the DOCX after 18.72 seconds.
 - XLSX contained only the selected second table on page 1, retaining 0012, decimal text 12,50, a blank cell and formula-like text stored as text. Missing table and empty page were refused in the guest. Jarvis reopened the XLSX at 34.31 seconds cumulative.
 - Source files were unchanged; no model call or residual Sandbox. Windows focused suite: 40/40. This is developer-path acceptance only: daily activation, normal-host isolation, general layout fidelity and GitHub CI are not established. No push or merge.
+
+### 2026-12-20: 15.1 content shortlist source freshness
+
+- Bind the shortlist and no-match to all observed files, including unranked files and files without excerpts. If one changes, do not return the stale result. All three new regression scenarios failed before the fix and passed afterwards; 43/43 focused Windows tests with the documents extra.
+- This hardens existing result validation only. Folder indexing, model ranking in daily Jarvis, summaries and translation remain open. Existing network-isolation acceptance is unchanged. No push or merge.
