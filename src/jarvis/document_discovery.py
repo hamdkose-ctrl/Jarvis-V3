@@ -175,9 +175,13 @@ async def summarize_local_document(hub, profile, request, *, route, candidates):
 
 
 async def _local_excerpt_request(hub, profile, request, *, route, candidates, summary):
+    query = request.text
+    if summary and request.source is RequestSource.UI and request.ui is not None:
+        query = "Seçili bölümün önemli koşullarını özgün alıntılarla özetle."
     if (type(candidates) is not SearchCandidates or not isinstance(route, ModelRoute)
-            or route.access is not ModelAccess.LOCAL or request.source is not RequestSource.TEXT
-            or type(request.text) is not str or not 0 < len(request.text.strip()) <= 500):
+            or route.access is not ModelAccess.LOCAL
+            or not (request.source is RequestSource.TEXT or (summary and request.source is RequestSource.UI))
+            or type(query) is not str or not 0 < len(query.strip()) <= 500):
         return None
     try:
         _check_folder(candidates.folder)
@@ -187,12 +191,12 @@ async def _local_excerpt_request(hub, profile, request, *, route, candidates, su
         if hub.route_for(ModelClass.RESEARCH, provider_id=route.provider_id,
                          model_id=route.model_id, local_only=True) != route:
             return None
-        payloads = [Payload(DataSource.USER, request.text, request.profile_id)]
+        payloads = [Payload(DataSource.USER, query, request.profile_id)]
         payloads.extend(Payload(DataSource.EXTERNAL_DOCUMENT, row["text"], request.profile_id) for row in rows)
         if not evaluate(payloads, scope_profile=request.profile_id, target_profile=profile.root.name,
                         external_recipient=False, explicit_user_instruction=False).allowed:
             return None
-        data = json.dumps({"query": request.text, "excerpts": rows}, ensure_ascii=False)
+        data = json.dumps({"query": query, "excerpts": rows}, ensure_ascii=False)
         call = ModelCall(request, (ModelMessage(MessageRole.SYSTEM, _SUMMARY_SYSTEM if summary else _RANK_SYSTEM),
                                    ModelMessage(MessageRole.USER, data)),
                          OutputMode.JSON, ModelClass.RESEARCH)

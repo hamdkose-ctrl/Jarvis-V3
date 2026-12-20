@@ -1,5 +1,6 @@
 """Document-specific input binding and local delivery for the existing text session."""
 
+from asyncio import run
 from dataclasses import replace
 
 from .candidates import Candidate, CandidateKind, CandidateSnapshot
@@ -7,8 +8,10 @@ from .context import ConversationContext
 from .core import Instruction
 from .core_goals import GoalLifecycle
 from .decision import ActionProposal, Argument, DecisionKind, GoalRelation, TaskShape
-from .file_changes import ChangeKind, FolderPreviewRead
-from .file_documents import DOCUMENT_ISOLATION_UNAVAILABLE
+from .file_changes import ChangeKind, FolderPreviewRead, select_folder_preview
+from .file_documents import DOCUMENT_ISOLATION_UNAVAILABLE, FileObservationError, SelectedSummaryPreview, display_name
+from .document_discovery import search_candidates, summarize_local_document
+from .provider import ModelAccess, ModelClass, ModelRoute, ProviderError
 from .file_events import FolderWatchRead
 from .document_report import CsvReportRead, WorkbookReportInput
 from .request import ContextReference
@@ -31,12 +34,51 @@ def _read_preview(request, selection, ref, scope, worker, report, decision, cata
         return report(decision, catalog, selection_scope, instruction=instruction)
 
 
-def present_selected_document(item, *, desktop, worker, scope, report):
+def _document_summary(desktop, selection, request, hub, route, profile):
+    try:
+        observed = selection.observed
+        candidates = search_candidates(select_folder_preview(observed.source.path.parent), (observed,))
+        result = run(summarize_local_document(hub, profile, request, route=route, candidates=candidates))
+    except FileObservationError:
+        result = None
+    if result is None or not result.matches or not desktop.local_effect_allowed():
+        return None
+    lines = ["Kaynaklı özet: " + display_name(observed.source.path.name),
+             "Yalnızca okunan bölümden özgün alıntılar."]
+    for match in result.matches:
+        value = match.citation.value
+        parts = value.location.split(":")
+        if len(parts) == 2 and parts[0] == "page" and parts[1].isdigit():
+            label = "Sayfa " + parts[1]
+        elif len(parts) == 4 and parts[:2] == ["body", "block"] and parts[2].isdigit():
+            label = "Belge bölümü " + parts[2]
+        else:
+            label = display_name(value.location)
+        if value.kind == "ocr":
+            label += " (OCR)"
+        lines.append(f"{label}: {match.quote}")
+    return "\n".join(lines)
+
+
+def present_selected_document(item, *, desktop, worker, scope, report,
+                              hub=None, route=None, profile=None):
     """Bind a picker action and present only the verified local observation."""
     if not desktop.local_effect_allowed():
         return
     request = item.request
     mode = request.ui.action_id
+    summarizing = type(item.selection) is SelectedSummaryPreview
+    if summarizing:
+        try:
+            eligible = (hub is not None and profile is not None and isinstance(route, ModelRoute)
+                        and route.access is ModelAccess.LOCAL and
+                        hub.route_for(ModelClass.RESEARCH, provider_id=route.provider_id,
+                                      model_id=route.model_id, local_only=True) == route)
+        except ProviderError:
+            eligible = False
+        if mode != READ_SELECTED_TEXT or not eligible:
+            desktop.document_summary_result(None)
+            return
     if mode == READ_FOLDER_INVENTORY:
         kind = CandidateKind.SELECTED_FOLDER
         selection = FolderPreviewRead(item.selection)
@@ -59,7 +101,13 @@ def present_selected_document(item, *, desktop, worker, scope, report):
     receipt, problem = _read_preview(request, selection, ref, scope, worker, report,
                                      Instruction(request, proposal), worker.typed_catalog)
     if mode == READ_SELECTED_TEXT:
-        desktop.selected_file_result(None if receipt is None else receipt.observed)
+        if summarizing:
+            text = None
+            if receipt is not None and selection.observed is not None and desktop.local_effect_allowed():
+                text = _document_summary(desktop, selection, request, hub, route, profile)
+            desktop.document_summary_result(text)
+        else:
+            desktop.selected_file_result(None if receipt is None else receipt.observed)
         if receipt is None and problem == DOCUMENT_ISOLATION_UNAVAILABLE:
             desktop.notice("Ağ yalıtımı doğrulanamadı. Belge açılmadı; belge oturumu kapatıldı.")
     elif mode == READ_CSV_REPORT:

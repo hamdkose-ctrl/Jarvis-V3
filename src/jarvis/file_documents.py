@@ -189,6 +189,16 @@ class SelectedPdfSearch:
         return labeled
 
 
+@dataclass(slots=True)
+class SelectedSummaryPreview:
+    selection: "SelectedStructuredPreview" = field(repr=False)
+    observed: "DocumentRead | None" = field(default=None, init=False, repr=False)
+
+    def read(self):
+        self.observed = self.selection.observe()
+        return "Belgenin seçili kısmı okundu."
+
+
 @dataclass(frozen=True, slots=True)
 class SelectedStructuredPreview:
     source: SelectedFile

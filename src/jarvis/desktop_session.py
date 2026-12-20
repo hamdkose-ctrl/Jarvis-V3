@@ -13,7 +13,7 @@ from .conversation_view import Activity, Control, ConversationView, Message, Sna
 from .file_changes import (FOLDER_PREVIEW_MAX_ENTRIES, FolderContentSearch, FolderIdentity, ListedFile, SelectedFileMove,
                            select_folder_preview, select_folder_search,
                            select_relocation_source)
-from .file_documents import (FileObservationError, LocalStructuredPreview, SelectedFile, SelectedPdfSearch,
+from .file_documents import (FileObservationError, LocalStructuredPreview, SelectedFile, SelectedPdfSearch, SelectedSummaryPreview,
                              select_text_preview)
 from .file_changes import ContentIdentity
 from .document_conversion import (OFFICE_PDF_SUFFIXES, DocumentExportSelection, SelectedImagePdf,
@@ -67,7 +67,7 @@ class DesktopCalculatorRead:
 class DesktopDocumentRead:
     request: Request
     selection: (SelectedFile | FolderIdentity | ListedFile | SavedTextPreview | CsvReportInput
-                | FolderContentSearch | SavedCsvReport | ContentIdentity | SelectedPdfSearch) = field(repr=False)
+                | FolderContentSearch | SavedCsvReport | ContentIdentity | SelectedPdfSearch | SelectedSummaryPreview) = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -341,6 +341,14 @@ class DesktopSession:
         observe = reader.select if path and reader is not None and reader.supports(path) else select_text_preview
         return self._submit_document_read(path, READ_SELECTED_TEXT, observe)
 
+    def _submit_document_summary(self, path):
+        reader = self._structured_preview
+        if (not path or reader is None or not reader.supports(path)
+                or Path(path).suffix.casefold() not in (".pdf", ".docx")):
+            return False
+        return self._submit_document_read(path, READ_SELECTED_TEXT,
+                                          lambda chosen: SelectedSummaryPreview(reader.select(chosen)))
+
     def _submit_pdf_search(self, path, query):
         reader = self._structured_preview
         if reader is None or reader.pdf_search is None or not path or Path(path).suffix.casefold() != ".pdf":
@@ -528,6 +536,9 @@ class DesktopSession:
 
     def csv_report_result(self, text, *, preview=None):
         self._events.put(("csv_report_result", (text, preview)))
+
+    def document_summary_result(self, text):
+        self._events.put(("document_summary_result", text))
 
     def selected_file_result(self, text):
         self._events.put(("selected_file_result", text))
@@ -789,6 +800,8 @@ class DesktopSession:
                 office_pdf_suffixes=tuple(self._office_pdf_converters),
                 pdf_table_export=self._pdf_table_converter is not None,
                 pdf_docx_export=self._pdf_docx_converter is not None,
+                summarize_document=(self._submit_document_summary if
+                                    any(suffix in (".pdf", ".docx") for suffix in suffixes) else None),
                 search_selected_pdf=(self._submit_pdf_search if reader is not None and reader.pdf_search is not None
                                      and '.pdf' in suffixes else None),
                 open_saved_notepad=self._open_saved_notepad, preview_last_output=self._preview_last_output,
@@ -863,6 +876,13 @@ class DesktopSession:
                 self.view.offer_calculator_result(value)
                 self._status = ("Hesap Makinesi sonucu do\u011frulanamad\u0131." if value is None
                                 else "Hesap sonucu al\u0131nd\u0131. Hen\u00fcz kaydedilmedi.")
+        elif code == "document_summary_result":
+            self._busy = False
+            if not self._closed.is_set():
+                self._status = ("Kaynaklı özet alınamadı. Yerel model veya doğrulanmış alıntı bulunamadı."
+                                if value is None else "Özet yalnız bu oturumda gösteriliyor.")
+                if value is not None:
+                    self._messages.append(Message(Speaker.JARVIS, value))
         elif code in ("selected_file_result", "selected_folder_result"):
             folder = code == "selected_folder_result"
             self._busy = False

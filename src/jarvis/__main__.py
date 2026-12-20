@@ -641,7 +641,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         continue
                     if type(item) is DesktopDocumentRead:
                         present_selected_document(item, desktop=desktop, worker=worker, scope=scope,
-                                                  report=partial(report_selected_read, received))
+                                                  report=partial(report_selected_read, received),
+                                                  hub=hub, route=route, profile=profile)
                         continue
                     if type(item) is DesktopCalculatorRead:
                         proposal = control_proposal(READ_CALCULATOR_RESULT, "calculator")

@@ -12,7 +12,7 @@ from .capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Sup
 from .candidates import CandidateKind
 from .file_changes import read_document_preview, read_folder_preview, read_folder_search, valid_folder_preview
 from .file_documents import (DOCUMENT_ISOLATION_UNAVAILABLE, DocumentIsolationUnavailable, FileObservationError,
-                             SelectedPdfSearch, SelectedStructuredPreview, valid_text_preview)
+                             SelectedPdfSearch, SelectedStructuredPreview, SelectedSummaryPreview, valid_text_preview)
 from .file_changes import ContentIdentity
 from .document_conversion import (DocumentExportSelection, prepare_selected_export,
                                   read_saved_document_export, save_selected_export)
@@ -462,7 +462,7 @@ class WindowsWorker:
                     elif key == READ_SELECTED_TEXT and type(selection) is ContentIdentity and explicit_control:
                         text = read_saved_document_export(selection)
                     elif (key == READ_SELECTED_TEXT and explicit_control
-                          and type(selection) in (SelectedStructuredPreview, SelectedPdfSearch)):
+                          and type(selection) in (SelectedStructuredPreview, SelectedPdfSearch, SelectedSummaryPreview)):
                         text = selection.read()
                     else:
                         text = read(selection)

@@ -21,6 +21,48 @@ from jarvis.paths import ProfilePaths
 
 
 class SelectedFileSessionTests(unittest.TestCase):
+
+    @unittest.skipUnless(sys.platform == "win32", "real Windows selected-file identity")
+    def test_selected_summary_uses_typed_read_and_local_provider_only(self):
+        from jarvis.file_documents import LocalStructuredPreview, SourceValue
+        from jarvis.provider import ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding, ProviderHub
+
+        for access in (ModelAccess.LOCAL, ModelAccess.FREE_REMOTE):
+            with self.subTest(access=access), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                path = root / "test.pdf"
+                path.write_bytes(b"GENERATED")
+                decode = Mock(return_value=(SourceValue("page:2", "Use a 15 cm overlap."),))
+                calls = []
+                class Adapter:
+                    async def generate(self, route, call, *, credential):
+                        calls.append(call)
+                        return ModelReply(route.model_id, '{"matches":[{"id":1,"quote":"15 cm"}]}')
+                route = ModelRoute("fixture", "summary-model", access)
+                hub = ProviderHub((ProviderBinding(route, Adapter(), (ModelClass.RESEARCH,)),))
+                session = DesktopSession(Mock(), structured_preview=LocalStructuredPreview(decode))
+                result = session.document_summary_result = Mock(wraps=session.document_summary_result)
+
+                def configure(origin, *_):
+                    session._text_origin = origin
+                    self.assertTrue(session._submit_document_summary(path))
+                    session._requests.put(None)
+
+                session.configure = configure
+                with redirect_stdout(StringIO()), patch("jarvis.__main__.brain_decide") as brain:
+                    self.assertEqual(text_session(ProfilePaths(root / "profile"), perf_counter(),
+                                                  hub=hub, route=route, desktop=session), 0)
+                brain.assert_not_called()
+                result.assert_called_once()
+                if access is ModelAccess.LOCAL:
+                    decode.assert_called_once()
+                    self.assertEqual(len(calls), 1)
+                    self.assertIn("Sayfa 2: 15 cm", result.call_args.args[0])
+                else:
+                    decode.assert_not_called()
+                    self.assertFalse(calls)
+                    self.assertIsNone(result.call_args.args[0])
+
     @unittest.skipUnless(sys.platform == "win32", "real Windows selected-file identity")
     def test_structured_isolation_refusal_is_reported_without_source_or_success(self):
         from jarvis.file_documents import DocumentIsolationUnavailable, FileObservationError, LocalStructuredPreview

@@ -192,7 +192,7 @@ class ConversationView:
                  structured_file_suffixes: tuple[str, ...] = (), structured_export: bool = False,
                  worksheet_csv_export: bool = False, pdf_png_export: bool = False,
                  image_pdf_export: bool = False, office_pdf_suffixes: tuple[str, ...] = (), pdf_table_export: bool = False,
-                 pdf_docx_export: bool = False, search_selected_pdf=None,
+                 pdf_docx_export: bool = False, search_selected_pdf=None, summarize_document=None,
                  list_selected_folder: Callable[[str], bool] | None = None,
                  open_saved_notepad: Callable[[], bool] | None = None,
                  preview_last_output: Callable[[], bool] | None = None,
@@ -287,6 +287,21 @@ class ConversationView:
             self.selected_file = ttk.Button(documents, text=label, command=choose_file)
             self.selected_file.pack(side="left", padx=(0, 6))
             self.selected_file.state(["disabled"])
+        self.document_summary = None
+        if summarize_document is not None:
+            from tkinter import filedialog
+
+            def choose_summary():
+                patterns = " ".join("*" + suffix for suffix in structured_file_suffixes
+                                    if suffix in (".pdf", ".docx"))
+                path = filedialog.askopenfilename(parent=self.frame, title="Özetlenecek belgeyi seç",
+                                                  filetypes=[("PDF ve Word", patterns)])
+                if path:
+                    summarize_document(path)
+
+            self.document_summary = ttk.Button(documents, text="Kaynaklı özet", command=choose_summary)
+            self.document_summary.pack(side="left", padx=(0, 6))
+            self.document_summary.state(["disabled"])
         self.pdf_search = None
         if search_selected_pdf is not None and read_selected_file is not None:
             from tkinter import simpledialog
@@ -841,6 +856,8 @@ class ConversationView:
             self.saved_notepad.state(availability if self._saved_text_available else ['disabled'])
         if self.selected_file is not None:
             self.selected_file.state(availability)
+        if self.document_summary is not None:
+            self.document_summary.state(availability)
         if self.pdf_search is not None:
             self.pdf_search.state(availability)
         if self.rename_file is not None:
