@@ -120,10 +120,12 @@ function searchPdfText(moduleBytes, input, query) {
         if (pageCount > 64) throw Error('pdf_search_page_budget_exceeded');
         const matches = [];
         let unsearchedPages = 0;
+        const ocrCandidates = [];
         let moreMatches = false;
         for (let page = 1; page <= pageCount; page++) {
             const text = readPage(e, doc, page, 16384);
             if (!text || !text.trim()) {
+                if (text !== null) ocrCandidates.push(page);
                 unsearchedPages++;
                 continue;
             }
@@ -148,7 +150,7 @@ function searchPdfText(moduleBytes, input, query) {
             }
             if (hitWithoutExcerpt && !matched) unsearchedPages++;
         }
-        return {matches, pageCount, unsearchedPages, moreMatches};
+        return {matches, pageCount, unsearchedPages, moreMatches, ocrCandidates};
     });
 }
 

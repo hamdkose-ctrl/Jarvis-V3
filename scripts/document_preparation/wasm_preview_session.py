@@ -47,7 +47,7 @@ def _verified_module(root, kind):
     return module
 
 
-READER_BUNDLE_SHA256 = "6cde113c934a7c444cbc90213ecb3c018e9404e36a9f25d479caa9c8c562cd37"
+READER_BUNDLE_SHA256 = "11f8a2fece0c7aa430009d429c3bb2b267b800336a0cdd626ceafdb375cdcc75"
 READER_BOOTSTRAP = r"""
 const fs = require('node:fs'), crypto = require('node:crypto'), vm = require('node:vm');
 if (!process.permission || process.permission.has('net')) process.exit(21);
@@ -161,7 +161,24 @@ def pdf_search_rows(node, assets, data, query, *, appcontainer_profile=None, app
                          appcontainer_profile=appcontainer_profile, approved_root=approved_root)
 
 
+def pdf_ocr_candidate_pages(flags, result):
+    if not flags or not flags[-1].startswith('ocr_candidates:'):
+        return ()
+    raw = flags[-1].removeprefix('ocr_candidates:')
+    if not re.fullmatch(r'[1-9][0-9]?(?:,[1-9][0-9]?){0,63}', raw):
+        raise FileObservationError('preview_source_mismatch')
+    pages = tuple(map(int, raw.split(',')))
+    matched = {int(row.location.split(':')[1]) for row in result.matches}
+    if (len(pages) > result.unsearched_pages or tuple(sorted(set(pages))) != pages
+            or any(page > result.page_count or page in matched for page in pages)):
+        raise FileObservationError('preview_source_mismatch')
+    return pages
+
+
 def parse_pdf_search_result(rows, flags, query):
+    original_flags = flags
+    if flags and flags[-1].startswith('ocr_candidates:'):
+        flags = flags[:-1]
     encoded_query = pdf_search_query_bytes(query)
     if (len(flags) not in (3, 4) or flags[0] != f"query:{digest(encoded_query)}"
             or not re.fullmatch(r"pages:[1-9][0-9]?", flags[1])
@@ -174,13 +191,15 @@ def parse_pdf_search_result(rows, flags, query):
     previous = 0
     for row in rows:
         if (row["kind"] != "text" or not 1 <= len(row["text"]) <= 242 or not row["text"].isprintable()
-                or not re.fullmatch(r"page:[1-9][0-9]?", row["location"])):
+                or not re.fullmatch(r"page:[1-9][0-9]?(?::ocr)?", row["location"])):
             raise FileObservationError("preview_source_mismatch")
         page = int(row["location"].split(":")[1])
         if not previous < page <= count:
             raise FileObservationError("preview_source_mismatch")
         previous = page
-    return PdfFixtureSearchResult(tuple(SourceValue(**row) for row in rows), count, unsearched, len(flags) == 4)
+    result = PdfFixtureSearchResult(tuple(SourceValue(**row) for row in rows), count, unsearched, len(flags) == 4)
+    pdf_ocr_candidate_pages(original_flags, result)
+    return result
 
 def search_pdf_fixture(node, assets, selection, query, *, appcontainer_profile=None, approved_root=None):
     """Search one explicitly selected PDF fixture without changing the normal preview path."""
@@ -202,7 +221,11 @@ def render_pdf_search_result(result):
     header = (f"En az {count}" if result.more_matches else str(count)) + " e\u015fle\u015fen sayfa"
     coverage = f"{result.page_count - result.unsearched_pages}/{result.page_count} sayfa tarand\u0131"
     lines = [f"{header}; {coverage}; {result.unsearched_pages} taranamayan sayfa."]
-    lines.extend(f"{item.location}: {item.text}" for item in result.matches)
+    for item in result.matches:
+        if item.location.endswith(":ocr"):
+            lines.append(f"{item.location[:-4]}: [OCR tahmini] {item.text}")
+        else:
+            lines.append(f"{item.location}: {item.text}")
     return "\n".join(lines)
 
 

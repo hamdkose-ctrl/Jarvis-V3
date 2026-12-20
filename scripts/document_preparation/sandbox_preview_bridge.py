@@ -185,7 +185,8 @@ def sandbox_fixture_transport(cli, sandbox_id, inbox, outbox):
                     json.dump({"suffix": suffix, "sha256": digest(data), **coordinates}, f, ensure_ascii=True)
                 owned.append(receipt)
                 outcome = _invoke(cli, ["exec", "--id", sandbox_id, "--run-as", "ExistingLogin",
-                                        "--command", _guarded_guest_command(nonce)])
+                                        "--command", _guarded_guest_command(nonce)],
+                                  timeout=32 if "query" in coordinates else 15)
                 if type(outcome.get("ExitCode")) is not int or outcome["ExitCode"] != 0:
                     raise FileObservationError("sandbox_fixture_failed")
                 raw = read_selected_bytes(observe_read_candidate(receipt), byte_budget=OUTPUT_LIMIT)
@@ -259,6 +260,9 @@ def guest(nonce):
         rows, flags = pdf_search_rows(node, lab / "assets", data, selector["query"],
                                       appcontainer_profile="Jarvis.Readers.Fixture",
                                       approved_root=lab / "approved")
+        if (lab / "assets" / "ocr" / "bin" / "tesseract.exe").is_file():
+            from pdf_fixture_search_ocr import complete_pdf_ocr
+            rows, flags = complete_pdf_ocr(lab, data, selector["query"], rows, flags)
     else:
         reader = synthetic_preview(node, lab / "assets", pdf_page=meta["page"] if meta["suffix"] == ".pdf" else 1,
                                    xlsx_sheet=meta["sheet"] if meta["suffix"] == ".xlsx" else "Sheet1",

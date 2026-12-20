@@ -49,6 +49,7 @@ function main([kind, ...selector]) {
     limitations.push('query:' + createHash('sha256').update(query).digest('hex'),
       'pages:' + result.pageCount, 'unsearched:' + result.unsearchedPages);
     if (result.moreMatches) limitations.push('more_matches');
+    if (result.ocrCandidates.length) limitations.push('ocr_candidates:' + result.ocrCandidates.join(','));
   } else if (kind === 'pdf' && selector.length === 1) {
     const result = pdf.readPdfPage(boundedRead('pdf.wasm', 8 * 1024 * 1024), document, Number(selector[0]));
     rows = [{location: 'page:' + result.page, text: result.text, kind: 'text'}];
