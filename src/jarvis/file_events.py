@@ -9,9 +9,9 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from hashlib import sha256
 
-from .file_changes import (FOLDER_PREVIEW_MAX_ENTRIES, FolderIdentity, display_name, observe_folder,
+from .file_changes import (FOLDER_PREVIEW_MAX_ENTRIES, FolderIdentity, observe_folder,
                            valid_folder_preview)
-from .file_documents import FileObservationError, SelectedFile, inventory, read_selected_bytes
+from .file_documents import FileObservationError, SelectedFile, display_name, inventory, read_selected_bytes
 
 
 @dataclass(frozen=True, slots=True)

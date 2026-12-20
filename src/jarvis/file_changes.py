@@ -15,7 +15,7 @@ import stat
 import sys
 
 from .file_documents import (FileObservationError, SelectedFile, TEXT_PREVIEW_MAX_BYTES, TEXT_PREVIEW_SUFFIXES, _checked_stat,
-                             inventory, read_selected_bytes, read_text_preview, select_file, valid_text_preview)
+                             display_name, inventory, read_selected_bytes, read_text_preview, select_file, valid_text_preview)
 
 
 class ChangeKind(StrEnum):
@@ -158,10 +158,6 @@ class FolderPreviewRead:
     """Only used while the typed folder Worker call is bound to its current request."""
     folder: FolderIdentity = field(repr=False)
     entries: tuple[ListedFile, ...] = field(default=(), init=False, repr=False)
-
-
-def display_name(name):
-    return "".join(ch if ch.isprintable() else f"\\u{ord(ch):04x}" for ch in name)
 
 
 def read_document_preview(selection):

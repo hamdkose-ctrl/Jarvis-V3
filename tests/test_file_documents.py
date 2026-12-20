@@ -77,6 +77,23 @@ class FileDocumentTests(unittest.TestCase):
         self.assertIn("0 e\u015fle\u015fen dosya, 8 okunan dosya, 1 atlanan \u00f6\u011fe", result)
         self.assertIn("Tarama eksik", result)
 
+    def test_selected_pdf_search_labels_the_verified_source_without_its_path(self):
+        from jarvis.file_documents import LocalStructuredPreview
+
+        path = self.make("spec.pdf", b"generated fixture marker")
+        self.make("neighbor.pdf", b"different version")
+        body = "page:2: 7.3 Membrane 15 cm"
+
+        def search(source, query):
+            self.assertEqual((source.path, query), (path, "membrane"))
+            return body
+
+        reader = LocalStructuredPreview(lambda *_: self.fail("not a preview read"), search)
+        result = reader.select_pdf(path, " membrane ").read()
+        self.assertEqual(result, "spec.pdf\n" + body)
+        self.assertNotIn(str(path.parent), result)
+        self.assertNotIn("neighbor.pdf", result)
+
     def test_csv_cells_and_digest(self):
         raw = 'ad,değer\r\n"iki\nsatır",12\r\n'.encode()
         path = self.make("tablo.csv", raw)

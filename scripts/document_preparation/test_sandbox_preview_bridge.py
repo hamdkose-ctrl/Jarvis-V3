@@ -141,7 +141,10 @@ class SandboxDesktopScenario:
                             if not search_started and not view.pdf_search.instate(["disabled"]):
                                 search_started = True
                                 view.pdf_search.invoke()
-                            elif search_started and "page:2:" in body and "15 cm" in body:
+                            elif search_started and any(line.startswith("page:2:") and "15 cm" in line
+                                                        for line in body.splitlines()):
+                                self.assertIn("test.pdf", body)
+                                self.assertNotIn(str(sources[0].parent), body)
                                 page.assert_not_called()
                                 search_finished = True
                             root.after(25, poll)
@@ -174,7 +177,7 @@ class SandboxDesktopScenario:
                 return session
 
             with (patch.object(tk, "Tk", return_value=root),
-                  patch.object(sys, "argv", ["jarvis", "--desktop"]),
+                  patch.object(sys, "argv", ["jarvis", "--desktop", "--local-only"]),
                   patch("jarvis.__main__.development_profile", return_value=profile),
                   patch("jarvis.desktop_session.DesktopSession", side_effect=desktop_for_test) as desktop,
                   patch.object(filedialog, "askopenfilename", side_effect=list(map(str, paths))),

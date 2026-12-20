@@ -8,9 +8,9 @@ import sys
 from pathlib import Path
 
 from .document_analysis import CombinedCsv, KeyedComparison, TableReport, combine_csv, compare_keyed_tables, group_csv
-from .file_changes import ChangeKind, ChangeObservation, ContentIdentity, FolderIdentity, display_name, prepare_create, select_folder_preview
+from .file_changes import ChangeKind, ChangeObservation, ContentIdentity, FolderIdentity, prepare_create, select_folder_preview
 from .file_documents import (DocumentRead, FileObservationError, ReadFailure, SelectedFile, SourceValue,
-                             read_documents, read_selected_bytes, select_file, select_text_preview, valid_text_preview)
+                             display_name, read_documents, read_selected_bytes, select_file, select_text_preview, valid_text_preview)
 
 
 class CsvOperation(StrEnum):

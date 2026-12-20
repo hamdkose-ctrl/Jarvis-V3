@@ -124,6 +124,10 @@ def valid_text_preview(text):
             and _valid_preview_characters(text))
 
 
+def display_name(name):
+    return "".join(ch if ch.isprintable() else f"\\u{ord(ch):04x}" for ch in name)
+
+
 @dataclass(frozen=True, slots=True)
 class LocalStructuredPreview:
     """Explicitly provisioned bounded decoder; no default runtime backend."""
@@ -170,9 +174,12 @@ class SelectedPdfSearch:
 
     def read(self):
         result = self.search(self.source, self.query.strip())
-        if not valid_text_preview(result):
+        if type(result) is not str:
             raise FileObservationError("invalid_pdf_search_result")
-        return result
+        labeled = f"{display_name(self.source.path.name)}\n{result}"
+        if not valid_text_preview(labeled):
+            raise FileObservationError("invalid_pdf_search_result")
+        return labeled
 
 
 @dataclass(frozen=True, slots=True)
