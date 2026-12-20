@@ -260,7 +260,7 @@ def guest(nonce):
         rows, flags = pdf_search_rows(node, lab / "assets", data, selector["query"],
                                       appcontainer_profile="Jarvis.Readers.Fixture",
                                       approved_root=lab / "approved")
-        if (lab / "assets" / "ocr" / "bin" / "tesseract.exe").is_file():
+        if (lab / "assets" / "ocr-fixture-manifest.json").is_file():
             from pdf_fixture_search_ocr import complete_pdf_ocr
             rows, flags = complete_pdf_ocr(lab, data, selector["query"], rows, flags)
     else:

@@ -73,7 +73,11 @@ def complete_pdf_ocr(lab, data, query, rows, flags):
     if not candidates:
         return rows, flags
     root = Path(lab)
-    prefix = root / "assets" / "ocr"
+    from sandbox_ocr_package import prepare_fixture_ocr
+    try:
+        prefix = prepare_fixture_ocr(root / "assets")
+    except FileObservationError:
+        return rows, flags
     engine = prefix / "bin" / "tesseract.exe"
     tessdata = prefix / "lang"
     profile = "Jarvis.Readers.Fixture"
