@@ -250,6 +250,55 @@ class SelectedFileSessionTests(unittest.TestCase):
             self.assertEqual(len(calls), 1)
 
 
+    def test_excel_relative_month_draft_binds_calendar_year_locally(self):
+        from asyncio import run
+        from jarvis.document_discovery import draft_workbook_filter
+        from jarvis.provider import ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding, ProviderHub
+
+        with tempfile.TemporaryDirectory() as directory:
+            profile = ProfilePaths(Path(directory).resolve() / "test")
+            origin = RequestOrigin(uuid4().hex, "local", profile.root.name, RequestSource.UI)
+            request = origin.create(uuid4().hex, datetime(2027, 1, 15, 12, tzinfo=timezone.utc),
+                                    ui=UIInput("document.workbook_filter_draft"))
+            calls = []
+            replies = iter((
+                '{"output":"Miktar","filters":{"Şube":"Bursa"},"period":"previous_month"}',
+                '{"output":"Miktar","filters":{"Dönem":"2026-01"},"period":"previous_month"}',
+            ))
+
+            class Adapter:
+                async def generate(self, route, call, *, credential):
+                    calls.append(call)
+                    return ModelReply(route.model_id, next(replies))
+
+            gemini = ModelRoute("gemini", "gemini-3.5-flash-lite", ModelAccess.FREE_REMOTE)
+            hub = ProviderHub((ProviderBinding(gemini, Adapter(), (ModelClass.BRAIN,)),))
+            query = "Bursa için geçen ayın miktarını bul."
+            with patch("jarvis.provider.ProfileSecrets.read", return_value="fixture-key"):
+                draft = run(draft_workbook_filter(hub, profile, gemini, request, query))
+                self.assertIsNotNone(draft)
+                self.assertEqual(draft.conditions, (("Şube", "Bursa"), ("Dönem", "2026-12")))
+                self.assertIsNone(run(draft_workbook_filter(hub, profile, gemini, request, query)))
+            for call in calls:
+                self.assertEqual(call.messages[1].text, query)
+                self.assertNotIn("2026-12", call.messages[0].text)
+
+            from jarvis.document_report import select_workbook_search
+            from jarvis.file_documents import SourceValue
+
+            table = profile.root.parent / "synthetic.xlsx"
+            table.write_bytes(b"fixture")
+            rows = (("Dönem", "Şube", "Miktar"), ("2025-12", "Bursa", "91"),
+                    ("2026-12", "Bursa", "27"), ("2027-01", "Bursa", "39"))
+            decoded = tuple(SourceValue(f"sheet:1:Kayıt:{col}{number}", value)
+                            for number, row in enumerate(rows, 1)
+                            for col, value in zip("ABC", row, strict=True))
+            result = select_workbook_search(table.parent, "", decode=lambda _: decoded, row_filter=draft).read()
+            self.assertIn("Kayıt!C3: 27", result)
+            self.assertNotIn("Kayıt!C2", result)
+            self.assertNotIn("Kayıt!C4", result)
+
+
     @unittest.skipUnless(sys.platform == "win32", "real Windows selected-file identity")
     def test_selected_summary_uses_typed_read_and_local_provider_only(self):
         from jarvis.file_documents import LocalStructuredPreview, SourceValue

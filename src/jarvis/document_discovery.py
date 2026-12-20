@@ -1,6 +1,7 @@
 """Bind a source-backed summary to explicitly observed document excerpts."""
 import json
 from dataclasses import dataclass, field
+from datetime import timedelta
 from hashlib import sha256
 
 from .datapolicy import DataSource, Payload, evaluate
@@ -201,10 +202,12 @@ _WORKBOOK_DRAFT_SYSTEM = (
     "column/value pairs and one result column. Suggest probable column labels in the user's "
     "language. Include every clearly requested constraint. Never expand the scope or infer "
     "a month, site, quantity, or a reference such as 'this depot'. Do not transform a sum, "
-    "OR, comparison, or unresolved request into a filter. Use the user’s explicit absolute "
-    "date; a relative date not supplied as an absolute date is unresolved. "
-    'Return only JSON {"output":"column","filters":{"column":"exact value"}}. If clarification '
-    'is required or exact equality cannot express it, return {"output":null,"filters":{}}.'
+    "OR, comparison, or unresolved request into a filter. For 'geçen ay' use period "
+    "'previous_month'; for 'bu ay' use 'current_month'. Do not add any date column when "
+    "using period; the PC converts it to the exact Dönem column (YYYY-MM). For a relative "
+    "date that cannot be expressed this way, ask for clarification. Do not invent a year. "
+    'Return only JSON {"output":"column","filters":{"column":"exact value"},"period":null}. '
+    'If clarification is required, return {"output":null,"filters":{},"period":null}.'
 )
 
 
@@ -227,8 +230,19 @@ async def draft_workbook_filter(hub, profile, route, request, text):
         if len(reply.text) > 2048:
             return None
         parsed = json.loads(reply.text, object_pairs_hook=_unique_object)
-        if type(parsed) is not dict or parsed.keys() != {"output", "filters"} or type(parsed["filters"]) is not dict:
+        if (type(parsed) is not dict or not {"output", "filters"} <= parsed.keys()
+                or not parsed.keys() <= {"output", "filters", "period"} or type(parsed["filters"]) is not dict):
             return None
-        return WorkbookRowFilter(tuple(parsed["filters"].items()), parsed["output"])
+        conditions = tuple(parsed["filters"].items())
+        period = parsed.get("period")
+        if period is not None:
+            if period not in ("previous_month", "current_month") or any(
+                    key.strip().casefold() in {"dönem", "ay", "yıl", "tarih"} for key, _ in conditions):
+                return None
+            day = request.created_at.astimezone().date()
+            if period == "previous_month":
+                day = day.replace(day=1) - timedelta(days=1)
+            conditions += (("Dönem", f"{day.year:04d}-{day.month:02d}"),)
+        return WorkbookRowFilter(conditions, parsed["output"])
     except (ProviderError, ValueError, RecursionError, FileObservationError):
         return None
