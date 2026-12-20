@@ -65,6 +65,47 @@ class SelectedFileSessionTests(unittest.TestCase):
 
 
     @unittest.skipUnless(sys.platform == "win32", "real Windows selected-file identity")
+    def test_excel_folder_search_finds_opaque_name_by_cell(self):
+        from jarvis.file_documents import SourceValue
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            folder = root / "selected"
+            folder.mkdir()
+            (folder / "opaque.xlsx").write_bytes(b"A")
+            (folder / "other.xlsx").write_bytes(b"B")
+            (folder / "not-workbook.csv").write_bytes(b"C")
+            (folder / "nested").mkdir()
+            (folder / "nested" / "private.xlsx").write_bytes(b"D")
+            (root / "outside.xlsx").write_bytes(b"E")
+
+            def decode(raw):
+                terms = {b"A": "Elektrik tüketimi: 137 kWh", b"B": "Su tüketimi"}
+                return (SourceValue("sheet:1:Energy:D7", terms[raw]),)
+
+            session = DesktopSession(Mock(), workbook_report_decoder=Mock(side_effect=decode))
+            result = session.selected_file_result = Mock(wraps=session.selected_file_result)
+
+            def configure(origin, *_):
+                session._text_origin = origin
+                self.assertTrue(session._submit_workbook_search(str(folder), "Elektrik tüketimi"))
+                session._requests.put(None)
+
+            session.configure = configure
+            with redirect_stdout(StringIO()), patch("jarvis.__main__.brain_decide") as brain:
+                self.assertEqual(text_session(ProfilePaths(root / "profile"), perf_counter(),
+                                              hub=None, desktop=session), 0)
+            brain.assert_not_called()
+            self.assertEqual({c.args[0] for c in session._workbook_report_decoder.call_args_list}, {b"A", b"B"})
+            result.assert_called_once()
+            output = result.call_args.args[0]
+            self.assertIn("opaque.xlsx", output)
+            self.assertIn("Energy!D7: Elektrik tüketimi: 137 kWh", output)
+            self.assertNotIn("other.xlsx", output)
+            self.assertNotIn(str(root), output)
+
+
+    @unittest.skipUnless(sys.platform == "win32", "real Windows selected-file identity")
     def test_selected_summary_uses_typed_read_and_local_provider_only(self):
         from jarvis.file_documents import LocalStructuredPreview, SourceValue
         from jarvis.provider import ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding, ProviderHub

@@ -8,7 +8,8 @@ import sys
 from pathlib import Path
 
 from .document_analysis import CombinedCsv, KeyedComparison, TableReport, combine_csv, compare_keyed_tables, group_csv, literal_matches
-from .file_changes import ChangeKind, ChangeObservation, ContentIdentity, FolderIdentity, prepare_create, select_folder_preview
+from .file_changes import (ChangeKind, ChangeObservation, ContentIdentity, FolderIdentity,
+                           _selected_folder_inventory, prepare_create, select_folder_preview)
 from .file_documents import (DocumentIsolationUnavailable, DocumentRead, FileObservationError, ReadFailure, SelectedFile, SourceValue,
                              display_name, read_documents, read_selected_bytes, select_file, select_text_preview, valid_text_preview)
 
@@ -106,8 +107,23 @@ class SelectedWorkbookSearch:
     query: str = field(repr=False)
     decode: Callable[[bytes], tuple[SourceValue, ...]] = field(repr=False, compare=False)
 
+    folder: FolderIdentity | None = field(default=None, repr=False)
+
     def read(self):
-        reads = _read_workbooks(self, reject_isolation_loss=True)
+        sources, skipped = self.sources, 0
+        title = "Seçili Excel dosyalarında birebir metin araması (formüller hariç)."
+        if self.folder is not None:
+            files, rejected = _selected_folder_inventory(self.folder)
+            candidates = tuple(file for file in files if file.path.suffix.casefold() == ".xlsx")
+            skipped = max(0, len(candidates) - 8) + sum(
+                Path(name).suffix.casefold() == ".xlsx" for name, _ in rejected)
+            sources = candidates[:8]
+            title = "Seçili klasörde Excel hücrelerinde birebir arama (alt klasörler ve formüller hariç)."
+            if not sources:
+                if skipped:
+                    return f"{title}\nDurum: Kısmi; {skipped} Excel adayı atlandı. Arama sonucu bilinmiyor."
+                return f"{title}\nKlasörün bu düzeyinde Excel (.xlsx) dosyası yok."
+        reads = _read_workbooks(sources, self.decode, reject_isolation_loss=True)
         sealed = []
         for doc in reads:
             if isinstance(doc, ReadFailure):
@@ -122,11 +138,15 @@ class SelectedWorkbookSearch:
             else:
                 sealed.append(DocumentRead(doc.source, doc.digest,
                     tuple(value for value in doc.values if value.kind != "formula"), doc.limitations))
+        if self.folder is not None and select_folder_preview(self.folder.path) != self.folder:
+            raise FileObservationError("selected_folder_changed")
         report = literal_matches(sealed, self.query)
-        lines = ["Seçili Excel dosyalarında birebir metin araması (formüller hariç).",
-                 "Durum: Tam" if report.complete else "Durum: Kısmi; bazı kaynaklar okunamadı veya değişti."]
+        lines = [title, "Durum: Tam" if report.complete and not skipped else
+                 "Durum: Kısmi; bazı kaynaklar atlandı, okunamadı veya değişti."]
+        if skipped:
+            lines.append(f"{skipped} Excel adayı atlandı; bunlar için sonuç bilinmiyor.")
         labels = {source: f"[{i}] {display_name(source.path.name)}"
-                  for i, source in enumerate(self.sources, 1)}
+                  for i, source in enumerate(sources, 1)}
         lines.extend(f"{labels[failure.source]}: okunamadı; aramaya dahil değil."
                      for failure in report.failures)
         if not report.matches:
@@ -155,11 +175,14 @@ class SelectedWorkbookSearch:
 
 
 def select_workbook_search(paths, query, *, decode):
+    if (type(query) is not str or not 0 < len(query.strip()) <= 160 or not query.isprintable()
+            or not callable(decode)):
+        raise FileObservationError("invalid_workbook_search")
+    if isinstance(paths, (str, Path)):
+        return SelectedWorkbookSearch((), query.strip(), decode, select_folder_preview(paths))
     if (type(paths) is not tuple or not 1 <= len(paths) <= 8
             or any(not isinstance(path, (str, Path)) or Path(path).suffix.casefold() != ".xlsx"
-                   for path in paths)
-            or type(query) is not str or not 0 < len(query.strip()) <= 160 or not query.isprintable()
-            or not callable(decode)):
+                   for path in paths)):
         raise FileObservationError("invalid_workbook_search")
     return SelectedWorkbookSearch(_observe_workbook_sources(paths), query.strip(), decode)
 
@@ -181,16 +204,16 @@ def observe_workbook_cells(source, decode):
     return DocumentRead(source, sha256(data).hexdigest(), values)
 
 
-def _read_workbooks(selection, *, reject_isolation_loss=False):
+def _read_workbooks(sources, decode, *, reject_isolation_loss=False):
     remaining = 128 * 1024
     reads = []
-    for source in selection.sources:
+    for source in sources:
         if not 0 < source.size <= min(remaining, 64 * 1024):
             reads.append(ReadFailure(source, "workbook_input_budget"))
             continue
         remaining -= source.size
         try:
-            reads.append(observe_workbook_cells(source, selection.decode))
+            reads.append(observe_workbook_cells(source, decode))
         except DocumentIsolationUnavailable:
             if reject_isolation_loss:
                 raise
@@ -201,7 +224,7 @@ def _read_workbooks(selection, *, reject_isolation_loss=False):
 
 
 def _compare_workbooks(selection):
-    return compare_keyed_tables(_read_workbooks(selection), sheet_name=selection.sheet,
+    return compare_keyed_tables(_read_workbooks(selection.sources, selection.decode), sheet_name=selection.sheet,
                                 key_column=selection.key_column, value_column=selection.value_column)
 
 

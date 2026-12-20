@@ -306,7 +306,7 @@ class ConversationView:
             self.document_summary = ttk.Button(documents, text="Kaynaklı özet", command=choose_summary)
             self.document_summary.pack(side="left", padx=(0, 6))
             self.document_summary.state(["disabled"])
-        self.workbook_search = None
+        self.workbook_search = self.workbook_folder_search = None
         if search_workbooks is not None:
             from tkinter import filedialog, simpledialog
 
@@ -321,6 +321,18 @@ class ConversationView:
             self.workbook_search = ttk.Button(documents, text="Excel dosyalarında ara", command=choose_workbook_search)
             self.workbook_search.pack(side="left", padx=(0, 6))
             self.workbook_search.state(["disabled"])
+
+            def choose_workbook_folder():
+                folder = filedialog.askdirectory(parent=self.frame, title="Excel dosyalarının aranacağı klasörü seç",
+                                                 mustexist=True)
+                if folder:
+                    query = simpledialog.askstring("Klasörde Excel ara", "Hücrede aranacak metin:", parent=self.frame)
+                    if query and query.strip():
+                        search_workbooks(folder, query)
+
+            self.workbook_folder_search = ttk.Button(documents, text="Klasörde Excel ara", command=choose_workbook_folder)
+            self.workbook_folder_search.pack(side="left", padx=(0, 6))
+            self.workbook_folder_search.state(["disabled"])
         self.pdf_search = None
         if search_selected_pdf is not None and read_selected_file is not None:
             from tkinter import simpledialog
@@ -879,6 +891,7 @@ class ConversationView:
             self.document_summary.state(availability)
         if self.workbook_search is not None:
             self.workbook_search.state(availability)
+            self.workbook_folder_search.state(availability)
         if self.pdf_search is not None:
             self.pdf_search.state(availability)
         if self.rename_file is not None:
