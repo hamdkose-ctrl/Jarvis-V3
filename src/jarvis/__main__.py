@@ -1467,8 +1467,13 @@ def main(*, desktop_runner=None) -> int:
                 try:
                     root = tk.Tk()
                     run_session = lambda desktop: session(desktop=desktop)
-                    if desktop_runner is not None:
-                        return desktop_runner(root, run_session)
+                    runner = desktop_runner
+                    if runner is None:
+                        from .installed_documents import installed_document_runner
+
+                        runner = installed_document_runner(profile.root / "documents")
+                    if runner is not None:
+                        return runner(root, run_session)
                     return DesktopSession(root).run(run_session)
                 except tk.TclError:
                     print("JARVIS: Konuşma ekranı açılamadı.", file=sys.stderr, flush=True)
