@@ -41,6 +41,32 @@ class DocumentDesktopEntryTests(TestCase):
         )
         self.assertEqual(events, ["reader", "desktop", "closed"])
 
+    def test_word_export_uses_the_same_offline_reader_only_when_enabled(self):
+        from sandbox_preview_bridge import fixture_preview
+
+        seen = []
+        request = b"%PDF-1.4"
+        artifact = object()
+
+        def transport(suffix, data, coordinates, location):
+            seen.append((suffix, data, coordinates, location))
+            return artifact
+
+        reader = fixture_preview(lambda _: None, transport)
+
+        @contextmanager
+        def lazy(*_, **__):
+            yield reader
+
+        with (patch("run_document_desktop.lazy_sandbox_fixture_preview", side_effect=lazy),
+              patch("jarvis.desktop_session.DesktopSession") as desktop):
+            document_desktop("C:/wsb.exe", "C:/package", expected_digest="a" * 64,
+                             editable_pdf=True)(Mock(), Mock())
+            convert = desktop.call_args.kwargs["pdf_docx_converter"]
+            self.assertEqual(seen, [])
+            self.assertIs(convert(request), artifact)
+            self.assertEqual(seen, [(".pdf", request, {"pdf_docx": True}, None)])
+
     def test_unpinned_request_is_rejected_before_desktop(self):
         with self.assertRaises(ValueError):
             document_desktop(Path("C:/wsb.exe"), Path("C:/package"), expected_digest="")

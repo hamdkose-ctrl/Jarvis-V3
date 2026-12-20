@@ -6,7 +6,7 @@ from sandbox_fixture_lifecycle import lazy_sandbox_fixture_preview
 from sandbox_preview_bridge import tk_fixture_target
 
 
-def document_desktop(cli, package, *, expected_digest):
+def document_desktop(cli, package, *, expected_digest, editable_pdf=False):
     cli, package = Path(cli), Path(package)
     if (not cli.is_absolute() or cli.name.casefold() != "wsb.exe" or not package.is_absolute()
             or not isinstance(expected_digest, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_digest)):
@@ -23,6 +23,7 @@ def document_desktop(cli, package, *, expected_digest):
                 root, structured_preview=reader, experimental_exports=True,
                 workbook_report_decoder=reader.workbook_cells,
                 experimental_pdf_png=True, experimental_image_pdf=True,
+                **({"pdf_docx_converter": reader.pdf_docx} if editable_pdf is True else {}),
             ).run(session)
 
     return run
