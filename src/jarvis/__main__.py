@@ -156,7 +156,7 @@ async def run_windows_step(verdict, workers, verifiers, scope, *, direct=None, r
 
 
 def report_core_verdict(log, decision, catalog, scope, received, *, workers, verifiers, instruction=None,
-                        on_working=None, direct=None, can_apply=None, request_only=False, level_card=None):
+                        on_working=None, direct=None, can_apply=None, request_only=False, level_card=None, on_problem=None):
     verdict = permission_apply(decision, catalog, scope, instruction=instruction)
     record(log, decision.request.session_id, "core.verdict", "ok", received,
            request=decision.request, error_code=core_reason(verdict))
@@ -181,6 +181,9 @@ def report_core_verdict(log, decision, catalog, scope, received, *, workers, ver
                 on_working(False)
         if isinstance(step, Receipt) and (state is None or state.lifecycle is GoalLifecycle.SUCCEEDED):
             receipt = step
+        if on_problem is not None and isinstance(step, Mismatch) and step.result is not None:
+            if step.result.problem is not None:
+                on_problem(step.result.problem.code)
         record(log, decision.request.session_id, "worker.result", "ok" if receipt else "error",
                started, finished=finished, request=decision.request,
                error_code=None if receipt else "worker.unverified")
@@ -460,10 +463,11 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
         request_status("Dosya i\u015flemi ba\u015flat\u0131lamad\u0131.")
 
     def report_selected_read(received, decision, action_catalog, local_scope, *, instruction=None):
+        problems = []
         _, receipt, _ = report_core_verdict(
             log, decision, action_catalog, local_scope, received, instruction=instruction,
-            workers=worker.registry, verifiers=worker.verifiers, on_working=on_working)
-        return receipt
+            workers=worker.registry, verifiers=worker.verifiers, on_working=on_working, on_problem=problems.append)
+        return receipt, problems[0] if problems else None
 
     def show_notice(message, state=None):
         print("JARVIS: " + message, flush=True)

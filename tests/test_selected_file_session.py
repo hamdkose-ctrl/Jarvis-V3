@@ -21,6 +21,41 @@ from jarvis.paths import ProfilePaths
 
 
 class SelectedFileSessionTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "win32", "real Windows selected-file identity")
+    def test_structured_isolation_refusal_is_reported_without_source_or_success(self):
+        from jarvis.file_documents import DocumentIsolationUnavailable, FileObservationError, LocalStructuredPreview
+
+        for error, isolated in ((DocumentIsolationUnavailable, True), (FileObservationError, False)):
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                path = root / "test.pdf"
+                path.write_bytes(b"SYNTHETIC_PRIVATE_TEXT")
+
+                def decode(*_):
+                    raise error("DETAIL_MUST_NOT_APPEAR")
+
+                session = DesktopSession(Mock(), structured_preview=LocalStructuredPreview(decode))
+                notice = session.notice = Mock(wraps=session.notice)
+                result = session.selected_file_result = Mock(wraps=session.selected_file_result)
+
+                def configure(origin, *_):
+                    session._text_origin = origin
+                    self.assertTrue(session._submit_selected_file(path))
+                    session._requests.put(None)
+
+                session.configure = configure
+                with redirect_stdout(StringIO()), patch("jarvis.__main__.brain_decide") as brain:
+                    self.assertEqual(text_session(ProfilePaths(root / "profile"), perf_counter(),
+                                                  hub=None, desktop=session), 0)
+                result.assert_called_once_with(None)
+                if isolated:
+                    notice.assert_called_once_with(
+                        "Ağ yalıtımı doğrulanamadı. Belge açılmadı; belge oturumu kapatıldı.")
+                else:
+                    notice.assert_not_called()
+                brain.assert_not_called()
+                self.assertEqual(path.read_bytes(), b"SYNTHETIC_PRIVATE_TEXT")
+
     @unittest.skipUnless(sys.platform == "win32", "real Windows document output")
     def test_workbook_csv_export_reuses_existing_admission_and_observed_reopen(self):
         import csv

@@ -11,7 +11,8 @@ from time import monotonic
 from .capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
 from .candidates import CandidateKind
 from .file_changes import read_document_preview, read_folder_preview, read_folder_search, valid_folder_preview
-from .file_documents import FileObservationError, SelectedPdfSearch, SelectedStructuredPreview, valid_text_preview
+from .file_documents import (DOCUMENT_ISOLATION_UNAVAILABLE, DocumentIsolationUnavailable, FileObservationError,
+                             SelectedPdfSearch, SelectedStructuredPreview, valid_text_preview)
 from .file_changes import ContentIdentity
 from .document_conversion import (DocumentExportSelection, prepare_selected_export,
                                   read_saved_document_export, save_selected_export)
@@ -465,6 +466,8 @@ class WindowsWorker:
                         text = selection.read()
                     else:
                         text = read(selection)
+                except DocumentIsolationUnavailable:
+                    return failure(DOCUMENT_ISOLATION_UNAVAILABLE)
                 except (OSError, ValueError):
                     return failure("selected_file_unavailable")
                 if cancelled.is_set():

@@ -19,7 +19,7 @@ from probe_staging import approved_directory
 from wasm_preview_session import (PDF_SEARCH_INPUT_BUDGET, _column_label, parse_pdf_search_result,
                                   pdf_search_query_bytes, render_pdf_search_result)
 from jarvis.document_conversion import PDF_PNG_MAX_BYTES, PDF_PNG_MAX_PIXELS, PDF_PNG_SOURCE_MAX_BYTES
-from jarvis.file_documents import FileObservationError, LocalStructuredPreview, SourceValue, read_selected_bytes
+from jarvis.file_documents import DocumentIsolationUnavailable, FileObservationError, LocalStructuredPreview, SourceValue, read_selected_bytes
 from jarvis.image_pdf import IMAGE_INPUT_MAX_BYTES, IMAGE_PDF_MAX_BYTES, IMAGE_PDF_MAX_PIXELS, IMAGE_SUFFIXES
 from jarvis.windows_file_effects import observe_read_candidate
 
@@ -47,7 +47,7 @@ try {
 """
 
 
-class SandboxNetworkIsolationLost(FileObservationError):
+class SandboxNetworkIsolationLost(DocumentIsolationUnavailable):
     """Windows did not verify isolation; stop this document session."""
 
 

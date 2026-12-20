@@ -8,6 +8,7 @@ from .core import Instruction
 from .core_goals import GoalLifecycle
 from .decision import ActionProposal, Argument, DecisionKind, GoalRelation, TaskShape
 from .file_changes import ChangeKind, FolderPreviewRead
+from .file_documents import DOCUMENT_ISOLATION_UNAVAILABLE
 from .file_events import FolderWatchRead
 from .document_report import CsvReportRead, WorkbookReportInput
 from .request import ContextReference
@@ -55,10 +56,12 @@ def present_selected_document(item, *, desktop, worker, scope, report):
         return
     ref = ContextReference(kind.value, request.request_id)
     proposal = ActionProposal(mode, (Argument("selection", ref),))
-    receipt = _read_preview(request, selection, ref, scope, worker, report,
-                            Instruction(request, proposal), worker.typed_catalog)
+    receipt, problem = _read_preview(request, selection, ref, scope, worker, report,
+                                     Instruction(request, proposal), worker.typed_catalog)
     if mode == READ_SELECTED_TEXT:
         desktop.selected_file_result(None if receipt is None else receipt.observed)
+        if receipt is None and problem == DOCUMENT_ISOLATION_UNAVAILABLE:
+            desktop.notice("Ağ yalıtımı doğrulanamadı. Belge açılmadı; belge oturumu kapatıldı.")
     elif mode == READ_CSV_REPORT:
         desktop.csv_report_result(None if receipt is None else receipt.observed,
                                   preview=None if receipt is None else selection.preview)
@@ -139,7 +142,7 @@ def present_attached_text(item, decision, context, *, desktop, worker, scope, re
         return
     if not desktop.local_effect_allowed():
         return
-    receipt = _read_preview(request, item.selection, ref, scope, worker, report,
+    receipt, _ = _read_preview(request, item.selection, ref, scope, worker, report,
                             decision, worker.attached_text_catalog, instruction=Instruction(request, proposal))
     desktop.selected_file_result(None if receipt is None else receipt.observed)
 

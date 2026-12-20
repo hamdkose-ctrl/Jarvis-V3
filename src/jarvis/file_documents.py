@@ -21,6 +21,13 @@ class FileObservationError(ValueError):
     """A selected file could not be observed reliably."""
 
 
+class DocumentIsolationUnavailable(FileObservationError):
+    """A structured reader refused to execute without isolation evidence."""
+
+
+DOCUMENT_ISOLATION_UNAVAILABLE = "document_isolation_unavailable"
+
+
 @dataclass(frozen=True, slots=True)
 class SelectedFile:
     path: Path
