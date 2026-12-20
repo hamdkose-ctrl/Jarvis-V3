@@ -287,6 +287,14 @@ C:\JarvisLab\src
 C:\JarvisLab\scripts\document_preparation
 ```
 
+Prepare on the host without executing anything from the archive:
+
+```powershell
+python scripts/document_preparation/prepare_sandbox_python.py --archive <official-zip> --output <fresh-package-py-directory>
+```
+
+The destination must not exist. An interrupted staging directory is not a finished package.
+
 Use only a fresh developer package and pass the separately expected package
 digest through the existing exact-file verification gate. The resulting package
 passed the real network-off Sandbox user-interface fixture, with no standalone
