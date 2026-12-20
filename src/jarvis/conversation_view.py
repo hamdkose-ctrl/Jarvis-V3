@@ -206,7 +206,7 @@ class ConversationView:
                  select_rename_file=None, rename_selected_file=None, select_move_file=None,
                  select_move_destination=None, move_selected_file=None, undo_move=None, quarantine_selected_file=None,
                  watch_selected_folder=None, csv_compare=None, search_folder_content=None, csv_combine=None, workbook_compare=None,
-                 select_document_export=None, save_document_export=None):
+                 select_document_export=None, save_document_export=None, search_workbooks=None):
         import tkinter as tk
         from tkinter import ttk
         self.binding = ViewBinding(profile_id, session_id)
@@ -306,6 +306,21 @@ class ConversationView:
             self.document_summary = ttk.Button(documents, text="Kaynaklı özet", command=choose_summary)
             self.document_summary.pack(side="left", padx=(0, 6))
             self.document_summary.state(["disabled"])
+        self.workbook_search = None
+        if search_workbooks is not None:
+            from tkinter import filedialog, simpledialog
+
+            def choose_workbook_search():
+                paths = filedialog.askopenfilenames(parent=self.frame, title="Aranacak Excel dosyalarını seç",
+                                                    filetypes=[("Excel", "*.xlsx")])
+                if paths:
+                    query = simpledialog.askstring("Excel'de ara", "Aranacak metin:", parent=self.frame)
+                    if query and query.strip():
+                        search_workbooks(tuple(paths), query)
+
+            self.workbook_search = ttk.Button(documents, text="Excel dosyalarında ara", command=choose_workbook_search)
+            self.workbook_search.pack(side="left", padx=(0, 6))
+            self.workbook_search.state(["disabled"])
         self.pdf_search = None
         if search_selected_pdf is not None and read_selected_file is not None:
             from tkinter import simpledialog
@@ -862,6 +877,8 @@ class ConversationView:
             self.selected_file.state(availability)
         if self.document_summary is not None:
             self.document_summary.state(availability)
+        if self.workbook_search is not None:
+            self.workbook_search.state(availability)
         if self.pdf_search is not None:
             self.pdf_search.state(availability)
         if self.rename_file is not None:

@@ -21,7 +21,8 @@ from .document_conversion import (OFFICE_PDF_SUFFIXES, DocumentExportSelection, 
                                   export_suffix, select_image_pdf, select_office_pdf, select_pdf_docx, select_pdf_png,
                                   select_pdf_table_xlsx, select_workbook_csv)
 from .document_report import (CsvOperation, CsvReportInput, CsvReportSave, SavedCsvReport, select_csv_report,
-                              select_csv_report_destination, select_workbook_comparison, WorkbookReportInput)
+                              select_csv_report_destination, select_workbook_comparison, select_workbook_search,
+                              SelectedWorkbookSearch, WorkbookReportInput)
 from .request import Request, RequestSource, UIInput
 from .datapolicy import contains_secret
 from .windows_device import Window
@@ -67,7 +68,7 @@ class DesktopCalculatorRead:
 class DesktopDocumentRead:
     request: Request
     selection: (SelectedFile | FolderIdentity | ListedFile | SavedTextPreview | CsvReportInput
-                | FolderContentSearch | SavedCsvReport | ContentIdentity | SelectedPdfSearch | SelectedSummaryPreview) = field(repr=False)
+                | FolderContentSearch | SavedCsvReport | ContentIdentity | SelectedPdfSearch | SelectedSummaryPreview | SelectedWorkbookSearch) = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -418,6 +419,12 @@ class DesktopSession:
 
     def _submit_csv_comparison(self, paths, key_column, value_column):
         return self._submit_csv_analysis(paths, key_column, value_column, operation=CsvOperation.COMPARE)
+
+    def _submit_workbook_search(self, paths, query):
+        if self._workbook_report_decoder is None:
+            return False
+        return self._submit_document_read(paths, READ_SELECTED_TEXT,
+            lambda chosen: select_workbook_search(chosen, query, decode=self._workbook_report_decoder))
 
     def _submit_workbook_comparison(self, paths, sheet, key_column, value_column):
         decode = self._workbook_report_decoder
@@ -815,6 +822,7 @@ class DesktopSession:
                 select_document_export=self._observe_document_export if self._document_export_enabled else None,
                 save_document_export=self._submit_document_export if self._document_export_enabled else None,
                 csv_combine=self._submit_csv_combine,
+                search_workbooks=(self._submit_workbook_search if self._workbook_report_decoder is not None else None),
                 workbook_compare=(self._submit_workbook_comparison if self._workbook_report_decoder is not None
                                   else None),
                 select_rename_file=self._select_rename_file,

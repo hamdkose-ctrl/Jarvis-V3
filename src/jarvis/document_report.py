@@ -7,9 +7,9 @@ import json
 import sys
 from pathlib import Path
 
-from .document_analysis import CombinedCsv, KeyedComparison, TableReport, combine_csv, compare_keyed_tables, group_csv
+from .document_analysis import CombinedCsv, KeyedComparison, TableReport, combine_csv, compare_keyed_tables, group_csv, literal_matches
 from .file_changes import ChangeKind, ChangeObservation, ContentIdentity, FolderIdentity, prepare_create, select_folder_preview
-from .file_documents import (DocumentRead, FileObservationError, ReadFailure, SelectedFile, SourceValue,
+from .file_documents import (DocumentIsolationUnavailable, DocumentRead, FileObservationError, ReadFailure, SelectedFile, SourceValue,
                              display_name, read_documents, read_selected_bytes, select_file, select_text_preview, valid_text_preview)
 
 
@@ -65,6 +65,10 @@ def select_workbook_comparison(paths, sheet, key_column, value_column, *, decode
             or not all(type(x) is str and 0 < len(x) <= 100 and x.isprintable() and x.strip() for x in fields)
             or key_column == value_column or not callable(decode)):
         raise FileObservationError("invalid_workbook_comparison")
+    return WorkbookReportInput(_observe_workbook_sources(paths), sheet, key_column, value_column, decode)
+
+
+def _observe_workbook_sources(paths):
     if sys.platform == "win32":
         from .windows_file_effects import observe_read_candidate
         observe = observe_read_candidate
@@ -73,7 +77,64 @@ def select_workbook_comparison(paths, sheet, key_column, value_column, *, decode
     sources = tuple(observe(Path(path)) for path in paths)
     if len({(s.device, s.inode) for s in sources}) != len(sources):
         raise FileObservationError("duplicate_workbook_selection")
-    return WorkbookReportInput(sources, sheet, key_column, value_column, decode)
+    return sources
+
+
+@dataclass(frozen=True, slots=True)
+class SelectedWorkbookSearch:
+    sources: tuple[SelectedFile, ...] = field(repr=False)
+    query: str = field(repr=False)
+    decode: Callable[[bytes], tuple[SourceValue, ...]] = field(repr=False, compare=False)
+
+    def read(self):
+        reads = _read_workbooks(self, reject_isolation_loss=True)
+        sealed = []
+        for doc in reads:
+            if isinstance(doc, ReadFailure):
+                sealed.append(doc)
+                continue
+            try:
+                current = read_selected_bytes(doc.source, byte_budget=doc.source.size)
+                if sha256(current).hexdigest() != doc.digest:
+                    raise FileObservationError("workbook_source_changed")
+            except (OSError, ValueError):
+                sealed.append(ReadFailure(doc.source, "workbook_source_changed"))
+            else:
+                sealed.append(DocumentRead(doc.source, doc.digest,
+                    tuple(value for value in doc.values if value.kind != "formula"), doc.limitations))
+        report = literal_matches(sealed, self.query)
+        lines = ["Seçili Excel dosyalarında birebir metin araması (formüller hariç).",
+                 "Durum: Tam" if report.complete else "Durum: Kısmi; bazı kaynaklar okunamadı veya değişti."]
+        labels = {source: f"[{i}] {display_name(source.path.name)}"
+                  for i, source in enumerate(self.sources, 1)}
+        lines.extend(f"{labels[failure.source]}: okunamadı; aramaya dahil değil."
+                     for failure in report.failures)
+        if not report.matches:
+            lines.append("Okunan hücrelerde eşleşme yok.")
+        for item in report.matches[:12]:
+            loc = item.value.location
+            parts = loc.split(":", 2)
+            if len(parts) == 3 and parts[0] == "sheet" and parts[1].isdigit():
+                sheet, sep, cell = parts[2].rpartition(":")
+                if sep:
+                    loc = sheet + "!" + cell
+            lines.append(f"{labels[item.source]} · {loc}: {item.value.text[:160]}")
+        if len(report.matches) > 12:
+            lines.append(f"{len(report.matches)} eşleşmenin ilk 12'si gösteriliyor.")
+        output = "\n".join(lines)
+        if not valid_text_preview(output):
+            raise FileObservationError("workbook_search_output_invalid")
+        return output
+
+
+def select_workbook_search(paths, query, *, decode):
+    if (type(paths) is not tuple or not 1 <= len(paths) <= 8
+            or any(not isinstance(path, (str, Path)) or Path(path).suffix.casefold() != ".xlsx"
+                   for path in paths)
+            or type(query) is not str or not 0 < len(query.strip()) <= 160 or not query.isprintable()
+            or not callable(decode)):
+        raise FileObservationError("invalid_workbook_search")
+    return SelectedWorkbookSearch(_observe_workbook_sources(paths), query.strip(), decode)
 
 
 def observe_workbook_cells(source, decode):
@@ -93,7 +154,7 @@ def observe_workbook_cells(source, decode):
     return DocumentRead(source, sha256(data).hexdigest(), values)
 
 
-def _compare_workbooks(selection):
+def _read_workbooks(selection, *, reject_isolation_loss=False):
     remaining = 128 * 1024
     reads = []
     for source in selection.sources:
@@ -103,9 +164,17 @@ def _compare_workbooks(selection):
         remaining -= source.size
         try:
             reads.append(observe_workbook_cells(source, selection.decode))
+        except DocumentIsolationUnavailable:
+            if reject_isolation_loss:
+                raise
+            reads.append(ReadFailure(source, "workbook_unavailable"))
         except (OSError, ValueError):
             reads.append(ReadFailure(source, "workbook_unavailable"))
-    return compare_keyed_tables(reads, sheet_name=selection.sheet,
+    return reads
+
+
+def _compare_workbooks(selection):
+    return compare_keyed_tables(_read_workbooks(selection), sheet_name=selection.sheet,
                                 key_column=selection.key_column, value_column=selection.value_column)
 
 

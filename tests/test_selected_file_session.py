@@ -23,6 +23,45 @@ from jarvis.paths import ProfilePaths
 class SelectedFileSessionTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "win32", "real Windows selected-file identity")
+    def test_selected_workbook_search_shows_cell_and_incomplete_coverage(self):
+        from jarvis.file_documents import FileObservationError, SourceValue
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            sources = tuple(root / name for name in ("opaque-a.xlsx", "opaque-b.xlsx", "unselected.xlsx"))
+            for index, source in enumerate(sources):
+                source.write_bytes(bytes([index]))
+            def try_decode(raw):
+                if raw == b"\0":
+                    return (SourceValue("sheet:1:Energy:D7", "November electricity consumption"),)
+                if raw == b"\1":
+                    raise FileObservationError("unreadable_fixture")
+                self.fail("unselected workbook was decoded")
+
+            decoder = Mock(side_effect=try_decode)
+            session = DesktopSession(Mock(), workbook_report_decoder=decoder)
+            result = session.selected_file_result = Mock(wraps=session.selected_file_result)
+            def configure(origin, *_):
+                session._text_origin = origin
+                self.assertTrue(session._submit_workbook_search(tuple(map(str, sources[:2])), "electricity"))
+                session._requests.put(None)
+            session.configure = configure
+            with redirect_stdout(StringIO()), patch("jarvis.__main__.brain_decide") as brain:
+                self.assertEqual(text_session(ProfilePaths(root / "profile"), perf_counter(),
+                                              hub=None, desktop=session), 0)
+            brain.assert_not_called()
+            self.assertEqual(decoder.call_count, 2)
+            result.assert_called_once()
+            text = result.call_args.args[0]
+            self.assertIn("Energy!D7", text)
+            self.assertIn("opaque-a.xlsx", text)
+            self.assertIn("opaque-b.xlsx", text)
+            self.assertIn("Kısmi", text)
+            self.assertNotIn("unselected.xlsx", text)
+            self.assertNotIn(str(root), text)
+
+
+    @unittest.skipUnless(sys.platform == "win32", "real Windows selected-file identity")
     def test_selected_summary_uses_typed_read_and_local_provider_only(self):
         from jarvis.file_documents import LocalStructuredPreview, SourceValue
         from jarvis.provider import ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding, ProviderHub
