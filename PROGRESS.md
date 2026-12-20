@@ -12,6 +12,8 @@
 
 ## Aktif kart - 15.1 Dosya ve Belge uzmanı (18 Aralık 2026, yerel aday)
 
+- Real Tk acceptance at dabd844: the normal Jarvis window (no developer reader) searched two generated versions plus an unreadable PDF, filtered the two matches by filename, and opened the selected source via the existing button. Only original lines 3001-3002 with 15 cm appeared; the other version's 10 cm and unrelated lines did not. A new no-match search removed the old choices and invalidated the old ticket. Test dialogs supplied synthetic inputs. Zero model calls, no result or source name persisted, unchanged file bytes and exit 0. Canonical local Windows validation at dabd844: 776 ran, 775 passed, 1 expected skip, 0 failures/errors, 8/8. No fresh CI, push or merge.
+
 - 20 December, 15.1 large search matches now open the original matching lines only (including a clause wrapped across lines) through the same local preview. Rechecks the selected path, Windows native identity and matched text digest; the preview budget and normal small-file preview are unchanged. Windows session: lines 4001-4002 displayed, neighboring text omitted, replacement rejected, no model or external open. PDF/Word/Excel and network isolation remain outside this change.
 
 - 20 December, 15.1 search results now populate the existing local file picker with verified matches only. Selecting a row uses the same Core/Worker preview, rejects an edited or replaced source, and cannot use a previous search list after a new search is submitted. Files beyond the preview budget remain listed with their matching line but are not offered for preview. No auto-open, cloud model, new operation or release of structured readers. Windows session regressions cover match, replacement, superseded search and large input.
