@@ -47,6 +47,9 @@ def prepare_text_export(document, folder, name, *, byte_budget):
 
 EXPORT_SOURCE_MAX_BYTES = 64 * 1024
 EXPORT_MAX_BYTES = 128 * 1024
+PDF_PNG_SOURCE_MAX_BYTES = 2 * 1024 * 1024
+PDF_PNG_MAX_BYTES = 1_000_000
+PDF_PNG_MAX_PIXELS = 2_000_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,6 +145,30 @@ def prepare_selected_export(selection, destination, *, folder=None):
     return PreparedDocumentExport(ContentIdentity(document.source, document.digest), change, payload.data)
 
 
+def prepare_pdf_png_export(raster, destination, *, page):
+    """Prepare one explicitly selected, previously verified page raster."""
+    from .pdf_raster import PageRaster
+
+    target = Path(destination)
+    if not target.is_absolute() or ".." in target.parts or target.suffix.casefold() != ".png":
+        raise FileObservationError("png_export_destination_required")
+    if (not isinstance(raster, PageRaster) or type(page) is not int or page <= 0 or raster.page != page
+            or not isinstance(raster.source, SelectedFile) or raster.source.path.suffix.casefold() != ".pdf"
+            or not 1 <= raster.source.size <= PDF_PNG_SOURCE_MAX_BYTES
+            or type(raster.source_digest) is not str or len(raster.source_digest) != 64
+            or any(ch not in "0123456789abcdef" for ch in raster.source_digest)
+            or type(raster.width) is not int or type(raster.height) is not int
+            or min(raster.width, raster.height) <= 0 or raster.width * raster.height > PDF_PNG_MAX_PIXELS
+            or type(raster.png) is not bytes or not 33 <= len(raster.png) <= PDF_PNG_MAX_BYTES
+            or raster.png[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+            or int.from_bytes(raster.png[16:20], "big") != raster.width
+            or int.from_bytes(raster.png[20:24], "big") != raster.height):
+        raise FileObservationError("invalid_pdf_export_raster")
+    folder = select_folder_preview(target.parent)
+    change = prepare_create(folder, target.name, raster.png, byte_budget=PDF_PNG_MAX_BYTES)
+    return PreparedDocumentExport(ContentIdentity(raster.source, raster.source_digest), change, raster.png)
+
+
 def save_selected_export(binding, *, admit):
     """Only a still-verified source and the exact admitted output can be saved."""
     from .windows_file_effects import execute_candidate
@@ -149,8 +176,13 @@ def save_selected_export(binding, *, admit):
     if not isinstance(binding, PreparedDocumentExport) or not callable(admit):
         raise FileObservationError("document_export_binding_required")
 
+    png = (binding.change.output_path.suffix.casefold() == ".png"
+           and binding.source.selection.path.suffix.casefold() == ".pdf")
+    source_budget = PDF_PNG_SOURCE_MAX_BYTES if png else EXPORT_SOURCE_MAX_BYTES
+    output_budget = PDF_PNG_MAX_BYTES if png else EXPORT_MAX_BYTES
+
     def source_current():
-        data = read_selected_bytes(binding.source.selection, byte_budget=EXPORT_SOURCE_MAX_BYTES)
+        data = read_selected_bytes(binding.source.selection, byte_budget=source_budget)
         return sha256(data).hexdigest() == binding.source.digest
 
     if not source_current():
@@ -161,16 +193,17 @@ def save_selected_export(binding, *, admit):
             return False
         return source_current()
 
-    observed = execute_candidate(binding.change, data=binding.data, byte_budget=EXPORT_MAX_BYTES,
+    observed = execute_candidate(binding.change, data=binding.data, byte_budget=output_budget,
                                  fence=fence)
     return observed.output
 
 
 def reopen_selected_export(saved):
     """Read exact saved identity and bytes; never silently open a replacement."""
-    if not isinstance(saved, ContentIdentity) or saved.selection.path.suffix.casefold() not in (".txt", ".xlsx", ".csv"):
+    if not isinstance(saved, ContentIdentity) or saved.selection.path.suffix.casefold() not in (".txt", ".xlsx", ".csv", ".png"):
         raise FileObservationError("document_export_identity_required")
-    data = read_selected_bytes(saved.selection, byte_budget=EXPORT_MAX_BYTES)
+    budget = PDF_PNG_MAX_BYTES if saved.selection.path.suffix.casefold() == ".png" else EXPORT_MAX_BYTES
+    data = read_selected_bytes(saved.selection, byte_budget=budget)
     if sha256(data).hexdigest() != saved.digest:
         raise FileObservationError("document_export_output_changed")
     return data
@@ -178,6 +211,8 @@ def reopen_selected_export(saved):
 
 def read_saved_document_export(saved):
     data = reopen_selected_export(saved)
+    if saved.selection.path.suffix.casefold() == ".png":
+        return "PNG dosyas\u0131 yeniden okunarak do\u011fruland\u0131."
     if saved.selection.path.suffix.casefold() == ".csv":
         return "CSV dosyası yeniden okunarak doğrulandı."
     if saved.selection.path.suffix.casefold() == ".xlsx":
