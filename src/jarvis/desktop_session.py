@@ -420,11 +420,11 @@ class DesktopSession:
     def _submit_csv_comparison(self, paths, key_column, value_column):
         return self._submit_csv_analysis(paths, key_column, value_column, operation=CsvOperation.COMPARE)
 
-    def _submit_workbook_search(self, paths, query):
+    def _submit_workbook_search(self, paths, query, *, row_filter=None):
         if self._workbook_report_decoder is None:
             return False
-        return self._submit_document_read(paths, READ_SELECTED_TEXT,
-            lambda chosen: select_workbook_search(chosen, query, decode=self._workbook_report_decoder))
+        return self._submit_document_read(paths, READ_SELECTED_TEXT, lambda chosen: select_workbook_search(
+            chosen, query, decode=self._workbook_report_decoder, row_filter=row_filter))
 
     def _submit_workbook_comparison(self, paths, sheet, key_column, value_column):
         decode = self._workbook_report_decoder

@@ -8,7 +8,8 @@ import json
 import sys
 from pathlib import Path
 
-from .document_analysis import CombinedCsv, KeyedComparison, TableReport, combine_csv, compare_keyed_tables, group_csv, literal_matches
+from .document_analysis import (CitedValue, CombinedCsv, KeyedComparison, SearchReport, TableReport, _xlsx_records,
+                                combine_csv, compare_keyed_tables, group_csv, literal_matches)
 from .file_changes import (ChangeKind, ChangeObservation, ContentIdentity, FolderIdentity,
                            _selected_folder_inventory, prepare_create, select_folder_preview)
 from .file_documents import (DocumentIsolationUnavailable, DocumentRead, FileObservationError, ReadFailure, SelectedFile, SourceValue,
@@ -103,12 +104,71 @@ def _workbook_match_excerpt(text, query):
 
 
 @dataclass(frozen=True, slots=True)
+class WorkbookRowFilter:
+    conditions: tuple[tuple[str, str], ...] = field(repr=False)
+    result_column: str = field(repr=False)
+
+    def __post_init__(self):
+        def valid(value):
+            return type(value) is str and 0 < len(value) <= 80 and value.isprintable() and value == value.strip()
+        if (not valid(self.result_column) or type(self.conditions) is not tuple or not 1 <= len(self.conditions) <= 4
+                or any(type(pair) is not tuple or len(pair) != 2 or not all(valid(x) for x in pair)
+                       for pair in self.conditions)
+                or len({key.casefold() for key, _ in self.conditions}) != len(self.conditions)):
+            raise FileObservationError("invalid_workbook_row_filter")
+
+
+def _filtered_workbook_rows(reads, row_filter):
+    matches, failures, limits = [], [], []
+    keys = tuple(name.casefold() for name, _ in row_filter.conditions)
+    wanted = tuple(value.casefold() for _, value in row_filter.conditions)
+    output_key = row_filter.result_column.casefold()
+    for doc in reads:
+        if isinstance(doc, ReadFailure):
+            failures.append(doc)
+            continue
+        uncertain = False
+        sheets = tuple(dict.fromkeys(parts[2] for value in doc.values
+                                     if len(parts := value.location.split(":", 3)) == 4 and parts[0] == "sheet"))
+        if not sheets:
+            uncertain = True
+        for sheet in sheets:
+            try:
+                records = _xlsx_records(doc, sheet)
+                headings = tuple((cell.text.strip().casefold(), column)
+                                 for column, cell in records.pop(1, {}).items())
+                header = dict(headings)
+                if len(header) != len(headings) or any(key not in header for key in (*keys, output_key)):
+                    raise ValueError("required_header_missing_or_ambiguous")
+            except ValueError:
+                uncertain = True
+                continue
+            columns = tuple(header[key] for key in keys)
+            for row in records.values():
+                terms = [row.get(column) for column in columns]
+                actual = tuple(cell.text.strip().casefold() if cell and cell.kind not in ("formula", "error")
+                               and cell.text.strip() else None for cell in terms)
+                if any(got is not None and got != expected for got, expected in zip(actual, wanted, strict=True)):
+                    continue
+                result = row.get(header[output_key])
+                if None in actual or result is None or result.kind in ("formula", "error") or not result.text.strip():
+                    uncertain = True
+                    continue
+                matches.append(CitedValue(doc.source, doc.digest, result))
+        limits.extend((doc.source, limitation) for limitation in doc.limitations)
+        if uncertain:
+            limits.append((doc.source, "row_filter_evidence_missing"))
+    return SearchReport(tuple(matches), tuple(failures), tuple(limits))
+
+
+@dataclass(frozen=True, slots=True)
 class SelectedWorkbookSearch:
     sources: tuple[SelectedFile, ...] = field(repr=False)
     query: str = field(repr=False)
     decode: Callable[[bytes], tuple[SourceValue, ...]] = field(repr=False, compare=False)
 
     folder: FolderIdentity | None = field(default=None, repr=False)
+    row_filter: WorkbookRowFilter | None = field(default=None, repr=False)
 
     def read(self):
         sources, skipped = self.sources, 0
@@ -120,6 +180,8 @@ class SelectedWorkbookSearch:
                 Path(name).suffix.casefold() == ".xlsx" for name, _ in rejected)
             sources = candidates[:8]
             title = "Seçili klasörde Excel hücrelerinde birebir arama (alt klasörler ve formüller hariç)."
+            if self.row_filter is not None:
+                title = "Excel satır filtresi: tüm şartlar aynı satırda (başlıklar ilk satırda olmalı)."
             if not sources:
                 if skipped:
                     return f"{title}\nDurum: Kısmi; {skipped} Excel adayı atlandı. Arama sonucu bilinmiyor."
@@ -137,26 +199,33 @@ class SelectedWorkbookSearch:
             except (OSError, ValueError):
                 sealed.append(ReadFailure(doc.source, "workbook_source_changed"))
             else:
-                sealed.append(DocumentRead(doc.source, doc.digest,
-                    tuple(value for value in doc.values if value.kind != "formula"), doc.limitations))
+                values = doc.values if self.row_filter is not None else tuple(
+                    value for value in doc.values if value.kind != "formula")
+                sealed.append(DocumentRead(doc.source, doc.digest, values, doc.limitations))
         if self.folder is not None and select_folder_preview(self.folder.path) != self.folder:
             raise FileObservationError("selected_folder_changed")
-        report = literal_matches(sealed, self.query)
+        report = (_filtered_workbook_rows(sealed, self.row_filter) if self.row_filter is not None
+                  else literal_matches(sealed, self.query))
         lines = [title, "Durum: Tam" if report.complete and not skipped else
-                 "Durum: Kısmi; bazı kaynaklar atlandı, okunamadı veya değişti."]
+                 "Durum: Kısmi; bazı kaynaklar veya kanıtlar eksik."]
+        if self.row_filter is not None:
+            lines.append("Şartlar: " + "; ".join(f"{key} = {value}" for key, value in self.row_filter.conditions))
         if skipped:
             lines.append(f"{skipped} Excel adayı atlandı; bunlar için sonuç bilinmiyor.")
         labels = {source: f"[{i}] {display_name(source.path.name)}"
                   for i, source in enumerate(sources, 1)}
         lines.extend(f"{labels[failure.source]}: okunamadı; aramaya dahil değil."
                      for failure in report.failures)
+        for source, limitation in report.limitations:
+            if limitation == "row_filter_evidence_missing":
+                lines.append(f"{labels[source]}: sütun veya satır kanıtı eksik.")
         by_source = {}
         for item in report.matches:
             by_source.setdefault(item.source, []).append(item)
         if by_source:
             lines.append(f"{len(by_source)} dosyada eşleşme; hiçbir dosya otomatik seçilmedi.")
         else:
-            lines.append("Okunan hücrelerde eşleşme yok.")
+            lines.append("Doğrulanmış eşleşme yok.")
         # Show each source's first matching cell before spending the budget on
         # more matches from one file. Source order remains deterministic.
         balanced = (item for group in zip_longest(*by_source.values()) for item in group if item is not None)
@@ -168,7 +237,11 @@ class SelectedWorkbookSearch:
                 sheet, sep, cell = parts[2].rpartition(":")
                 if sep:
                     loc = sheet + "!" + cell
-            excerpt = _workbook_match_excerpt(item.value.text, self.query)
+            if self.row_filter is not None:
+                original = item.value.text
+                excerpt = original[:250] + ("…" if len(original) > 250 else "")
+            else:
+                excerpt = _workbook_match_excerpt(item.value.text, self.query)
             row = f"{labels[item.source]} · {loc}: {excerpt}"
             notice = f"{len(report.matches)} eşleşmeden {displayed + 1} tanesi gösteriliyor."
             if not valid_text_preview("\n".join((*lines, row, notice))):
@@ -183,12 +256,16 @@ class SelectedWorkbookSearch:
         return output
 
 
-def select_workbook_search(paths, query, *, decode):
-    if (type(query) is not str or not 0 < len(query.strip()) <= 160 or not query.isprintable()
-            or not callable(decode)):
+def select_workbook_search(paths, query, *, decode, row_filter=None):
+    if not callable(decode):
+        raise FileObservationError("invalid_workbook_search")
+    if row_filter is not None:
+        if type(row_filter) is not WorkbookRowFilter or query != "" or not isinstance(paths, (str, Path)):
+            raise FileObservationError("invalid_workbook_row_filter")
+    elif type(query) is not str or not 0 < len(query.strip()) <= 160 or not query.isprintable():
         raise FileObservationError("invalid_workbook_search")
     if isinstance(paths, (str, Path)):
-        return SelectedWorkbookSearch((), query.strip(), decode, select_folder_preview(paths))
+        return SelectedWorkbookSearch((), query.strip(), decode, select_folder_preview(paths), row_filter)
     if (type(paths) is not tuple or not 1 <= len(paths) <= 8
             or any(not isinstance(path, (str, Path)) or Path(path).suffix.casefold() != ".xlsx"
                    for path in paths)):

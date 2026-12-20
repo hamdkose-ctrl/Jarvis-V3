@@ -133,6 +133,54 @@ class SelectedFileSessionTests(unittest.TestCase):
 
 
     @unittest.skipUnless(sys.platform == "win32", "real Windows selected-file identity")
+    def test_excel_row_filters_keep_proof_on_one_row_and_report_missing_cells(self):
+        from jarvis.document_report import WorkbookRowFilter
+        from jarvis.file_documents import SourceValue
+
+        def cells(*rows):
+            return tuple(SourceValue(f"sheet:1:Energy:{col}{line}", value)
+                         for line, row in enumerate((("Ay", "Şube", "Kayıt", "Birim", "Değer"), *rows), 1)
+                         for col, value in zip("ABCDE", row, strict=True) if value is not None)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            folder = root / "selected"
+            folder.mkdir()
+            for raw in ("a", "b", "c", "d"):
+                (folder / f"{raw}.xlsx").write_bytes(raw.encode())
+            examples = {
+                b"a": cells(("Şubat", "Bursa", "Gerçek", "kWh", "137")),
+                b"b": cells(("Şubat", "Bursa", "Tahmin", "kWh", "499"),
+                            ("Şubat", "Ankara", "Gerçek", "kWh", "625")),
+                b"c": cells(("Şubat", None, "Gerçek", "kWh", "161")),
+                b"d": cells(("Şubat", "Bursa", "Gerçek", "kWh", "82")),
+            }
+            session = DesktopSession(Mock(), workbook_report_decoder=examples.__getitem__)
+            result = session.selected_file_result = Mock(wraps=session.selected_file_result)
+            filters = WorkbookRowFilter((("Ay", "Şubat"), ("Şube", "Bursa"),
+                                         ("Kayıt", "Gerçek"), ("Birim", "kWh")), "Değer")
+
+            def configure(origin, *_):
+                session._text_origin = origin
+                self.assertTrue(session._submit_workbook_search(str(folder), "", row_filter=filters))
+                session._requests.put(None)
+
+            session.configure = configure
+            with redirect_stdout(StringIO()), patch("jarvis.__main__.brain_decide") as brain:
+                self.assertEqual(text_session(ProfilePaths(root / "profile"), perf_counter(),
+                                              hub=None, desktop=session), 0)
+            brain.assert_not_called()
+            result.assert_called_once()
+            output = result.call_args.args[0]
+            self.assertIn("a.xlsx · Energy!E2: 137", output)
+            self.assertIn("d.xlsx · Energy!E2: 82", output)
+            self.assertIn("c.xlsx: sütun veya satır kanıtı eksik", output)
+            self.assertIn("Kısmi", output)
+            self.assertNotIn("b.xlsx", output)
+            self.assertNotIn("161", output)
+
+
+    @unittest.skipUnless(sys.platform == "win32", "real Windows selected-file identity")
     def test_selected_summary_uses_typed_read_and_local_provider_only(self):
         from jarvis.file_documents import LocalStructuredPreview, SourceValue
         from jarvis.provider import ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding, ProviderHub

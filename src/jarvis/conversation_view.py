@@ -52,6 +52,57 @@ def choose_folder_search_options(parent):
     return SearchDialog(parent, "Dosya içeriği ara").result
 
 
+def choose_workbook_folder_options(parent):
+    """One dialog for cell text lookup or explicit row filters."""
+    from tkinter import messagebox, simpledialog, ttk
+
+    from .document_report import WorkbookRowFilter
+
+    class WorkbookSearchDialog(simpledialog.Dialog):
+        def body(self, frame):
+            self.query = ttk.Entry(frame, width=36)
+            ttk.Label(frame, text="Metin aramak için").grid(row=0, column=0, sticky="w", padx=4, pady=4)
+            self.query.grid(row=0, column=1, sticky="ew", padx=4, pady=4)
+            ttk.Label(frame, text="Veya satır filtrele (başlıklar ilk satırda olmalı):").grid(
+                row=1, column=0, columnspan=2, sticky="w", padx=4, pady=(8, 4))
+            for column, label in enumerate(("Sütun başlığı", "Tam eşleşecek değer")):
+                ttk.Label(frame, text=label).grid(row=2, column=column, sticky="w", padx=4, pady=2)
+            self.criteria = []
+            for row in range(3, 7):
+                pair = (ttk.Entry(frame), ttk.Entry(frame))
+                for column, entry in enumerate(pair):
+                    entry.grid(row=row, column=column, sticky="ew", padx=4, pady=2)
+                self.criteria.append(pair)
+            self.output = ttk.Entry(frame)
+            ttk.Label(frame, text="Gösterilecek sütunun başlığı").grid(row=7, column=0, sticky="w", padx=4, pady=5)
+            self.output.grid(row=7, column=1, sticky="ew", padx=4, pady=5)
+            return self.query
+
+        def validate(self):
+            query, output = self.query.get().strip(), self.output.get().strip()
+            pairs = tuple((left.get().strip(), right.get().strip()) for left, right in self.criteria)
+            conditions = tuple(pair for pair in pairs if any(pair))
+            try:
+                if conditions or output:
+                    if query:
+                        raise FileObservationError("choose_one_workbook_search_mode")
+                    self.result = ("", WorkbookRowFilter(conditions, output))
+                elif 1 <= len(query) <= 160 and query.isprintable():
+                    self.result = (query, None)
+                else:
+                    raise FileObservationError("empty_workbook_search")
+            except FileObservationError:
+                messagebox.showwarning(
+                    "Excel araması",
+                    "Ya yalnız arama metni yaz ya da sütun/değer çiftlerini ve gösterilecek sütunu doldur.",
+                    parent=self,
+                )
+                return False
+            return True
+
+    return WorkbookSearchDialog(parent, "Klasörde Excel ara").result
+
+
 def choose_new_text_path(parent, title):
     from tkinter import filedialog
 
@@ -326,9 +377,10 @@ class ConversationView:
                 folder = filedialog.askdirectory(parent=self.frame, title="Excel dosyalarının aranacağı klasörü seç",
                                                  mustexist=True)
                 if folder:
-                    query = simpledialog.askstring("Klasörde Excel ara", "Hücrede aranacak metin:", parent=self.frame)
-                    if query and query.strip():
-                        search_workbooks(folder, query)
+                    options = choose_workbook_folder_options(self.frame)
+                    if options is not None:
+                        query, row_filter = options
+                        search_workbooks(folder, query, row_filter=row_filter)
 
             self.workbook_folder_search = ttk.Button(documents, text="Klasörde Excel ara", command=choose_workbook_folder)
             self.workbook_folder_search.pack(side="left", padx=(0, 6))
