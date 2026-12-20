@@ -70,6 +70,34 @@ class DocumentDesktopEntryTests(TestCase):
             self.assertIs(table(request, 1, 2), artifact)
             self.assertEqual(seen[-1], (".pdf", request, {"pdf_table": [1, 2]}, None))
 
+    def test_office_pdf_is_explicit_and_routes_both_formats(self):
+        from sandbox_preview_bridge import fixture_preview
+        from xml.etree.ElementTree import fromstring
+        from sandbox_fixture_lifecycle import configuration
+
+        def decode(suffix, data, selector, location):
+            return suffix, data, selector, location
+
+        reader = fixture_preview(lambda _: None, decode)
+        archive = Path("C:/tested/writer-engine.zip")
+
+        @contextmanager
+        def lazy(*_, **options):
+            self.assertEqual(options["office_archive"], archive)
+            yield reader
+
+        with (patch("run_document_desktop.lazy_sandbox_fixture_preview", side_effect=lazy),
+              patch("jarvis.desktop_session.DesktopSession") as desktop):
+            document_desktop("C:/wsb.exe", "C:/package", expected_digest="a" * 64,
+                             office_archive=archive)(Mock(), Mock())
+            converters = desktop.call_args.kwargs["office_pdf_converters"]
+            self.assertEqual(set(converters), {".docx", ".xlsx"})
+            for suffix, convert in converters.items():
+                self.assertEqual(convert(b"source"), (suffix, b"source", {"office_pdf": True}, None))
+        root = fromstring(configuration("C:/base", "C:/input", "C:/output", office="C:/staged"))
+        [mapping] = [m for m in root.findall("MappedFolders/MappedFolder") if "JarvisOffice" in m.findtext("SandboxFolder")]
+        self.assertEqual((mapping.findtext("HostFolder"), mapping.findtext("ReadOnly")), ("C:/staged", "true"))
+
     def test_unpinned_request_is_rejected_before_desktop(self):
         with self.assertRaises(ValueError):
             document_desktop(Path("C:/wsb.exe"), Path("C:/package"), expected_digest="")

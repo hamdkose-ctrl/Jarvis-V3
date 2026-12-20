@@ -25,13 +25,17 @@ HERE = Path(__file__).resolve().parent
 PACKAGE = r"C:\JarvisPackage"
 
 
-def configuration(package, inbox, outbox, boot_nonce=None):
+def configuration(package, inbox, outbox, boot_nonce=None, *, office=None):
     root = Element("Configuration")
     for name in ("Networking", "vGPU", "AudioInput", "VideoInput", "PrinterRedirection", "ClipboardRedirection"):
         SubElement(root, name).text = "Disable"
     maps = SubElement(root, "MappedFolders")
-    for local, guest, readonly in ((package, PACKAGE, True), (inbox, r"C:\JarvisBridgeIn", True),
-                                    (outbox, r"C:\JarvisReceipt", False)):
+    folders = [(package, PACKAGE, True), (inbox, r"C:\JarvisBridgeIn", True), (outbox, r"C:\JarvisReceipt", False)]
+    if office is not None:
+        from office_pdf_component import MOUNT
+
+        folders.append((office, MOUNT, True))
+    for local, guest, readonly in folders:
         mapping = SubElement(maps, "MappedFolder")
         for key, value in (("HostFolder", str(local)), ("SandboxFolder", guest),
                            ("ReadOnly", str(readonly).lower())):
@@ -177,7 +181,7 @@ def _stage_verified_package(package, staged, expected_digest):
 
 
 @contextmanager
-def _owned_sandbox_transport(cli, package, *, expected_digest):
+def _owned_sandbox_transport(cli, package, *, expected_digest, office_archive=None):
     """Use a fresh Windows guest, never adopt or terminate anybody else's."""
     cli = Path(cli)
     package = approved_directory(package)
@@ -196,7 +200,13 @@ def _owned_sandbox_transport(cli, package, *, expected_digest):
         for filename in ("sandbox_preview_bridge.py", "sandbox_fixture_boot.ps1"):
             shutil.copyfile(HERE / filename, inbox / filename)
         config = scratch / "fixture.wsb"
-        config.write_text(configuration(staged, inbox, outbox, boot_nonce), encoding="utf-8")
+        office = None
+        if office_archive is not None:
+            from office_pdf_component import stage_office
+
+            office = scratch / "office-package"
+            stage_office(office_archive, office)
+        config.write_text(configuration(staged, inbox, outbox, boot_nonce, office=office), encoding="utf-8")
         if _listing(cli):
             raise FileObservationError("foreign_sandbox_running")
         sandbox_id = None
@@ -216,7 +226,7 @@ def _owned_sandbox_transport(cli, package, *, expected_digest):
 
 
 @contextmanager
-def lazy_sandbox_fixture_preview(cli, package, *, expected_digest, choose_target):
+def lazy_sandbox_fixture_preview(cli, package, *, expected_digest, choose_target, office_archive=None):
     """Keep one isolated test guest per document scope, not per selection."""
     lock = Lock()
     closed = attempted = network_refused = False
@@ -240,6 +250,7 @@ def lazy_sandbox_fixture_preview(cli, package, *, expected_digest, choose_target
                 try:
                     _, transport = stack.enter_context(_owned_sandbox_transport(
                         cli, package, expected_digest=expected_digest,
+                        **({"office_archive": office_archive} if office_archive is not None else {}),
                     ))
                 except SandboxNetworkIsolationLost:
                     network_refused = True

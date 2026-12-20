@@ -18,6 +18,7 @@ HERE = Path(__file__).resolve().parent
 PACKAGE_LIMIT = 256 * 1024 * 1024
 HOST_BRIDGE_FILES = (
     "codec_protocol.py",
+    "office_pdf_component.py",
     "prepare_wasm_readers.py",
     "probe_staging.py",
     "run_document_desktop.py",

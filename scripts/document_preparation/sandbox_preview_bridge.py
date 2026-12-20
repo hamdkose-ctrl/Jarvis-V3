@@ -18,7 +18,8 @@ from codec_protocol import decode_raster_response, decode_response, digest, enco
 from probe_staging import approved_directory
 from wasm_preview_session import (PDF_SEARCH_INPUT_BUDGET, _column_label, parse_pdf_search_result,
                                   pdf_search_query_bytes, render_pdf_search_result)
-from jarvis.document_conversion import (EXPORT_MAX_BYTES, PDF_PNG_MAX_BYTES, PDF_PNG_MAX_PIXELS,
+from jarvis.document_conversion import (EXPORT_MAX_BYTES, OFFICE_PDF_MAX_BYTES, OFFICE_PDF_SOURCE_MAX_BYTES,
+                                        OFFICE_PDF_SUFFIXES, PDF_PNG_MAX_BYTES, PDF_PNG_MAX_PIXELS,
                                         PDF_PNG_SOURCE_MAX_BYTES, PdfEditableDocx, PdfTableWorkbook)
 from jarvis.file_documents import DocumentIsolationUnavailable, FileObservationError, LocalStructuredPreview, SourceValue, read_selected_bytes
 from jarvis.image_pdf import IMAGE_INPUT_MAX_BYTES, IMAGE_PDF_MAX_BYTES, IMAGE_PDF_MAX_PIXELS, IMAGE_SUFFIXES
@@ -89,6 +90,7 @@ class SandboxFixturePreview(LocalStructuredPreview):
     image_pdf: Callable | None = None
     pdf_docx: Callable | None = None
     pdf_table: Callable | None = None
+    office_pdf: dict | None = None
 
     def supports(self, path):
         return Path(path).suffix.casefold() in FORMATS
@@ -161,6 +163,10 @@ def sandbox_fixture_preview(cli, sandbox_id, inbox, outbox, *, choose_target):
 
 
 def fixture_input_budget(suffix, coordinates):
+    if "office_pdf" in coordinates:
+        if suffix not in OFFICE_PDF_SUFFIXES or set(coordinates) != {"office_pdf"} or coordinates["office_pdf"] is not True:
+            raise FileObservationError("invalid_sandbox_office_pdf_operation")
+        return OFFICE_PDF_SOURCE_MAX_BYTES
     if "pdf_table" in coordinates:
         table = coordinates["pdf_table"]
         if (suffix != ".pdf" or set(coordinates) != {"pdf_table"} or type(table) is not list or len(table) != 2
@@ -216,7 +222,7 @@ def sandbox_fixture_transport(cli, sandbox_id, inbox, outbox):
         receipt = outbox / (nonce + ".json")
         image = outbox / (nonce + ".png")
         image_pdf = outbox / (nonce + ".pdf")
-        export_operation = next((key for key in ("pdf_docx", "pdf_table") if key in coordinates), None)
+        export_operation = next((key for key in ("pdf_docx", "pdf_table", "office_pdf") if key in coordinates), None)
         export = outbox / (nonce + ".office")
         with lock:
             owned = []
@@ -241,7 +247,7 @@ def sandbox_fixture_transport(cli, sandbox_id, inbox, outbox):
                     owned.append(export)
                 outcome = _invoke(cli, ["exec", "--id", sandbox_id, "--run-as", "ExistingLogin",
                                         "--command", _guarded_guest_command(nonce)],
-                                  timeout=32 if "query" in coordinates else 15)
+                                  timeout=103 if export_operation == "office_pdf" else 32 if "query" in coordinates else 15)
                 code = outcome.get("ExitCode")
                 if type(code) is int and code == 82:
                     raise SandboxNetworkIsolationLost("sandbox_network_not_isolated")
@@ -280,14 +286,18 @@ def sandbox_fixture_transport(cli, sandbox_id, inbox, outbox):
                 if export_operation is not None:
                     identity = digest(data)
                     table = coordinates.get("pdf_table")
-                    location = f"page:{table[0]}:table:{table[1]}" if table else "document"
+                    location = suffix if export_operation == "office_pdf" else f"page:{table[0]}:table:{table[1]}" if table else "document"
                     rows, flags = decode_response(raw, source_digest=identity, output_budget=OUTPUT_LIMIT,
                                                   value_budget=1, character_budget=64)
-                    payload = read_selected_bytes(observe_read_candidate(export), byte_budget=EXPORT_MAX_BYTES)
+                    budget = OFFICE_PDF_MAX_BYTES if export_operation == "office_pdf" else EXPORT_MAX_BYTES
+                    payload = read_selected_bytes(observe_read_candidate(export), byte_budget=budget)
+                    signature = b"%PDF-" if export_operation == "office_pdf" else bytes.fromhex("504b0304")
                     if (flags != [PROOF, nonce, export_operation]
                             or rows != [{"location": location, "kind": "text", "text": digest(payload)}]
-                            or not payload.startswith(bytes.fromhex("504b0304"))):
+                            or not payload.startswith(signature)):
                         raise FileObservationError("sandbox_pdf_export_receipt_invalid")
+                    if export_operation == "office_pdf":
+                        return payload
                     return PdfTableWorkbook(*table, identity, payload) if table else PdfEditableDocx(identity, payload)
                 if "workbook_cells" in coordinates:
                     return parse_workbook_receipt(raw, data, nonce)
@@ -353,9 +363,13 @@ def fixture_preview(choose_target, decode):
     def pdf_table(data, page, table):
         return decode(".pdf", data, {"pdf_table": [page, table]}, None)
 
+    def office_converter(suffix):
+        return lambda data: decode(suffix, data, {"office_pdf": True}, None)
+
     return SandboxFixturePreview(unbound, pdf_search=search, bind_target=bind_target,
                                  workbook_cells=workbook_cells, pdf_raster=raster, image_pdf=image_pdf,
-                                 pdf_docx=pdf_docx, pdf_table=pdf_table)
+                                 pdf_docx=pdf_docx, pdf_table=pdf_table,
+                                 office_pdf={suffix: office_converter(suffix) for suffix in OFFICE_PDF_SUFFIXES})
 
 
 def _workbook_cells(lab, data):
@@ -430,7 +444,7 @@ def guest(nonce):
     node = lab / "bin" / "node.exe"
     # Only privately pinned developer bundles containing the ready reader opt in.
     use_ready_tools = (lab / "scripts" / "document_preparation" / "docling_site").is_dir()
-    use_docling = use_ready_tools and meta["suffix"] == ".docx"
+    use_docling = use_ready_tools and meta["suffix"] == ".docx" and not selector
     use_openpyxl = use_ready_tools and meta["suffix"] == ".xlsx" and set(selector) == {"sheet", "range"}
     use_pdfium = use_ready_tools and meta["suffix"] == ".pdf" and set(selector) == {"page"}
     if not (use_docling or use_openpyxl or use_pdfium) and digest(node.read_bytes()) != NODE_SHA:
@@ -470,6 +484,13 @@ def guest(nonce):
         rows, flags = [{"location":"image:1", "text":json.dumps(details), "kind":"text"}], ["image_pdf"]
         with (outbox / (nonce + ".pdf")).open("xb") as output:
             output.write(art.pdf)
+    elif "office_pdf" in selector:
+        from office_pdf_component import render_office
+
+        payload = render_office(lab, meta["suffix"], data)
+        with (outbox / (nonce + ".office")).open("xb") as output:
+            output.write(payload)
+        rows, flags = [{"location": meta["suffix"], "text": digest(payload), "kind": "text"}], ["office_pdf"]
     elif "pdf_docx" in selector or "pdf_table" in selector:
         from probe_codec import probe_pdf_export
 
