@@ -98,6 +98,38 @@ class DocumentDesktopEntryTests(TestCase):
         [mapping] = [m for m in root.findall("MappedFolders/MappedFolder") if "JarvisOffice" in m.findtext("SandboxFolder")]
         self.assertEqual((mapping.findtext("HostFolder"), mapping.findtext("ReadOnly")), ("C:/staged", "true"))
 
+    def test_office_rejects_external_relationships_before_render(self):
+        from io import BytesIO
+        from zipfile import ZipFile
+        from jarvis.file_documents import FileObservationError
+        from office_pdf_component import _preflight
+
+        data = BytesIO()
+        with ZipFile(data, "w") as package:
+            package.writestr("word/document.xml", "<document/>")
+            package.writestr("word/_rels/document.xml.rels",
+                             '<Relationships><Relationship TargetMode="External"/></Relationships>')
+        with self.assertRaisesRegex(FileObservationError, "office_pdf_external_relationship"):
+            _preflight(data.getvalue(), ".docx")
+
+    def test_office_with_wrong_archive_never_launches_the_guest(self):
+        from tempfile import TemporaryDirectory
+        from jarvis.file_documents import FileObservationError
+        from sandbox_fixture_lifecycle import _owned_sandbox_transport
+
+        with TemporaryDirectory() as root:
+            home = Path(root).resolve()
+            archive = home / "wrong.zip"
+            archive.write_bytes(b"not the pinned Office component")
+            with (patch("sandbox_fixture_lifecycle._listing", return_value=set()),
+                  patch("sandbox_fixture_lifecycle._stage_verified_package"),
+                  patch("sandbox_fixture_lifecycle._launch_config") as launch):
+                with self.assertRaisesRegex(FileObservationError, "office_component_invalid"):
+                    with _owned_sandbox_transport(home / "wsb.exe", home,
+                                                  expected_digest="a" * 64, office_archive=archive):
+                        self.fail("unverified Office component reached the guest")
+            launch.assert_not_called()
+
     def test_unpinned_request_is_rejected_before_desktop(self):
         with self.assertRaises(ValueError):
             document_desktop(Path("C:/wsb.exe"), Path("C:/package"), expected_digest="")
