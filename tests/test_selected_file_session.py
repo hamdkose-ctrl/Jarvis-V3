@@ -669,11 +669,13 @@ class SelectedFileSessionTests(unittest.TestCase):
                 if mode == "valid":
                     body = result.call_args.args[0]
                     self.assertIn("evidence.txt (sat\u0131r 1601)", body)
+                    self.assertEqual([row.file.path.name for row in result.call_args.kwargs["entries"]],
+                                     ["evidence.txt"])
                     self.assertIn("Tarama eksik", body)
                     self.assertNotIn("PRIVATE_15", body)
                     self.assertNotIn(str(folder), body)
                 elif mode == "stale":
-                    result.assert_called_once_with(None)
+                    result.assert_called_once_with(None, entries=())
                 else:
                     result.assert_not_called()
                 self.assertNotIn("evidence.txt", stdout.getvalue())
@@ -681,6 +683,59 @@ class SelectedFileSessionTests(unittest.TestCase):
                     if entry.is_file():
                         self.assertNotIn(b"PRIVATE_15", entry.read_bytes())
                         self.assertNotIn(b"evidence.txt", entry.read_bytes())
+
+    def test_search_row_previews_only_the_current_verified_match(self):
+        for mode in ("valid", "replaced", "new_search", "large"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                folder = root / "chosen"
+                folder.mkdir()
+                match = folder / "match.txt"
+                content = b"ORIGINAL_MATCH"
+                match.write_bytes((b"other\n" * 4000 if mode == "large" else b"") + content)
+                (folder / "other.txt").write_bytes(b"UNRELATED")
+                session = DesktopSession(Mock())
+                preview = session.selected_file_result = Mock(wraps=session.selected_file_result)
+                prior_ticket = None
+
+                def search_result(text, *, entries=()):
+                    nonlocal prior_ticket
+                    if prior_ticket is None:
+                        self.assertEqual([entry.file.path.name for entry in entries], ["match.txt"])
+                    session._consume("folder_search_result", (text, entries))
+                    ticket = session._folder_ticket
+                    if prior_ticket is not None:
+                        self.assertEqual(entries, ())
+                        self.assertFalse(session._submit_inventory_row(prior_ticket, 0))
+                    else:
+                        if mode == "new_search":
+                            prior_ticket = ticket
+                            self.assertIsNotNone(ticket)
+                            self.assertTrue(session._submit_folder_search(str(folder), "nonexistent"))
+                            self.assertIsNone(session._folder_ticket)
+                            return
+                        if mode == "replaced":
+                            replacement = root / "other-version.txt"
+                            replacement.write_bytes(b"REPLACED_MATCH")
+                            replacement.replace(match)
+                        self.assertEqual(session._submit_inventory_row(ticket, 0), mode != "large")
+                    session._requests.put(None)
+
+                def configure(origin, *_):
+                    session._text_origin = origin
+                    self.assertTrue(session._submit_folder_search(str(folder), "original_match"))
+
+                session.configure = configure
+                session.folder_search_result = search_result
+                with (redirect_stdout(StringIO()) as stdout, patch("jarvis.__main__.brain_decide") as brain):
+                    self.assertEqual(text_session(ProfilePaths(root / "profile"), perf_counter(),
+                                                  hub=None, desktop=session), 0)
+                brain.assert_not_called()
+                self.assertNotIn("ORIGINAL_MATCH", stdout.getvalue())
+                if mode in ("valid", "replaced"):
+                    preview.assert_called_once_with(content.decode() if mode == "valid" else None)
+                else:
+                    preview.assert_not_called()
 
     @unittest.skipUnless(sys.platform == "win32", "Windows folder notification")
     def test_one_selected_folder_watch_delivers_one_local_result(self):

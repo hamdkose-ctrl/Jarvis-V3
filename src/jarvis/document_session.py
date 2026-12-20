@@ -63,7 +63,8 @@ def present_selected_document(item, *, desktop, worker, scope, report):
         desktop.csv_report_result(None if receipt is None else receipt.observed,
                                   preview=None if receipt is None else selection.preview)
     elif mode == SEARCH_FOLDER_CONTENT:
-        desktop.folder_search_result(None if receipt is None else receipt.observed)
+        desktop.folder_search_result(None if receipt is None else receipt.observed,
+                                     entries=() if receipt is None else selection.entries)
     elif mode == WATCH_SELECTED_FOLDER:
         desktop.folder_watch_result(None if receipt is None else receipt.observed)
     elif receipt is None:

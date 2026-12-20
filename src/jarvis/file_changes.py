@@ -186,10 +186,11 @@ def local_search_key(value):
     return normalize("NFC", value).casefold().replace("i\u0307", "i").replace("\u0131", "i")
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class FolderContentSearch:
     folder: FolderIdentity = field(repr=False)
     query: str = field(repr=False)
+    entries: tuple[ListedFile, ...] = field(default=(), init=False, repr=False)
 
 
 def select_folder_search(path, query):
@@ -236,8 +237,9 @@ def read_folder_search(request):
     """Search bounded first-level UTF-8 files; report names and first line numbers."""
     if not isinstance(request, FolderContentSearch):
         raise FileObservationError("folder_selection_required")
+    request.entries = ()
     files, rejected = _selected_folder_inventory(request.folder)
-    rows = []
+    rows, entries = [], []
     skipped, read = len(rejected), 0
     remaining = FOLDER_SEARCH_MAX_TOTAL_BYTES
     for file in files:
@@ -256,6 +258,7 @@ def read_folder_search(request):
         read += 1
         number = _first_search_line(text, request.query, wrapped=file.path.suffix.casefold() == ".txt")
         if number is not None:
+            entries.append(selection)
             rows.append(f"{selection.label} (satır {number})")
     if select_folder_preview(request.folder.path) != request.folder:
         raise FileObservationError("selected_folder_changed")
@@ -265,6 +268,7 @@ def read_folder_search(request):
     result = "\n".join((summary, *rows))
     if not valid_folder_preview(result):
         raise FileObservationError("inventory_display_limit_exceeded")
+    request.entries = tuple(entries)
     return result
 
 
