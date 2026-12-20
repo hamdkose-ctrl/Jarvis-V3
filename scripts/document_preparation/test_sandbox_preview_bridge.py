@@ -1,4 +1,5 @@
 """Opt-in Windows desktop acceptance for the network-off fixture bridge."""
+from dataclasses import replace
 from datetime import datetime, timezone
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ from jarvis.desktop_session import DesktopSession
 from jarvis.file_documents import FileObservationError
 from jarvis.memory import Memory
 from jarvis.paths import ProfilePaths
+from sandbox_fixture_lifecycle import _listing, owned_sandbox_fixture_preview
 from sandbox_preview_bridge import PROOF, parse_receipt, sandbox_fixture_preview
 
 
@@ -30,18 +32,13 @@ class SandboxReceiptTests(unittest.TestCase):
 _KEYS = ("BRIDGE_WSB", "BRIDGE_ID", "BRIDGE_IN", "BRIDGE_OUT", "BRIDGE_FIXTURES")
 
 
-@unittest.skipUnless(os.name == "nt" and all(os.environ.get(k) for k in _KEYS),
-                     "explicit offline fixture sandbox required")
-class SandboxDesktopTests(unittest.TestCase):
-    def test_jarvis_reads_three_formats_and_reopens_verified_pdf_export(self):
+class SandboxDesktopScenario:
+    def exercise_jarvis_screen(self, reader, fixture_dir):
         from tkinter import Tk, filedialog
 
-        fixture_dir = Path(os.environ["BRIDGE_FIXTURES"])
         sources = [fixture_dir / ("test." + ext) for ext in ("pdf", "docx", "xlsx")]
         expectations = ("page:2:", "body:block:1:paragraph:", "Energy!D7: 137")
         originals = [digest(path.read_bytes()) for path in sources]
-        reader = sandbox_fixture_preview(*(os.environ[k] for k in _KEYS[:4]),
-                                         pdf_page=2, xlsx_sheet="Energy", xlsx_range=(7, 4, 7, 4))
         with tempfile.TemporaryDirectory(prefix="Jarvis15-SandboxUI-") as tmp:
             parent = Path(tmp).resolve()
             output = parent / "local-output.txt"
@@ -91,7 +88,16 @@ class SandboxDesktopTests(unittest.TestCase):
             self.assertEqual((code, state), (0, 6))
             brain.assert_not_called()
             self.assertEqual([digest(path.read_bytes()) for path in sources], originals)
-            self.assertFalse(tuple(Path(os.environ["BRIDGE_IN"]).glob("*.bin")))
+
+
+@unittest.skipUnless(os.name == "nt" and all(os.environ.get(k) for k in _KEYS),
+                     "explicit offline fixture sandbox required")
+class SandboxDesktopTests(SandboxDesktopScenario, unittest.TestCase):
+    def test_jarvis_reads_three_formats_and_reopens_verified_pdf_export(self):
+        reader = sandbox_fixture_preview(*(os.environ[k] for k in _KEYS[:4]),
+                                         pdf_page=2, xlsx_sheet="Energy", xlsx_range=(7, 4, 7, 4))
+        self.exercise_jarvis_screen(reader, Path(os.environ["BRIDGE_FIXTURES"]))
+        self.assertFalse(tuple(Path(os.environ["BRIDGE_IN"]).glob("*.bin")))
 
     def test_unowned_session_is_refused_without_fallback_or_input_copy(self):
         reader = sandbox_fixture_preview(os.environ["BRIDGE_WSB"], "00000000-0000-0000-0000-000000000000",
@@ -100,3 +106,30 @@ class SandboxDesktopTests(unittest.TestCase):
         with self.assertRaises(FileObservationError):
             reader.decode(".pdf", b"fixture bytes must not reach another session")
         self.assertFalse(tuple(Path(os.environ["BRIDGE_IN"]).glob("*.bin")))
+
+
+_MANAGED_KEYS = ("BRIDGE_WSB", "BRIDGE_FIXTURES", "OWNED_PACKAGE")
+
+
+@unittest.skipUnless(os.name == "nt" and all(os.environ.get(k) for k in _MANAGED_KEYS),
+                     "explicit fixtures and offline Sandbox package required")
+class OwnedSandboxDesktopTests(SandboxDesktopScenario, unittest.TestCase):
+    def test_one_automatically_opened_guest_serves_desktop_then_closes(self):
+        cli = Path(os.environ["BRIDGE_WSB"])
+        started = perf_counter()
+        with owned_sandbox_fixture_preview(cli, os.environ["OWNED_PACKAGE"], pdf_page=2,
+                                           xlsx_sheet="Energy", xlsx_range=(7, 4, 7, 4)) as (owned, reader):
+            ready = perf_counter()
+            formats = []
+
+            def decode(extension, data):
+                self.assertEqual(_listing(cli), {owned})
+                result = reader.decode(extension, data)
+                formats.append(extension)
+                return result
+
+            self.exercise_jarvis_screen(replace(reader, decode=decode), Path(os.environ["BRIDGE_FIXTURES"]))
+            self.assertEqual(formats, [".pdf", ".docx", ".xlsx", ".pdf"])
+            self.assertEqual(_listing(cli), {owned})
+        self.assertNotIn(owned, _listing(cli))
+        print(f"Owned Sandbox: ready {ready-started:.2f}s, closed {perf_counter()-started:.2f}s", flush=True)
