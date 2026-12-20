@@ -51,8 +51,9 @@ EXPORT_MAX_BYTES = 128 * 1024
 PDF_PNG_SOURCE_MAX_BYTES = 2 * 1024 * 1024
 PDF_PNG_MAX_BYTES = 1_000_000
 PDF_PNG_MAX_PIXELS = 2_000_000
-WORD_PDF_SOURCE_MAX_BYTES = 2 * 1024 * 1024
-WORD_PDF_MAX_BYTES = 1_000_000
+OFFICE_PDF_SUFFIXES = (".docx", ".xlsx")
+OFFICE_PDF_SOURCE_MAX_BYTES = 2 * 1024 * 1024
+OFFICE_PDF_MAX_BYTES = 1_000_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,24 +119,24 @@ def select_image_pdf(path, *, convert):
 
 
 @dataclass(frozen=True, slots=True)
-class SelectedWordPdf:
+class SelectedOfficePdf:
     source: SelectedFile = field(repr=False)
     convert: Callable[[bytes], bytes] = field(repr=False, compare=False)
 
     def __post_init__(self):
-        if (not isinstance(self.source, SelectedFile) or self.source.path.suffix.casefold() != ".docx"
-                or not 1 <= self.source.size <= WORD_PDF_SOURCE_MAX_BYTES or not callable(self.convert)):
-            raise FileObservationError("invalid_word_pdf_selection")
+        if (not isinstance(self.source, SelectedFile) or self.source.path.suffix.casefold() not in OFFICE_PDF_SUFFIXES
+                or not 1 <= self.source.size <= OFFICE_PDF_SOURCE_MAX_BYTES or not callable(self.convert)):
+            raise FileObservationError("invalid_office_pdf_selection")
 
 
-def select_word_pdf(path, *, convert):
+def select_office_pdf(path, *, convert):
     from .windows_file_effects import observe_read_candidate
 
-    return SelectedWordPdf(observe_read_candidate(Path(path)), convert)
+    return SelectedOfficePdf(observe_read_candidate(Path(path)), convert)
 
 
 def export_suffix(source):
-    if isinstance(source, (SelectedImagePdf, SelectedWordPdf)):
+    if isinstance(source, (SelectedImagePdf, SelectedOfficePdf)):
         return ".pdf"
     if isinstance(source, SelectedPdfPng):
         return ".png"
@@ -150,7 +151,7 @@ def export_suffix(source):
 
 @dataclass(slots=True)
 class DocumentExportSelection:
-    source: SelectedStructuredPreview | SelectedFile | SelectedWorkbookCsv | SelectedPdfPng | SelectedImagePdf | SelectedWordPdf = field(repr=False)
+    source: SelectedStructuredPreview | SelectedFile | SelectedWorkbookCsv | SelectedPdfPng | SelectedImagePdf | SelectedOfficePdf = field(repr=False)
     folder: FolderIdentity = field(repr=False)
     name: str = field(repr=False)
     observed: ContentIdentity | None = field(init=False, default=None, repr=False)
@@ -165,9 +166,9 @@ def bind_export_destination(source, destination):
     if not target.is_absolute() or ".." in target.parts or target.suffix.casefold() != export_suffix(source):
         raise FileObservationError("document_export_destination_required")
     folder = select_folder_preview(target.parent)
-    if isinstance(source, SelectedWordPdf):
+    if isinstance(source, SelectedOfficePdf):
         # Validate the new target without starting the optional converter.
-        prepare_create(folder, target.name, b"", byte_budget=WORD_PDF_MAX_BYTES)
+        prepare_create(folder, target.name, b"", byte_budget=OFFICE_PDF_MAX_BYTES)
     return DocumentExportSelection(source, folder, target.name)
 
 
@@ -177,23 +178,23 @@ def prepare_selected_export(selection, destination, *, folder=None):
     if not target.is_absolute() or ".." in target.parts:
         raise FileObservationError("absolute_export_destination_required")
     suffix = target.suffix.casefold()
-    if isinstance(selection, SelectedWordPdf) and suffix == ".pdf":
+    if isinstance(selection, SelectedOfficePdf) and suffix == ".pdf":
         if folder is None:
             folder = select_folder_preview(target.parent)
         elif not isinstance(folder, FolderIdentity) or folder.path != target.parent:
             raise FileObservationError("document_export_destination_required")
-        prepare_create(folder, target.name, b"", byte_budget=WORD_PDF_MAX_BYTES)
-        raw = read_selected_bytes(selection.source, byte_budget=WORD_PDF_SOURCE_MAX_BYTES)
+        prepare_create(folder, target.name, b"", byte_budget=OFFICE_PDF_MAX_BYTES)
+        raw = read_selected_bytes(selection.source, byte_budget=OFFICE_PDF_SOURCE_MAX_BYTES)
         if not raw.startswith(b"PK\x03\x04"):
-            raise FileObservationError("invalid_word_pdf_source")
+            raise FileObservationError("invalid_office_pdf_source")
         pdf = selection.convert(raw)
         # Structural rendering/reopen proof belongs to the isolated converter,
         # not to a PDF parser on the host. This is only the outer byte envelope.
-        if (type(pdf) is not bytes or not 16 <= len(pdf) <= WORD_PDF_MAX_BYTES
+        if (type(pdf) is not bytes or not 16 <= len(pdf) <= OFFICE_PDF_MAX_BYTES
                 or not pdf.startswith((b"%PDF-1.", b"%PDF-2."))
                 or not pdf.rstrip(b"\r\n").endswith(b"%%EOF")):
-            raise FileObservationError("invalid_word_pdf_output")
-        change = prepare_create(folder, target.name, pdf, byte_budget=WORD_PDF_MAX_BYTES)
+            raise FileObservationError("invalid_office_pdf_output")
+        change = prepare_create(folder, target.name, pdf, byte_budget=OFFICE_PDF_MAX_BYTES)
         return PreparedDocumentExport(ContentIdentity(selection.source, sha256(raw).hexdigest()), change, pdf)
     if isinstance(selection, SelectedImagePdf) and suffix == ".pdf":
         from .image_pdf import ObservedImagePdf
@@ -306,10 +307,10 @@ def save_selected_export(binding, *, admit):
            and binding.source.selection.path.suffix.casefold() == ".pdf")
     image_pdf = (binding.change.output_path.suffix.casefold() == ".pdf"
                  and binding.source.selection.path.suffix.casefold() in IMAGE_SUFFIXES)
-    word_pdf = (binding.change.output_path.suffix.casefold() == ".pdf"
-                and binding.source.selection.path.suffix.casefold() == ".docx")
-    if word_pdf:
-        source_budget, output_budget = WORD_PDF_SOURCE_MAX_BYTES, WORD_PDF_MAX_BYTES
+    office_pdf = (binding.change.output_path.suffix.casefold() == ".pdf"
+                and binding.source.selection.path.suffix.casefold() in OFFICE_PDF_SUFFIXES)
+    if office_pdf:
+        source_budget, output_budget = OFFICE_PDF_SOURCE_MAX_BYTES, OFFICE_PDF_MAX_BYTES
     elif png:
         source_budget, output_budget = PDF_PNG_SOURCE_MAX_BYTES, PDF_PNG_MAX_BYTES
     elif image_pdf:
@@ -339,7 +340,7 @@ def reopen_selected_export(saved):
     if not isinstance(saved, ContentIdentity) or saved.selection.path.suffix.casefold() not in (".txt", ".xlsx", ".csv", ".png", ".pdf"):
         raise FileObservationError("document_export_identity_required")
     suffix = saved.selection.path.suffix.casefold()
-    budget = {".png": PDF_PNG_MAX_BYTES, ".pdf": IMAGE_PDF_MAX_BYTES}.get(suffix, EXPORT_MAX_BYTES)
+    budget = {".png": PDF_PNG_MAX_BYTES, ".pdf": max(IMAGE_PDF_MAX_BYTES, OFFICE_PDF_MAX_BYTES)}.get(suffix, EXPORT_MAX_BYTES)
     data = read_selected_bytes(saved.selection, byte_budget=budget)
     if sha256(data).hexdigest() != saved.digest:
         raise FileObservationError("document_export_output_changed")

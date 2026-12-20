@@ -154,7 +154,7 @@ class ConversationView:
                  read_selected_file: Callable[[str], bool] | None = None,
                  structured_file_suffixes: tuple[str, ...] = (), structured_export: bool = False,
                  worksheet_csv_export: bool = False, pdf_png_export: bool = False,
-                 image_pdf_export: bool = False, word_pdf_export: bool = False, search_selected_pdf=None,
+                 image_pdf_export: bool = False, office_pdf_suffixes: tuple[str, ...] = (), search_selected_pdf=None,
                  list_selected_folder: Callable[[str], bool] | None = None,
                  open_saved_notepad: Callable[[], bool] | None = None,
                  preview_last_output: Callable[[], bool] | None = None,
@@ -307,32 +307,36 @@ class ConversationView:
                 pattern = ('*.csv ' + structured_patterns).rstrip() if structured_export else '*.csv'
                 if image_pdf_export:
                     pattern += ' *.png *.jpg *.jpeg'
-                if word_pdf_export and '*.docx' not in pattern.split():
-                    pattern += ' *.docx'
+                for suffix in office_pdf_suffixes:
+                    if '*' + suffix not in pattern.split():
+                        pattern += ' *' + suffix
                 if worksheet_csv_export and '*.xlsx' not in pattern.split():
                     pattern += ' *.xlsx'
                 source_path = filedialog.askopenfilename(parent=self.frame, title="Dönüştürülecek belgeyi seç",
                                                          filetypes=[("Belgeler", pattern)])
                 if not source_path:
                     return
+                source_suffix = Path(source_path).suffix.casefold()
+                office_pdf = False
+                if source_suffix in office_pdf_suffixes:
+                    has_other = ('*' + source_suffix in structured_patterns.split()
+                                 or (worksheet_csv_export and source_suffix == ".xlsx"))
+                    if has_other:
+                        office_pdf = messagebox.askyesnocancel(
+                            "Belgeyi d\u00f6n\u00fc\u015ft\u00fcr", "PDF i\u00e7in Evet, di\u011fer bi\u00e7imler i\u00e7in Hay\u0131r.",
+                            parent=self.frame,
+                        )
+                        if office_pdf is None:
+                            return
+                    else:
+                        office_pdf = True
                 sheet = None
-                if worksheet_csv_export and Path(source_path).suffix.casefold() == ".xlsx":
+                if not office_pdf and worksheet_csv_export and source_suffix == ".xlsx":
                     sheet = simpledialog.askstring(
                         "Excel dönüştür", "CSV için sayfanın tam adı; TXT için boş bırak:", parent=self.frame,
                     )
                     if sheet is None:
                         return
-                word_pdf = False
-                if word_pdf_export and Path(source_path).suffix.casefold() == ".docx":
-                    if '*.docx' not in structured_patterns.split():
-                        word_pdf = True
-                    else:
-                        word_pdf = messagebox.askyesnocancel(
-                            "Word d\u00f6n\u00fc\u015ft\u00fcr", "PDF i\u00e7in Evet, TXT i\u00e7in Hay\u0131r.",
-                            parent=self.frame,
-                        )
-                        if word_pdf is None:
-                            return
                 png_page = None
                 if pdf_png_export and Path(source_path).suffix.casefold() == ".pdf":
                     png = messagebox.askyesnocancel(
@@ -347,8 +351,8 @@ class ConversationView:
                         )
                         if png_page is None:
                             return
-                if word_pdf:
-                    choice = select_document_export(source_path, word_pdf=True)
+                if office_pdf:
+                    choice = select_document_export(source_path, office_pdf=True)
                 elif png_page is not None:
                     choice = select_document_export(source_path, png_page=png_page)
                 elif sheet:

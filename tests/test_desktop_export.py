@@ -118,11 +118,11 @@ class DesktopExportTests(unittest.TestCase):
             occupied.write_bytes(b"keep")
             pdf = b"%PDF-1.7\nsynthetic adapter output\n%%EOF\n"
             engine = Mock(return_value=pdf)
-            normal = DesktopSession(Mock(), word_pdf_converter=engine)
-            self.assertIsNone(normal._observe_document_export(src, word_pdf=True))
-            test = DesktopSession(Mock(), experimental_exports=True, word_pdf_converter=engine)
+            normal = DesktopSession(Mock(), office_pdf_converters={".docx":engine})
+            self.assertIsNone(normal._observe_document_export(src, office_pdf=True))
+            test = DesktopSession(Mock(), experimental_exports=True, office_pdf_converters={".docx":engine})
             self.assertIsNone(test._observe_document_export(src))
-            choice, suffix = test._observe_document_export(src, word_pdf=True)
+            choice, suffix = test._observe_document_export(src, office_pdf=True)
             self.assertEqual(suffix, ".pdf")
             self.assertFalse(test._submit_document_export(choice, root / "wrong.txt"))
             self.assertFalse(test._submit_document_export(choice, occupied))
@@ -157,9 +157,9 @@ class DesktopExportTests(unittest.TestCase):
             src.write_bytes(b"PK\x03\x04fixture")
             out = root / "out.pdf"
             engine = Mock(return_value=b"%PDF-1.7\ntruncated")
-            test = DesktopSession(Mock(), experimental_exports=True, word_pdf_converter=engine)
-            choice, _ = test._observe_document_export(src, word_pdf=True)
-            with self.assertRaisesRegex(FileObservationError, "invalid_word_pdf_output"):
+            test = DesktopSession(Mock(), experimental_exports=True, office_pdf_converters={".docx":engine})
+            choice, _ = test._observe_document_export(src, office_pdf=True)
+            with self.assertRaisesRegex(FileObservationError, "invalid_office_pdf_output"):
                 prepare_selected_export(choice, out)
             engine.return_value = b"%PDF-1.7\nsynthetic receipt\n%%EOF\n"
             prepared = prepare_selected_export(choice, out)
@@ -167,3 +167,24 @@ class DesktopExportTests(unittest.TestCase):
             with self.assertRaises(FileObservationError):
                 save_selected_export(prepared, admit=Mock(return_value=True))
             self.assertFalse(out.exists())
+
+    def test_excel_pdf_uses_same_export_path_without_opening_word_engine(self):
+        from jarvis.document_conversion import prepare_selected_export, save_selected_export, reopen_selected_export
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve()
+            src=root/"book.xlsx"
+            raw=b"PK\x03\x04synthetic workbook"
+            src.write_bytes(raw)
+            word=Mock()
+            excel=Mock(return_value=b"%PDF-1.7\nsynthetic spreadsheet receipt\n%%EOF\n")
+            test=DesktopSession(Mock(), experimental_exports=True, office_pdf_converters={".docx":word, ".xlsx":excel})
+            selection, suffix=test._observe_document_export(src, office_pdf=True)
+            self.assertEqual(suffix,".pdf")
+            self.assertIsNone(test._observe_document_export(src, office_pdf=True, sheet="Energy"))
+            excel.assert_not_called()
+            binding=prepare_selected_export(selection,root/"book.pdf")
+            saved=save_selected_export(binding,admit=Mock(return_value=True))
+            self.assertEqual(reopen_selected_export(saved),excel.return_value)
+            self.assertEqual(src.read_bytes(),raw)
+            excel.assert_called_once_with(raw)
+            word.assert_not_called()
