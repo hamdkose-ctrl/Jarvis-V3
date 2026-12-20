@@ -138,7 +138,7 @@ _KEYS = ("BRIDGE_WSB", "BRIDGE_ID", "BRIDGE_IN", "BRIDGE_OUT", "BRIDGE_FIXTURES"
 
 
 class SandboxDesktopScenario:
-    def exercise_jarvis_screen(self, fixture_dir, *, search_first=False, ready_tools=False):
+    def exercise_jarvis_screen(self, fixture_dir, *, search_first=False, ready_tools=False, desktop_runner=None):
         import tkinter as tk
         from tkinter import filedialog, simpledialog
 
@@ -169,7 +169,8 @@ class SandboxDesktopScenario:
             root.withdraw()
             session = None
             state, errors = 0, []
-            reader = self.preview_reader(lambda path: tk_fixture_target(root, path))
+            reader = (self.preview_reader(lambda path: tk_fixture_target(root, path))
+                      if desktop_runner is None else None)
             deadline = perf_counter() + (75 if ready_tools else 50)
 
             def poll():
@@ -212,10 +213,14 @@ class SandboxDesktopScenario:
                     errors.append(exc)
                     session._detach()
 
-            def desktop_for_test(window):
+            def desktop_for_test(window, **options):
                 nonlocal session
                 self.assertIs(window, root)
-                session = DesktopSession(window, structured_preview=reader, experimental_exports=True)
+                if desktop_runner is not None:
+                    self.assertEqual(_listing(Path(os.environ["BRIDGE_WSB"])), set())
+                else:
+                    options = {"structured_preview": reader, "experimental_exports": True}
+                session = DesktopSession(window, **options)
                 root.after(25, poll)
                 return session
 
@@ -229,8 +234,9 @@ class SandboxDesktopScenario:
                   patch.object(simpledialog, "askstring", side_effect=(["15 cm"] if search_first else []) + ["Energy!D7", "Energy!D8"]) as cell,
                   patch.object(filedialog, "asksaveasfilename", return_value=str(output)),
                   patch("jarvis.__main__.brain_decide") as brain):
-                code = main()
-            desktop.assert_called_once_with(root)
+                code = main(desktop_runner=desktop_runner)
+            desktop.assert_called_once()
+            self.assertIs(desktop.call_args.args[0], root)
             if errors:
                 raise errors[0]
             self.assertEqual((code, state), (0, reads + 3))
@@ -267,6 +273,16 @@ class OwnedSandboxDesktopTests(SandboxDesktopScenario, unittest.TestCase):
     def test_one_automatically_opened_guest_serves_desktop_then_closes(self):
         cli = Path(os.environ["BRIDGE_WSB"])
         started = perf_counter()
+        if os.environ.get("OWNED_READY_TOOLS") == "1":
+            from run_document_desktop import document_desktop
+
+            runner = document_desktop(cli, os.environ["OWNED_PACKAGE"],
+                                      expected_digest=os.environ["OWNED_PACKAGE_SHA256"])
+            self.exercise_jarvis_screen(Path(os.environ["BRIDGE_FIXTURES"]), search_first=True,
+                                        ready_tools=True, desktop_runner=runner)
+            self.assertEqual(_listing(cli), set())
+            print(f"Explicit document desktop scenario: {perf_counter()-started:.2f}s through close", flush=True)
+            return
         choose_target = None
 
         def relay(path):
@@ -283,8 +299,7 @@ class OwnedSandboxDesktopTests(SandboxDesktopScenario, unittest.TestCase):
                 return reader
 
             self.preview_reader = preview_reader
-            self.exercise_jarvis_screen(Path(os.environ["BRIDGE_FIXTURES"]), search_first=True,
-                                        ready_tools=os.environ.get("OWNED_READY_TOOLS") == "1")
+            self.exercise_jarvis_screen(Path(os.environ["BRIDGE_FIXTURES"]), search_first=True)
             self.assertEqual(len(_listing(cli)), 1)
         self.assertEqual(_listing(cli), set())
         print(f"On-demand Sandbox desktop scenario: {perf_counter()-started:.2f}s through close", flush=True)

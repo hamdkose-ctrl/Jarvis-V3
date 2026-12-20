@@ -1168,7 +1168,7 @@ def configure_free(profile: ProfilePaths, provider_id: str) -> int:
     return 0
 
 
-def main() -> int:
+def main(*, desktop_runner=None) -> int:
     started = perf_counter()
     if sys.platform != "win32":
         print("JARVIS: Bu uygulama Windows gerektiriyor.", file=sys.stderr, flush=True)
@@ -1460,7 +1460,11 @@ def main() -> int:
                 from .desktop_session import DesktopSession
 
                 try:
-                    return DesktopSession(tk.Tk()).run(lambda desktop: session(desktop=desktop))
+                    root = tk.Tk()
+                    run_session = lambda desktop: session(desktop=desktop)
+                    if desktop_runner is not None:
+                        return desktop_runner(root, run_session)
+                    return DesktopSession(root).run(run_session)
                 except tk.TclError:
                     print("JARVIS: Konuşma ekranı açılamadı.", file=sys.stderr, flush=True)
                     return 1

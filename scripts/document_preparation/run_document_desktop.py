@@ -1,0 +1,24 @@
+"""Explicit developer bridge; normal desktop startup never imports it."""
+from pathlib import Path
+import re
+
+from sandbox_fixture_lifecycle import lazy_sandbox_fixture_preview
+from sandbox_preview_bridge import tk_fixture_target
+
+
+def document_desktop(cli, package, *, expected_digest):
+    cli, package = Path(cli), Path(package)
+    if (not cli.is_absolute() or cli.name.casefold() != "wsb.exe" or not package.is_absolute()
+            or not isinstance(expected_digest, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_digest)):
+        raise ValueError("explicit_verified_document_package_required")
+
+    def run(root, session):
+        from jarvis.desktop_session import DesktopSession
+
+        with lazy_sandbox_fixture_preview(
+            cli, package, expected_digest=expected_digest,
+            choose_target=lambda path: tk_fixture_target(root, path),
+        ) as reader:
+            return DesktopSession(root, structured_preview=reader, experimental_exports=True).run(session)
+
+    return run
