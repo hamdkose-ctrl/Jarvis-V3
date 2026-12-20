@@ -34,3 +34,19 @@ class ReadyBundleTests(TestCase):
         _write_source(first, {"b": b"2", "a": b"1"})
         _write_source(second, {"a": b"1", "b": b"2"})
         self.assertEqual(first.getvalue(), second.getvalue())
+
+    def test_host_bridge_contains_only_exact_runtime_files(self):
+        from prepare_document_bundle import HOST_BRIDGE_FILES, _host_bridge_archive
+        prefix = "scripts/document_preparation/"
+        files = {prefix + leaf: leaf.encode("ascii") for leaf in HOST_BRIDGE_FILES}
+        files[prefix + "test_sandbox_preview_bridge.py"] = b"not installed"
+        files["src/jarvis/example.py"] = b"not in the document bridge"
+        raw = _host_bridge_archive(files)
+        self.assertEqual(raw, _host_bridge_archive(dict(reversed(list(files.items())))))
+        with ZipFile(BytesIO(raw)) as saved:
+            self.assertEqual(saved.namelist(), sorted(HOST_BRIDGE_FILES))
+            for leaf in saved.namelist():
+                self.assertEqual(saved.read(leaf), files[prefix + leaf])
+        del files[prefix + "sandbox_fixture_boot.ps1"]
+        with self.assertRaisesRegex(ValueError, "host_bridge_source_missing"):
+            _host_bridge_archive(files)

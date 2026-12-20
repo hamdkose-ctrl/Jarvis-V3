@@ -16,6 +16,17 @@ from sandbox_fixture_lifecycle import _stage_verified_package
 
 HERE = Path(__file__).resolve().parent
 PACKAGE_LIMIT = 256 * 1024 * 1024
+HOST_BRIDGE_FILES = (
+    "codec_protocol.py",
+    "prepare_wasm_readers.py",
+    "probe_staging.py",
+    "run_document_desktop.py",
+    "sandbox_fixture_boot.ps1",
+    "sandbox_fixture_lifecycle.py",
+    "sandbox_preview_bridge.py",
+    "wasm_preview_session.py",
+    "windows_job_probe.py",
+)
 
 
 def _checked_file(path, digest):
@@ -65,6 +76,30 @@ def _source_files(repo, revision):
                 and not item.filename.endswith("/ready_document_components.json")}
 
 
+def _host_bridge_archive(entries):
+    prefix = "scripts/document_preparation/"
+    try:
+        files = {leaf: entries[prefix + leaf] for leaf in HOST_BRIDGE_FILES}
+    except KeyError as exc:
+        raise ValueError("host_bridge_source_missing") from exc
+    stream = BytesIO()
+    _write_source(stream, files)
+    return stream.getvalue()
+
+
+def prepare_host_bridge(repo, revision, destination):
+    """Build only the host-side fixture bridge; do not install or activate it."""
+    repo = approved_directory(Path(repo).absolute())
+    destination = Path(destination).absolute()
+    approved_directory(destination.parent)
+    if isreserved(destination.name) or destination.suffix.casefold() != ".zip":
+        raise ValueError("host_bridge_destination_invalid")
+    payload = _host_bridge_archive(_source_files(repo, revision))
+    with destination.open("xb") as output:
+        output.write(payload)
+    return sha256(payload).hexdigest()
+
+
 def prepare_bundle(base, wheelhouse, ocr, repo, revision, destination):
     pins = json.loads((HERE / "ready_document_components.json").read_text(encoding="ascii"))
     roots = [approved_directory(Path(p).absolute()) for p in (base, wheelhouse, ocr, repo)]
@@ -112,11 +147,22 @@ def prepare_bundle(base, wheelhouse, ocr, repo, revision, destination):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for key in ("base", "wheelhouse", "ocr", "repo", "destination"):
+    parser.add_argument("--host-bridge", action="store_true")
+    for key in ("repo", "destination"):
         parser.add_argument("--" + key, type=Path, required=True)
+    for key in ("base", "wheelhouse", "ocr"):
+        parser.add_argument("--" + key, type=Path)
     parser.add_argument("--revision", required=True)
     args = parser.parse_args()
-    print(prepare_bundle(**vars(args)))
+    guest_paths = (args.base, args.wheelhouse, args.ocr)
+    if args.host_bridge:
+        if any(path is not None for path in guest_paths):
+            parser.error("--host-bridge does not accept guest component paths")
+        print(prepare_host_bridge(args.repo, args.revision, args.destination))
+    else:
+        if any(path is None for path in guest_paths):
+            parser.error("guest bundle requires --base, --wheelhouse and --ocr")
+        print(prepare_bundle(*guest_paths, args.repo, args.revision, args.destination))
 
 
 if __name__ == "__main__":

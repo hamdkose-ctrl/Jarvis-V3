@@ -300,3 +300,19 @@ digest through the existing exact-file verification gate. The resulting package
 passed the real network-off Sandbox user-interface fixture, with no standalone
 VC++ installer or host install. This is not a redistribution approval and does
 not enable the normal launcher.
+
+### Separate installed-host bridge candidate
+
+The Windows Sandbox session still starts only for the first supported document.
+Assemble the host-side code separately from the guest reader bundle, from the
+same reviewed full Git revision:
+
+```powershell
+py -3.14 scripts/document_preparation/prepare_document_bundle.py --host-bridge --repo . --revision <full-sha> --destination <new-zip>
+```
+
+The archive contains only the nine host bridge files needed by the installed
+application, not tests, tools used to build the guest archive, or the guest
+payload. A repeat build of the same revision produces the same ZIP bytes. The
+command prints the ZIP fingerprint and does not install it or turn on the
+normal document path. This is developer preparation, not release authorization.
