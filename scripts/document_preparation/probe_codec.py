@@ -40,6 +40,8 @@ def child(root):
             raise ProbeProtocolError("staged_source_changed")
         sys.path.insert(0, str(HERE / "docling_site"))
         table = request.get("table")
+        if request["operation"] == "pdf-table":
+            os.environ["OPENBLAS_NUM_THREADS"] = "1"
         payload = convert_pdf_table_xlsx(raw, *table) if request["operation"] == "pdf-table" else convert_pdf_editable_docx(raw)
         with (root / "result.bin").open("xb") as stream:
             stream.write(payload)
