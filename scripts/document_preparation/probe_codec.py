@@ -43,6 +43,20 @@ def child(root):
             json.dump({"schema": 1, "source_sha256": source, "page": request["page"],
                        "width": width, "height": height, "raster_sha256": digest(png)}, stream)
         return
+    if request.get("operation") == "image-pdf":
+        from jarvis.image_pdf import render_image_pdf
+
+        raw = read_staged_input(root, "input.bin", expected_bytes=request["input_bytes"])
+        identity = digest(raw)
+        if identity != request["source_sha256"]:
+            raise ProbeProtocolError("staged_source_changed")
+        artifact = render_image_pdf(raw, suffix=request["suffix"])
+        with (root / "result.pdf").open("xb") as stream:
+            stream.write(artifact.pdf)
+        with (root / "result.json").open("x", encoding="ascii") as stream:
+            json.dump({"source_sha256": identity, "pdf_sha256": digest(artifact.pdf),
+                       "width": artifact.width, "height": artifact.height}, stream)
+        return
     if request.get("operation") != "decode":
         raise ProbeProtocolError("invalid_probe_operation")
     if request["suffix"] not in _SUFFIXES:
@@ -100,6 +114,37 @@ def probe_raster(selection, *, page, dpi, input_budget, pixel_budget, png_budget
         if read_selected_bytes(selection, byte_budget=input_budget) != raw:
             raise ProbeProtocolError("original_source_changed")
         return PageRaster(selection, identity, page, width, height, png)
+
+
+def probe_image_pdf(selection, *, appcontainer_profile, approved_root):
+    from jarvis.image_pdf import (IMAGE_INPUT_MAX_BYTES, IMAGE_PDF_MAX_BYTES, IMAGE_PDF_MAX_PIXELS,
+                                  IMAGE_SUFFIXES, ImagePdf, ObservedImagePdf)
+
+    if not appcontainer_profile or approved_root is None:
+        raise ProbeProtocolError("image_pdf_isolation_required")
+    isolation_root(appcontainer_profile, approved_root)
+    suffix = selection.path.suffix.casefold()
+    if suffix not in IMAGE_SUFFIXES:
+        raise ProbeProtocolError("invalid_image_pdf_input")
+    raw = read_selected_bytes(selection, byte_budget=IMAGE_INPUT_MAX_BYTES)
+    identity = digest(raw)
+    with staging_directory(appcontainer_profile, approved_root) as root:
+        (root / "input.bin").write_bytes(raw)
+        request = {"operation":"image-pdf", "suffix":suffix, "input_bytes":len(raw), "source_sha256":identity}
+        (root / "request.json").write_text(json.dumps(request), encoding="ascii")
+        _launch_child(root, memory_bytes=512 * 1024 * 1024, timeout_ms=5000,
+                      appcontainer_profile=appcontainer_profile)
+        meta = json.loads(read_selected_bytes(select_file(root / "result.json"), byte_budget=1024))
+        pdf = read_selected_bytes(select_file(root / "result.pdf"), byte_budget=IMAGE_PDF_MAX_BYTES)
+        if (type(meta) is not dict or set(meta) != {"source_sha256", "pdf_sha256", "width", "height"}
+                or meta["source_sha256"] != identity or meta["pdf_sha256"] != digest(pdf)
+                or not pdf.startswith(b"%PDF-1.4") or not pdf.endswith(b"%%EOF\n")
+                or any(type(meta[k]) is not int or meta[k] <= 0 for k in ("width", "height"))
+                or meta["width"] * meta["height"] > IMAGE_PDF_MAX_PIXELS):
+            raise ProbeProtocolError("image_pdf_receipt_mismatch")
+    if read_selected_bytes(selection, byte_budget=IMAGE_INPUT_MAX_BYTES) != raw:
+        raise ProbeProtocolError("original_source_changed")
+    return ObservedImagePdf(selection, ImagePdf(identity, meta["width"], meta["height"], pdf))
 
 
 def probe(path, *, limits, input_budget, output_budget, memory_bytes, timeout_ms,

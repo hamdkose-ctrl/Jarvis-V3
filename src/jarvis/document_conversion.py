@@ -8,6 +8,7 @@ from pathlib import Path
 from .file_documents import (DocumentRead, FileObservationError, SelectedFile,
                              SelectedStructuredPreview, TEXT_PREVIEW_MAX_BYTES, read_document, read_selected_bytes)
 from .document_report import observe_workbook_cells
+from .image_pdf import IMAGE_INPUT_MAX_BYTES, IMAGE_PDF_MAX_BYTES, IMAGE_SUFFIXES
 from .file_changes import ChangeInput, ContentIdentity, FolderIdentity, prepare_create, select_folder_preview
 
 
@@ -199,6 +200,31 @@ def prepare_pdf_png_export(raster, destination, *, page, folder=None):
     return PreparedDocumentExport(ContentIdentity(raster.source, raster.source_digest), change, raster.png)
 
 
+def prepare_image_pdf_export(observation, destination):
+    """Accept only an image PDF already checked in the isolated codec."""
+    from .image_pdf import IMAGE_PDF_MAX_PIXELS, ImagePdf, ObservedImagePdf
+
+    target = Path(destination)
+    if not target.is_absolute() or ".." in target.parts or target.suffix.casefold() != ".pdf":
+        raise FileObservationError("image_pdf_destination_required")
+    if (not isinstance(observation, ObservedImagePdf) or not isinstance(observation.source, SelectedFile)
+            or observation.source.path.suffix.casefold() not in IMAGE_SUFFIXES
+            or not 1 <= observation.source.size <= IMAGE_INPUT_MAX_BYTES
+            or not isinstance(observation.artifact, ImagePdf)):
+        raise FileObservationError("invalid_image_pdf_export")
+    artifact = observation.artifact
+    if (type(artifact.width) is not int or type(artifact.height) is not int
+            or min(artifact.width, artifact.height) <= 0 or artifact.width * artifact.height > IMAGE_PDF_MAX_PIXELS
+            or type(artifact.source_digest) is not str or len(artifact.source_digest) != 64
+            or any(ch not in "0123456789abcdef" for ch in artifact.source_digest)
+            or type(artifact.pdf) is not bytes or not artifact.pdf.startswith(b"%PDF-1.4")
+            or not artifact.pdf.endswith(b"%%EOF\n")):
+        raise FileObservationError("invalid_image_pdf_export")
+    folder = select_folder_preview(target.parent)
+    change = prepare_create(folder, target.name, artifact.pdf, byte_budget=IMAGE_PDF_MAX_BYTES)
+    return PreparedDocumentExport(ContentIdentity(observation.source, artifact.source_digest), change, artifact.pdf)
+
+
 def save_selected_export(binding, *, admit):
     """Only a still-verified source and the exact admitted output can be saved."""
     from .windows_file_effects import execute_candidate
@@ -208,8 +234,10 @@ def save_selected_export(binding, *, admit):
 
     png = (binding.change.output_path.suffix.casefold() == ".png"
            and binding.source.selection.path.suffix.casefold() == ".pdf")
-    source_budget = PDF_PNG_SOURCE_MAX_BYTES if png else EXPORT_SOURCE_MAX_BYTES
-    output_budget = PDF_PNG_MAX_BYTES if png else EXPORT_MAX_BYTES
+    image_pdf = (binding.change.output_path.suffix.casefold() == ".pdf"
+                 and binding.source.selection.path.suffix.casefold() in IMAGE_SUFFIXES)
+    source_budget = PDF_PNG_SOURCE_MAX_BYTES if png else IMAGE_INPUT_MAX_BYTES if image_pdf else EXPORT_SOURCE_MAX_BYTES
+    output_budget = PDF_PNG_MAX_BYTES if png else IMAGE_PDF_MAX_BYTES if image_pdf else EXPORT_MAX_BYTES
 
     def source_current():
         data = read_selected_bytes(binding.source.selection, byte_budget=source_budget)
@@ -230,9 +258,10 @@ def save_selected_export(binding, *, admit):
 
 def reopen_selected_export(saved):
     """Read exact saved identity and bytes; never silently open a replacement."""
-    if not isinstance(saved, ContentIdentity) or saved.selection.path.suffix.casefold() not in (".txt", ".xlsx", ".csv", ".png"):
+    if not isinstance(saved, ContentIdentity) or saved.selection.path.suffix.casefold() not in (".txt", ".xlsx", ".csv", ".png", ".pdf"):
         raise FileObservationError("document_export_identity_required")
-    budget = PDF_PNG_MAX_BYTES if saved.selection.path.suffix.casefold() == ".png" else EXPORT_MAX_BYTES
+    suffix = saved.selection.path.suffix.casefold()
+    budget = {".png": PDF_PNG_MAX_BYTES, ".pdf": IMAGE_PDF_MAX_BYTES}.get(suffix, EXPORT_MAX_BYTES)
     data = read_selected_bytes(saved.selection, byte_budget=budget)
     if sha256(data).hexdigest() != saved.digest:
         raise FileObservationError("document_export_output_changed")
@@ -241,6 +270,8 @@ def reopen_selected_export(saved):
 
 def read_saved_document_export(saved):
     data = reopen_selected_export(saved)
+    if saved.selection.path.suffix.casefold() == ".pdf":
+        return "PDF dosyas\u0131 yeniden okunarak do\u011fruland\u0131."
     if saved.selection.path.suffix.casefold() == ".png":
         return "PNG dosyas\u0131 yeniden okunarak do\u011fruland\u0131."
     if saved.selection.path.suffix.casefold() == ".csv":
