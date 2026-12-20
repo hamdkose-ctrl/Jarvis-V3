@@ -155,7 +155,7 @@ class SandboxDesktopTests(SandboxDesktopScenario, unittest.TestCase):
         self.assertFalse(tuple(Path(os.environ["BRIDGE_IN"]).glob("*.bin")))
 
 
-_MANAGED_KEYS = ("BRIDGE_WSB", "BRIDGE_FIXTURES", "OWNED_PACKAGE")
+_MANAGED_KEYS = ("BRIDGE_WSB", "BRIDGE_FIXTURES", "OWNED_PACKAGE", "OWNED_PACKAGE_SHA256")
 
 
 @unittest.skipUnless(os.name == "nt" and all(os.environ.get(k) for k in _MANAGED_KEYS),
@@ -169,7 +169,10 @@ class OwnedSandboxDesktopTests(SandboxDesktopScenario, unittest.TestCase):
         def relay(path):
             return choose_target(path)
 
-        with owned_sandbox_fixture_preview(cli, os.environ["OWNED_PACKAGE"], choose_target=relay) as (owned, reader):
+        with owned_sandbox_fixture_preview(
+            cli, os.environ["OWNED_PACKAGE"], expected_digest=os.environ["OWNED_PACKAGE_SHA256"],
+            choose_target=relay,
+        ) as (owned, reader):
             ready = perf_counter()
 
             def preview_reader(choose):

@@ -1,10 +1,13 @@
 """Developer-only lifetime for one explicitly provisioned document Sandbox."""
 from base64 import b64encode
 from contextlib import contextmanager
+from hashlib import sha256
 import json
+from ntpath import isreserved
 import os
 from pathlib import Path
 import shutil
+from stat import S_ISDIR, S_ISREG
 import subprocess
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
@@ -125,12 +128,58 @@ def _stop_owned(cli, sandbox_id):
                    timeout=12, creationflags=subprocess.CREATE_NO_WINDOW, check=False)
 
 
+def _stage_verified_package(package, staged, expected_digest):
+    """Copy only fixture bytes and map only the verified private snapshot."""
+    if (type(expected_digest) is not str or len(expected_digest) != 64
+            or any(ch not in "0123456789abcdef" for ch in expected_digest)):
+        raise FileObservationError("invalid_sandbox_fixture_package_digest")
+    directories = [package]
+    rows, seen = [], set()
+    remaining = 256 * 1024 * 1024
+    try:
+        while directories:
+            for path in directories.pop().iterdir():
+                rel = path.relative_to(package)
+                label = rel.as_posix()
+                key = label.casefold()
+                info = path.lstat()
+                if (len(seen) >= 2048 or len(rel.parts) > 24 or key in seen
+                        or isreserved(path.name) or getattr(info, "st_file_attributes", 0) & 0x400):
+                    raise FileObservationError("unsafe_sandbox_fixture_package_entry")
+                seen.add(key)
+                if S_ISDIR(info.st_mode):
+                    directories.append(path)
+                    continue
+                if not S_ISREG(info.st_mode) or info.st_size > remaining:
+                    raise FileObservationError("unsafe_sandbox_fixture_package_entry")
+                target = staged / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                digest, size = sha256(), 0
+                with path.open("rb") as source, target.open("xb") as output:
+                    while chunk := source.read(1024 * 1024):
+                        size += len(chunk)
+                        if size > info.st_size:
+                            raise FileObservationError("sandbox_fixture_package_changed")
+                        digest.update(chunk)
+                        output.write(chunk)
+                if size != info.st_size:
+                    raise FileObservationError("sandbox_fixture_package_changed")
+                remaining -= size
+                rows.append((label, size, digest.hexdigest()))
+    except OSError as exc:
+        raise FileObservationError("sandbox_fixture_package_unavailable") from exc
+    snapshot = json.dumps(sorted(rows), separators=(",", ":")).encode("ascii")
+    if (not any(name == "source.zip" for name, _, _ in rows)
+            or sha256(snapshot).hexdigest() != expected_digest):
+        raise FileObservationError("sandbox_fixture_package_mismatch")
+
+
 @contextmanager
-def owned_sandbox_fixture_preview(cli, package, *, choose_target):
+def owned_sandbox_fixture_preview(cli, package, *, expected_digest, choose_target):
     """Use a fresh Windows guest, never adopt or terminate anybody else's."""
     cli = Path(cli)
     package = approved_directory(package)
-    if not cli.is_absolute() or cli.name.casefold() != "wsb.exe" or not (package / "source.zip").is_file():
+    if not cli.is_absolute() or cli.name.casefold() != "wsb.exe":
         raise FileObservationError("invalid_sandbox_fixture_package")
     if _listing(cli):
         raise FileObservationError("foreign_sandbox_running")
@@ -138,12 +187,14 @@ def owned_sandbox_fixture_preview(cli, package, *, choose_target):
     with TemporaryDirectory(prefix="Jarvis15-OwnedSandbox-") as name:
         scratch = Path(name).resolve()
         inbox, outbox = scratch / "in", scratch / "out"
+        staged = scratch / "package"
+        _stage_verified_package(package, staged, expected_digest)
         inbox.mkdir()
         outbox.mkdir()
         for filename in ("sandbox_preview_bridge.py", "sandbox_fixture_boot.ps1"):
             shutil.copyfile(HERE / filename, inbox / filename)
         config = scratch / "fixture.wsb"
-        config.write_text(configuration(package, inbox, outbox, boot_nonce), encoding="utf-8")
+        config.write_text(configuration(staged, inbox, outbox, boot_nonce), encoding="utf-8")
         if _listing(cli):
             raise FileObservationError("foreign_sandbox_running")
         sandbox_id = None
