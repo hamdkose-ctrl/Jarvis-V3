@@ -1043,3 +1043,8 @@ AGENTS.md protokolü geçerli. Yeni ajan gerçek main/PR/HEAD ve kanıtı kontro
 
 - Same installed Qwen 7B, seven synthetic cases (one original and six new). Existing prompt 5/7; an explicit exclusion-only prompt refinement 3/7. Both returned generation when the query excluded it. Retain the existing prompt; no ranker promotion.
 - Preselecting source scope before sending excerpts prevented excluded files from being returned, but returned the wanted file in only 1/3 cases. This is a scope guard, not a semantic-quality fix. Keep exact local search available and do not automatically open semantic candidates. No production code, push or merge.
+### 2026-12-20: 15.2 single-document extractive summary
+
+- Existing local ranking and quote validation now also support one previously observed document. Up to three exact excerpts are returned in source order with original coordinates and observation limits. Invalid quotes, changed files and multi-document input do not produce a summary. No remote fallback.
+- Focused local Windows tests: 51/51. Live offline Qwen 7B lab on one generated bilingual text returned three correctly cited lines (delivery date, 12 kW for at least six hours, two-signature condition) in 3.48 seconds. Source unchanged; temporary local server stopped.
+- This is extractive, not a paraphrase, translation, complete-document guarantee, or daily desktop acceptance. Protected PDF and Word summary paths and screen integration remain open. No push or merge.

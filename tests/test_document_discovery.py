@@ -94,8 +94,8 @@ class LocalDocumentRankingTests(unittest.IsolatedAsyncioTestCase):
         self.route = ModelRoute("model-test", "fixture", ModelAccess.LOCAL)
         self.calls = []
 
-    async def rank(self, reply, *, route=None, registered=None):
-        from jarvis.document_discovery import rank_local_candidates
+    async def rank(self, reply, *, route=None, registered=None, summary=False):
+        from jarvis.document_discovery import rank_local_candidates, summarize_local_document
         from jarvis.provider import ModelClass, ModelReply, ProviderBinding, ProviderHub
         calls = self.calls
         class Adapter:
@@ -103,7 +103,8 @@ class LocalDocumentRankingTests(unittest.IsolatedAsyncioTestCase):
                 calls.append((route, call))
                 return ModelReply(route.model_id, reply)
         hub = ProviderHub((ProviderBinding(registered or self.route, Adapter(), (ModelClass.RESEARCH,)),))
-        return await rank_local_candidates(hub, self.profile, self.request,
+        operation = summarize_local_document if summary else rank_local_candidates
+        return await operation(hub, self.profile, self.request,
                                            route=route or self.route, candidates=self.candidates)
 
     async def test_paraphrase_result_cites_original_source_and_hides_path_from_ranker(self):
@@ -135,3 +136,29 @@ class LocalDocumentRankingTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await self.rank('{"matches":[]}', route=remote, registered=remote))
         self.assertIsNone(await self.rank('{"matches":[]}', registered=remote))
         self.assertEqual(self.calls, [])
+
+    async def test_extracts_two_original_passages_from_one_document_in_source_order(self):
+        source = self.candidates.sources[0][0].path
+        source.write_text("Supply contract expires on 10 May.\nThe renewal requires two signatures.", encoding="utf-8")
+        file = read_document(select_text_preview(source), byte_budget=4000)
+        self.candidates = search_candidates(self.candidates.folder, (file,))
+        result = await self.rank('{"matches":[{"id":2,"quote":"requires two signatures."},'
+                                 '{"id":1,"quote":"expires on 10 May."}]}', summary=True)
+        self.assertEqual(result.status, "extractive_summary")
+        self.assertEqual([(v.citation.value.location, v.quote) for v in result.matches],
+                         [("line:1", "expires on 10 May."), ("line:2", "requires two signatures.")])
+        self.assertIn("bounded_observed_excerpts_only", result.limitations)
+
+    async def test_summary_only_accepts_one_current_document_and_real_quotes(self):
+        self.assertIsNone(await self.rank('{"matches":[{"id":1,"quote":"199 kWh"}]}', summary=True))
+        source = self.candidates.sources[0][0].path
+        source.write_text("Replacement text", encoding="utf-8")
+        self.assertIsNone(await self.rank('{"matches":[{"id":1,"quote":"137 kWh"}]}', summary=True))
+        second = self.root / "other.txt"
+        second.write_text("Other document", encoding="utf-8")
+        self.candidates = search_candidates(self.candidates.folder, tuple(
+            read_document(select_text_preview(p), byte_budget=4000) for p in (source, second)
+        ))
+        previous = len(self.calls)
+        self.assertIsNone(await self.rank('{"matches":[]}', summary=True))
+        self.assertEqual(len(self.calls), previous)
