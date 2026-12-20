@@ -64,6 +64,34 @@ class SandboxReceiptTests(unittest.TestCase):
             parse_search_receipt(correct, source, "stale", query)
 
 
+class SandboxWorkbookCellsTests(unittest.TestCase):
+    def test_only_explicit_workbook_reads_use_the_same_fixture_transport(self):
+        from sandbox_preview_bridge import fixture_input_budget, fixture_preview
+        calls = []
+        def transport(*args):
+            calls.append(args)
+            return ("receipt",)
+        reader = fixture_preview(lambda _: self.fail("unexpected coordinate chooser"), transport)
+        self.assertEqual(reader.workbook_cells(b"test"), ("receipt",))
+        self.assertEqual(calls, [(".xlsx", b"test", {"workbook_cells": True}, None)])
+        for fmt, coordinates in ((".pdf", {"workbook_cells": True}),
+                                 (".xlsx", {"workbook_cells": 1}),
+                                 (".xlsx", {"workbook_cells": True, "query": "x"})):
+            with self.subTest(coordinates=coordinates), self.assertRaises(FileObservationError):
+                fixture_input_budget(fmt, coordinates)
+
+    def test_workbook_receipt_cannot_be_used_for_cell_preview(self):
+        from sandbox_preview_bridge import parse_workbook_receipt
+        src = b"source"
+        values = [{"location": "sheet:1:Energy:A1", "text": "0012", "kind": "text"}]
+        raw = encode_response(digest(src), values, [PROOF, "one", "workbook_cells"], output_budget=1024)
+        self.assertEqual(parse_workbook_receipt(raw, src, "one")[0].text, "0012")
+        with self.assertRaises(FileObservationError):
+            parse_workbook_receipt(raw, src, "two")
+        with self.assertRaises(FileObservationError):
+            parse_receipt(raw, src, "one")
+
+
 _KEYS = ("BRIDGE_WSB", "BRIDGE_ID", "BRIDGE_IN", "BRIDGE_OUT", "BRIDGE_FIXTURES")
 
 

@@ -77,6 +77,7 @@ def tk_fixture_target(root, path):
 @dataclass(frozen=True, slots=True)
 class SandboxFixturePreview(LocalStructuredPreview):
     bind_target: Callable | None = None
+    workbook_cells: Callable | None = None
 
     def supports(self, path):
         return Path(path).suffix.casefold() in FORMATS
@@ -96,6 +97,14 @@ def parse_receipt(raw, data, nonce, *, location=None):
         raise FileObservationError("sandbox_receipt_unbound")
     if location is not None and any(row["location"] != location for row in rows):
         raise FileObservationError("sandbox_result_wrong_location")
+    return tuple(SourceValue(**row) for row in rows)
+
+
+def parse_workbook_receipt(raw, data, nonce):
+    rows, flags = decode_response(raw, source_digest=digest(data), output_budget=OUTPUT_LIMIT,
+                                  value_budget=512, character_budget=8192)
+    if flags != [PROOF, nonce, "workbook_cells"]:
+        raise FileObservationError("sandbox_receipt_unbound")
     return tuple(SourceValue(**row) for row in rows)
 
 
@@ -141,6 +150,10 @@ def sandbox_fixture_preview(cli, sandbox_id, inbox, outbox, *, choose_target):
 
 
 def fixture_input_budget(suffix, coordinates):
+    if "workbook_cells" in coordinates:
+        if suffix != ".xlsx" or set(coordinates) != {"workbook_cells"} or coordinates["workbook_cells"] is not True:
+            raise FileObservationError("invalid_sandbox_workbook_operation")
+        return INPUT_LIMIT
     if "query" not in coordinates:
         return INPUT_LIMIT
     if suffix != ".pdf" or set(coordinates) != {"query"}:
@@ -192,6 +205,8 @@ def sandbox_fixture_transport(cli, sandbox_id, inbox, outbox):
                 raw = read_selected_bytes(observe_read_candidate(receipt), byte_budget=OUTPUT_LIMIT)
                 if "query" in coordinates:
                     return parse_search_receipt(raw, data, nonce, coordinates["query"])
+                if "workbook_cells" in coordinates:
+                    return parse_workbook_receipt(raw, data, nonce)
                 return parse_receipt(raw, data, nonce, location=location)
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
                 raise FileObservationError("sandbox_fixture_failed") from exc
@@ -225,7 +240,32 @@ def fixture_preview(choose_target, decode):
             raise FileObservationError("selection_changed")
         return render_pdf_search_result(result)
 
-    return SandboxFixturePreview(unbound, pdf_search=search, bind_target=bind_target)
+    def workbook_cells(data):
+        return decode(".xlsx", data, {"workbook_cells": True}, None)
+
+    return SandboxFixturePreview(unbound, pdf_search=search, bind_target=bind_target,
+                                 workbook_cells=workbook_cells)
+
+
+def _workbook_cells(lab, data):
+    """Only the offline guest calls the resource-bound workbook codec."""
+    from probe_codec import probe
+    from probe_staging import staging_directory
+    from jarvis.structured_documents import StructuredLimits
+
+    profile = "Jarvis.Readers.Fixture"
+    approved = lab / "approved"
+    with staging_directory(profile, approved) as work:
+        path = work / "selected.xlsx"
+        with path.open("xb") as stream:
+            stream.write(data)
+        result = probe(path, limits=StructuredLimits(4_000_000, 512, 8192, 65536, 8),
+                       input_budget=INPUT_LIMIT, output_budget=OUTPUT_LIMIT,
+                       memory_bytes=512 * 1024 * 1024, timeout_ms=5000,
+                       appcontainer_profile=profile, approved_root=approved)
+    if result["source_sha256"] != digest(data):
+        raise FileObservationError("sandbox_source_mismatch")
+    return result["values"], ["workbook_cells"]
 
 
 def guest(nonce):
@@ -263,6 +303,8 @@ def guest(nonce):
         if (lab / "assets" / "ocr-fixture-manifest.json").is_file():
             from pdf_fixture_search_ocr import complete_pdf_ocr
             rows, flags = complete_pdf_ocr(lab, data, selector["query"], rows, flags)
+    elif "workbook_cells" in selector:
+        rows, flags = _workbook_cells(lab, data)
     else:
         reader = synthetic_preview(node, lab / "assets", pdf_page=meta["page"] if meta["suffix"] == ".pdf" else 1,
                                    xlsx_sheet=meta["sheet"] if meta["suffix"] == ".xlsx" else "Sheet1",
