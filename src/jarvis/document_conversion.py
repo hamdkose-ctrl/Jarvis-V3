@@ -79,7 +79,27 @@ def select_workbook_csv(path, sheet, *, decode):
     return SelectedWorkbookCsv(observe_read_candidate(Path(path)), sheet, decode)
 
 
+@dataclass(frozen=True, slots=True)
+class SelectedPdfPng:
+    source: SelectedFile = field(repr=False)
+    page: int
+    render: Callable = field(repr=False, compare=False)
+
+    def __post_init__(self):
+        if (not isinstance(self.source, SelectedFile) or self.source.path.suffix.casefold() != ".pdf"
+                or type(self.page) is not int or not 1 <= self.page <= 100 or not callable(self.render)):
+            raise FileObservationError("invalid_pdf_png_selection")
+
+
+def select_pdf_png(path, page, *, render):
+    from .windows_file_effects import observe_read_candidate
+
+    return SelectedPdfPng(observe_read_candidate(Path(path)), page, render)
+
+
 def export_suffix(source):
+    if isinstance(source, SelectedPdfPng):
+        return ".png"
     if isinstance(source, SelectedWorkbookCsv):
         return ".csv"
     if isinstance(source, SelectedStructuredPreview):
@@ -91,7 +111,7 @@ def export_suffix(source):
 
 @dataclass(slots=True)
 class DocumentExportSelection:
-    source: SelectedStructuredPreview | SelectedFile | SelectedWorkbookCsv = field(repr=False)
+    source: SelectedStructuredPreview | SelectedFile | SelectedWorkbookCsv | SelectedPdfPng = field(repr=False)
     folder: FolderIdentity = field(repr=False)
     name: str = field(repr=False)
     observed: ContentIdentity | None = field(init=False, default=None, repr=False)
@@ -114,6 +134,13 @@ def prepare_selected_export(selection, destination, *, folder=None):
     if not target.is_absolute() or ".." in target.parts:
         raise FileObservationError("absolute_export_destination_required")
     suffix = target.suffix.casefold()
+    if isinstance(selection, SelectedPdfPng) and suffix == ".png":
+        from .pdf_raster import PageRaster
+
+        raster = selection.render(selection.source, selection.page)
+        if not isinstance(raster, PageRaster) or raster.source != selection.source:
+            raise FileObservationError("invalid_pdf_export_raster")
+        return prepare_pdf_png_export(raster, target, page=selection.page, folder=folder)
     if isinstance(selection, SelectedWorkbookCsv) and suffix == ".csv":
         from .structured_documents import StructuredLimits
         from .workbook_conversion import prepare_workbook_csv
@@ -145,7 +172,7 @@ def prepare_selected_export(selection, destination, *, folder=None):
     return PreparedDocumentExport(ContentIdentity(document.source, document.digest), change, payload.data)
 
 
-def prepare_pdf_png_export(raster, destination, *, page):
+def prepare_pdf_png_export(raster, destination, *, page, folder=None):
     """Prepare one explicitly selected, previously verified page raster."""
     from .pdf_raster import PageRaster
 
@@ -164,7 +191,10 @@ def prepare_pdf_png_export(raster, destination, *, page):
             or int.from_bytes(raster.png[16:20], "big") != raster.width
             or int.from_bytes(raster.png[20:24], "big") != raster.height):
         raise FileObservationError("invalid_pdf_export_raster")
-    folder = select_folder_preview(target.parent)
+    if folder is None:
+        folder = select_folder_preview(target.parent)
+    elif not isinstance(folder, FolderIdentity) or folder.path != target.parent:
+        raise FileObservationError("document_export_destination_required")
     change = prepare_create(folder, target.name, raster.png, byte_budget=PDF_PNG_MAX_BYTES)
     return PreparedDocumentExport(ContentIdentity(raster.source, raster.source_digest), change, raster.png)
 

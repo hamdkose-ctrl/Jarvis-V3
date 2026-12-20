@@ -16,8 +16,8 @@ from .file_changes import (FOLDER_PREVIEW_MAX_ENTRIES, FolderContentSearch, Fold
 from .file_documents import (FileObservationError, LocalStructuredPreview, SelectedFile, SelectedPdfSearch,
                              select_text_preview)
 from .file_changes import ContentIdentity
-from .document_conversion import (DocumentExportSelection, SelectedWorkbookCsv, bind_export_destination,
-                                  export_suffix, select_workbook_csv)
+from .document_conversion import (DocumentExportSelection, SelectedPdfPng, SelectedWorkbookCsv, bind_export_destination,
+                                  export_suffix, select_pdf_png, select_workbook_csv)
 from .document_report import (CsvOperation, CsvReportInput, CsvReportSave, SavedCsvReport, select_csv_report,
                               select_csv_report_destination, select_workbook_comparison, WorkbookReportInput)
 from .request import Request, RequestSource, UIInput
@@ -107,12 +107,13 @@ class DesktopTargetControl:
 
 class DesktopSession:
     def __init__(self, root, *, structured_preview: LocalStructuredPreview | None = None,
-                 workbook_report_decoder=None, experimental_exports=False):
+                 workbook_report_decoder=None, experimental_exports=False, experimental_pdf_png=False):
         self.root = root
         self._structured_preview = structured_preview
         self._experimental_exports = experimental_exports is True
         self._document_export_enabled = self._experimental_exports or csv_workbook_available()
         self._workbook_report_decoder = workbook_report_decoder
+        self._experimental_pdf_png = experimental_pdf_png and experimental_exports
         self._requests = Queue()
         self._events = SimpleQueue()
         self._after_render = deque()
@@ -417,12 +418,17 @@ class DesktopSession:
         self._clear_csv_preview()
         return self._submit_document_read(paths, READ_CSV_REPORT, observe)
 
-    def _observe_document_export(self, path, *, sheet=None):
+    def _observe_document_export(self, path, *, sheet=None, png_page=None):
         if not path or not self._document_export_enabled or not self.local_effect_allowed():
             return None
         try:
             reader = self._structured_preview
-            if sheet is not None:
+            if png_page is not None:
+                render = getattr(reader, "pdf_raster", None)
+                if sheet is not None or not self._experimental_pdf_png or not callable(render):
+                    return None
+                source = select_pdf_png(path, png_page, render=render)
+            elif sheet is not None:
                 if not self._experimental_exports or self._workbook_report_decoder is None:
                     return None
                 source = select_workbook_csv(path, sheet, decode=self._workbook_report_decoder)
@@ -449,6 +455,9 @@ class DesktopSession:
                                                or source.path.suffix.casefold() != ".csv"):
             return False
         if isinstance(source, SelectedWorkbookCsv) and source.decode is not self._workbook_report_decoder:
+            return False
+        if isinstance(source, SelectedPdfPng) and (not self._experimental_pdf_png
+                or source.render is not getattr(self._structured_preview, "pdf_raster", None)):
             return False
         try:
             binding = bind_export_destination(source, path)
@@ -730,6 +739,7 @@ class DesktopSession:
                 read_selected_file=self._submit_selected_file, list_selected_folder=self._submit_selected_folder,
                 structured_file_suffixes=suffixes, structured_export=self._experimental_exports,
                 worksheet_csv_export=self._experimental_exports and self._workbook_report_decoder is not None,
+                pdf_png_export=self._experimental_pdf_png and callable(getattr(self._structured_preview, "pdf_raster", None)),
                 search_selected_pdf=(self._submit_pdf_search if reader is not None and reader.pdf_search is not None
                                      and '.pdf' in suffixes else None),
                 open_saved_notepad=self._open_saved_notepad, preview_last_output=self._preview_last_output,

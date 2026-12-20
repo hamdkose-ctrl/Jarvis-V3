@@ -29,3 +29,21 @@ class PdfPngDeliveryTests(unittest.TestCase):
             invalid=PageRaster(current.source,current.source_digest,2,20,11,png)
             with self.assertRaises(FileObservationError):
                 prepare_pdf_png_export(invalid,dest,page=2)
+
+    def test_png_selector_does_not_render_before_destination_is_bound(self):
+        from unittest.mock import Mock
+        from jarvis.document_conversion import export_suffix, select_pdf_png, bind_export_destination
+        with TemporaryDirectory() as temp:
+            root=Path(temp).resolve()
+            source=root/"test.pdf"
+            source.write_bytes(b"fixture")
+            raster=Mock()
+            selected=select_pdf_png(source,2,render=raster)
+            self.assertEqual(export_suffix(selected), ".png")
+            binding=bind_export_destination(selected,root/"output.png")
+            self.assertIs(binding.source,selected)
+            raster.assert_not_called()
+            for page in (False,0,101):
+                with self.assertRaises(FileObservationError):
+                    select_pdf_png(source,page,render=raster)
+            raster.assert_not_called()

@@ -153,7 +153,7 @@ class ConversationView:
                  read_calculator_result: Callable[[], bool] | None = None,
                  read_selected_file: Callable[[str], bool] | None = None,
                  structured_file_suffixes: tuple[str, ...] = (), structured_export: bool = False,
-                 worksheet_csv_export: bool = False, search_selected_pdf=None,
+                 worksheet_csv_export: bool = False, pdf_png_export: bool = False, search_selected_pdf=None,
                  list_selected_folder: Callable[[str], bool] | None = None,
                  open_saved_notepad: Callable[[], bool] | None = None,
                  preview_last_output: Callable[[], bool] | None = None,
@@ -300,7 +300,7 @@ class ConversationView:
         self.document_export = None
         if select_document_export is not None and save_document_export is not None:
             from pathlib import Path
-            from tkinter import filedialog, simpledialog
+            from tkinter import filedialog, messagebox, simpledialog
 
             def choose_export():
                 pattern = ('*.csv ' + structured_patterns).rstrip() if structured_export else '*.csv'
@@ -317,8 +317,26 @@ class ConversationView:
                     )
                     if sheet is None:
                         return
-                choice = (select_document_export(source_path, sheet=sheet) if sheet
-                          else select_document_export(source_path))
+                png_page = None
+                if pdf_png_export and Path(source_path).suffix.casefold() == ".pdf":
+                    png = messagebox.askyesnocancel(
+                        "PDF d\u00f6n\u00fc\u015ft\u00fcr", "PNG g\u00f6rsel i\u00e7in Evet, TXT metin i\u00e7in Hay\u0131r.",
+                        parent=self.frame,
+                    )
+                    if png is None:
+                        return
+                    if png:
+                        png_page = simpledialog.askinteger(
+                            "PNG sayfas\u0131", "Hangi sayfa? (1-100)", minvalue=1, maxvalue=100, parent=self.frame,
+                        )
+                        if png_page is None:
+                            return
+                if png_page is not None:
+                    choice = select_document_export(source_path, png_page=png_page)
+                elif sheet:
+                    choice = select_document_export(source_path, sheet=sheet)
+                else:
+                    choice = select_document_export(source_path)
                 if choice is None:
                     return
                 source, suffix = choice

@@ -14,10 +14,11 @@ from threading import Lock
 from typing import Callable
 from uuid import UUID, uuid4
 
-from codec_protocol import decode_response, digest, encode_response
+from codec_protocol import decode_raster_response, decode_response, digest, encode_response
 from probe_staging import approved_directory
 from wasm_preview_session import (PDF_SEARCH_INPUT_BUDGET, parse_pdf_search_result,
                                   pdf_search_query_bytes, render_pdf_search_result)
+from jarvis.document_conversion import PDF_PNG_MAX_BYTES, PDF_PNG_MAX_PIXELS, PDF_PNG_SOURCE_MAX_BYTES
 from jarvis.file_documents import FileObservationError, LocalStructuredPreview, SourceValue, read_selected_bytes
 from jarvis.windows_file_effects import observe_read_candidate
 
@@ -78,6 +79,7 @@ def tk_fixture_target(root, path):
 class SandboxFixturePreview(LocalStructuredPreview):
     bind_target: Callable | None = None
     workbook_cells: Callable | None = None
+    pdf_raster: Callable | None = None
 
     def supports(self, path):
         return Path(path).suffix.casefold() in FORMATS
@@ -150,6 +152,11 @@ def sandbox_fixture_preview(cli, sandbox_id, inbox, outbox, *, choose_target):
 
 
 def fixture_input_budget(suffix, coordinates):
+    if "raster_page" in coordinates:
+        page = coordinates["raster_page"]
+        if suffix != ".pdf" or set(coordinates) != {"raster_page"} or type(page) is not int or not 1 <= page <= 100:
+            raise FileObservationError("invalid_sandbox_pdf_raster_operation")
+        return PDF_PNG_SOURCE_MAX_BYTES
     if "workbook_cells" in coordinates:
         if suffix != ".xlsx" or set(coordinates) != {"workbook_cells"} or coordinates["workbook_cells"] is not True:
             raise FileObservationError("invalid_sandbox_workbook_operation")
@@ -182,13 +189,14 @@ def sandbox_fixture_transport(cli, sandbox_id, inbox, outbox):
         request = inbox / (nonce + ".json")
         source = inbox / (nonce + ".bin")
         receipt = outbox / (nonce + ".json")
+        image = outbox / (nonce + ".png")
         with lock:
             owned = []
             try:
                 listed = _invoke(cli, ["list"]).get("WindowsSandboxEnvironments")
                 if listed != [{"Id": sandbox_id}]:
                     raise FileObservationError("sandbox_fixture_not_current")
-                if receipt.exists():
+                if receipt.exists() or image.exists():
                     raise FileObservationError("sandbox_receipt_already_exists")
                 with source.open("xb") as f:
                     owned.append(source)
@@ -197,6 +205,8 @@ def sandbox_fixture_transport(cli, sandbox_id, inbox, outbox):
                     owned.append(request)
                     json.dump({"suffix": suffix, "sha256": digest(data), **coordinates}, f, ensure_ascii=True)
                 owned.append(receipt)
+                if "raster_page" in coordinates:
+                    owned.append(image)
                 outcome = _invoke(cli, ["exec", "--id", sandbox_id, "--run-as", "ExistingLogin",
                                         "--command", _guarded_guest_command(nonce)],
                                   timeout=32 if "query" in coordinates else 15)
@@ -205,6 +215,16 @@ def sandbox_fixture_transport(cli, sandbox_id, inbox, outbox):
                 raw = read_selected_bytes(observe_read_candidate(receipt), byte_budget=OUTPUT_LIMIT)
                 if "query" in coordinates:
                     return parse_search_receipt(raw, data, nonce, coordinates["query"])
+                if "raster_page" in coordinates:
+                    page = coordinates["raster_page"]
+                    rows, flags = decode_response(raw, source_digest=digest(data), output_budget=OUTPUT_LIMIT,
+                                                  value_budget=1, character_budget=4096)
+                    if flags != [PROOF, nonce, "pdf_raster"] or rows[0]["location"] != f"page:{page}" or rows[0]["kind"] != "text":
+                        raise FileObservationError("sandbox_receipt_unbound")
+                    png = read_selected_bytes(observe_read_candidate(image), byte_budget=PDF_PNG_MAX_BYTES)
+                    w, h = decode_raster_response(rows[0]["text"].encode("utf-8"), png, source_digest=digest(data),
+                                                  page=page, pixel_budget=PDF_PNG_MAX_PIXELS, png_budget=PDF_PNG_MAX_BYTES)
+                    return w, h, png
                 if "workbook_cells" in coordinates:
                     return parse_workbook_receipt(raw, data, nonce)
                 return parse_receipt(raw, data, nonce, location=location)
@@ -243,8 +263,17 @@ def fixture_preview(choose_target, decode):
     def workbook_cells(data):
         return decode(".xlsx", data, {"workbook_cells": True}, None)
 
+    def raster(selection, page):
+        from jarvis.pdf_raster import PageRaster
+
+        data = read_selected_bytes(selection, byte_budget=PDF_PNG_SOURCE_MAX_BYTES)
+        w, h, png = decode(".pdf", data, {"raster_page": page}, None)
+        if read_selected_bytes(selection, byte_budget=PDF_PNG_SOURCE_MAX_BYTES) != data:
+            raise FileObservationError("selection_changed")
+        return PageRaster(selection, digest(data), page, w, h, png)
+
     return SandboxFixturePreview(unbound, pdf_search=search, bind_target=bind_target,
-                                 workbook_cells=workbook_cells)
+                                 workbook_cells=workbook_cells, pdf_raster=raster)
 
 
 def _workbook_cells(lab, data):
@@ -303,6 +332,27 @@ def guest(nonce):
         if (lab / "assets" / "ocr-fixture-manifest.json").is_file():
             from pdf_fixture_search_ocr import complete_pdf_ocr
             rows, flags = complete_pdf_ocr(lab, data, selector["query"], rows, flags)
+    elif "raster_page" in selector:
+        from probe_codec import probe_raster
+        from probe_staging import staging_directory
+
+        profile, approved = "Jarvis.Readers.Fixture", lab / "approved"
+        page = selector["raster_page"]
+        with staging_directory(profile, approved) as work:
+            path = work / "selected.pdf"
+            with path.open("xb") as stream:
+                stream.write(data)
+            raster = probe_raster(observe_read_candidate(path), page=page, dpi=144,
+                                  input_budget=PDF_PNG_SOURCE_MAX_BYTES, pixel_budget=PDF_PNG_MAX_PIXELS,
+                                  png_budget=PDF_PNG_MAX_BYTES, memory_bytes=512 * 1024 * 1024,
+                                  timeout_ms=5000, appcontainer_profile=profile, approved_root=approved)
+        if raster.source_digest != digest(data) or raster.page != page:
+            raise FileObservationError("sandbox_source_mismatch")
+        row = {"schema": 1, "source_sha256": raster.source_digest, "page": page,
+               "width": raster.width, "height": raster.height, "raster_sha256": raster.digest}
+        rows, flags = [{"location": f"page:{page}", "text": json.dumps(row), "kind": "text"}], ["pdf_raster"]
+        with (outbox / (nonce + ".png")).open("xb") as image:
+            image.write(raster.png)
     elif "workbook_cells" in selector:
         rows, flags = _workbook_cells(lab, data)
     else:
