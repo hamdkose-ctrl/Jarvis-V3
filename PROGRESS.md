@@ -1081,3 +1081,8 @@ AGENTS.md protokolü geçerli. Yeni ajan gerçek main/PR/HEAD ve kanıtı kontro
 
 - Offline A/B with the same installed Qwen 7B and four new synthetic technical excerpts. Judged full source meaning, not exact wording: 1/4 without terminology and 2/4 with approved equivalents. The glossary fixed pressure relief valve and preserved backflow-preventer meaning, but one result turned do-not-puncture into do-not-overlap, and another omitted the sealant restriction.
 - The glossary experiment changed no runtime code; do not enable technical translation on this evidence. Keep original-text readings and source-bound summaries separate from unverified translation. Temporary local server stopped; no cloud, push, merge, or daily activation.
+### 2026-12-20: model-free search in selected Excel files (bb95e2d)
+
+- The protected developer desktop now searches the visible cell text of up to eight explicitly selected XLSX files via the existing Core read and workbook decoder. Shows file, sheet and cell; formula text is excluded and no formulas are run. Unreadable or changed files mark the result partial; loss of isolation aborts the search.
+- Real desktop button with one network-off Sandbox and generated workbooks found only the requested Energy!D7 result, 137 kWh, after 28.83 seconds. It reported the corrupt workbook, excluded an unselected decoy and a formula, left all sources unchanged and stopped the owned Sandbox. No model. 53/53 focused Windows tests.
+- This is literal search in explicitly selected files, not semantic ranking or whole-folder indexing. Daily deployment and GitHub CI still open. No push or merge.
