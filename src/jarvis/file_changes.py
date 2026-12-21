@@ -437,7 +437,7 @@ def _find_listed_word(selection, phrases, reader):
             or _read_listed_binary(selection, suffix=".docx", byte_budget=STRUCTURED_PREVIEW_MAX_BYTES) != raw):
         raise FileObservationError("selection_changed")
     for row in observed.values:
-        location = _word_match_location(row)
+        location = word_preview_location(row)
         if location is None:
             continue
         key = local_search_key(row.text)
@@ -446,7 +446,7 @@ def _find_listed_word(selection, phrases, reader):
     return None, None
 
 
-def _word_match_location(row):
+def word_preview_location(row):
     if row.kind != "text":
         return None
     found = re.fullmatch(r"body:block:([1-9][0-9]{0,7}):(?:text|paragraph|row:([1-9][0-9]{0,7}):column:([1-9][0-9]{0,7}))",

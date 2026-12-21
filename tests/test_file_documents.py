@@ -446,6 +446,36 @@ class FileDocumentTests(unittest.TestCase):
         with self.assertRaises(FileObservationError):
             select_revision_comparison((word, pdf), "", reader=reader)
 
+    def test_revision_cites_word_table_cells_without_guessing_ambiguous_matches(self):
+        from jarvis.document_report import select_revision_comparison
+        from jarvis.file_documents import LocalStructuredPreview, SourceValue
+
+        class Reader(LocalStructuredPreview):
+            def supports(self, path):
+                return path.suffix == ".docx"
+
+        old = self.make("old.docx", b"old")
+        new = self.make("new.docx", b"new")
+        ambiguous = self.make("ambiguous.docx", b"ambiguous")
+
+        def decode(suffix, raw):
+            if raw == b"old":
+                return (SourceValue("body:block:2:row:1:column:3", "Overlap 15 cm, only when dry."),)
+            result = (SourceValue("body:block:4:row:2:column:3", "Overlap 20 cm, only when dry."),)
+            if raw == b"ambiguous":
+                result += (SourceValue("body:block:5:paragraph", "Overlap 25 cm."),)
+            return result
+
+        reader = Reader(decode)
+        result = select_revision_comparison((old, new), "overlap", reader=reader).read()
+        self.assertIn("old.docx (b\u00f6l\u00fcm 2, tablo sat\u0131r 1, s\u00fctun 3)", result)
+        self.assertIn("new.docx (b\u00f6l\u00fcm 4, tablo sat\u0131r 2, s\u00fctun 3)", result)
+        self.assertIn("Overlap 15 cm, only when dry.", result)
+        self.assertIn("Overlap 20 cm, only when dry.", result)
+        uncertain = select_revision_comparison((old, ambiguous), "overlap", reader=reader).read()
+        self.assertIn("sonucu bilinmiyor", uncertain)
+        self.assertNotIn("metin farkl", uncertain)
+
     def test_word_revision_overview_cites_changed_paragraphs_without_mistaking_shift_for_edit(self):
         from jarvis.document_report import select_revision_comparison
         from jarvis.file_documents import LocalStructuredPreview, SourceValue

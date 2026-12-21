@@ -12,6 +12,8 @@
 
 ## Aktif kart — 15 Dosya ve belge uzmanı (20 Aralık 2026, yerel aday)
 
+- 21 Aralık, 15.3 Word tablo maddesi (7f76f3d tabanı): açık madde sorgusu, Word önizlemesindeki paragraf ve tablo hücresini aynı kaynak konumu okuyucusuyla karşılaştırır. Birden fazla eşleşme sonuca dönüşmez; genel paragraf farkı değişmedi. Tek ağsız 2 GiB Sandbox ve yapay Word/PDF: ilk tur 28,84 sn; ters sıra 6,88 sn. Word hücresi ve PDF sayfası, 15 ve 20 cm ile birlikte kuru yüzey koşulunu gösterdi. Odaklı Windows 61 başarılı, 1 beklenen atlama. Kaynak değişmedi, model ve merge yok; tüm belge farkı değil.
+
 - 21 Aralık, 15.2 özet kapsamı (0861ecc tabanı): mevcut önizleme özet bütçesini aştığında işlem tümden reddedilmez. Baştan sona dağıtılan tam parçalar ve kapsanan/okunan sayısı gösterilir; bütçe, yerel model ve yetki sınırları aynı. Yapay 32 parçalı Word belgesi, temiz kurulum, tek 2 GiB ağsız Sandbox: 23,33 sn; 24/32 kapsamı ve 32. maddenin özgün olumsuzluk/koşulu ekranda. Model yanıtı yapay; canlı kalite ve tam belge özeti doğrulanmadı. Kaynak değişmedi; odaklı Windows: 47 başarılı, 1 beklenen atlama. Merge yok.
 
 - 21 Aralık, 15.1 Word tablo araması (53dee2e tabanı): mevcut korumalı okuyucunun gördüğü Word tablo hücresi, dosya/bölüm/satır/sütun ve özgün alıntıyla açılır. Kaynak değişikliği sonucu geçersiz kılar. Temiz test kurulumu, tek 2 GiB ağsız Sandbox ve yapay belgeler: 30,61 sn ilk arama; Word paragrafı, Word tablo hücresi ve PDF sayfası doğru açıldı. Odaklı Windows testleri: 60 başarılı, 1 beklenen atlama. Önizleme sınırı, seçili klasör ve mevcut yetki yolu aynı; model veya merge yok. Genel arama, özet ve teknik çeviri kabulü açık.

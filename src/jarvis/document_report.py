@@ -15,7 +15,7 @@ from .document_analysis import (CitedValue, CombinedCsv, KeyedComparison, Search
                                 combine_csv, compare_keyed_tables, group_csv, literal_matches)
 from .file_changes import (ChangeKind, ChangeObservation, ContentIdentity, FOLDER_PDF_MAX_BYTES, FolderIdentity,
                            checked_pdf_text_matches,
-                           _selected_folder_inventory, prepare_create, select_folder_preview)
+                           _selected_folder_inventory, prepare_create, select_folder_preview, word_preview_location)
 from .file_documents import (DocumentIsolationUnavailable, DocumentRead, FileObservationError, LocalStructuredPreview, ReadFailure,
                              SelectedFile, SelectedStructuredPreview, SourceValue, STRUCTURED_PREVIEW_MAX_BYTES,
                              display_name, local_search_key, read_documents, read_selected_bytes, select_file,
@@ -179,15 +179,17 @@ class SelectedRevisionComparison:
                 if word is not None:
                     read = word.observe()
                     fingerprint = read.digest
-                    rows = tuple(v for v in _revision_word_paragraphs(read.values)
-                                 if self.query in local_search_key(v.text))
-                    scope = "Yaln\u0131z Word \u00f6nizlemesindeki paragraflar; tablo ve kalan b\u00f6l\u00fcmler kapsanm\u0131yor."
+                    rows = tuple((v, location) for v in read.values
+                                 if (location := word_preview_location(v)) is not None
+                                 and self.query in local_search_key(v.text))
+                    scope = ("Yalnız Word önizlemesindeki paragraflar ve tablo hücreleri; "
+                             "kalan bölümler kapsanmıyor.")
                     many = len(rows) > 1
                 else:
                     raw = read_selected_bytes(source, byte_budget=limit)
                     fingerprint = sha256(raw).hexdigest()
                     result = checked_pdf_text_matches(self.reader.pdf_folder_search(raw, self.query), self.query)
-                    rows = result.matches
+                    rows = tuple((row, f"sayfa {row.location.split(':')[1]}") for row in result.matches)
                     scope = (f"{result.page_count - result.unsearched_pages}/{result.page_count} metin sayfas\u0131 okundu;"
                              f" {result.unsearched_pages} sayfa okunamad\u0131. OCR ve tablo yap\u0131s\u0131 dahil de\u011fil.")
                     many = len(rows) > 1 or result.more_matches
@@ -203,9 +205,7 @@ class SelectedRevisionComparison:
                 problem = "birden fazla b\u00f6l\u00fcm e\u015fle\u015fti" if many else "se\u00e7ili ifade bulunamad\u0131"
                 lines.extend((f"{title}: {problem}.", scope))
                 continue
-            row = rows[0]
-            location = (f"b\u00f6l\u00fcm {row.location.split(':')[2]}" if word is not None
-                        else f"sayfa {row.location.split(':')[1]}")
+            row, location = rows[0]
             quote = _literal_match_excerpt(row.text, self.query) if len(row.text) > 242 else row.text
             quotes.append(quote)
             lines.extend((f"{title} ({location})", quote, scope))
