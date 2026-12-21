@@ -285,7 +285,7 @@ async def draft_workbook_filter(hub, profile, route, request, text):
         period = parsed.get("period")
         if period is not None:
             if period not in ("previous_month", "current_month") or any(
-                    key.strip().casefold() in {"dönem", "ay", "yıl", "tarih"} for key, _ in conditions):
+                    local_search_key(key.strip()) in {"dönem", "donem", "ay", "yil", "tarih"} for key, _ in conditions):
                 return None
             day = request.created_at.astimezone().date()
             if period == "previous_month":

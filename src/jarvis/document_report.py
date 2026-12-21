@@ -8,6 +8,7 @@ from itertools import islice, zip_longest
 import json
 import sys
 from pathlib import Path
+from unicodedata import normalize
 
 from .document_analysis import (CitedValue, CombinedCsv, KeyedComparison, SearchReport, TableReport, _xlsx_records,
                                 combine_csv, compare_keyed_tables, group_csv, literal_matches)
@@ -204,10 +205,16 @@ class WorkbookRowFilter:
             raise FileObservationError("invalid_workbook_row_filter")
 
 
+def _exact_cell_value_key(value):
+    # Headings and search text are forgiving, but exact conditions must not
+    # treat Turkish dotted and dotless spellings as the same row value.
+    return normalize("NFC", value.strip()).replace("I", "ı").replace("İ", "i").lower()
+
+
 def _filtered_workbook_rows(reads, row_filter):
     matches, failures, limits = [], [], []
     keys = tuple(local_search_key(name) for name, _ in row_filter.conditions)
-    wanted = tuple(local_search_key(value) for _, value in row_filter.conditions)
+    wanted = tuple(_exact_cell_value_key(value) for _, value in row_filter.conditions)
     output_key = local_search_key(row_filter.result_column)
     for doc in reads:
         if isinstance(doc, ReadFailure):
@@ -232,7 +239,7 @@ def _filtered_workbook_rows(reads, row_filter):
             columns = tuple(header[key] for key in keys)
             for row in records.values():
                 terms = [row.get(column) for column in columns]
-                actual = tuple(local_search_key(cell.text.strip()) if cell and cell.kind not in ("formula", "error")
+                actual = tuple(_exact_cell_value_key(cell.text) if cell and cell.kind not in ("formula", "error")
                                and cell.text.strip() else None for cell in terms)
                 if any(got is not None and got != expected for got, expected in zip(actual, wanted, strict=True)):
                     continue

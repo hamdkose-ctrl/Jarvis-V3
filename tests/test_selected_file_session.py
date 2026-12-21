@@ -130,6 +130,23 @@ class SelectedFileSessionTests(unittest.TestCase):
                 WorkbookRowFilter((("CİHAZ", "elektrik"), ("cihaz", "su")), "ölçüm birimi")
 
 
+    def test_excel_exact_row_filter_distinguishes_dotted_and_dotless_codes(self):
+        from jarvis.document_report import WorkbookRowFilter, select_workbook_search
+        from jarvis.file_documents import SourceValue
+
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory).resolve()
+            (folder / "sample.xlsx").write_bytes(b"fixture")
+            cells = tuple(SourceValue(f"sheet:1:Test:{column}{line}", value)
+                          for line, row in enumerate((("KOD", "MİKTAR"), ("KIR", "10"), ("KI\u0307R", "99")), 1)
+                          for column, value in zip("AB", row, strict=True))
+            for code, match, other in (("KIR", "B2: 10", "B3: 99"), ("kir", "B3: 99", "B2: 10")):
+                with self.subTest(code=code):
+                    result = select_workbook_search(folder, "", decode=lambda _: cells,
+                        row_filter=WorkbookRowFilter((("kod", code),), "miktar")).read()
+                    self.assertIn(f"Test!{match}", result)
+                    self.assertNotIn(f"Test!{other}", result)
+
     def test_excel_search_shows_each_matching_file_before_extra_cells(self):
         from jarvis.document_report import select_workbook_search
         from jarvis.file_documents import SourceValue
@@ -289,6 +306,9 @@ class SelectedFileSessionTests(unittest.TestCase):
             replies = iter((
                 '{"output":"Miktar","filters":{"Şube":"Bursa"},"period":"previous_month"}',
                 '{"output":"Miktar","filters":{"Dönem":"2026-01"},"period":"previous_month"}',
+                '{"output":"Miktar","filters":{"YIL":"2027"},"period":"previous_month"}',
+                '{"output":"Miktar","filters":{"TARİH":"2027-01-01"},"period":"current_month"}',
+                '{"output":"Miktar","filters":{"YIL":"2027"},"period":null}',
             ))
 
             class Adapter:
@@ -303,9 +323,14 @@ class SelectedFileSessionTests(unittest.TestCase):
                 draft = run(draft_workbook_filter(hub, profile, gemini, request, query))
                 self.assertIsNotNone(draft)
                 self.assertEqual(draft.conditions, (("Şube", "Bursa"), ("Dönem", "2026-12")))
-                self.assertIsNone(run(draft_workbook_filter(hub, profile, gemini, request, query)))
-            for call in calls:
-                self.assertEqual(call.messages[1].text, query)
+                for blocked in ("Dönem", "YIL", "TARİH"):
+                    with self.subTest(blocked=blocked):
+                        self.assertIsNone(run(draft_workbook_filter(hub, profile, gemini, request, query)))
+                explicit_query = "2027 yılı için miktarı bul."
+                explicit = run(draft_workbook_filter(hub, profile, gemini, request, explicit_query))
+                self.assertEqual(explicit.conditions, (("YIL", "2027"),))
+            for call, sent in zip(calls, (query, query, query, query, explicit_query), strict=True):
+                self.assertEqual(call.messages[1].text, sent)
                 self.assertNotIn("2026-12", call.messages[0].text)
 
             from jarvis.document_report import select_workbook_search
