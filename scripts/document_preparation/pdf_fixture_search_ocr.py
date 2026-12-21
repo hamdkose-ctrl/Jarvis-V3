@@ -9,7 +9,7 @@ from codec_protocol import digest
 from jarvis.file_documents import FileObservationError, SourceValue
 from jarvis.windows_file_effects import observe_read_candidate
 from wasm_preview_session import (PDF_FULL_OCR_INPUT_BUDGET, PDF_SEARCH_INPUT_BUDGET, PdfFixtureSearchResult,
-                                  parse_pdf_search_result, pdf_ocr_candidate_pages)
+                                  parse_pdf_search_result, pdf_ocr_candidate_pages, render_pdf_fixture)
 
 OCR_PAGE_LIMIT = 3
 _WORD = re.compile(r"page:([0-9]+):ocr:block:([0-9]+):paragraph:([0-9]+):line:([0-9]+):word:([0-9]+):box:[0-9,]+")
@@ -70,7 +70,7 @@ def merge_ocr_search(base, candidates, query, read_page, *, full=False, cancelle
 
 def complete_pdf_ocr(lab, data, query, rows, flags, *, full=False, cancelled=None, progress=None):
     """Never called by the normal reader or with unapproved directories."""
-    from probe_codec import ProbeProtocolError, probe_raster
+    from codec_protocol import ProbeProtocolError
     from probe_ocr import _observe_image
     from probe_staging import staging_directory
     from windows_job_probe import JobFailure
@@ -96,10 +96,7 @@ def complete_pdf_ocr(lab, data, query, rows, flags, *, full=False, cancelled=Non
 
     def read_page(page):
         try:
-            raster = probe_raster(selected, page=page, dpi=144, input_budget=budget,
-                                  pixel_budget=2_000_000, png_budget=1_000_000,
-                                  memory_bytes=512 * 1024 * 1024, timeout_ms=3500, fit_for_ocr=True,
-                                  appcontainer_profile=profile, approved_root=approved)
+            raster = render_pdf_fixture(lab, selected, page, full=full, for_ocr=True)
             if raster.source_digest != identity or raster.page != page:
                 raise FileObservationError("ocr_wrong_page_evidence")
             result = _observe_image(selected, raster.png, raster.width, raster.height,

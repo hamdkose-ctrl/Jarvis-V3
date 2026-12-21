@@ -490,7 +490,7 @@ def _selected_workbook_cell(rows, selector):
 
 
 def guest(nonce):
-    from wasm_preview_session import pdf_search_rows, synthetic_preview
+    from wasm_preview_session import pdf_search_rows, render_pdf_fixture, synthetic_preview
 
     if not re.fullmatch(r"[0-9a-f]{32}", nonce):
         raise ValueError("invalid_sandbox_nonce")
@@ -585,7 +585,6 @@ def guest(nonce):
         location = f"page:{table[0]}:table:{table[1]}" if table else "document"
         rows, flags = [{"location": location, "text": digest(payload), "kind": "text"}], list(selector)
     elif "raster_page" in selector:
-        from probe_codec import probe_raster
         from probe_staging import staging_directory
 
         profile, approved = "Jarvis.Readers.Fixture", lab / "approved"
@@ -594,11 +593,7 @@ def guest(nonce):
             path = work / "selected.pdf"
             with path.open("xb") as stream:
                 stream.write(data)
-            # 144 DPI would put even a standard A4 page over the fixed 2M pixel budget.
-            raster = probe_raster(observe_read_candidate(path), page=page, dpi=140,
-                                  input_budget=PDF_PNG_SOURCE_MAX_BYTES, pixel_budget=PDF_PNG_MAX_PIXELS,
-                                  png_budget=PDF_PNG_MAX_BYTES, memory_bytes=512 * 1024 * 1024,
-                                  timeout_ms=5000, appcontainer_profile=profile, approved_root=approved)
+            raster = render_pdf_fixture(lab, observe_read_candidate(path), page)
         if raster.source_digest != digest(data) or raster.page != page:
             raise FileObservationError("sandbox_source_mismatch")
         row = {"schema": 1, "source_sha256": raster.source_digest, "page": page,

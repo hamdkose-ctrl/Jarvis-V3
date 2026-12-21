@@ -5,11 +5,13 @@ from pathlib import Path
 import json
 import re
 
-from codec_protocol import ProbeProtocolError, decode_response, digest
+from codec_protocol import ProbeProtocolError, decode_raster_response, decode_response, digest
 from prepare_wasm_readers import ASSETS
 from probe_staging import approved_directory, isolation_root, staging_directory
 from windows_job_probe import JobFailure, run_job
 
+from jarvis.document_conversion import PDF_PNG_MAX_BYTES, PDF_PNG_MAX_PIXELS
+from jarvis.pdf_raster import PageRaster
 from jarvis.file_documents import (FileObservationError, LocalStructuredPreview, PdfTextMatches as PdfFixtureSearchResult,
                                    SelectedFile, SourceValue, read_selected_bytes)
 from jarvis.structured_documents import StructuredLimits, _office_preflight
@@ -49,7 +51,7 @@ def _verified_module(root, kind):
     return module
 
 
-READER_BUNDLE_SHA256 = "baefe028e9a133620a1401acafbb4b4704f8cc23f9e0cb649e1222d730703800"
+READER_BUNDLE_SHA256 = "3811246e09f501ffb1e26586768c0c06af2481a429c84d94725c0b0395b028b9"
 READER_BOOTSTRAP = r"""
 const fs = require('node:fs'), crypto = require('node:crypto'), vm = require('node:vm');
 if (!process.permission || process.permission.has('net')) process.exit(21);
@@ -71,7 +73,7 @@ const holder = {exports: {}};
 // Only the fixed, verified application bundle is compiled. Document bytes
 // are always separate input data. OS and Node permissions enforce isolation.
 vm.compileFunction(bundle.toString('utf8'), ['module'], {filename: 'verified-reader-bundle'})(holder);
-const allowed = Object.freeze({'node:fs': fs, 'node:crypto': crypto});
+const allowed = Object.freeze({'node:fs': fs, 'node:crypto': crypto, 'node:zlib': require('node:zlib')});
 const loaded = new Map();
 function load(name) {
   if (Object.hasOwn(allowed, name)) return allowed[name];
@@ -104,7 +106,7 @@ def _verified_reader_bundle():
     return bundle
 
 
-def _preview_rows(node, assets, kind, data, selector, *, query=None, full=False,
+def _preview_rows(node, assets, kind, data, selector, *, query=None, full=False, raster=False,
                   appcontainer_profile=None, approved_root=None):
     try:
         with staging_directory(appcontainer_profile, approved_root) as root:
@@ -119,14 +121,25 @@ def _preview_rows(node, assets, kind, data, selector, *, query=None, full=False,
                 query_file.write_bytes(query)
                 readable += (query_file,)
             mode = ("pdf-full-ocr" if full else "pdf-search") if query is not None else kind
+            outputs = (root / "preview.json",)
+            if raster:
+                mode = "pdf-render-full" if full else "pdf-render"
+                outputs += (root / "raster.png",)
             args = ("--permission", *(f"--allow-fs-read={path}" for path in readable),
-                    f"--allow-fs-write={root / 'preview.json'}", "-e", READER_BOOTSTRAP, READER_BUNDLE_SHA256,
+                    *(f"--allow-fs-write={path}" for path in outputs), "-e", READER_BOOTSTRAP, READER_BUNDLE_SHA256,
                     mode, *selector)
             if run_job(node, args, cwd=root,
                        memory_bytes=192 * 1024 * 1024, timeout_ms=3000, fresh_environment=True,
                        appcontainer_profile=appcontainer_profile) != 0:
                 raise FileObservationError("preview_child_failed")
             output = observe_read_candidate(root / "preview.json")
+            if raster:
+                receipt = read_selected_bytes(output, byte_budget=4096)
+                png = read_selected_bytes(observe_read_candidate(root / "raster.png"), byte_budget=PDF_PNG_MAX_BYTES)
+                width, height = decode_raster_response(receipt, png, source_digest=digest(data),
+                                                      page=int(selector[0]), pixel_budget=PDF_PNG_MAX_PIXELS,
+                                                      png_budget=PDF_PNG_MAX_BYTES)
+                return width, height, png
             receipt = read_selected_bytes(output, byte_budget=OUTPUT_BUDGET)
             return decode_response(receipt, source_digest=digest(data),
                                    output_budget=OUTPUT_BUDGET, value_budget=32,
@@ -140,6 +153,24 @@ def _fixture_runtime(node, assets):
     if not node.is_absolute() or node.name.casefold() != "node.exe" or not node.is_file():
         raise ValueError("explicit_local_node_required")
     return node, approved_directory(assets)
+
+
+def render_pdf_fixture(lab, selection, page, *, full=False, for_ocr=False):
+    """Return one source-bound raster from the verified offline child."""
+    if (not isinstance(selection, SelectedFile) or selection.path.suffix.casefold() != ".pdf"
+            or type(page) is not int or not 1 <= page <= (200 if for_ocr else 100)
+            or type(full) is not bool or type(for_ocr) is not bool or (full and not for_ocr)):
+        raise ProbeProtocolError("invalid_pdf_raster_request")
+    lab = Path(lab)
+    node, assets = _fixture_runtime(lab / "bin/node.exe", lab / "assets")
+    budget = PDF_FULL_OCR_INPUT_BUDGET if full else PDF_SEARCH_INPUT_BUDGET
+    raw = read_selected_bytes(selection, byte_budget=budget)
+    width, height, png = _preview_rows(node, assets, "pdf", raw, (str(page), "ocr" if for_ocr else "page"),
+                                      full=full, raster=True, appcontainer_profile="Jarvis.Readers.Fixture",
+                                      approved_root=lab / "approved")
+    if read_selected_bytes(selection, byte_budget=budget) != raw:
+        raise ProbeProtocolError("original_source_changed")
+    return PageRaster(selection, digest(raw), page, width, height, png)
 
 
 def pdf_search_query_bytes(query):

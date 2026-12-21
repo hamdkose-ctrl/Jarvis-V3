@@ -98,6 +98,76 @@ function readPdfPage(moduleBytes, input, page) {
     });
 }
 
+// PDFium renders the page. Serialize its BGRx buffer as a bounded RGB PNG.
+function rgbPng(bytes, width, height, stride) {
+    const {crc32, deflateSync} = require('node:zlib');
+    const row = width * 3 + 1;
+    const raw = Buffer.alloc(row * height);
+    for (let y = 0; y < height; y++) {
+        for (let x = 0, p = y * stride, q = y * row + 1; x < width; x++, p += 4, q += 3) {
+            raw[q] = bytes[p + 2];
+            raw[q + 1] = bytes[p + 1];
+            raw[q + 2] = bytes[p];
+        }
+    }
+    function chunk(name, payload) {
+        const out = Buffer.alloc(12 + payload.length);
+        out.writeUInt32BE(payload.length);
+        out.write(name, 4, 'ascii');
+        payload.copy(out, 8);
+        out.writeUInt32BE(crc32(out.subarray(4, 8 + payload.length)), 8 + payload.length);
+        return out;
+    }
+    const header = Buffer.alloc(13);
+    header.writeUInt32BE(width);
+    header.writeUInt32BE(height, 4);
+    header[8] = 8;
+    header[9] = 2;
+    const png = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'),
+        chunk('IHDR', header), chunk('IDAT', deflateSync(raw, {maxOutputLength: 1000000})),
+        chunk('IEND', Buffer.alloc(0))]);
+    if (png.length > 1000000) throw Error('pdf_raster_output_limit');
+    return png;
+}
+
+function renderPdfPage(moduleBytes, input, page, mode, full = false) {
+    const forOcr = mode === 'ocr';
+    if ((!forOcr && (mode !== 'page' || full)) || !Number.isSafeInteger(page) ||
+        page < 1 || page > (forOcr ? 200 : 100)) throw Error('invalid_pdf_raster_request');
+    return withPdf(moduleBytes, input, full ? PDF_FULL_OCR_INPUT_BUDGET : PDF_SEARCH_INPUT_BUDGET,
+        (e, doc, count) => {
+            if (page > count) throw Error('pdf_preview_page_unavailable');
+            const handle = e.FPDF_LoadPage(doc, page - 1);
+            if (!handle) throw Error('pdf_preview_page_unavailable');
+            let bitmap;
+            try {
+                const w = e.FPDF_GetPageWidthF(handle), h = e.FPDF_GetPageHeightF(handle);
+                if (!(Number.isFinite(w) && w > 0 && Number.isFinite(h) && h > 0))
+                    throw Error('invalid_pdf_raster_dimensions');
+                let dpi = forOcr ? 144 : 140, width, height;
+                for (; dpi >= (forOcr ? 96 : 140); dpi--) {
+                    width = Math.ceil(w * (dpi / 72));
+                    height = Math.ceil(h * (dpi / 72));
+                    if (width * height <= 2000000) break;
+                }
+                if (dpi < (forOcr ? 96 : 140)) throw Error('pdf_raster_pixel_limit');
+                bitmap = e.FPDFBitmap_Create(width, height, 0);
+                if (!bitmap) throw Error('pdf_raster_allocation_failed');
+                e.FPDFBitmap_FillRect(bitmap, 0, 0, width, height, 0xffffffff);
+                e.FPDF_RenderPageBitmap(bitmap, handle, 0, 0, width, height, 0, 0);
+                const ptr = e.FPDFBitmap_GetBuffer(bitmap), stride = e.FPDFBitmap_GetStride(bitmap);
+                const length = stride * height;
+                if (e.FPDFBitmap_GetFormat(bitmap) !== 3 || ptr <= 0 || stride !== width * 4 ||
+                    ptr + length > e.memory.buffer.byteLength) throw Error('invalid_pdf_bitmap');
+                const pixels = new Uint8Array(e.memory.buffer, ptr, length);
+                return {width, height, png: rgbPng(pixels, width, height, stride)};
+            } finally {
+                if (bitmap) e.FPDFBitmap_Destroy(bitmap);
+                e.FPDF_ClosePage(handle);
+            }
+        }, true);
+}
+
 function searchKey(text) {
     return text.normalize('NFC').toLowerCase().replace(/i\u0307/g, 'i').replace(/\u0131/g, 'i');
 }
@@ -162,7 +232,7 @@ function searchPdfText(moduleBytes, input, query, full = false) {
     }, full);
 }
 
-module.exports = {readPdfPage, searchPdfText, PDF_SEARCH_INPUT_BUDGET, PDF_FULL_OCR_INPUT_BUDGET};
+module.exports = {readPdfPage, renderPdfPage, searchPdfText, PDF_SEARCH_INPUT_BUDGET, PDF_FULL_OCR_INPUT_BUDGET};
 
 function pdf(){
  const objs=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << /Font << /F1 5 0 R >> >> /Contents 7 0 R >>','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];

@@ -39,9 +39,21 @@ function main([kind, ...selector]) {
   }
   const full = kind === 'pdf-full-ocr';
   const searching = full || kind === 'pdf-search';
-  const pdf = (kind === 'pdf' || searching) ? require('./probe_pdfium_wasm.cjs') : null;
-  const document = boundedRead('input.bin', searching
-    ? (full ? pdf.PDF_FULL_OCR_INPUT_BUDGET : pdf.PDF_SEARCH_INPUT_BUDGET) : 65536);
+  const raster = kind === 'pdf-render' || kind === 'pdf-render-full';
+  const pdf = (kind === 'pdf' || searching || raster) ? require('./probe_pdfium_wasm.cjs') : null;
+  const document = boundedRead('input.bin', searching || raster
+    ? ((full || kind === 'pdf-render-full') ? pdf.PDF_FULL_OCR_INPUT_BUDGET : pdf.PDF_SEARCH_INPUT_BUDGET) : 65536);
+  if (raster && selector.length === 2) {
+    const page = Number(selector[0]);
+    const {width, height, png} = pdf.renderPdfPage(
+      boundedRead('pdf.wasm', 8 * 1024 * 1024), document, page, selector[1], kind === 'pdf-render-full');
+    const source = createHash('sha256').update(document).digest('hex');
+    const rasterHash = createHash('sha256').update(png).digest('hex');
+    fs.writeFileSync('raster.png', png, {flag: 'wx'});
+    fs.writeFileSync('preview.json', JSON.stringify({schema: 1, source_sha256: source,
+      page, width, height, raster_sha256: rasterHash}), {encoding: 'utf8', flag: 'wx'});
+    return;
+  }
   let rows;
   const limitations = [];
   if (searching && selector.length === 0) {
