@@ -12,7 +12,7 @@ from zipfile import ZipFile
 
 # From the 48e72d0 offline fixture; the profile cannot substitute either pin.
 BRIDGE_SHA256 = "34764726c5abe74e86031903c93b30d1d56b5a5e8d3c95ac643c5897fd3aa08a"
-GUEST_SHA256 = "4cbc7733821694b8d4742423c1f74cae9348e798d24bee79a49a82207d905f7c"
+GUEST_SHA256 = "e1408497eb0af103943a330b54d6a40ec992c497a13940a399d97bde506c534d"
 BRIDGE_FILES = (
     "codec_protocol.py", "office_pdf_component.py", "prepare_wasm_readers.py",
     "probe_staging.py", "run_document_desktop.py", "sandbox_fixture_boot.ps1",

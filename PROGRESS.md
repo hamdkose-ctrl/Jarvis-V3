@@ -12,6 +12,8 @@
 
 ## Aktif kart — 15 Dosya ve belge uzmanı (20 Aralık 2026, yerel aday)
 
+- 21 Aralık, 15.2 OCR motoru: tesseract.js-core 7.0.0 tek süreçli, gömülü WASM sürümü; orijinal npm paketi ve dil verileri sabit özetlerle doğrulanır. Native Tesseract kaldırıldı; Node'a ek dosya, ağ, iş parçacığı veya çocuk süreç izni verilmedi. Yerel aday kaynak 09d348b, guest parmak izi e1408497. Temiz ağsız 2 GiB Sandbox içinde Jarvis 1/1 küçük taramayı ilk açılış dahil 26,69 sn, 200/200 yapay A4 PDF'yi mevcut oturumda 357,58 sn işledi. Son sayfada doğru satır, 0 taranamayan sayfa. Hızlı arama 11 MB dosyayı ve tam arama 16 MiB üstünü Sandbox açmadan reddetti; kaynaklar değişmedi. OCR paketi 58,87 MiB'den 5,20 MiB'ye indi. Toplam süre 5 dk hedefinin üstünde; düşük donanım, canlı dosya ve OCR iptal kabulü tamamlanmadı. Merge yok.
+
 - 21 Aralik, 15.3 iki surumden kaynakli madde karsilastirmasi: kullanici eski/yeni ayni turde PDF veya Word secer ve her ikisinde aranacak ifadeyi girer. Mevcut Core/Worker okumasinda yalniz yerel iki alinti ve konum; eksik veya birden fazla kanitta sonuc bilinmiyor. PDF metin katmani ve Word onizleme paragraflari kapsanir; tum belge, OCR, tablo yapisi, semantik esdegerlik ve kaydetme kapsam disi.
 
 - 21 Aralik, 15.1 PDF aramasinda kisa terim adayi: Canli Gemini dar sentetik olcumunde 6 acik istegin 2'sinde modelin ifadesi birebir tuttu, 2 belirsiz/olumsuz istekte oneri cikmadi. Tam arama sonuc vermezse ayni yetkili ve ilk geciste dogrulanmis PDF'lerde en fazla bir kisaltilmis tam kelime aramasi yapilir. Yalniz aday gosterilir; onay, model, OCR, dosya/guest sinirlari ve degisen dosyanin ret kurali ayni. Bu semantik arama veya kapanis kabulu degil.
