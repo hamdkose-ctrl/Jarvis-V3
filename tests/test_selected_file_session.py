@@ -359,12 +359,13 @@ class SelectedFileSessionTests(unittest.TestCase):
                 root = Path(directory).resolve()
                 path = root / "test.pdf"
                 path.write_bytes(b"GENERATED")
-                decode = Mock(return_value=(SourceValue("page:2", "Use a 15 cm overlap."),))
+                source_text = "Do not use a 15 cm overlap unless the surface is dry."
+                decode = Mock(return_value=(SourceValue("page:2", source_text),))
                 calls = []
                 class Adapter:
                     async def generate(self, route, call, *, credential):
                         calls.append(call)
-                        return ModelReply(route.model_id, '{"matches":[{"id":1,"quote":"15 cm"}]}')
+                        return ModelReply(route.model_id, '{"matches":[{"id":1,"quote":"use a 15 cm overlap"}]}')
                 route = ModelRoute("fixture", "summary-model", access)
                 hub = ProviderHub((ProviderBinding(route, Adapter(), (ModelClass.RESEARCH,)),))
                 session = DesktopSession(Mock(), structured_preview=LocalStructuredPreview(decode))
@@ -386,7 +387,8 @@ class SelectedFileSessionTests(unittest.TestCase):
                     self.assertEqual(len(calls), 1)
                     self.assertIn('Yalıtım ölçüsünü göster.', calls[0].messages[1].text)
                     self.assertIsNone(calls[0].request.text)
-                    self.assertIn("Sayfa 2: 15 cm", result.call_args.args[0])
+                    self.assertIn(f"Sayfa 2: {source_text}", result.call_args.args[0])
+                    self.assertNotIn("Sayfa 2: use a 15 cm overlap", result.call_args.args[0])
                 else:
                     decode.assert_not_called()
                     self.assertFalse(calls)

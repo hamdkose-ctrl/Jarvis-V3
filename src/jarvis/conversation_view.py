@@ -384,7 +384,7 @@ class ConversationView:
                                                   filetypes=[("PDF ve Word", patterns)])
                 if path:
                     focus = simpledialog.askstring(
-                        "Kaynaklı özet", "Neye odaklanayım? Genel özet için boş bırak.", parent=self.frame,
+                        "Kaynaklı özet", "Belgenin önizlemesi özetlenir. Odak konusu yoksa boş bırak.", parent=self.frame,
                     )
                     if focus is not None:
                         summarize_document(path, focus=focus)

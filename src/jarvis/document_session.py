@@ -57,7 +57,9 @@ def _document_summary(desktop, selection, request, hub, route, profile):
             label = display_name(value.location)
         if value.kind == "ocr":
             label += " (OCR)"
-        lines.append(f"{label}: {match.quote}")
+        # The verified match selects a source excerpt. Showing only the
+        # model's substring can drop a negation, condition, or unit.
+        lines.append(f"{label}: {value.text}")
     return "\n".join(lines)
 
 
