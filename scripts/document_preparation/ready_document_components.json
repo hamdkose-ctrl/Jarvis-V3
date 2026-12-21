@@ -4,6 +4,7 @@
     "ocr-fixture-manifest.json": "0eafa0f2be5f68fab3f576a086a9e4ed245a9fefe5828e74a00b72d74f31f6bf",
     "ocr-fixture.zip": "8f1a2b1c7f1ab2517d69db60707724c1c7fcf0a2f704e61ffe947867e1dbaf93"
   },
+  "word": "e50a710ee61f5f4e8ac5fa6f1a919250a98370ff682e7213d1c0cacd9a2a4cc8",
   "wheels": {
     "annotated_doc-0.0.7-py3-none-any.whl": "6bc31bbbec6dfaaedc1676dbc11dbda96fe22a2b5c400e9ebad113fec44a9dc6",
     "annotated_types-0.8.0-py3-none-any.whl": "f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0",
@@ -28,7 +29,6 @@
     "lxml-6.2.1-cp314-cp314-win_amd64.whl": "4507e3c6e0586c7d26aae76afe0c397a438f428ec8b9924ed60b2a482b6c24c7",
     "markdown_it_py-4.4.0-py3-none-any.whl": "54aabf22be5c222fb6267aa11bed4c616658c7cee1ba0dc9bd87a1e3258395ad",
     "mdurl-0.1.2-py3-none-any.whl": "84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8",
-    "numpy-2.5.5-cp314-cp314-win_amd64.whl": "20145b11776d2f7570cd61351b156a51d3a341822282095baa819d87272bc710",
     "openpyxl-3.1.5-py2.py3-none-any.whl": "5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2",
     "pandas-3.1.2-cp314-cp314-win_amd64.whl": "0849f0025cac1a7f08f0a30c1896893b20fdd2254941b1b62c34a95de0ac65a6",
     "pdfminer_six-20260107-py3-none-any.whl": "366585ba97e80dffa8f00cebe303d2f381884d8637af4ce422f1df3ef38111a9",

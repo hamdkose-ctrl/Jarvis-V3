@@ -517,16 +517,11 @@ def guest(nonce):
     node = lab / "bin" / "node.exe"
     # Only privately pinned developer bundles containing the ready reader opt in.
     use_ready_tools = (lab / "scripts" / "document_preparation" / "docling_site").is_dir()
-    use_docling = use_ready_tools and meta["suffix"] == ".docx" and not selector
     use_openpyxl = use_ready_tools and meta["suffix"] == ".xlsx" and set(selector) == {"sheet", "range"}
     use_pdfium = use_ready_tools and meta["suffix"] == ".pdf" and set(selector) == {"page"}
-    if not (use_docling or use_openpyxl or use_pdfium) and digest(node.read_bytes()) != NODE_SHA:
+    if not (use_openpyxl or use_pdfium) and digest(node.read_bytes()) != NODE_SHA:
         raise ValueError("sandbox_node_changed")
-    if use_docling:
-        from docling_word_fixture import read_word
-
-        rows, flags = read_word(lab, data)
-    elif use_pdfium:
+    if use_pdfium:
         from docling_word_fixture import read_pdf_page
 
         rows, flags = read_pdf_page(lab, data, selector["page"])

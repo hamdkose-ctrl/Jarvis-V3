@@ -13,6 +13,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from probe_staging import approved_directory
 from sandbox_fixture_lifecycle import _stage_verified_package
+from wasm_preview_session import DOCX_WASM_SHA256
 
 HERE = Path(__file__).resolve().parent
 PACKAGE_LIMIT = 256 * 1024 * 1024
@@ -101,7 +102,24 @@ def prepare_host_bridge(repo, revision, destination):
     return sha256(payload).hexdigest()
 
 
-def prepare_bundle(base, wheelhouse, ocr, repo, revision, destination):
+def _stage_word_archive(archive, stage, expected):
+    approved_directory(archive.parent)
+    raw = _checked_file(archive, expected)
+    files = dict(_wheel_files(raw, expected))
+    asset = files.pop("docx.wasm", b"")
+    if sha256(asset).hexdigest() != DOCX_WASM_SHA256 or "manifest.json" not in files:
+        raise ValueError("invalid_word_bundle")
+    if not files or any(name != "manifest.json" and not name.startswith("notices/") for name in files):
+        raise ValueError("invalid_word_bundle")
+    (stage / "assets" / "docx.wasm").write_bytes(asset)
+    for name, data in files.items():
+        path = stage / "licenses" / "docx-source" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("xb") as out:
+            out.write(data)
+
+
+def prepare_bundle(base, wheelhouse, ocr, word, repo, revision, destination):
     pins = json.loads((HERE / "ready_document_components.json").read_text(encoding="ascii"))
     roots = [approved_directory(Path(p).absolute()) for p in (base, wheelhouse, ocr, repo)]
     base, wheelhouse, ocr, repo = roots
@@ -114,10 +132,9 @@ def prepare_bundle(base, wheelhouse, ocr, repo, revision, destination):
     with TemporaryDirectory(prefix="jarvis-doc-build-", dir=destination.parent) as scratch:
         stage = Path(scratch) / "package"
         _stage_verified_package(base, stage, pins["base"])
-        # This bundle uses Docling and OpenPyXL. The old standalone fixtures
-        # still keep their WASM readers; retain PDF WASM for the search path.
-        for superseded in ("docx.wasm", "xlsx.wasm"):
-            (stage / "assets" / superseded).unlink()
+        # Word uses the verified source build; Excel uses OpenPyXL.
+        (stage / "assets" / "xlsx.wasm").unlink()
+        _stage_word_archive(Path(word).absolute(), stage, pins["word"])
         for name, expected in sorted(pins["wheels"].items()):
             native = name.startswith(("pillow-", "pypdfium2-"))
             for member, data in _wheel_files(_checked_file(wheelhouse / name, expected), expected):
@@ -155,18 +172,18 @@ def main():
     parser.add_argument("--host-bridge", action="store_true")
     for key in ("repo", "destination"):
         parser.add_argument("--" + key, type=Path, required=True)
-    for key in ("base", "wheelhouse", "ocr"):
+    for key in ("base", "wheelhouse", "ocr", "word"):
         parser.add_argument("--" + key, type=Path)
     parser.add_argument("--revision", required=True)
     args = parser.parse_args()
-    guest_paths = (args.base, args.wheelhouse, args.ocr)
+    guest_paths = (args.base, args.wheelhouse, args.ocr, args.word)
     if args.host_bridge:
         if any(path is not None for path in guest_paths):
             parser.error("--host-bridge does not accept guest component paths")
         print(prepare_host_bridge(args.repo, args.revision, args.destination))
     else:
         if any(path is None for path in guest_paths):
-            parser.error("guest bundle requires --base, --wheelhouse and --ocr")
+            parser.error("guest bundle requires --base, --wheelhouse, --ocr and --word")
         print(prepare_bundle(*guest_paths, args.repo, args.revision, args.destination))
 
 

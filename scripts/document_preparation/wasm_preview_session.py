@@ -22,8 +22,8 @@ PDF_SEARCH_INPUT_BUDGET = 2 * 1024 * 1024
 PDF_FULL_OCR_INPUT_BUDGET = 16 * 1024 * 1024
 PDF_SEARCH_PAGE_LIMIT = 200
 OUTPUT_BUDGET = 16 * 1024
-# Diagnostic binary only: docx-wasm 0.4.23-rc1, never downloaded by this adapter.
-DOCX_WASM_SHA256 = "9eef2299f8b8e20d3e0b3e3287ff3bbeaedc818cd19eb04a138af5e748201f38"
+# Source-built developer bundle from the pinned docx-rs revision; never fetched at runtime.
+DOCX_WASM_SHA256 = "ba9ed4ac3fcb40c7d92d4226f3a3ca0f363c298b8da555c9f6d040f59321a169"
 DOCX_LOCATION = re.compile(r"body:block:[1-9][0-9]{0,5}:(?:paragraph|row:[1-9][0-9]{0,5}:column:[1-9][0-9]{0,5})")
 
 
