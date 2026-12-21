@@ -10,7 +10,7 @@ from .core_goals import GoalLifecycle
 from .decision import ActionProposal, Argument, DecisionKind, GoalRelation, TaskShape
 from .file_changes import ChangeKind, FolderPreviewRead, select_folder_preview
 from .file_documents import DOCUMENT_ISOLATION_UNAVAILABLE, FileObservationError, SelectedSummaryPreview, display_name
-from .document_discovery import draft_workbook_filter, search_candidates, summarize_local_document
+from .document_discovery import draft_pdf_search_phrases, draft_workbook_filter, search_candidates, summarize_local_document
 from .provider import ModelAccess, ModelClass, ModelRoute, ProviderError
 from .file_events import FolderWatchRead
 from .document_report import CsvReportRead, WorkbookReportInput
@@ -61,12 +61,18 @@ def _document_summary(desktop, selection, request, hub, route, profile):
     return "\n".join(lines)
 
 
-def present_workbook_draft(item, *, desktop, hub, route, profile):
-    result = None
+def present_document_draft(item, *, desktop, hub, route, profile):
+    action = item.request.ui.action_id
+    handlers = {
+        "document.pdf_query_draft": (draft_pdf_search_phrases, desktop.pdf_query_draft_result),
+        "document.workbook_filter_draft": (draft_workbook_filter, desktop.workbook_draft_result),
+    }
+    if action not in handlers or not desktop.local_effect_allowed():
+        return
+    draft, deliver = handlers[action]
+    result = run(draft(hub, profile, route, item.request, item.text))
     if desktop.local_effect_allowed():
-        result = run(draft_workbook_filter(hub, profile, route, item.request, item.text))
-    if desktop.local_effect_allowed():
-        desktop.workbook_draft_result(result)
+        deliver(result)
 
 
 def present_selected_document(item, *, desktop, worker, scope, report,

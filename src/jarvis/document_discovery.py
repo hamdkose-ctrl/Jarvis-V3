@@ -8,7 +8,7 @@ from .datapolicy import DataSource, Payload, evaluate
 from .document_analysis import CitedValue
 from .document_versions import coordinate_index
 from .file_changes import FolderIdentity, observe_folder
-from .file_documents import DocumentRead, FileObservationError, SelectedFile, SourceValue, read_selected_bytes
+from .file_documents import DocumentRead, FileObservationError, SelectedFile, SourceValue, local_search_key, read_selected_bytes
 from .provider import (MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage,
                        ModelRoute, OutputMode, ProviderError)
 from .request import RequestSource
@@ -211,25 +211,73 @@ _WORKBOOK_DRAFT_SYSTEM = (
 )
 
 
-async def draft_workbook_filter(hub, profile, route, request, text):
-    """Translate an opt-in sentence, never workbook data or action authority."""
-    from .document_report import WorkbookRowFilter
-
+async def _explicit_query_draft(hub, profile, route, request, text, *, action, system):
     if (hub is None or profile is None or not isinstance(route, ModelRoute)
             or (route.provider_id, route.model_id, route.access) != (
                 "gemini", "gemini-3.5-flash-lite", ModelAccess.FREE_REMOTE)
             or request.source is not RequestSource.UI or request.text is not None
+            or request.ui is None or request.ui.action_id != action
             or type(text) is not str or not 1 <= len(text.strip()) <= 500 or not text.isprintable()):
         return None
+    text = text.strip()
+    policy = evaluate((Payload(DataSource.USER, text, request.profile_id),),
+                      scope_profile=request.profile_id, target_profile=profile.root.name,
+                      external_recipient=True, explicit_user_instruction=True)
+    if not policy.allowed:
+        return None
+    call = ModelCall(request, (ModelMessage(MessageRole.SYSTEM, system),
+                               ModelMessage(MessageRole.USER, text)),
+                     OutputMode.JSON, ModelClass.BRAIN)
+    reply = await hub.generate(call, profile=profile, provider_id=route.provider_id,
+                               model_id=route.model_id, allow_alternative=False)
+    return json.loads(reply.text, object_pairs_hook=_unique_object) if len(reply.text) <= 2048 else None
+
+
+_PDF_QUERY_DRAFT_SYSTEM = (
+    "Suggest up to three short exact text phrases to look for in a PDF, from only the user's "
+    "search question. You have no files, excerpts, folder names or past conversation. "
+    "Use likely equivalent technical terms in Turkish and English when suitable. Never "
+    "invent a value, filename, page, organization or date. Do not answer the question, "
+    "generate a command, or claim that any phrase occurs in a document. Avoid generic single "
+    "words. If the target is unclear, offer no phrases. Return only JSON "
+    '{"phrases":["one short phrase"]}.'
+)
+
+
+async def draft_pdf_search_phrases(hub, profile, route, request, text):
     try:
-        call = ModelCall(request, (ModelMessage(MessageRole.SYSTEM, _WORKBOOK_DRAFT_SYSTEM),
-                                   ModelMessage(MessageRole.USER, text.strip())),
-                         OutputMode.JSON, ModelClass.BRAIN)
-        reply = await hub.generate(call, profile=profile, provider_id=route.provider_id,
-                                   model_id=route.model_id, allow_alternative=False)
-        if len(reply.text) > 2048:
+        parsed = await _explicit_query_draft(hub, profile, route, request, text,
+                                            action="document.pdf_query_draft", system=_PDF_QUERY_DRAFT_SYSTEM)
+        if type(parsed) is not dict or parsed.keys() != {"phrases"}:
             return None
-        parsed = json.loads(reply.text, object_pairs_hook=_unique_object)
+        raw = parsed["phrases"]
+        if type(raw) is not list or not 1 <= len(raw) <= 3:
+            return None
+        seen, phrases = set(), []
+        for value in raw:
+            if (type(value) is not str or not value.isprintable()
+                    or not 3 <= len(value.strip()) <= 100):
+                return None
+            phrase = value.strip()
+            key = local_search_key(phrase)
+            if key in seen or not evaluate((Payload(DataSource.MODEL, phrase, request.profile_id),),
+                                            scope_profile=request.profile_id, target_profile=profile.root.name,
+                                            external_recipient=False, explicit_user_instruction=False).allowed:
+                return None
+            seen.add(key)
+            phrases.append(phrase)
+        return tuple(phrases)
+    except (ProviderError, ValueError, RecursionError):
+        return None
+
+
+async def draft_workbook_filter(hub, profile, route, request, text):
+    """Translate an opt-in sentence, never workbook data or action authority."""
+    from .document_report import WorkbookRowFilter
+
+    try:
+        parsed = await _explicit_query_draft(hub, profile, route, request, text,
+                                            action="document.workbook_filter_draft", system=_WORKBOOK_DRAFT_SYSTEM)
         if (type(parsed) is not dict or not {"output", "filters"} <= parsed.keys()
                 or not parsed.keys() <= {"output", "filters", "period"} or type(parsed["filters"]) is not dict):
             return None

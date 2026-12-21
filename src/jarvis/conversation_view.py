@@ -16,7 +16,7 @@ def inventory_matches(names, query):
     return tuple((index, name) for index, name in enumerate(names) if needle in local_search_key(name))
 
 
-def choose_folder_search_options(parent, *, pdf=False):
+def choose_folder_search_options(parent, *, pdf=False, phrases=()):
     from tkinter import messagebox, simpledialog, ttk
 
     class SearchDialog(simpledialog.Dialog):
@@ -24,11 +24,15 @@ def choose_folder_search_options(parent, *, pdf=False):
             labels = ("Aranacak metin", "Dosya türü (isteğe bağlı)",
                       "Son değiştirme: başlangıç (YYYY-AA-GG)",
                       "Son değiştirme: bitiş (YYYY-AA-GG)")
-            self.controls = (ttk.Entry(frame, width=34),
+            query_control = (ttk.Combobox(frame, width=34, values=phrases) if pdf and phrases
+                             else ttk.Entry(frame, width=34))
+            self.controls = (query_control,
                              ttk.Combobox(frame, values=("Tümü", "TXT", "MD", "CSV", "PDF") if pdf
                                           else ("Tümü", "TXT", "MD", "CSV"), state="readonly"),
                              ttk.Entry(frame), ttk.Entry(frame))
-            self.controls[1].current(0)
+            self.controls[1].current(4 if pdf and phrases else 0)
+            if pdf and phrases:
+                query_control.set(phrases[0])
             for row, (label, control) in enumerate(zip(labels, self.controls, strict=True)):
                 ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", padx=4, pady=3)
                 control.grid(row=row, column=1, sticky="ew", padx=4, pady=3)
@@ -266,6 +270,7 @@ class ConversationView:
                  select_rename_file=None, rename_selected_file=None, select_move_file=None,
                  select_move_destination=None, move_selected_file=None, undo_move=None, quarantine_selected_file=None,
                  watch_selected_folder=None, csv_compare=None, search_folder_content=None, folder_pdf_search=False,
+                 draft_pdf_query=None,
                  csv_combine=None, workbook_compare=None,
                  select_document_export=None, save_document_export=None, search_workbooks=None, draft_workbook_search=None):
         import tkinter as tk
@@ -727,22 +732,43 @@ class ConversationView:
             self.inventory_count = ttk.Label(search_inventory)
             self.inventory_count.pack(side="left")
             self.inventory_query.trace_add("write", lambda *_: self._filter_inventory())
-        self.content_search = None
+        self.content_search = self.pdf_query_draft_button = None
+        self._pdf_query_draft = ()
         if search_folder_content is not None and self.selected_folder is not None:
             def choose_content_search():
                 path = filedialog.askdirectory(parent=self.frame, title="İçeriği yerelde aranacak klasörü seç",
                                                mustexist=True)
                 if not path:
                     return
-                options = (choose_folder_search_options(self.frame, pdf=True) if folder_pdf_search
-                           else choose_folder_search_options(self.frame))
+                options = (choose_folder_search_options(self.frame, pdf=True, phrases=self._pdf_query_draft)
+                           if folder_pdf_search else choose_folder_search_options(self.frame))
                 if options is not None:
                     query, filters = options
-                    search_folder_content(path, query, **filters)
+                    if search_folder_content(path, query, **filters):
+                        self.offer_pdf_query_draft(None)
 
             self.content_search = ttk.Button(search_inventory, text="Dosya içeriği ara",
                                              command=choose_content_search, state="disabled")
             self.content_search.pack(side="left", padx=6)
+            if folder_pdf_search and draft_pdf_query is not None:
+                from tkinter import messagebox, simpledialog
+
+                def ask_pdf_draft():
+                    text = simpledialog.askstring(
+                        "PDF arama s\u00f6z\u00fc \u00f6ner (Gemini)",
+                        "Yaln\u0131zca buraya yazd\u0131\u011f\u0131n soru Gemini\u2019ye g\u00f6nderilir. "
+                        "Klas\u00f6r ve belge g\u00f6nderilmez. \u00d6zel bilgi yazma.",
+                        parent=self.frame)
+                    if text and text.strip():
+                        if draft_pdf_query(text):
+                            self.offer_pdf_query_draft(None)
+                        else:
+                            messagebox.showwarning("PDF arama s\u00f6z\u00fc", "K\u0131sa ve gizli bilgi i\u00e7ermeyen bir soru yaz.",
+                                                   parent=self.frame)
+
+                self.pdf_query_draft_button = ttk.Button(
+                    self.frame, text="PDF arama s\u00f6z\u00fc \u00f6ner (Gemini)", command=ask_pdf_draft, state="disabled")
+                self.pdf_query_draft_button.grid(row=11, column=0, sticky="w", pady=(4, 0))
         self._inventory_names = ()
         self._inventory_supported = ()
         self._inventory_rows = ()
@@ -889,6 +915,9 @@ class ConversationView:
 
     def offer_workbook_draft(self, draft):
         self._workbook_draft = draft
+
+    def offer_pdf_query_draft(self, draft):
+        self._pdf_query_draft = draft or ()
         if self.workbook_folder_search is not None:
             self.workbook_folder_search.configure(text="Excel taslağını incele" if draft else "Klasörde Excel ara")
 
@@ -992,6 +1021,8 @@ class ConversationView:
             self.workbook_folder_search.state(availability)
         if self.workbook_draft_button is not None:
             self.workbook_draft_button.state(availability)
+        if self.pdf_query_draft_button is not None:
+            self.pdf_query_draft_button.state(availability)
         if self.pdf_search is not None:
             self.pdf_search.state(availability)
         if self.pdf_full_search is not None:

@@ -12,6 +12,8 @@
 
 ## Aktif kart — 15 Dosya ve belge uzmanı (20 Aralık 2026, yerel aday)
 
+- 21 Aralik, 15.1 dogal dilden PDF arama sozu: 04b9313 secili klasor ve kaynak alintisi uzerine, kullanici acikca Gemini onerisi isterse sadece yazdigi sorudan en fazla uc kisa Turkce/Ingilizce aday. Klasor, dosya ve belge icerigi modele gitmez; oneri yetki vermez. Mevcut duzenlenebilir PDF arama seciminden sonra yerel kanit aranir. Ilk kabul: farkli sozcuklu sentetik istek, sadece kullanici sorusunun modele verilmesi, otomatik okuma yok, fiziksel sayfadan alinti; yerel mod / sirlarda model cagrisi yok. Tam semantik indeks ve OCR kapsam disi.
+
 - 21 Aralik, 15.1 secili klasorde PDF icerigi: cd0325f uzerine ilk dilim, mevcut tipli klasor aramasinda acik PDF filtresi. Izole okuyucu ile yalniz metin katmani, en fazla dort PDF ve 8 MiB toplam; fiziksel sayfa ve kaynaga bagli alinti. Alt klasor, otomatik OCR, semantik model ve kalici indeks kapsam disi. Degisen secim alintiyi yeniden acamaz. Once kaynak/formati kapsayan regresyonlar, sonra agsiz Sandbox ve Windows kabul.
 
 - 21 Aralik, 15.2 agir tarama: 5132e18 farkli 200 A4 JPEG sayfasindan olusan 11.453.215 bayt yapay PDF'yi Sandbox acmadan reddetti. Yalniz acik tam OCR yolunun girdi sinirini 16 MiB olarak yerel adayda dene. Hizli arama 2 MiB; sayfa, RAM, sure, raster pikseli, yetki ve ag sinirlari degismez. Kabul: ayni dosyada 200. sayfa, eski hizli sinir ve 16 MiB ustu ret; Windows, cihaz ve merge ayri.

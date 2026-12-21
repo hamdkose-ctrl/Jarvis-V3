@@ -1534,3 +1534,42 @@ class SelectedFileSessionTests(unittest.TestCase):
                     result.assert_called_once_with(contents if mode == "valid" else None)
                 else:
                     result.assert_not_called()
+
+
+    def test_pdf_search_phrase_draft_only_sends_explicit_user_query(self):
+        from asyncio import run
+        from jarvis.document_discovery import draft_pdf_search_phrases
+        from jarvis.provider import ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding, ProviderHub
+
+        with tempfile.TemporaryDirectory() as directory:
+            profile = ProfilePaths(Path(directory).resolve() / "test")
+            origin = RequestOrigin(uuid4().hex, "local", profile.root.name, RequestSource.UI)
+            request = origin.create(uuid4().hex, datetime.now(timezone.utc),
+                                    ui=UIInput("document.pdf_query_draft"))
+            wrong_intent = origin.create(uuid4().hex, datetime.now(timezone.utc),
+                                         ui=UIInput("document.workbook_filter_draft"))
+            query = "Kaplamadan su sizmasini engelleyen madde nerede?"
+            calls = []
+            replies = iter(('{"phrases":["su yalitimi","waterproof membrane",""]}',
+                            '{"phrases":["su yalitimi","waterproof membrane"]}',
+                            '{"phrases":["su yalitimi","SU YALITIMI"]}'))
+
+            class Adapter:
+                async def generate(self, route, call, *, credential):
+                    calls.append(call)
+                    return ModelReply(route.model_id, next(replies))
+
+            gemini = ModelRoute("gemini", "gemini-3.5-flash-lite", ModelAccess.FREE_REMOTE)
+            local = ModelRoute("llama.cpp", "local-fixture", ModelAccess.LOCAL)
+            hub = ProviderHub((ProviderBinding(gemini, Adapter(), (ModelClass.BRAIN,)),))
+            with patch("jarvis.provider.ProfileSecrets.read", return_value="fixture-key"):
+                self.assertIsNone(run(draft_pdf_search_phrases(hub, profile, local, request, query)))
+                self.assertIsNone(run(draft_pdf_search_phrases(hub, profile, gemini, wrong_intent, query)))
+                self.assertIsNone(run(draft_pdf_search_phrases(hub, profile, gemini, request, "token: test-secret123")))
+                self.assertEqual(calls, [])
+                self.assertIsNone(run(draft_pdf_search_phrases(hub, profile, gemini, request, query)))
+                self.assertEqual(run(draft_pdf_search_phrases(hub, profile, gemini, request, query)),
+                                 ("su yalitimi", "waterproof membrane"))
+                self.assertIsNone(run(draft_pdf_search_phrases(hub, profile, gemini, request, query)))
+            self.assertEqual([c.messages[1].text for c in calls], [query] * 3)
+            self.assertTrue(all(len(c.messages) == 2 and c.request.text is None for c in calls))
