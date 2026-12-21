@@ -7,7 +7,7 @@ const WASM_SHA256 = 'beeaf5bbff216d555fecec7cd486072838c4632a2272d31b52ef1fd0500
 const PDF_SEARCH_INPUT_BUDGET = 2 * 1024 * 1024;
 const PDF_FULL_OCR_INPUT_BUDGET = 16 * 1024 * 1024;
 
-function withPdf(moduleBytes, input, byteBudget, use) {
+function withPdf(moduleBytes, input, byteBudget, use, full = false) {
     if (!Buffer.isBuffer(moduleBytes) || moduleBytes.length !== WASM_LENGTH ||
         createHash('sha256').update(moduleBytes).digest('hex') !== WASM_SHA256) {
         throw Error('unverified_pdfium_module');
@@ -42,6 +42,12 @@ function withPdf(moduleBytes, input, byteBudget, use) {
         };
     }
     e = new WebAssembly.Instance(module, imports).exports;
+    // The pinned module begins below 18 MiB and its resize import stays denied.
+    // Give explicit full OCR a fixed 48 MiB arena, still inside the same Windows Job.
+    if (full === true) {
+        const extraPages = 768 - e.memory.buffer.byteLength / 65536;
+        if (extraPages > 0) e.memory.grow(extraPages);
+    }
     (e._initialize || e.__wasm_call_ctors)?.();
     const malloc = e.malloc || e._malloc;
     const free = e.free || e._free;
@@ -152,7 +158,7 @@ function searchPdfText(moduleBytes, input, query, full = false) {
             if (hitWithoutExcerpt && !matched) unsearchedPages++;
         }
         return {matches, pageCount, unsearchedPages, moreMatches, ocrCandidates};
-    });
+    }, full);
 }
 
 module.exports = {readPdfPage, searchPdfText, PDF_SEARCH_INPUT_BUDGET, PDF_FULL_OCR_INPUT_BUDGET};
