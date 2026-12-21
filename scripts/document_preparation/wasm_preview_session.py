@@ -11,7 +11,7 @@ from prepare_wasm_readers import ASSETS
 from probe_staging import approved_directory, isolation_root, staging_directory
 from windows_job_probe import JobFailure, run_job
 
-from jarvis.document_conversion import PDF_PNG_MAX_BYTES, PDF_PNG_MAX_PIXELS
+from jarvis.document_conversion import OFFICE_PDF_MAX_BYTES, PDF_PNG_MAX_BYTES, PDF_PNG_MAX_PIXELS
 from jarvis.pdf_raster import PageRaster
 from jarvis.file_documents import (FileObservationError, LocalStructuredPreview, PdfTextMatches as PdfFixtureSearchResult,
                                    SelectedFile, SourceValue, read_selected_bytes)
@@ -52,7 +52,7 @@ def _verified_module(root, kind):
     return module
 
 
-READER_BUNDLE_SHA256 = "a46ea92c7dd5e307aa086cdb123fed3f58be1c375f9b223415811ec287a41273"
+READER_BUNDLE_SHA256 = "98b6250d4c125e26936cdc5fcb68935a6583703676fef55b3af40e92e4e8d9fc"
 READER_BOOTSTRAP = r"""
 const fs = require('node:fs'), crypto = require('node:crypto'), vm = require('node:vm');
 if (!process.permission || process.permission.has('net')) process.exit(21);
@@ -216,6 +216,22 @@ def pdf_ocr_rasters(lab, data, *, full=False):
         yield render
         if read_selected_bytes(selected, byte_budget=budget) != data:
             raise FileObservationError("original_source_changed")
+
+
+def office_pdf_page_count(lab, data):
+    """Reopen a generated Office PDF in the existing pinned, bounded reader."""
+    if type(data) is not bytes or not 16 <= len(data) <= OFFICE_PDF_MAX_BYTES:
+        raise FileObservationError("office_pdf_output_invalid")
+    lab = Path(lab)
+    node, assets = _fixture_runtime(lab / "bin/node.exe", lab / "assets")
+    rows, flags = _preview_rows(node, assets, "pdf", data, ("pages",),
+                               appcontainer_profile="Jarvis.Readers.Fixture",
+                               approved_root=lab / "approved")
+    if (flags or len(rows) != 1 or rows[0]["location"] != "document:pages" or rows[0]["kind"] != "text"
+            or not re.fullmatch(r"[1-9][0-9]{0,2}", rows[0]["text"])
+            or int(rows[0]["text"]) > PDF_SEARCH_PAGE_LIMIT):
+        raise FileObservationError("office_pdf_pages_invalid")
+    return int(rows[0]["text"])
 
 
 def pdf_search_query_bytes(query):

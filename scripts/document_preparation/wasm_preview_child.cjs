@@ -41,8 +41,9 @@ function main([kind, ...selector]) {
   const alternatives = kind === 'pdf-alternatives';
   const searching = full || alternatives || kind === 'pdf-search';
   const raster = kind === 'pdf-render' || kind === 'pdf-render-full';
+  const counting = kind === 'pdf' && selector.length === 1 && selector[0] === 'pages';
   const pdf = (kind === 'pdf' || searching || raster) ? require('./probe_pdfium_wasm.cjs') : null;
-  const document = boundedRead('input.bin', searching || raster
+  const document = boundedRead('input.bin', searching || raster || counting
     ? ((full || kind === 'pdf-render-full') ? pdf.PDF_FULL_OCR_INPUT_BUDGET : pdf.PDF_SEARCH_INPUT_BUDGET) : 65536);
   if (raster && selector.length === 2) {
     const page = Number(selector[0]);
@@ -73,6 +74,9 @@ function main([kind, ...selector]) {
       limitations.push('queries:' + createHash('sha256').update(query).digest('hex'),
                        'matched:' + result.matchedPhrase);
     }
+  } else if (counting) {
+    const count = pdf.countPdfPages(boundedRead('pdf.wasm', 8 * 1024 * 1024), document);
+    rows = [{location: 'document:pages', text: String(count), kind: 'text'}];
   } else if (kind === 'pdf' && selector.length === 1) {
     const result = pdf.readPdfPage(boundedRead('pdf.wasm', 8 * 1024 * 1024), document, Number(selector[0]));
     rows = [{location: 'page:' + result.page, text: result.text, kind: 'text'}];

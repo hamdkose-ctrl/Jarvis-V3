@@ -100,7 +100,7 @@ def _preflight(raw, suffix):
 
 def render_office(lab, suffix, raw):
     _preflight(raw, suffix)
-    import pypdfium2
+    from wasm_preview_session import office_pdf_page_count
 
     executable = _engine(lab)
     with TemporaryDirectory(prefix="office-", dir=lab) as directory:
@@ -123,7 +123,5 @@ def render_office(lab, suffix, raw):
             payload = output.read(OFFICE_PDF_MAX_BYTES + 1)
         if not 16 <= len(payload) <= OFFICE_PDF_MAX_BYTES or source.read_bytes() != raw:
             raise FileObservationError("office_pdf_output_invalid")
-        with pypdfium2.PdfDocument(payload) as pdf:
-            if not 1 <= len(pdf) <= 200:
-                raise FileObservationError("office_pdf_pages_invalid")
+        office_pdf_page_count(lab, payload)
         return payload

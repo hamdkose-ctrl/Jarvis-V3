@@ -236,7 +236,11 @@ function searchPdfText(moduleBytes, input, query, full = false) {
     }, full);
 }
 
-module.exports = {readPdfPage, renderPdfPage, searchPdfText, PDF_SEARCH_INPUT_BUDGET, PDF_FULL_OCR_INPUT_BUDGET};
+function countPdfPages(moduleBytes, input) {
+    return withPdf(moduleBytes, input, PDF_SEARCH_INPUT_BUDGET, (_e, _doc, count) => count);
+}
+
+module.exports = {readPdfPage, renderPdfPage, searchPdfText, countPdfPages, PDF_SEARCH_INPUT_BUDGET, PDF_FULL_OCR_INPUT_BUDGET};
 
 function pdf(){
  const objs=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << /Font << /F1 5 0 R >> >> /Contents 7 0 R >>','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
