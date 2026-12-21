@@ -51,9 +51,11 @@ class FileDocumentTests(unittest.TestCase):
         def search(raw, query):
             name = raw.decode("ascii")
             calls.append((name, query))
+            self.assertIsInstance(query, tuple)
             value = docs[name]
-            rows = (SourceValue("page:2", value, "text"),) if query in value.lower() else ()
-            return PdfTextMatches(rows, 2, 0, False)
+            index = next((i for i, phrase in enumerate(query) if phrase in value.lower()), None)
+            rows = (SourceValue("page:2", value, "text"),) if index is not None else ()
+            return index if index is not None else 0, PdfTextMatches(rows, 2, 0, False)
 
         query = "kablo ge\u00e7i\u015finde yang\u0131n durdurucu"
         approved = ("intumescent mastic", "firestop sealant")
@@ -67,7 +69,7 @@ class FileDocumentTests(unittest.TestCase):
         self.assertNotIn("c.pdf", result)
         self.assertEqual(len(selected.entries), 2)
         self.assertIn("cable openings", read_document_preview(selected.entries[0]))
-        self.assertLessEqual(len(calls), 9)
+        self.assertEqual(len(calls), 3)
         for suffix, terms in ((".txt", approved), (".pdf", ("dup", "DUP")),
                               (".pdf", ("a", "b", "c"))):
             with self.subTest(suffix=suffix, terms=terms), self.assertRaises(FileObservationError):

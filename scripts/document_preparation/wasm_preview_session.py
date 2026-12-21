@@ -52,7 +52,7 @@ def _verified_module(root, kind):
     return module
 
 
-READER_BUNDLE_SHA256 = "3811246e09f501ffb1e26586768c0c06af2481a429c84d94725c0b0395b028b9"
+READER_BUNDLE_SHA256 = "a46ea92c7dd5e307aa086cdb123fed3f58be1c375f9b223415811ec287a41273"
 READER_BOOTSTRAP = r"""
 const fs = require('node:fs'), crypto = require('node:crypto'), vm = require('node:vm');
 if (!process.permission || process.permission.has('net')) process.exit(21);
@@ -123,8 +123,10 @@ def _preview_reader(node, assets, kind, data, *, query=None, appcontainer_profil
                 readable += (query_file,)
             identity = digest(data)
 
-            def read(selector, *, full=False, raster=False):
+            def read(selector, *, full=False, raster=False, alternatives=False):
                 mode = ("pdf-full-ocr" if full else "pdf-search") if query is not None else kind
+                if alternatives:
+                    mode = "pdf-alternatives"
                 receipt = root / "preview.json"
                 outputs = (receipt,)
                 if raster:
@@ -229,6 +231,39 @@ def pdf_search_rows(node, assets, data, query, *, full=False, appcontainer_profi
         raise FileObservationError("invalid_preview_input")
     return _preview_rows(node, assets, "pdf", data, (), query=pdf_search_query_bytes(query), full=full,
                          appcontainer_profile=appcontainer_profile, approved_root=approved_root)
+
+
+def pdf_search_alternatives_bytes(phrases):
+    if type(phrases) not in (tuple, list) or not 2 <= len(phrases) <= 3:
+        raise FileObservationError("invalid_pdf_search_alternatives")
+    canonical = tuple(pdf_search_query_bytes(phrase).decode("utf-8") for phrase in phrases)
+    if len(set(canonical)) != len(canonical):
+        raise FileObservationError("invalid_pdf_search_alternatives")
+    return json.dumps(canonical, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def pdf_search_alternatives_rows(node, assets, data, phrases, *, appcontainer_profile, approved_root):
+    node, assets = _fixture_runtime(node, assets)
+    if type(data) is not bytes or not 1 <= len(data) <= PDF_SEARCH_INPUT_BUDGET:
+        raise FileObservationError("invalid_preview_input")
+    query = pdf_search_alternatives_bytes(phrases)
+    with _preview_reader(node, assets, "pdf", data, query=query, appcontainer_profile=appcontainer_profile,
+                         approved_root=approved_root) as (read, _, _):
+        return read((), alternatives=True)
+
+
+def parse_pdf_alternatives_result(rows, flags, phrases):
+    encoded = pdf_search_alternatives_bytes(phrases)
+    if (len(flags) not in (5, 6) or flags[-2] != "queries:" + digest(encoded)
+            or not re.fullmatch(r"matched:[0-2]", flags[-1])):
+        raise FileObservationError("preview_source_mismatch")
+    index = int(flags[-1][-1])
+    if not 0 <= index < len(phrases) or (not rows and index != 0):
+        raise FileObservationError("preview_source_mismatch")
+    result = parse_pdf_search_result(rows, flags[:-2], phrases[index])
+    if any(not row.location.removeprefix("page:").isdigit() for row in result.matches):
+        raise FileObservationError("preview_source_mismatch")
+    return index, result
 
 
 def pdf_ocr_candidate_pages(flags, result):

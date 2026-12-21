@@ -253,7 +253,7 @@ class FolderContentSearch:
     suffix: str | None = None
     modified_from: date | None = None
     modified_to: date | None = None
-    pdf_search: Callable[[bytes, str], PdfTextMatches] | None = field(default=None, repr=False)
+    pdf_search: Callable[[bytes, str | tuple[str, ...]], PdfTextMatches | tuple[int, PdfTextMatches]] | None = field(default=None, repr=False)
     alternative_phrases: tuple[str, ...] = field(default=(), repr=False)
     entries: tuple[ListedFile, ...] = field(default=(), init=False, repr=False)
 
@@ -371,25 +371,27 @@ def _find_listed_pdf(selection, query, search, *, expected_digest=None, alternat
     digest = sha256(raw).hexdigest()
     if expected_digest is not None and digest != expected_digest:
         raise FileObservationError("selection_changed")
-    first, page_count, unread_pages = None, None, 0
-    for phrase in (query, *alternatives):
-        current = checked_pdf_text_matches(search(raw, phrase), phrase)
-        if page_count is not None and current.page_count != page_count:
+    phrase = query
+    if alternatives:
+        phrases = (query, *alternatives)
+        response = search(raw, phrases)
+        if (type(response) is not tuple or len(response) != 2 or type(response[0]) is not int
+                or not 0 <= response[0] < len(phrases)):
             raise FileObservationError("invalid_folder_pdf_result")
-        page_count = current.page_count
-        unread_pages = max(unread_pages, current.unsearched_pages)
-        rows = current.matches
-        if expected_digest is not None:
-            # The shortened fallback is allowed only as a complete word.
-            term = re.compile(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)")
-            rows = tuple(row for row in rows if term.search(local_search_key(row.text)))
-        if rows:
-            first = rows[0]
-            break
+        index, value = response
+        phrase = phrases[index]
+    else:
+        value = search(raw, query)
+    result = checked_pdf_text_matches(value, phrase)
     if _read_listed_pdf(selection) != raw:
         raise FileObservationError("selection_changed")
+    rows = result.matches
+    if expected_digest is not None:
+        term = re.compile(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)")
+        rows = tuple(row for row in rows if term.search(local_search_key(row.text)))
+    first = rows[0] if rows else None
     match = PdfMatch(int(first.location[5:]), first.text, digest) if first else None
-    return match, unread_pages, page_count, digest, phrase
+    return match, result.unsearched_pages, result.page_count, digest, phrase
 
 
 def read_folder_search(request):

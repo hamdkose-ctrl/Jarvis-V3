@@ -38,7 +38,8 @@ function main([kind, ...selector]) {
     throw Error('restricted_preview_runtime_required');
   }
   const full = kind === 'pdf-full-ocr';
-  const searching = full || kind === 'pdf-search';
+  const alternatives = kind === 'pdf-alternatives';
+  const searching = full || alternatives || kind === 'pdf-search';
   const raster = kind === 'pdf-render' || kind === 'pdf-render-full';
   const pdf = (kind === 'pdf' || searching || raster) ? require('./probe_pdfium_wasm.cjs') : null;
   const document = boundedRead('input.bin', searching || raster
@@ -57,14 +58,21 @@ function main([kind, ...selector]) {
   let rows;
   const limitations = [];
   if (searching && selector.length === 0) {
-    const query = boundedRead('query.txt', 640);
-    const result = pdf.searchPdfText(boundedRead('pdf.wasm', 8 * 1024 * 1024), document,
-      new TextDecoder('utf-8', {fatal: true}).decode(query), full);
+    const query = boundedRead('query.txt', alternatives ? 2000 : 640);
+    const decoded = new TextDecoder('utf-8', {fatal: true}).decode(query);
+    const phrases = alternatives ? JSON.parse(decoded) : decoded;
+    if (alternatives && !Array.isArray(phrases)) throw Error('invalid_pdf_search_alternatives');
+    const result = pdf.searchPdfText(boundedRead('pdf.wasm', 8 * 1024 * 1024), document, phrases, full);
     rows = result.matches;
-    limitations.push('query:' + createHash('sha256').update(query).digest('hex'),
+    const chosen = alternatives ? phrases[result.matchedPhrase] : query;
+    limitations.push('query:' + createHash('sha256').update(chosen).digest('hex'),
       'pages:' + result.pageCount, 'unsearched:' + result.unsearchedPages);
     if (result.moreMatches) limitations.push('more_matches');
     if (result.ocrCandidates.length) limitations.push('ocr_candidates:' + result.ocrCandidates.join(','));
+    if (alternatives) {
+      limitations.push('queries:' + createHash('sha256').update(query).digest('hex'),
+                       'matched:' + result.matchedPhrase);
+    }
   } else if (kind === 'pdf' && selector.length === 1) {
     const result = pdf.readPdfPage(boundedRead('pdf.wasm', 8 * 1024 * 1024), document, Number(selector[0]));
     rows = [{location: 'page:' + result.page, text: result.text, kind: 'text'}];

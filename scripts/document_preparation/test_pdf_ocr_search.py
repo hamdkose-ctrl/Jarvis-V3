@@ -95,3 +95,21 @@ class PdfOcrSearchTests(unittest.TestCase):
         self.assertEqual(fixture_input_budget(".pdf", {"query": "madde", "full_ocr": True}), 16 * 1024**2)
         with self.assertRaises(FileObservationError):
             fixture_input_budget(".pdf", {"query": "madde", "full_ocr": 1})
+
+
+    def test_multi_phrase_receipt_binds_all_terms_and_the_winning_term(self):
+        from sandbox_preview_bridge import fixture_input_budget
+        from wasm_preview_session import parse_pdf_alternatives_result, pdf_search_alternatives_bytes
+
+        phrases = ("yangin durdurucu", "firestop sealant", "intumescent mastic")
+        group = "queries:" + digest(pdf_search_alternatives_bytes(phrases))
+        chosen = "query:" + digest(b"firestop sealant")
+        rows = [{"location": "page:2", "kind": "text", "text": "Use firestop sealant."}]
+        flags = [chosen, "pages:3", "unsearched:0", group, "matched:1"]
+        self.assertEqual(parse_pdf_alternatives_result(rows, flags, phrases)[0], 1)
+        self.assertEqual(fixture_input_budget(".pdf", {"query": list(phrases), "native_only": True}), 2 * 1024**2)
+        for invalid in ([*flags[:-1], "matched:2"], [*flags[:3], "queries:unbound", "matched:1"]):
+            with self.assertRaises(FileObservationError):
+                parse_pdf_alternatives_result(rows, invalid, phrases)
+        with self.assertRaises(FileObservationError):
+            fixture_input_budget(".pdf", {"query": list(phrases), "full_ocr": True})

@@ -129,6 +129,9 @@ def parse_search_receipt(raw, data, nonce, query):
                                   value_budget=12, character_budget=8192, allow_empty=True)
     if flags[:2] != [PROOF, nonce]:
         raise FileObservationError("sandbox_receipt_unbound")
+    if isinstance(query, (list, tuple)):
+        from wasm_preview_session import parse_pdf_alternatives_result
+        return parse_pdf_alternatives_result(rows, flags[2:], query)
     return parse_pdf_search_result(rows, flags[2:], query)
 
 
@@ -223,7 +226,13 @@ def fixture_input_budget(suffix, coordinates):
     if (suffix != ".pdf" or set(coordinates) not in ({"query"}, {"query", "full_ocr"}, {"query", "native_only"})
             or any(coordinates[key] is not True for key in ("full_ocr", "native_only") if key in coordinates)):
         raise FileObservationError("invalid_pdf_search_target")
-    pdf_search_query_bytes(coordinates["query"])
+    if isinstance(coordinates["query"], (tuple, list)):
+        if coordinates.get("native_only") is not True:
+            raise FileObservationError("invalid_pdf_search_target")
+        from wasm_preview_session import pdf_search_alternatives_bytes
+        pdf_search_alternatives_bytes(coordinates["query"])
+    else:
+        pdf_search_query_bytes(coordinates["query"])
     return PDF_FULL_OCR_INPUT_BUDGET if coordinates.get('full_ocr') is True else PDF_SEARCH_INPUT_BUDGET
 
 
@@ -523,6 +532,11 @@ def guest(nonce):
     if use_openpyxl:
         values, _ = _workbook_cells(lab, data)
         rows, flags = _selected_workbook_cell(values, selector), []
+    elif isinstance(selector.get("query"), list):
+        from wasm_preview_session import pdf_search_alternatives_rows
+        rows, flags = pdf_search_alternatives_rows(
+            node, lab / "assets", data, selector["query"],
+            appcontainer_profile="Jarvis.Readers.Fixture", approved_root=lab / "approved")
     elif "query" in selector:
         rows, flags = pdf_search_rows(node, lab / "assets", data, selector["query"],
                                       full=selector.get("full_ocr") is True,

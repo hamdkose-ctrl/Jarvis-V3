@@ -191,44 +191,48 @@ function* matchingLines(lines, needle) {
 }
 
 function searchPdfText(moduleBytes, input, query, full = false) {
-    if (typeof query !== 'string' || query.trim() !== query || Array.from(query).length > 160 ||
-        !query || /[\p{C}\p{Zl}\p{Zp}]/u.test(query)) throw Error('invalid_pdf_search_query');
-    const needle = searchKey(query);
+    const terms = Array.isArray(query) ? query : [query];
+    if (!terms.length || terms.length > 3 || (Array.isArray(query) && (terms.length < 2 || full)) ||
+        terms.some(q => typeof q !== 'string' || q.trim() !== q || Array.from(q).length > 160 ||
+                       !q || /[\p{C}\p{Zl}\p{Zp}]/u.test(q))) throw Error('invalid_pdf_search_query');
+    const needles = terms.map(searchKey);
+    if (new Set(needles).size !== needles.length) throw Error('duplicate_pdf_search_query');
     return withPdf(moduleBytes, input, full === true ? PDF_FULL_OCR_INPUT_BUDGET : PDF_SEARCH_INPUT_BUDGET, (e, doc, pageCount) => {
         if (pageCount > 200) throw Error('pdf_search_page_budget_exceeded');
-        const matches = [];
-        let unsearchedPages = 0;
+        const results = needles.map(needle => ({needle, matches: [], unsearchedPages: 0, moreMatches: false}));
         const ocrCandidates = [];
-        let moreMatches = false;
         for (let page = 1; page <= pageCount; page++) {
             const text = readPage(e, doc, page, 16384);
             if (!text || !text.trim()) {
-                if (text !== null) ocrCandidates.push(page);
-                unsearchedPages++;
+                if (text !== null && terms.length === 1) ocrCandidates.push(page);
+                for (const result of results) result.unsearchedPages++;
                 continue;
             }
-            let hitWithoutExcerpt = false;
-            let matched = false;
             const lines = text.split(/\r\n|[\r\n\u2028\u2029]/u).map(line => line.trim());
-            for (const {line, at} of matchingLines(lines, needle)) {
-                // Preserve the extracted wording. A matched line break is displayed as a space.
-                let start = Math.max(0, at - 32);
-                let end = Math.min(line.length, start + 240);
-                if (/[\uDC00-\uDFFF]/u.test(line.charAt(start))) start--;
-                if (/[\uD800-\uDBFF]/u.test(line.charAt(end - 1))) end++;
-                const excerpt = line.slice(start, end).trim();
-                if (!searchKey(excerpt).includes(needle) || /[\p{C}]/u.test(excerpt)) {
-                    hitWithoutExcerpt = true;
-                    continue;
+            for (const result of results) {
+                let hitWithoutExcerpt = false;
+                let matched = false;
+                for (const {line, at} of matchingLines(lines, result.needle)) {
+                    let start = Math.max(0, at - 32);
+                    let end = Math.min(line.length, at + 240);
+                    if (/[\uDC00-\uDFFF]/u.test(line.charAt(start))) start--;
+                    if (/[\uD800-\uDBFF]/u.test(line.charAt(end - 1))) end++;
+                    const excerpt = line.slice(start, end).trim();
+                    if (!searchKey(excerpt).includes(result.needle) || /[\p{C}]/u.test(excerpt)) {
+                        hitWithoutExcerpt = true;
+                        continue;
+                    }
+                    if (result.matches.length === 12) result.moreMatches = true;
+                    else result.matches.push({location: 'page:' + page, kind: 'text', text: excerpt});
+                    matched = true;
+                    break;
                 }
-                if (matches.length === 12) moreMatches = true;
-                else matches.push({location: 'page:' + page, kind: 'text', text: excerpt});
-                matched = true;
-                break;
+                if (hitWithoutExcerpt && !matched) result.unsearchedPages++;
             }
-            if (hitWithoutExcerpt && !matched) unsearchedPages++;
         }
-        return {matches, pageCount, unsearchedPages, moreMatches, ocrCandidates};
+        const matchedPhrase = Math.max(0, results.findIndex(result => result.matches.length));
+        const {matches, unsearchedPages, moreMatches} = results[matchedPhrase];
+        return {matches, pageCount, unsearchedPages, moreMatches, ocrCandidates, matchedPhrase};
     }, full);
 }
 

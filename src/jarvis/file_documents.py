@@ -155,7 +155,7 @@ class LocalStructuredPreview:
     decode: Callable[[str, bytes], tuple[SourceValue, ...]]
     pdf_search: Callable[[SelectedFile, str], str] | None = None
     pdf_full_search: Callable[[SelectedFile, str, Callable[[], bool], Callable[[int, int], None]], str] | None = None
-    pdf_folder_search: Callable[[bytes, str], PdfTextMatches] | None = None
+    pdf_folder_search: Callable[[bytes, str | tuple[str, ...]], PdfTextMatches | tuple[int, PdfTextMatches]] | None = None
 
     def supports(self, path):
         return Path(path).suffix.casefold() in (".pdf", ".xlsx")
