@@ -21,7 +21,7 @@ from codec_protocol import (digest, encode_response, decode_response,
 from windows_job_probe import run_job
 from probe_staging import staging_directory, isolation_root, read_staged_input
 from jarvis.file_documents import select_file, read_selected_bytes
-from jarvis.document_conversion import EXPORT_MAX_BYTES, PDF_PNG_SOURCE_MAX_BYTES
+from jarvis.document_conversion import PDF_PNG_SOURCE_MAX_BYTES
 from jarvis.structured_documents import StructuredLimits, decode_structured
 from jarvis.pdf_raster import PageRaster, render_pdf_bytes
 
@@ -30,22 +30,6 @@ _SUFFIXES = (".pdf", ".docx", ".xlsx")
 
 def child(root):
     request = json.loads((root / "request.json").read_text(encoding="utf-8"))
-    if request.get("operation") in ("pdf-docx", "pdf-table"):
-        from pdf_editable_docx_codec import convert_pdf_editable_docx, convert_pdf_table_xlsx
-
-        if request["suffix"] != ".pdf" or not 1 <= request["input_bytes"] <= PDF_PNG_SOURCE_MAX_BYTES:
-            raise ProbeProtocolError("invalid_document_format")
-        raw = read_staged_input(root, "input.bin", expected_bytes=request["input_bytes"])
-        if digest(raw) != request["source_sha256"]:
-            raise ProbeProtocolError("staged_source_changed")
-        sys.path.insert(0, str(HERE / "docling_site"))
-        table = request.get("table")
-        if request["operation"] == "pdf-table":
-            os.environ["OPENBLAS_NUM_THREADS"] = "1"
-        payload = convert_pdf_table_xlsx(raw, *table) if request["operation"] == "pdf-table" else convert_pdf_editable_docx(raw)
-        with (root / "result.bin").open("xb") as stream:
-            stream.write(payload)
-        return
     if request.get("operation") == "raster":
         if request["suffix"] != ".pdf":
             raise ProbeProtocolError("invalid_document_format")
@@ -126,23 +110,6 @@ def probe_raster(selection, *, page, dpi, input_budget, pixel_budget, png_budget
         if read_selected_bytes(selection, byte_budget=input_budget) != raw:
             raise ProbeProtocolError("original_source_changed")
         return PageRaster(selection, identity, page, width, height, png)
-
-
-def probe_pdf_export(raw, *, appcontainer_profile, approved_root, table=None):
-    if not appcontainer_profile or approved_root is None or sys.platform != "win32":
-        raise ProbeProtocolError("pdf_docx_isolation_required")
-    if type(raw) is not bytes or not 1 <= len(raw) <= PDF_PNG_SOURCE_MAX_BYTES:
-        raise ProbeProtocolError("invalid_pdf_docx_input")
-    isolation_root(appcontainer_profile, approved_root)
-    with staging_directory(appcontainer_profile, approved_root) as root:
-        (root / "input.bin").write_bytes(raw)
-        request = {"operation": "pdf-docx", "suffix": ".pdf", "input_bytes": len(raw), "source_sha256": digest(raw)}
-        if table is not None:
-            request.update(operation="pdf-table", table=table)
-        (root / "request.json").write_text(json.dumps(request), encoding="ascii")
-        _launch_child(root, memory_bytes=512 * 1024 * 1024, timeout_ms=6000,
-                      appcontainer_profile=appcontainer_profile)
-        return read_selected_bytes(select_file(root / "result.bin"), byte_budget=EXPORT_MAX_BYTES)
 
 
 def probe(path, *, limits, input_budget, output_budget, memory_bytes, timeout_ms,

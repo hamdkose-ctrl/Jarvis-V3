@@ -330,6 +330,19 @@ download or install the library. The guest decodes bounded PNG/JPEG using the
 fixed browser bundle, emits a single image-only PDF, and reopens it in the
 existing isolated PDF reader. Animated PNG and PNG with EXIF are not accepted.
 
+
+### Editable PDF exports
+
+Stage docx.js 9.18.0's official npm `package/dist/index.umd.cjs` as
+`docx-writer.umd.cjs` and its `package/LICENSE` as `docx-writer-LICENSE.txt`
+alongside the verified wheelhouse files. The builder checks the pinned hashes.
+The existing bounded PDFium WASM reader returns source-bound glyph and line
+positions; OpenPyXL writes the explicitly requested ruled table and docx.js
+reconstructs paragraphs and ruled tables in editable order. The guest checks
+the generated document by reopening it. Encrypted PDFs, ambiguous or broken
+grids, merged/multiline cells, unsupported geometry, rotation, unreadable text,
+and text alongside a table are refused rather than estimated.
+
 ### Optional Office PDF conversion
 
 In a separately provisioned test profile, standard desktop startup checks

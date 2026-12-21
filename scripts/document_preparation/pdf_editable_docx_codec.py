@@ -1,116 +1,169 @@
-"""Bounded PDF reconstruction and table export, inside the offline document guest."""
-
-from collections import Counter
+"""Rebuild bounded PDF text and strictly ruled grids inside the offline guest."""
+from bisect import bisect_right
 from io import BytesIO
+import json
+from math import isfinite
+from pathlib import Path
+import sys
+from unicodedata import bidirectional
+from xml.etree.ElementTree import fromstring
+from zipfile import ZipFile
+
+from codec_protocol import digest
+from jarvis.document_conversion import EXPORT_MAX_BYTES
+from jarvis.file_documents import FileObservationError, read_selected_bytes
+from jarvis.structured_documents import StructuredLimits, _office_preflight
+from jarvis.windows_file_effects import observe_read_candidate
+from probe_staging import staging_directory
+from wasm_preview_session import pdf_export_geometry
+from windows_job_probe import run_job
+
+W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+WRITER = "docx-writer.umd.cjs"
+WRITER_BYTES = 1128766
+WRITER_SHA = 'af80b93f11eee01e4bca5b0e26b4762979b10bd4ded30f65d347e32450346035'
+WORD_WRITER = "\nconst fs=require('node:fs'),vm=require('node:vm'),crypto=require('node:crypto');\nif (!process.permission || process.permission.has('net')) throw Error('isolation');\n(async()=>{\n const bytes=fs.readFileSync('docx-writer.umd.cjs');\n if(bytes.length!==1128766||crypto.createHash('sha256').update(bytes).digest('hex')!==process.argv[1])\n    throw Error('writer identity');\n const holder={exports:{}};\n vm.compileFunction(bytes.toString('utf8'),['module','exports','require'])(\n    holder,holder.exports,()=>{throw Error('external imports prohibited')});\n const {Document,Paragraph,PageBreak,Table,TableRow,TableCell,Packer}=holder.exports;\n const blocks=JSON.parse(fs.readFileSync('layout.json','utf8'));\n const children=blocks.map(([kind,value])=>{\n   if(kind==='paragraph') return new Paragraph(value);\n   if(kind==='break') return new Paragraph({children:[new PageBreak()]});\n   if(kind!=='table') throw Error('unknown word block');\n   return new Table({rows:value.map(row=>new TableRow({children:row.map(cell=>\n      new TableCell({children:[new Paragraph(cell)]}))}))});\n });\n const doc=await Packer.toBuffer(new Document({sections:[{children}]}));\n if(!doc.length||doc.length>131072) throw Error('word budget');\n fs.writeFileSync('result.docx',doc,{flag:'wx'});\n})().catch(()=>{process.exitCode=1});\n"
+
+def grid_for_page(page, include_boxes=False):
+    chars = _glyphs(page)
+    segments=[]
+    for path in page["objects"]:
+        if path["type"]!=2 or path["fill"] or not path["stroke"]:
+            raise ValueError("unrepresented graphics")
+        prev=first=None
+        path_lines=[]
+        for mode,x,y,close in path["points"]:
+            if mode==2:
+                prev=first=(x,y)
+                if close: raise ValueError("unsupported closed move")
+                continue
+            if mode!=0 or prev is None:
+                raise ValueError("unsupported path segment")
+            for dest in ([(x,y),first] if close else [(x,y)]):
+                u,v=prev; a,b=dest
+                if abs(b-v)<.01 and abs(a-u)>1:
+                    path_lines.append(("h",round(v,1),round(min(a,u),1),round(max(a,u),1)))
+                elif abs(a-u)<.01 and abs(b-v)>1:
+                    path_lines.append(("v",round(u,1),round(min(b,v),1),round(max(b,v),1)))
+                elif prev != dest:
+                    raise ValueError("unrepresented graphics")
+                prev=dest
+        else:
+            segments.extend(path_lines)
+    segments=sorted(set(segments))
+    if len(segments)>1200: raise ValueError("path budget")
+    parent=list(range(len(segments)))
+    def root(i):
+        while parent[i]!=i:
+            parent[i]=parent[parent[i]];i=parent[i]
+        return i
+    for i,(direction,y,x0,x1) in enumerate(segments):
+        if direction!="h":continue
+        for j,(d,x,y0,y1) in enumerate(segments):
+            if d=="v" and x0<=x<=x1 and y0<=y<=y1:
+                parent[root(i)]=root(j)
+    components={}
+    for i,line in enumerate(segments):components.setdefault(root(i),[]).append(line)
+    out=[]
+    for line_set in components.values():
+        horizontal={y:(x0,x1) for direction,y,x0,x1 in line_set if direction=="h"}
+        vertical={x:(y0,y1) for direction,x,y0,y1 in line_set if direction=="v"}
+        xs,ys=sorted(vertical),sorted(horizontal)
+        if not (3<=len(xs)<=33 and 3<=len(ys)<=101 and len(xs)+len(ys)==len(line_set)):
+            raise ValueError("ambiguous grid")
+        if (not all(extent==(xs[0],xs[-1]) for extent in horizontal.values())
+                or not all(extent==(ys[0],ys[-1]) for extent in vertical.values())):
+            raise ValueError("broken grid")
+        if any(max(left,xs[0]) < min(right,xs[-1]) and max(low,ys[0]) < min(high,ys[-1])
+               for (high,left,low,right),_ in out):
+            raise ValueError("overlapping grids")
+        cells=[[[] for _ in xs[1:]] for _ in ys[1:]]
+        for c,left,right,bottom,top,base in chars:
+            x,y=(left+right)/2,(bottom+top)/2
+            if not (xs[0]<=x<xs[-1] and ys[0]<=y<ys[-1]):
+                if not c.isspace() and max(left,xs[0])<min(right,xs[-1]) and max(bottom,ys[0])<min(top,ys[-1]):
+                    raise ValueError("glyph crosses the table boundary")
+                continue
+            col=bisect_right(xs,x)-1
+            row=bisect_right(ys,y)-1
+            if not c.isspace() and not (xs[col]<=left<=right<=xs[col+1] and ys[row]<=bottom<=top<=ys[row+1]):
+                raise ValueError("glyph crosses a table boundary")
+            cells[row][col].append((c,left,right,bottom,top,base))
+        result=tuple(tuple(_cell_text(cell) for cell in row) for row in reversed(cells))
+        if not any(any(row) for row in result):
+            raise ValueError("empty ruled grid")
+        out.append(((ys[-1],xs[0],ys[0],xs[-1]),result))
+    if len(out)>16: raise ValueError("table count budget")
+    ordered=sorted(out,key=lambda q:(-q[0][0],q[0][1]))
+    return ordered if include_boxes else [result for _,result in ordered]
 
 
-def _characters(text):
-    return Counter(char for char in text if not char.isspace())
+def _glyphs(page):
+    glyphs=page["chars"]
+    if page["rot"] or not 1<=len(glyphs)<=6000 or len(page["objects"])>1200:
+        raise ValueError("unsupported PDF page")
+    for c,left,right,low,high,base in glyphs:
+        if (len(c)!=1 or not c.isprintable() or bidirectional(c) in ("R","AL","AN")
+                or not all(type(x) in (int,float) and isfinite(x) and abs(x)<=100_000
+                           for x in (left,right,low,high,base))
+                or left>right or low>high):
+            raise ValueError("unsupported PDF glyph")
+    return glyphs
 
 
-def _inside(edge, box, slack=2):
-    return (box[0] - slack <= edge["x0"] <= edge["x1"] <= box[2] + slack
-            and box[1] - slack <= edge["top"] <= edge["bottom"] <= box[3] + slack)
+def _lines(glyphs):
+    groups=[]
+    for g in sorted(glyphs,key=lambda g:(-g[5],g[1])):
+        compatible=[row for row in groups if abs(row[0]-g[5])<=1.25]
+        if len(compatible)>1:
+            raise ValueError("ambiguous baselines")
+        if compatible:
+            compatible[0][1].append(g)
+        elif not g[0].isspace():
+            groups.append((g[5],[g]))
+    for y,row in groups:
+        row.sort(key=lambda g:g[1])
+        visible=[g for g in row if not g[0].isspace()]
+        if any(b[1]-a[2]>max(36,3*max(a[4]-a[3],b[4]-b[3])) or a[2]-b[1]>2
+               for a,b in zip(visible,visible[1:])):
+            raise ValueError("ambiguous columns or overprinted glyph")
+        yield y,"".join(g[0] for g in row).strip()
 
 
-def _table_edge(edge, cell):
-    if edge.get("orientation") == "h":
-        return (any(abs(edge["top"] - y) <= 2 for y in (cell[1], cell[3]))
-                and min(edge["x1"], cell[2]) > max(edge["x0"], cell[0]))
-    if edge.get("orientation") == "v":
-        return (any(abs(edge["x0"] - x) <= 2 for x in (cell[0], cell[2]))
-                and min(edge["bottom"], cell[3]) > max(edge["top"], cell[1]))
-    return False
+def _cell_text(glyphs):
+    values=list(_lines(glyphs))
+    if len(values)>1:
+        raise ValueError("multiline cell is ambiguous")
+    return values[0][1] if values else ""
 
 
-def _ruled_tables(page):
-    return sorted(page.find_tables({"vertical_strategy": "lines", "horizontal_strategy": "lines"}),
-                  key=lambda item: (item.bbox[1], item.bbox[0]))
-
-
-def _clear_grid(table):
-    rows = table.extract()
-    if not rows or len(rows) > 100 or not 1 <= len(rows[0]) <= 32 or any(
-            len(row) != len(rows[0]) or any(type(cell) is not str for cell in row) for row in rows):
-        raise ValueError("uncertain table grid")
-    return tuple(tuple(row) for row in rows)
+def _table_grid(page,index):
+    grids=grid_for_page(page)
+    if type(index) is not int or not 1<=index<=len(grids):
+        raise ValueError("unavailable table")
+    return grids[index-1]
 
 
 def _page_blocks(page):
-    if page.images or page.rotation or not page.chars or len(page.chars) > 6000:
-        raise ValueError("image-only, mixed-image or unsupported page")
-    if any(not char.get("upright") for char in page.chars):
-        raise ValueError("unsupported text orientation")
-    if len(page.edges) > 1200:
-        raise ValueError("page geometry limit")
-    tables = _ruled_tables(page)
-    if len(tables) > 12:
-        raise ValueError("table limit")
-    boxes = [table.bbox for table in tables]
-    for i, (x0, y0, x1, y1) in enumerate(boxes):
-        if any(max(x0, a) < min(x1, c) and max(y0, b) < min(y1, d) for a,b,c,d in boxes[:i]):
-            raise ValueError("overlapping tables")
-    if page.curves or any(not any(_inside(edge, table.bbox)
-                                  and any(_table_edge(edge, cell) for cell in table.cells)
-                                  for table in tables)
-                          for edge in page.edges):
-        raise ValueError("unrepresented graphics")
-
-    def outside(element):
-        if element.get("object_type") != "char":
-            return True
-        x = (element["x0"] + element["x1"]) / 2
-        y = (element["top"] + element["bottom"]) / 2
-        return not any(a <= x <= c and b <= y <= d for a,b,c,d in boxes)
-
-    entries = []
-    for line in page.filter(outside).extract_text_lines(return_chars=True):
-        ordered = sorted(line["chars"], key=lambda char: char["x0"])
-        for left,right in zip(ordered, ordered[1:]):
-            if right["x0"] - left["x1"] > max(36, 3 * max(left["size"], right["size"])):
-                raise ValueError("ambiguous columns")
-        if line["text"].strip():
-            entries.append((line["top"], line["x0"], "paragraph", line["text"]))
-    for table in tables:
-        entries.append((table.bbox[1], table.bbox[0], "table", _clear_grid(table)))
-    if not entries:
-        raise ValueError("no editable text")
-    expected = _characters("".join(char["text"] for char in page.chars))
-    found = Counter()
-    for _,_,kind,value in entries:
-        found.update(_characters(value if kind == "paragraph" else "".join(cell for row in value for cell in row)))
-    if found != expected:
-        raise ValueError("source text could not be fully represented")
-    return tuple((kind,value) for _,_,kind,value in sorted(entries,key=lambda item: item[:2]))
+    grids=grid_for_page(page,True)
+    def outside(g):
+        x,y=(g[1]+g[2])/2,(g[3]+g[4])/2
+        return not any(left<=x<right and low<=y<high for (high,left,low,right),_ in grids)
+    paragraphs=list(_lines(g for g in _glyphs(page) if outside(g)))
+    if any(low<y<high for y,_ in paragraphs for (high,_,low,_),_ in grids):
+        raise ValueError("ambiguous text alongside table")
+    ordered=[(y,"paragraph",text) for y,text in paragraphs]
+    ordered.extend((box[0],"table",grid) for box,grid in grids)
+    if not ordered or len({y for y,_,_ in ordered})!=len(ordered):
+        raise ValueError("ambiguous page order")
+    return tuple((kind,val) for _,kind,val in sorted(ordered,key=lambda block:-block[0]))
 
 
-def convert_pdf_table_xlsx(data, page, index):
-    """Export only the requested ruled table, retaining source cell text."""
-    if (type(data) is not bytes or not 8 <= len(data) <= 2 * 1024**2 or not data.startswith(b"%PDF-")
-            or type(page) is not int or not 1 <= page <= 100
-            or type(index) is not int or not 1 <= index <= 16):
-        raise ValueError("invalid PDF table selection")
-    import pdfplumber
+def _write_workbook(grid,page,index):
+    sys.path.insert(0,str(Path(__file__).resolve().parent/"docling_site"))
     from openpyxl import Workbook, load_workbook
-
-    with pdfplumber.open(BytesIO(data)) as document:
-        if page > len(document.pages):
-            raise ValueError("PDF table page missing")
-        selected = document.pages[page - 1]
-        if selected.rotation or not 1 <= len(selected.chars) <= 6000 or len(selected.edges) > 1200:
-            raise ValueError("unsupported PDF table page")
-        tables = _ruled_tables(selected)
-        if not index <= len(tables) <= 16:
-            raise ValueError("PDF table missing")
-        table = tables[index - 1]
-        x0, y0, x1, y1 = table.bbox
-        chars = [c for c in selected.chars if x0 <= (c["x0"] + c["x1"]) / 2 <= x1
-                 and y0 <= (c["top"] + c["bottom"]) / 2 <= y1]
-        grid = _clear_grid(table)
-        text = "".join(cell for row in grid for cell in row)
-        if (not chars or any(not c.get("upright") for c in chars) or not text.strip() or len(text) > 30_000
-                or _characters(text) != _characters("".join(c["text"] for c in chars))):
-            raise ValueError("PDF table text could not be fully represented")
+    if sum(len(c) for row in grid for c in row)>30_000:
+        raise ValueError("table text budget")
     out = BytesIO()
     book = Workbook()
     try:
@@ -139,55 +192,64 @@ def convert_pdf_table_xlsx(data, page, index):
     return result
 
 
-def convert_pdf_editable_docx(data):
-    """Rebuild text and clear grids or refuse; never claim visual equivalence."""
-    if type(data) is not bytes or not 8 <= len(data) <= 2*1024**2 or not data.startswith(b"%PDF-"):
-        raise ValueError("invalid PDF")
-    import pdfplumber
-    from docx import Document
-    from docx.table import Table
-    from docx.text.paragraph import Paragraph
-
-    document = Document()
-    blocks = []
-    characters = tables = 0
-    with pdfplumber.open(BytesIO(data)) as source:
-        if not 1 <= len(source.pages) <= 10:
-            raise ValueError("page limit")
-        for number,page in enumerate(source.pages):
-            if number:
-                document.add_page_break()
-                blocks.append(("break", None))
-            for kind,value in _page_blocks(page):
-                blocks.append((kind,value))
-                if kind == "paragraph":
-                    characters += len(value)
-                    document.add_paragraph(value)
-                else:
-                    tables += 1
-                    characters += sum(len(cell) for row in value for cell in row)
-                    t = document.add_table(rows=len(value), cols=len(value[0]))
-                    t.style = "Table Grid"
-                    for r,record in zip(t.rows,value):
-                        for cell,text in zip(r.cells,record):
-                            cell.text = text
-                if characters > 30_000 or tables > 24:
-                    raise ValueError("document budget")
-    output = BytesIO()
-    document.save(output)
-    data = output.getvalue()
-    if not 0 < len(data) <= 128*1024:
-        raise ValueError("output budget")
-    reopened = Document(BytesIO(data))
-    observed = []
-    for block in reopened.iter_inner_content():
-        if isinstance(block, Paragraph):
-            observed.append(("break",None) if block._p.xpath(".//w:br[@w:type='page']")
-                            else ("paragraph",block.text))
-        elif isinstance(block, Table):
-            observed.append(("table",tuple(tuple(cell.text for cell in row.cells) for row in block.rows)))
-        else:
-            raise ValueError("unverified Word block")
-    if observed != blocks or reopened.inline_shapes:
+def _verify_word(data, expected):
+    _office_preflight(data,StructuredLimits(4_000_000,256,1,1,1))
+    with ZipFile(BytesIO(data)) as z:
+        body=fromstring(z.read("word/document.xml")).find(W+"body")
+    if body is None:
+        raise ValueError("Word body unavailable")
+    def text(node):
+        return "".join(t.text or "" for t in node.iter(W+"t"))
+    blocks=[]
+    for node in body:
+        if node.tag==W+"p":
+            value=text(node)
+            page_break=any(br.get(W+"type")=="page" for br in node.iter(W+"br"))
+            blocks.append(("break",None) if page_break and not value else ("paragraph",value))
+        elif node.tag==W+"tbl":
+            blocks.append(("table",tuple(tuple(text(c) for c in row.findall(W+"tc"))
+                                         for row in node.findall(W+"tr"))))
+        elif node.tag!=W+"sectPr":
+            raise ValueError("unknown Word block")
+    if tuple(blocks)!=expected:
         raise ValueError("Word readback differs")
-    return data
+
+
+def _write_word(lab,blocks):
+    library=read_selected_bytes(observe_read_candidate(lab/"assets"/WRITER),byte_budget=WRITER_BYTES)
+    if len(library)!=WRITER_BYTES or digest(library)!=WRITER_SHA:
+        raise FileObservationError("unverified_word_writer")
+    profile="Jarvis.Readers.Fixture"
+    with staging_directory(profile,lab/"approved") as root:
+        lib,layout,out=(root/name for name in (WRITER,"layout.json","result.docx"))
+        lib.write_bytes(library)
+        layout.write_text(json.dumps(blocks,ensure_ascii=False),encoding="utf-8")
+        args=("--permission",*(f"--allow-fs-read={path}" for path in (lib,layout)),
+              f"--allow-fs-write={out}","-e",WORD_WRITER,"--",WRITER_SHA)
+        if run_job(lab/"bin/node.exe",args,cwd=root,memory_bytes=192*1024*1024,timeout_ms=8000,
+                   appcontainer_profile=profile,fresh_environment=True)!=0:
+            raise FileObservationError("word_writer_failed")
+        payload=read_selected_bytes(observe_read_candidate(out),byte_budget=EXPORT_MAX_BYTES)
+    _verify_word(payload,blocks)
+    return payload
+
+
+def convert_pdf_export(lab,data,*,table=None):
+    selected,index=table if table is not None else (0,0)
+    layout=pdf_export_geometry(lab,data,selected)
+    total,pages=layout["total"],layout["pages"]
+    if (type(total) is not int or not 1<=total<=(100 if selected else 10) or type(pages) is not list
+            or [page["page"] for page in pages]!=([selected] if selected else list(range(1,total+1)))):
+        raise ValueError("incomplete PDF layout")
+    if selected:
+        return _write_workbook(_table_grid(pages[0],index),selected,index)
+    blocks=[]
+    for page in pages:
+        if blocks:
+            blocks.append(("break",None))
+        blocks.extend(_page_blocks(page))
+    text_size=sum(len(v) if k=="paragraph" else sum(len(c) for r in v for c in r)
+                  for k,v in blocks if k!="break")
+    if text_size>30_000 or len(blocks)>1024 or sum(k=="table" for k,_ in blocks)>24:
+        raise ValueError("Word reconstruction budget")
+    return _write_word(lab,tuple(blocks))

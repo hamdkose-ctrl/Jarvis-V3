@@ -273,3 +273,60 @@ if (require.main === module) {
     if (!malformedRejected) throw Error('invalid_pdf_accepted');
     console.log(JSON.stringify({...info, matchingText: true, malformedRejected}));
 }
+
+module.exports.geometry = (wasm,input,selected) => withPdf(wasm,input,PDF_SEARCH_INPUT_BUDGET,(e,doc,total) => {
+  if (!Number.isSafeInteger(selected) || selected < 0 || selected > total ||
+      total < 1 || total > (selected ? 100 : 10) || e.FPDF_GetSecurityHandlerRevision(doc) !== -1)
+    throw Error("unsupported_pdf_export_pages");
+  const malloc=e.malloc||e._malloc, free=e.free||e._free;
+  const ptr=malloc(64); if(!ptr) throw Error("scratch");
+  try {
+    const pages=[];
+    for(let page=selected ? selected-1 : 0;page<(selected||total);page++) {
+      const h=e.FPDF_LoadPage(doc,page);
+      if(!h) throw Error("page load");
+      try {
+        const text=e.FPDFText_LoadPage(h);
+        if(!text) throw Error("no text handle");
+        const chars=[];
+        try {
+          const n=e.FPDFText_CountChars(text);
+          if(n<0||n>6000) throw Error("character budget");
+          for(let k=0;k<n;k++) {
+            const c=String.fromCodePoint(e.FPDFText_GetUnicode(text,k));
+            if(c==="\r"||c==="\n") continue;
+            if(!e.FPDFText_GetCharBox(text,k,ptr,ptr+8,ptr+16,ptr+24)) throw Error("char bounds");
+            if (!e.FPDFText_GetCharOrigin(text,k,ptr+32,ptr+40) ||
+                Math.abs(e.FPDFText_GetCharAngle(text,k)) > 0.01)
+              throw Error("unsupported glyph orientation");
+            const v=new DataView(e.memory.buffer);
+            chars.push([c,...[0,8,16,24,40].map(x=>+v.getFloat64(ptr+x,true).toFixed(3))]);
+          }
+        } finally {e.FPDFText_ClosePage(text);}
+        const objects=[], n=e.FPDFPage_CountObjects(h);
+        if(n<0||n>1200) throw Error("object budget");
+        for(let k=0;k<n;k++) {
+          const o=e.FPDFPage_GetObject(h,k), type=e.FPDFPageObj_GetType(o);
+          if(type===1) continue;
+          if(type!==2) { objects.push({type}); continue; }
+          if(!e.FPDFPageObj_GetMatrix(o,ptr)) throw Error("path matrix");
+          const v=new DataView(e.memory.buffer);
+          const matrix=[0,4,8,12,16,20].map(i=>v.getFloat32(ptr+i,true));
+          const m=e.FPDFPath_CountSegments(o); if(m<1||m>64) throw Error("segment budget");
+          const points=[];
+          for(let j=0;j<m;j++) {
+            const seg=e.FPDFPath_GetPathSegment(o,j);
+            if(!seg||!e.FPDFPathSegment_GetPoint(seg,ptr,ptr+4)) throw Error("segment bounds");
+            const x=v.getFloat32(ptr,true), y=v.getFloat32(ptr+4,true), [a,b,c,d,t,u]=matrix;
+            points.push([e.FPDFPathSegment_GetType(seg),+(a*x+c*y+t).toFixed(3),+(b*x+d*y+u).toFixed(3),
+                         !!e.FPDFPathSegment_GetClose(seg)]);
+          }
+          if(!e.FPDFPath_GetDrawMode(o,ptr,ptr+4)) throw Error("draw mode");
+          objects.push({type,fill:v.getInt32(ptr,true),stroke:!!v.getInt32(ptr+4,true),points});
+        }
+        pages.push({page:page+1,rot:e.FPDFPage_GetRotation(h),chars,objects});
+      } finally {e.FPDF_ClosePage(h);}
+    }
+    return {total,pages};
+  } finally {free(ptr);}
+});

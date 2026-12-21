@@ -5,6 +5,10 @@
     "ocr-fixture.zip": "9d1757a2a219141cda428891e07de61d43b2a44cd566a136d64bd7186fb52b6f"
   },
   "word": "e50a710ee61f5f4e8ac5fa6f1a919250a98370ff682e7213d1c0cacd9a2a4cc8",
+  "word_export": {
+    "docx-writer.umd.cjs": "af80b93f11eee01e4bca5b0e26b4762979b10bd4ded30f65d347e32450346035",
+    "docx-writer-LICENSE.txt": "b5b2364c0c95a26b2a2399d7e706a61acac680be1d5b180b00592ee85830bffb"
+  },
   "image": {
     "jimp-browser.mjs": "cb87454cffa89417a4720604e7b5c4406feff79d5910f2d02b9101bf5653061e",
     "jimp-LICENSE.txt": "942eab097945c835cf41abcbf1b9a6659c5d0c3493e60c56796d2e045c219278"

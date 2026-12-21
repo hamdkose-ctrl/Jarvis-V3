@@ -316,7 +316,7 @@ def sandbox_fixture_transport(cli, sandbox_id, inbox, outbox):
                 outcome = _invoke(cli, ["exec", "--id", sandbox_id, "--run-as", "ExistingLogin",
                                         "--command", _guarded_guest_command(nonce)],
                                   timeout=(FULL_OCR_SECONDS + 25 if full else 103 if export_operation == "office_pdf"
-                                           else 32 if "query" in coordinates else 15),
+                                           else 32 if "query" in coordinates or export_operation else 15),
                                   **({"tick": tick} if full else {}))
                 code = outcome.get("ExitCode")
                 if type(code) is int and code == 82:
@@ -582,11 +582,10 @@ def guest(nonce):
             output.write(payload)
         rows, flags = [{"location": meta["suffix"], "text": digest(payload), "kind": "text"}], ["office_pdf"]
     elif "pdf_docx" in selector or "pdf_table" in selector:
-        from probe_codec import probe_pdf_export
+        from pdf_editable_docx_codec import convert_pdf_export
 
         table = selector.get("pdf_table")
-        payload = probe_pdf_export(data, table=table, appcontainer_profile="Jarvis.Readers.Fixture",
-                                   approved_root=lab / "approved")
+        payload = convert_pdf_export(lab, data, table=table)
         with (outbox / (nonce + ".office")).open("xb") as output:
             output.write(payload)
         location = f"page:{table[0]}:table:{table[1]}" if table else "document"

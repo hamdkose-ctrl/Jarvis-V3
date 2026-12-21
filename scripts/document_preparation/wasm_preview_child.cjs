@@ -42,9 +42,17 @@ function main([kind, ...selector]) {
   const searching = full || alternatives || kind === 'pdf-search';
   const raster = kind === 'pdf-render' || kind === 'pdf-render-full';
   const counting = kind === 'pdf' && selector.length === 1 && selector[0] === 'pages';
-  const pdf = (kind === 'pdf' || searching || raster) ? require('./probe_pdfium_wasm.cjs') : null;
-  const document = boundedRead('input.bin', searching || raster || counting
+  const geometry = kind === 'pdf-geometry' && selector.length === 1;
+  const pdf = (kind === 'pdf' || searching || raster || geometry) ? require('./probe_pdfium_wasm.cjs') : null;
+  const document = boundedRead('input.bin', searching || raster || counting || geometry
     ? ((full || kind === 'pdf-render-full') ? pdf.PDF_FULL_OCR_INPUT_BUDGET : pdf.PDF_SEARCH_INPUT_BUDGET) : 65536);
+  if (geometry) {
+    const layout=pdf.geometry(boundedRead('pdf.wasm', 8 * 1024 * 1024),document,Number(selector[0]));
+    const receipt=JSON.stringify({...layout, source_sha256:createHash('sha256').update(document).digest('hex')});
+    if(Buffer.byteLength(receipt,'utf8') > 2*1024*1024) throw Error('pdf_layout_budget');
+    fs.writeFileSync('preview.json',receipt,{encoding:'utf8',flag:'wx'});
+    return;
+  }
   if (raster && selector.length === 2) {
     const page = Number(selector[0]);
     const {width, height, png} = pdf.renderPdfPage(

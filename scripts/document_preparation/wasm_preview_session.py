@@ -52,7 +52,7 @@ def _verified_module(root, kind):
     return module
 
 
-READER_BUNDLE_SHA256 = "98b6250d4c125e26936cdc5fcb68935a6583703676fef55b3af40e92e4e8d9fc"
+READER_BUNDLE_SHA256 = "8f16b5dcb29fad389c62c50d64f6ae21d2ca4a8dc9aa0179a85bc55220761bed"
 READER_BOOTSTRAP = r"""
 const fs = require('node:fs'), crypto = require('node:crypto'), vm = require('node:vm');
 if (!process.permission || process.permission.has('net')) process.exit(21);
@@ -123,10 +123,12 @@ def _preview_reader(node, assets, kind, data, *, query=None, appcontainer_profil
                 readable += (query_file,)
             identity = digest(data)
 
-            def read(selector, *, full=False, raster=False, alternatives=False):
+            def read(selector, *, full=False, raster=False, alternatives=False, geometry=False):
                 mode = ("pdf-full-ocr" if full else "pdf-search") if query is not None else kind
                 if alternatives:
                     mode = "pdf-alternatives"
+                if geometry:
+                    mode = "pdf-geometry"
                 receipt = root / "preview.json"
                 outputs = (receipt,)
                 if raster:
@@ -137,10 +139,16 @@ def _preview_reader(node, assets, kind, data, *, query=None, appcontainer_profil
                         READER_BUNDLE_SHA256, mode, *selector)
                 try:
                     if run_job(node, args, cwd=root, memory_bytes=192 * 1024 * 1024,
-                               timeout_ms=3000, fresh_environment=True,
+                               timeout_ms=7500 if geometry else 3000, fresh_environment=True,
                                appcontainer_profile=appcontainer_profile) != 0:
                         raise FileObservationError("preview_child_failed")
                     output = observe_read_candidate(receipt)
+                    if geometry:
+                        payload = json.loads(read_selected_bytes(output, byte_budget=2 * 1024 * 1024))
+                        if (type(payload) is not dict or set(payload) != {"source_sha256", "pages", "total"}
+                                or payload["source_sha256"] != identity):
+                            raise FileObservationError("preview_source_mismatch")
+                        return payload
                     if raster:
                         evidence = read_selected_bytes(output, byte_budget=4096)
                         png = read_selected_bytes(observe_read_candidate(outputs[1]), byte_budget=PDF_PNG_MAX_BYTES)
@@ -216,6 +224,18 @@ def pdf_ocr_rasters(lab, data, *, full=False):
         yield render
         if read_selected_bytes(selected, byte_budget=budget) != data:
             raise FileObservationError("original_source_changed")
+
+
+def pdf_export_geometry(lab, data, selected):
+    """Collect source-bound glyphs and paths using the existing verified PDF reader."""
+    if (type(data) is not bytes or not 8 <= len(data) <= PDF_SEARCH_INPUT_BUDGET
+            or not data.startswith(b"%PDF-") or type(selected) is not int or not 0 <= selected <= 100):
+        raise FileObservationError("invalid_pdf_export_input")
+    lab = Path(lab)
+    node, assets = _fixture_runtime(lab / "bin/node.exe", lab / "assets")
+    with _preview_reader(node, assets, "pdf", data, appcontainer_profile="Jarvis.Readers.Fixture",
+                         approved_root=lab / "approved") as (read, _, _):
+        return read((str(selected),), geometry=True)
 
 
 def office_pdf_page_count(lab, data):
