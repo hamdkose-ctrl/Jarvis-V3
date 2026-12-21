@@ -12,6 +12,8 @@
 
 ## Aktif kart — 15 Dosya ve belge uzmanı (20 Aralık 2026, yerel aday)
 
+- 21 Aralik, 15.1 PDF aramasinda kisa terim adayi: Canli Gemini dar sentetik olcumunde 6 acik istegin 2'sinde modelin ifadesi birebir tuttu, 2 belirsiz/olumsuz istekte oneri cikmadi. Tam arama sonuc vermezse ayni yetkili ve ilk geciste dogrulanmis PDF'lerde en fazla bir kisaltilmis tam kelime aramasi yapilir. Yalniz aday gosterilir; onay, model, OCR, dosya/guest sinirlari ve degisen dosyanin ret kurali ayni. Bu semantik arama veya kapanis kabulu degil.
+
 - 21 Aralik, 15.1 dogal dilden PDF arama sozu: 04b9313 secili klasor ve kaynak alintisi uzerine, kullanici acikca Gemini onerisi isterse sadece yazdigi sorudan en fazla uc kisa Turkce/Ingilizce aday. Klasor, dosya ve belge icerigi modele gitmez; oneri yetki vermez. Mevcut duzenlenebilir PDF arama seciminden sonra yerel kanit aranir. Ilk kabul: farkli sozcuklu sentetik istek, sadece kullanici sorusunun modele verilmesi, otomatik okuma yok, fiziksel sayfadan alinti; yerel mod / sirlarda model cagrisi yok. Tam semantik indeks ve OCR kapsam disi.
 
 - 21 Aralik, 15.1 secili klasorde PDF icerigi: cd0325f uzerine ilk dilim, mevcut tipli klasor aramasinda acik PDF filtresi. Izole okuyucu ile yalniz metin katmani, en fazla dort PDF ve 8 MiB toplam; fiziksel sayfa ve kaynaga bagli alinti. Alt klasor, otomatik OCR, semantik model ve kalici indeks kapsam disi. Degisen secim alintiyi yeniden acamaz. Once kaynak/formati kapsayan regresyonlar, sonra agsiz Sandbox ve Windows kabul.

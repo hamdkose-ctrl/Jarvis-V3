@@ -104,6 +104,41 @@ class FileDocumentTests(unittest.TestCase):
         with self.assertRaises(FileObservationError):
             read_document_preview(request.entries[0])
 
+    def test_pdf_folder_search_shows_shorter_term_as_candidate_only_after_exact_miss(self):
+        from jarvis.file_changes import read_document_preview, read_folder_search, select_folder_search
+        from jarvis.file_documents import PdfTextMatches, SourceValue
+
+        target = self.make("spec.pdf", b"generated")
+        self.make("decoy.pdf", b"generated-decoy")
+        self.make("ignored.txt", b"firestop")
+        calls = []
+
+        def search(data, query):
+            calls.append((data, query))
+            text = "Use firestop at this opening." if data == b"generated" else "Use firestopping materials."
+            rows = (SourceValue("page:2", text, "text"),) if query == "firestop" else ()
+            return PdfTextMatches(rows, 2, 0, False)
+
+        request = select_folder_search(self.root, "firestop cable penetration", suffix=".pdf", pdf_search=search)
+        report = read_folder_search(request)
+        self.assertEqual([query for _, query in calls],
+                         ["firestop cable penetration"] * 2 + ["firestop"] * 2)
+        self.assertIn("0 e\u015fle\u015fen dosya", report)
+        self.assertIn("firestop", report)
+        self.assertIn("spec.pdf (sayfa 2)", report)
+        self.assertNotIn("Use firestop", report)
+        self.assertNotIn("decoy.pdf", report)
+        self.assertEqual(read_document_preview(request.entries[0]),
+                         "spec.pdf (sayfa 2)\nUse firestop at this opening.")
+        target.write_bytes(b"new revision")
+        with self.assertRaises(FileObservationError):
+            read_document_preview(request.entries[0])
+        calls.clear()
+        request = select_folder_search(self.root, "firestop 15 cm", suffix=".pdf", pdf_search=search)
+        read_folder_search(request)
+        self.assertEqual([query for _, query in calls], ["firestop 15 cm"] * 2)
+        self.assertEqual(request.entries, ())
+
     def test_pdf_folder_search_requires_explicit_filter_and_stops_on_isolation_failure(self):
         from jarvis.file_changes import read_folder_search, select_folder_search
         from jarvis.file_documents import DocumentIsolationUnavailable

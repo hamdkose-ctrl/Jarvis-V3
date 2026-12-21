@@ -11,6 +11,7 @@ from datetime import date, datetime
 from hashlib import sha256
 from pathlib import Path
 from enum import StrEnum
+import re
 import stat
 import sys
 
@@ -323,8 +324,19 @@ def _first_search_span(text, query, *, wrapped):
     return None
 
 
-def _find_listed_pdf(selection, query, search):
+def _pdf_candidate_term(query):
+    # Relax only a short, word-only phrase, never a number or exact notation.
+    words = query.split()
+    if 2 <= len(words) <= 5 and all(word.isalpha() for word in words):
+        return next((word for word in words if 6 <= len(word) <= 32), None)
+    return None
+
+
+def _find_listed_pdf(selection, query, search, *, expected_digest=None):
     raw = _read_listed_pdf(selection)
+    digest = sha256(raw).hexdigest()
+    if expected_digest is not None and digest != expected_digest:
+        raise FileObservationError("selection_changed")
     result = search(raw, query)
     if _read_listed_pdf(selection) != raw:
         raise FileObservationError("selection_changed")
@@ -345,9 +357,15 @@ def _find_listed_pdf(selection, query, search):
         if not page < current <= result.page_count or row.location != f"page:{current}":
             raise FileObservationError("invalid_folder_pdf_result")
         page = current
-    first = result.matches[0] if result.matches else None
-    match = PdfMatch(int(first.location[5:]), first.text, sha256(raw).hexdigest()) if first else None
-    return match, result.unsearched_pages
+    rows = result.matches
+    if expected_digest is not None:
+        # The reader searches substrings. A shortened term is only meaningful
+        # as a complete word: firestop must not match firestopping.
+        term = re.compile(r"(?<!\w)" + re.escape(query) + r"(?!\w)")
+        rows = tuple(row for row in rows if term.search(local_search_key(row.text)))
+    first = rows[0] if rows else None
+    match = PdfMatch(int(first.location[5:]), first.text, digest) if first else None
+    return match, result.unsearched_pages, result.page_count, digest
 
 
 def read_folder_search(request):
@@ -363,6 +381,8 @@ def read_folder_search(request):
     if pdf_mode and not callable(request.pdf_search):
         raise DocumentIsolationUnavailable("folder_pdf_search_unavailable")
     pdf_attempted = unread_pages = 0
+    candidate_term = _pdf_candidate_term(request.query) if pdf_mode else None
+    candidate_files = []
     for file in files:
         if request.suffix is not None and file.path.suffix.casefold() != request.suffix:
             filtered += 1
@@ -384,7 +404,7 @@ def read_folder_search(request):
                 continue
             pdf_attempted += 1
             try:
-                match, unsearched = _find_listed_pdf(selection, request.query, request.pdf_search)
+                match, unsearched, pages, digest = _find_listed_pdf(selection, request.query, request.pdf_search)
             except DocumentIsolationUnavailable:
                 raise
             except FileObservationError as exc:
@@ -397,6 +417,8 @@ def read_folder_search(request):
             if match is not None:
                 entries.append(ListedFile(request.folder, file, match))
                 rows.append(f"{selection.label} (sayfa {match.page})")
+            elif candidate_term is not None and unsearched < pages:
+                candidate_files.append((selection, digest))
             continue
         if not selection.preview_supported or file.size > min(remaining, FOLDER_SEARCH_MAX_FILE_BYTES):
             skipped += 1
@@ -417,15 +439,35 @@ def read_folder_search(request):
             selection = ListedFile(request.folder, file, match)
             entries.append(selection)
             rows.append(f"{selection.label} (satır {span[0]})")
+    exact_count, candidate_skipped = len(rows), 0
+    if not exact_count and candidate_term and candidate_files:
+        for selection, digest in candidate_files:
+            try:
+                match, _, _, _ = _find_listed_pdf(selection, candidate_term, request.pdf_search,
+                                                  expected_digest=digest)
+            except DocumentIsolationUnavailable:
+                raise
+            except FileObservationError as exc:
+                if str(exc) == "selected_folder_changed":
+                    raise
+                candidate_skipped += 1
+                continue
+            if match is not None:
+                entries.append(ListedFile(request.folder, selection.file, match))
+                rows.append(f"Aday: {selection.label} (sayfa {match.page})")
     if select_folder_preview(request.folder.path) != request.folder:
         raise FileObservationError("selected_folder_changed")
-    summary = f"{len(rows)} eşleşen dosya, {read} okunan dosya, {skipped} atlanan öğe."
+    summary = f"{exact_count} eşleşen dosya, {read} okunan dosya, {skipped} atlanan öğe."
     if request.suffix is not None or request.modified_from is not None or request.modified_to is not None:
         summary += f" {filtered} filtre dışı."
     if unread_pages:
         summary += f" {unread_pages} okunamayan PDF sayfas\u0131 (OCR yap\u0131lmad\u0131)."
     if skipped or unread_pages:
         summary += " Tarama eksik; atlanan öğeler için sonuç bilinmiyor."
+    if rows and not exact_count:
+        summary += f' Tam ifade bulunamad\u0131; yaln\u0131z "{candidate_term}" kelimesini i\u00e7eren adaylar:'
+    if candidate_skipped:
+        summary += f" Aday aramas\u0131nda {candidate_skipped} dosya do\u011frulanamad\u0131."
     result = "\n".join((summary, *rows))
     if not valid_folder_preview(result):
         raise FileObservationError("inventory_display_limit_exceeded")
