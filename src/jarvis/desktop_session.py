@@ -143,6 +143,7 @@ class DesktopSession:
         self._confirmation_lock = Lock()
         self._confirmation = None
         self._capture_stop = self._capture_ready = self._capture_thread = None
+        self._pdf_scan_stop = None
         self._capture_priority = None
         self._busy = False
         self._status = ""
@@ -364,6 +365,31 @@ class DesktopSession:
         if reader is None or reader.pdf_search is None or not path or Path(path).suffix.casefold() != ".pdf":
             return False
         return self._submit_document_read(path, READ_SELECTED_TEXT, lambda chosen: reader.select_pdf(chosen, query))
+
+    def _submit_pdf_full_search(self, path, query):
+        reader = self._structured_preview
+        if (self._pdf_scan_stop is not None or reader is None or reader.pdf_full_search is None
+                or not path or Path(path).suffix.casefold() != ".pdf"):
+            return False
+        stop = Event()
+
+        def progress(done, total):
+            self._events.put(("pdf_scan_progress", (stop, done, total)))
+
+        started = self._submit_document_read(
+            path, READ_SELECTED_TEXT,
+            lambda chosen: reader.select_pdf_full(chosen, query, stop.is_set, progress))
+        if started:
+            self._pdf_scan_stop = stop
+            self._status = "Tam tarama hazırlanıyor."
+            self.view.pdf_full_stop.state(["!disabled"])
+        return started
+
+    def _stop_pdf_full_search(self):
+        if self._pdf_scan_stop is not None:
+            self._pdf_scan_stop.set()
+            self._status = "Tarama durduruluyor; mevcut sayfa tamamlanıyor."
+            self.view.pdf_full_stop.state(["disabled"])
 
     def _submit_selected_folder(self, path):
         if not path or self._closed.is_set() or self._busy or self._capture_stop is not None:
@@ -789,6 +815,8 @@ class DesktopSession:
 
     def close(self):
         self._closed.set()
+        if self._pdf_scan_stop is not None:
+            self._pdf_scan_stop.set()
         if self._target_stop is not None:
             self._target_stop.set()
         with self._confirmation_lock:
@@ -830,6 +858,9 @@ class DesktopSession:
                                     any(suffix in (".pdf", ".docx") for suffix in suffixes) else None),
                 search_selected_pdf=(self._submit_pdf_search if reader is not None and reader.pdf_search is not None
                                      and '.pdf' in suffixes else None),
+                full_search_selected_pdf=(self._submit_pdf_full_search if reader is not None and
+                                          reader.pdf_full_search is not None and '.pdf' in suffixes else None),
+                stop_full_pdf_search=self._stop_pdf_full_search,
                 open_saved_notepad=self._open_saved_notepad, preview_last_output=self._preview_last_output,
                 attach_text_file=self._attach_text_file, clear_text_attachment=self._clear_text_attachment,
                 inspect_target=self._inspect_target, confirm_target=self._confirm_target,
@@ -917,8 +948,16 @@ class DesktopSession:
                                 if value is None else "Özet yalnız bu oturumda gösteriliyor.")
                 if value is not None:
                     self._messages.append(Message(Speaker.JARVIS, value))
+        elif code == "pdf_scan_progress":
+            token, done, total = value
+            if token is self._pdf_scan_stop and not token.is_set():
+                self._status = f"Tam tarama: {done}/{total} sayfa okundu."
         elif code in ("selected_file_result", "selected_folder_result"):
             folder = code == "selected_folder_result"
+            if not folder and self._pdf_scan_stop is not None:
+                self._pdf_scan_stop = None
+                if self.view is not None and self.view.pdf_full_stop is not None:
+                    self.view.pdf_full_stop.state(["disabled"])
             self._busy = False
             if not self._closed.is_set():
                 if folder:

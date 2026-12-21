@@ -251,6 +251,7 @@ class ConversationView:
                  worksheet_csv_export: bool = False, pdf_png_export: bool = False,
                  image_pdf_export: bool = False, office_pdf_suffixes: tuple[str, ...] = (), pdf_table_export: bool = False,
                  pdf_docx_export: bool = False, search_selected_pdf=None, summarize_document=None,
+                 full_search_selected_pdf=None, stop_full_pdf_search=None,
                  list_selected_folder: Callable[[str], bool] | None = None,
                  open_saved_notepad: Callable[[], bool] | None = None,
                  preview_last_output: Callable[[], bool] | None = None,
@@ -412,21 +413,31 @@ class ConversationView:
                 self.workbook_draft_button = ttk.Button(documents, text="Excel filtre taslağı", command=ask_workbook_draft)
                 self.workbook_draft_button.pack(side="left", padx=(0, 6))
                 self.workbook_draft_button.state(["disabled"])
-        self.pdf_search = None
+        self.pdf_search = self.pdf_full_search = self.pdf_full_stop = None
         if search_selected_pdf is not None and read_selected_file is not None:
             from tkinter import simpledialog
 
-            def choose_pdf_search():
+            def choose_pdf_search(submit=search_selected_pdf):
                 path = filedialog.askopenfilename(parent=self.frame, title="Aranacak PDF'yi se\u00e7",
                                                  filetypes=[("PDF", "*.pdf")])
                 if path:
                     query = simpledialog.askstring("PDF'de metin ara", "Aranacak metin:", parent=self.frame)
                     if query and query.strip():
-                        search_selected_pdf(path, query)
+                        submit(path, query)
 
             self.pdf_search = ttk.Button(documents, text="PDF'de metin ara", command=choose_pdf_search)
             self.pdf_search.pack(side="left", padx=(0, 6))
             self.pdf_search.state(["disabled"])
+            if full_search_selected_pdf is not None and stop_full_pdf_search is not None:
+                self.pdf_full_search = ttk.Button(
+                    documents, text="PDF tam tarama (OCR)",
+                    command=lambda: choose_pdf_search(full_search_selected_pdf))
+                self.pdf_full_search.pack(side="left", padx=(0, 6))
+                self.pdf_full_search.state(["disabled"])
+                self.pdf_full_stop = ttk.Button(
+                    documents, text="Taramayı durdur", command=stop_full_pdf_search)
+                self.pdf_full_stop.pack(side="left", padx=(0, 6))
+                self.pdf_full_stop.state(["disabled"])
         self.csv_report = self.csv_compare = self.csv_combine = self.workbook_compare = None
         if any(handler is not None for handler in (csv_report, csv_compare, csv_combine, workbook_compare)):
             from tkinter import filedialog, simpledialog
@@ -980,6 +991,8 @@ class ConversationView:
             self.workbook_draft_button.state(availability)
         if self.pdf_search is not None:
             self.pdf_search.state(availability)
+        if self.pdf_full_search is not None:
+            self.pdf_full_search.state(availability)
         if self.rename_file is not None:
             self.rename_file.state(availability)
         if self.move_file is not None:

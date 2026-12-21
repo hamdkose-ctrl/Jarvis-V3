@@ -233,7 +233,7 @@ def lazy_sandbox_fixture_preview(cli, package, *, expected_digest, choose_target
     transport = None
     stack = ExitStack()
 
-    def decode(suffix, data, coordinates, location):
+    def decode(suffix, data, coordinates, location, **options):
         nonlocal attempted, network_refused, transport
         if ((suffix not in FORMATS and coordinates.get("image_pdf") is not True)
                 or type(data) is not bytes or not 1 <= len(data) <= fixture_input_budget(suffix, coordinates)):
@@ -260,7 +260,7 @@ def lazy_sandbox_fixture_preview(cli, package, *, expected_digest, choose_target
                 except (OSError, ValueError, subprocess.SubprocessError) as exc:
                     raise FileObservationError("sandbox_startup_failed") from exc
             try:
-                return transport(suffix, data, coordinates, location)
+                return transport(suffix, data, coordinates, location, **options)
             except SandboxNetworkIsolationLost:
                 network_refused = True
                 stack.close()

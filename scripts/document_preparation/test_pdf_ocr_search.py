@@ -62,3 +62,28 @@ class PdfOcrSearchTests(unittest.TestCase):
         ):
             with self.subTest(flags=bad_flags, rows=bad_rows), self.assertRaises(FileObservationError):
                 parse_pdf_search_result(bad_rows, bad_flags, "Gri")
+
+    def test_explicit_full_scan_reaches_last_physical_page(self):
+        base = PdfFixtureSearchResult((), 200, 200, False)
+        progress = []
+        result = merge_ocr_search(
+            base, tuple(range(1, 201)), "son madde",
+            lambda p: (word(p, 1, 1, "son madde" if p == 200 else "baska madde"),),
+            full=True, progress=lambda done, total: progress.append((done, total)))
+        self.assertEqual([m.location for m in result.matches], ["page:200:ocr"])
+        self.assertEqual(result.unsearched_pages, 0)
+        self.assertEqual(progress, [(i, 200) for i in range(201)])
+
+    def test_cancel_and_unreadable_pages_never_count_as_searched(self):
+        base = PdfFixtureSearchResult((), 200, 200, False)
+        visited = []
+        def read(p):
+            visited.append(p)
+            if p == 2:
+                raise FileObservationError("ocr_no_text")
+            return (word(p, 1, 1, "madde"),)
+        result = merge_ocr_search(base, tuple(range(1, 201)), "madde", read,
+                                  full=True, cancelled=lambda: len(visited) == 4)
+        self.assertEqual(visited, [1, 2, 3, 4])
+        self.assertEqual([r.location for r in result.matches], ["page:1:ocr", "page:3:ocr", "page:4:ocr"])
+        self.assertEqual(result.unsearched_pages, 197)

@@ -12,6 +12,8 @@
 
 ## Aktif kart — 15 Dosya ve belge uzmanı (20 Aralık 2026, yerel aday)
 
+- 21 Aralik, 15.2 tam tarama: ebc48f0 hizli OCR 3/200, son sayfanin tek basina okundugu dogrulandi. Ayri acik kullanici secimiyle ayni belgenin agsiz Sandbox icinde tek oturumda sayfa sayfa taranmasi; her sayfada mevcut bellek/sure sinirlari, ilerleme, iptal, sonucta gercek kapsama ve kaynak kimligi. Hizli yol, dosya boyutu, ag ayarlari ve merge degismiyor. Ilk kabul: 200. sayfada bulgu ve iptalde yalniz taranan sayfalar; zaman/bellek olcumu ve Windows dogrulamasi sonrasi PR.
+
 - 21 Aralik, 15.2: 68f0e6c yerel adayda agsiz 2 GiB Sandbox ile 150/150 ve 200/200 metin PDF sayfasi tarandi; son madde dogru sayfada, 200 sayfa sicak 3,76 sn. 201 belge reddedildi. Siradaki: ayni LibreOffice yolu ve byte/sure/yalitim limitleriyle 200 sayfaya kadar Office PDF cikti dogrulamasi ve son sayfanin Jarvis ile yeniden okunmasi. OCR kapsami ve merge degismiyor.
 
 - 21 Aralik, 15.2 aktif: 200 sayfalik metin PDF aramasi. d22c42d gercek 2 GiB agsiz Sandbox testinde 64/64 tarandi, 65/150/200 reddedildi. Ayni PDFium aramasi ve mevcut sonuc dogrulayicisi 200 sayfaya kadar tutarli olacak. Byte, bellek, sure ve OCR is limitleri korunacak. Once sonuc sozlesmesi regresyonu, sonra ayni kurulu uygulama akisi ve son sayfa kaniti. Office donusumu sonraki bagimsiz dilim; ag ve merge kapsam disi.

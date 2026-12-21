@@ -11,12 +11,13 @@ import re
 import subprocess
 import sys
 from threading import Lock
+from time import monotonic
 from typing import Callable
 from uuid import UUID, uuid4
 
 from codec_protocol import decode_raster_response, decode_response, digest, encode_response
 from probe_staging import approved_directory
-from wasm_preview_session import (PDF_SEARCH_INPUT_BUDGET, _column_label, parse_pdf_search_result,
+from wasm_preview_session import (PDF_SEARCH_INPUT_BUDGET, PDF_SEARCH_PAGE_LIMIT, _column_label, parse_pdf_search_result,
                                   pdf_search_query_bytes, render_pdf_search_result)
 from jarvis.document_conversion import (EXPORT_MAX_BYTES, OFFICE_PDF_MAX_BYTES, OFFICE_PDF_SOURCE_MAX_BYTES,
                                         OFFICE_PDF_SUFFIXES, PDF_PNG_MAX_BYTES, PDF_PNG_MAX_PIXELS,
@@ -30,6 +31,7 @@ RECEIPT = r"C:\JarvisReceipt"
 LAB = r"C:\JarvisLab"
 INPUT_LIMIT = 64 * 1024
 OUTPUT_LIMIT = 16 * 1024
+FULL_OCR_SECONDS = 480
 FORMATS = (".pdf", ".docx", ".xlsx")
 PROOF = "network_off_readonly_input"
 NODE_SHA = "f5109dc868ec38703ad8f305e0aceece717cb60d4889873f434017af4e96cccb"
@@ -147,12 +149,35 @@ exit $LASTEXITCODE
     return f"powershell.exe -NoProfile -NonInteractive -EncodedCommand {token}"
 
 
-def _invoke(cli, args, *, timeout=15):
-    result = subprocess.run([str(cli), *args, "--raw"], capture_output=True, timeout=timeout,
-                            creationflags=subprocess.CREATE_NO_WINDOW, check=False)
-    if result.returncode != 0 or not 1 <= len(result.stdout) <= 65536:
+def _invoke(cli, args, *, timeout=15, tick=None):
+    command = [str(cli), *args, "--raw"]
+    if tick is None:
+        result = subprocess.run(command, capture_output=True, timeout=timeout,
+                                creationflags=subprocess.CREATE_NO_WINDOW, check=False)
+        code, output = result.returncode, result.stdout
+    else:
+        deadline = monotonic() + timeout
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              creationflags=subprocess.CREATE_NO_WINDOW) as process:
+            try:
+                while True:
+                    tick()
+                    remaining = deadline - monotonic()
+                    if remaining <= 0:
+                        raise subprocess.TimeoutExpired(command, timeout)
+                    try:
+                        output, _ = process.communicate(timeout=min(remaining, 0.25))
+                        break
+                    except subprocess.TimeoutExpired:
+                        continue
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.communicate()
+            code = process.returncode
+    if code != 0 or not 1 <= len(output) <= 65536:
         raise FileObservationError("sandbox_cli_failed")
-    envelope = json.loads(result.stdout.decode("utf-8-sig"))
+    envelope = json.loads(output.decode("utf-8-sig"))
     if not isinstance(envelope, dict):
         raise FileObservationError("sandbox_cli_failed")
     return envelope
@@ -194,7 +219,8 @@ def fixture_input_budget(suffix, coordinates):
         return INPUT_LIMIT
     if "query" not in coordinates:
         return INPUT_LIMIT
-    if suffix != ".pdf" or set(coordinates) != {"query"}:
+    if (suffix != ".pdf" or set(coordinates) not in ({"query"}, {"query", "full_ocr"})
+            or ("full_ocr" in coordinates and coordinates["full_ocr"] is not True)):
         raise FileObservationError("invalid_pdf_search_target")
     pdf_search_query_bytes(coordinates["query"])
     return PDF_SEARCH_INPUT_BUDGET
@@ -213,7 +239,7 @@ def sandbox_fixture_transport(cli, sandbox_id, inbox, outbox):
     sandbox_id = str(UUID(sandbox_id))
     lock = Lock()
 
-    def decode(suffix, data, coordinates, location):
+    def decode(suffix, data, coordinates, location, *, cancelled=None, progress=None):
         if suffix not in (*FORMATS, *IMAGE_SUFFIXES) or type(data) is not bytes or not 1 <= len(data) <= fixture_input_budget(suffix, coordinates):
             raise FileObservationError("invalid_sandbox_fixture_input")
         nonce = uuid4().hex
@@ -224,6 +250,33 @@ def sandbox_fixture_transport(cli, sandbox_id, inbox, outbox):
         image_pdf = outbox / (nonce + ".pdf")
         export_operation = next((key for key in ("pdf_docx", "pdf_table", "office_pdf") if key in coordinates), None)
         export = outbox / (nonce + ".office")
+        full = coordinates.get("full_ocr") is True
+        stop = inbox / (nonce + ".stop")
+        progress_file = outbox / (nonce + ".progress")
+        progress_tmp = outbox / (nonce + ".progress.tmp")
+        last_progress = None
+        sent_stop = False
+
+        def tick():
+            nonlocal last_progress, sent_stop
+            if not sent_stop and cancelled is not None and cancelled():
+                with stop.open("xb"):
+                    pass
+                sent_stop = True
+            if progress is None:
+                return
+            try:
+                raw = read_selected_bytes(observe_read_candidate(progress_file), byte_budget=16)
+            except (FileObservationError, OSError):
+                return
+            if not re.fullmatch(rb"[0-9]{1,3}/[0-9]{1,3}", raw):
+                return
+            done, total = map(int, raw.split(b"/"))
+            if (0 <= done <= total <= PDF_SEARCH_PAGE_LIMIT and total > 0
+                    and (last_progress is None or last_progress[0] < done and last_progress[1] == total)):
+                last_progress = done, total
+                progress(done, total)
+
         with lock:
             owned = []
             try:
@@ -245,9 +298,16 @@ def sandbox_fixture_transport(cli, sandbox_id, inbox, outbox):
                     owned.append(image_pdf)
                 if export_operation is not None:
                     owned.append(export)
+                if full:
+                    scan_files = (stop, progress_file, progress_tmp)
+                    if any(leaf.exists() for leaf in scan_files):
+                        raise FileObservationError("sandbox_receipt_already_exists")
+                    owned.extend(scan_files)
                 outcome = _invoke(cli, ["exec", "--id", sandbox_id, "--run-as", "ExistingLogin",
                                         "--command", _guarded_guest_command(nonce)],
-                                  timeout=103 if export_operation == "office_pdf" else 32 if "query" in coordinates else 15)
+                                  timeout=(FULL_OCR_SECONDS + 25 if full else 103 if export_operation == "office_pdf"
+                                           else 32 if "query" in coordinates else 15),
+                                  **({"tick": tick} if full else {}))
                 code = outcome.get("ExitCode")
                 if type(code) is int and code == 82:
                     raise SandboxNetworkIsolationLost("sandbox_network_not_isolated")
@@ -329,12 +389,17 @@ def fixture_preview(choose_target, decode):
     def unbound(suffix, data):
         raise FileObservationError("sandbox_document_target_required")
 
-    def search(selection, query):
+    def search(selection, query, *, full=False, cancelled=None, progress=None):
         data = read_selected_bytes(selection, byte_budget=PDF_SEARCH_INPUT_BUDGET)
-        result = decode(".pdf", data, {"query": query}, None)
+        if full:
+            result = decode(".pdf", data, {"query": query, "full_ocr": True}, None,
+                            cancelled=cancelled, progress=progress)
+        else:
+            result = decode(".pdf", data, {"query": query}, None)
         if read_selected_bytes(selection, byte_budget=PDF_SEARCH_INPUT_BUDGET) != data:
             raise FileObservationError("selection_changed")
-        return render_pdf_search_result(result)
+        label = "Tarama durduruldu.\n" if full and result.unsearched_pages and cancelled and cancelled() else ""
+        return label + render_pdf_search_result(result)
 
     def workbook_cells(data):
         return decode(".xlsx", data, {"workbook_cells": True}, None)
@@ -367,6 +432,8 @@ def fixture_preview(choose_target, decode):
         return lambda data: decode(suffix, data, {"office_pdf": True}, None)
 
     return SandboxFixturePreview(unbound, pdf_search=search, bind_target=bind_target,
+                                 pdf_full_search=lambda selected, query, stop, progress: search(
+                                     selected, query, full=True, cancelled=stop, progress=progress),
                                  workbook_cells=workbook_cells, pdf_raster=raster, image_pdf=image_pdf,
                                  pdf_docx=pdf_docx, pdf_table=pdf_table,
                                  office_pdf={suffix: office_converter(suffix) for suffix in OFFICE_PDF_SUFFIXES})
@@ -466,7 +533,26 @@ def guest(nonce):
                                       approved_root=lab / "approved")
         if (lab / "assets" / "ocr-fixture-manifest.json").is_file():
             from pdf_fixture_search_ocr import complete_pdf_ocr
-            rows, flags = complete_pdf_ocr(lab, data, selector["query"], rows, flags)
+            if selector.get("full_ocr") is True:
+                deadline = monotonic() + FULL_OCR_SECONDS
+                stop = inbox / (nonce + ".stop")
+                progress_file = outbox / (nonce + ".progress")
+                progress_tmp = outbox / (nonce + ".progress.tmp")
+
+                def save_progress(done, total):
+                    # A transient sharing violation may hide one update, not a search result.
+                    try:
+                        progress_tmp.write_bytes(f"{done}/{total}".encode("ascii"))
+                        progress_tmp.replace(progress_file)
+                    except OSError:
+                        pass
+
+                rows, flags = complete_pdf_ocr(
+                    lab, data, selector["query"], rows, flags, full=True,
+                    cancelled=lambda: stop.exists() or monotonic() >= deadline,
+                    progress=save_progress)
+            else:
+                rows, flags = complete_pdf_ocr(lab, data, selector["query"], rows, flags)
     elif "image_pdf" in selector:
         from probe_codec import probe_image_pdf
         from probe_staging import staging_directory

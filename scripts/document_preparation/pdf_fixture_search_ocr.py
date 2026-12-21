@@ -42,18 +42,25 @@ def _ocr_excerpt(page, values, query):
     return None
 
 
-def merge_ocr_search(base, candidates, query, read_page):
+def merge_ocr_search(base, candidates, query, read_page, *, full=False, cancelled=None, progress=None):
     matches = {int(item.location.split(":")[1]): item for item in base.matches}
     if (tuple(sorted(set(candidates))) != candidates or len(candidates) > base.unsearched_pages
             or any(type(p) is not int or not 1 <= p <= base.page_count or p in matches for p in candidates)):
         raise FileObservationError("preview_source_mismatch")
     unsearched = base.unsearched_pages
-    for page in candidates[:OCR_PAGE_LIMIT]:
+    if progress is not None:
+        progress(base.page_count - unsearched, base.page_count)
+    pages = candidates if full else candidates[:OCR_PAGE_LIMIT]
+    for page in pages:
+        if cancelled is not None and cancelled():
+            break
         try:
             excerpt = _ocr_excerpt(page, read_page(page), query)
         except FileObservationError:
             continue
         unsearched -= 1
+        if progress is not None:
+            progress(base.page_count - unsearched, base.page_count)
         if excerpt is not None:
             matches[page] = SourceValue(f"page:{page}:ocr", excerpt, "text")
     ordered = tuple(matches[page] for page in sorted(matches))
@@ -61,7 +68,7 @@ def merge_ocr_search(base, candidates, query, read_page):
                                   base.more_matches or len(ordered) > 12)
 
 
-def complete_pdf_ocr(lab, data, query, rows, flags):
+def complete_pdf_ocr(lab, data, query, rows, flags, *, full=False, cancelled=None, progress=None):
     """Never called by the normal reader or with unapproved directories."""
     from probe_codec import ProbeProtocolError, probe_raster
     from probe_ocr import _observe_image
@@ -109,7 +116,8 @@ def complete_pdf_ocr(lab, data, query, rows, flags):
         with source.open("xb") as output:
             output.write(data)
         selected = observe_read_candidate(source)
-        combined = merge_ocr_search(base, candidates, query, read_page)
+        combined = merge_ocr_search(base, candidates, query, read_page,
+                                    full=full, cancelled=cancelled, progress=progress)
     final = [flags[0], flags[1], f"unsearched:{combined.unsearched_pages}"]
     if combined.more_matches:
         final.append("more_matches")

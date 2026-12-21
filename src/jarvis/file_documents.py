@@ -146,6 +146,7 @@ class LocalStructuredPreview:
 
     decode: Callable[[str, bytes], tuple[SourceValue, ...]]
     pdf_search: Callable[[SelectedFile, str], str] | None = None
+    pdf_full_search: Callable[[SelectedFile, str, Callable[[], bool], Callable[[int, int], None]], str] | None = None
 
     def supports(self, path):
         return Path(path).suffix.casefold() in (".pdf", ".xlsx")
@@ -169,6 +170,13 @@ class LocalStructuredPreview:
         if self.pdf_search is None:
             raise FileObservationError("pdf_search_unavailable")
         return SelectedPdfSearch(self._select_source(path), query, self.pdf_search)
+
+    def select_pdf_full(self, path, query, cancelled, progress):
+        if self.pdf_full_search is None:
+            raise FileObservationError("pdf_full_search_unavailable")
+        def run(source, text):
+            return self.pdf_full_search(source, text, cancelled, progress)
+        return SelectedPdfSearch(self._select_source(path), query, run)
 
 
 @dataclass(frozen=True, slots=True)
