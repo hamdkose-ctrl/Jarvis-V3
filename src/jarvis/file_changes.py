@@ -308,7 +308,7 @@ def select_folder_search(path, query, *, suffix=None, modified_from=None, modifi
         raise FileObservationError("invalid_content_search")
     filters = folder_search_filters(suffix, modified_from, modified_to)
     if (type(alternative_phrases) is not tuple or len(alternative_phrases) > 2
-            or (alternative_phrases and suffix != ".pdf")
+            or (alternative_phrases and suffix not in (".pdf", ".docx"))
             or any(type(term) is not str or not term.isprintable() or not 3 <= len(term.strip()) <= 100
                    for term in alternative_phrases)):
         raise FileObservationError("invalid_search_alternatives")
@@ -419,7 +419,7 @@ def _find_listed_pdf(selection, query, search, *, expected_digest=None, alternat
     return match, result.unsearched_pages, result.page_count, digest, phrase
 
 
-def _find_listed_word(selection, query, reader):
+def _find_listed_word(selection, phrases, reader):
     if not isinstance(reader, LocalStructuredPreview):
         raise DocumentIsolationUnavailable("folder_word_search_unavailable")
     raw = _read_listed_binary(selection, suffix=".docx", byte_budget=STRUCTURED_PREVIEW_MAX_BYTES)
@@ -434,9 +434,11 @@ def _find_listed_word(selection, query, reader):
         parts = row.location.split(":")
         if (row.kind == "text" and len(parts) == 4 and parts[:2] == ["body", "block"]
                 and parts[3] in ("text", "paragraph") and parts[2].isascii() and parts[2].isdecimal()
-                and 1 <= len(parts[2]) <= 8 and int(parts[2]) > 0 and query in local_search_key(row.text)):
-            return WordMatch(int(parts[2]), row.text, observed.digest)
-    return None
+                and 1 <= len(parts[2]) <= 8 and int(parts[2]) > 0):
+            key = local_search_key(row.text)
+            if (phrase := next((value for value in phrases if value in key), None)) is not None:
+                return WordMatch(int(parts[2]), row.text, observed.digest), phrase
+    return None, None
 
 
 def read_folder_search(request):
@@ -451,6 +453,7 @@ def read_folder_search(request):
     pdf_mode = request.suffix == ".pdf"
     word_mode = request.suffix == ".docx"
     word_attempted = 0
+    word_phrases = (request.query, *request.alternative_phrases) if word_mode else ()
     if pdf_mode and not callable(request.pdf_search):
         raise DocumentIsolationUnavailable("folder_pdf_search_unavailable")
     pdf_attempted = unread_pages = pdf_size_skips = pdf_count_skips = 0
@@ -509,7 +512,7 @@ def read_folder_search(request):
                 continue
             word_attempted += 1
             try:
-                match = _find_listed_word(selection, request.query, request.word_reader)
+                match, matched_phrase = _find_listed_word(selection, word_phrases, request.word_reader)
             except DocumentIsolationUnavailable:
                 raise
             except FileObservationError as exc:
@@ -520,7 +523,10 @@ def read_folder_search(request):
             read += 1
             if match is not None:
                 entries.append(ListedFile(request.folder, file, match))
-                rows.append(f"{selection.label} (bölüm {match.block})")
+                row = f"{selection.label} (bölüm {match.block})"
+                if request.alternative_phrases:
+                    row = f'Aday: {row} | Eşleşen ifade: "{matched_phrase}"'
+                rows.append(row)
             continue
         if not selection.preview_supported or file.size > min(remaining, FOLDER_SEARCH_MAX_FILE_BYTES):
             skipped += 1

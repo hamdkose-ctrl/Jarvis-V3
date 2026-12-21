@@ -76,6 +76,37 @@ class FileDocumentTests(unittest.TestCase):
         with self.assertRaises(FileObservationError):
             read_document_preview(request.entries[0])
 
+    def test_word_folder_search_finds_only_grounded_candidates_from_reviewed_phrases(self):
+        from jarvis.file_changes import read_document_preview, read_folder_search, select_folder_search
+        from jarvis.file_documents import LocalStructuredPreview, SourceValue
+
+        class WordReader(LocalStructuredPreview):
+            def supports(self, path):
+                return path.suffix == ".docx"
+
+        paragraphs = {b"a": "Electrical riser: apply intumescent mastic.", b"b": "Seal bathroom tiles."}
+        calls = []
+        def decode(suffix, raw):
+            calls.append(raw)
+            return (SourceValue("body:block:2:paragraph", paragraphs[raw]),)
+
+        self.make("A.docx", b"a")
+        self.make("B.docx", b"b")
+        reader = WordReader(decode)
+        literal = select_folder_search(self.root, "yangın durdurucu", suffix=".docx", word_reader=reader)
+        self.assertIn("0 eşleşen dosya", read_folder_search(literal))
+        calls.clear()
+        candidates = select_folder_search(self.root, "yangın durdurucu", suffix=".docx", word_reader=reader,
+                                          alternative_phrases=("intumescent mastic", "firestop sealant"))
+        result = read_folder_search(candidates)
+        self.assertIn("1 aday dosya", result)
+        self.assertIn('Aday: A.docx (bölüm 2) | Eşleşen ifade: "intumescent mastic"', result)
+        self.assertNotIn("B.docx", result)
+        self.assertCountEqual(calls, (b"a", b"b"))
+        self.assertEqual(len(candidates.entries), 1)
+        self.assertIn("Electrical riser: apply intumescent mastic.", read_document_preview(candidates.entries[0]))
+        self.assertCountEqual(calls, (b"a", b"b"))
+
     def test_pdf_folder_search_agreed_alternatives_show_each_source_once(self):
         from jarvis.file_changes import read_document_preview, read_folder_search, select_folder_search
         from jarvis.file_documents import FileObservationError, PdfTextMatches, SourceValue

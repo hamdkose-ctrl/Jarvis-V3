@@ -468,15 +468,17 @@ class DesktopSession:
         return self._submit_control("document.workbook_filter_draft",
                                     lambda request: DesktopDocumentDraft(request, text.strip()))
 
-    def _submit_pdf_query_draft(self, text):
-        if (not callable(getattr(self._structured_preview, "pdf_folder_search", None)) or type(text) is not str
+    def _submit_text_query_draft(self, text):
+        reader = self._structured_preview
+        if (not (callable(getattr(reader, "pdf_folder_search", None))
+                 or (reader is not None and reader.supports("document.docx"))) or type(text) is not str
                 or not 1 <= len(text.strip()) <= 500 or not text.isprintable() or contains_secret(text)):
             return False
-        return self._submit_control("document.pdf_query_draft",
+        return self._submit_control("document.text_query_draft",
                                     lambda request: DesktopDocumentDraft(request, text.strip()))
 
-    def pdf_query_draft_result(self, draft):
-        self._events.put(("pdf_query_draft_result", draft))
+    def text_query_draft_result(self, draft):
+        self._events.put(("text_query_draft_result", draft))
 
     def workbook_draft_result(self, draft):
         self._events.put(("workbook_draft_result", draft))
@@ -902,8 +904,9 @@ class DesktopSession:
                 search_folder_content=self._submit_folder_search,
                 folder_pdf_search=callable(getattr(reader, "pdf_folder_search", None)),
                 folder_word_search=".docx" in suffixes,
-                draft_pdf_query=(self._submit_pdf_query_draft
-                                 if callable(getattr(reader, "pdf_folder_search", None)) else None),
+                draft_text_query=(self._submit_text_query_draft
+                                 if (".docx" in suffixes or callable(getattr(reader, "pdf_folder_search", None)))
+                                 else None),
             )
             self.view.frame.pack(fill="both", expand=True)
             for turn in history:
@@ -960,10 +963,10 @@ class DesktopSession:
                 self.view.offer_calculator_result(value)
                 self._status = ("Hesap Makinesi sonucu do\u011frulanamad\u0131." if value is None
                                 else "Hesap sonucu al\u0131nd\u0131. Hen\u00fcz kaydedilmedi.")
-        elif code == "pdf_query_draft_result":
+        elif code == "text_query_draft_result":
             self._busy = False
             if not self._closed.is_set() and self.view is not None:
-                self.view.offer_pdf_query_draft(value)
+                self.view.offer_text_query_draft(value)
                 if value:
                     self._messages.append(Message(Speaker.JARVIS, "Arama s\u00f6z\u00fc \u00f6nerileri: " + " / ".join(value)))
                     self._status = "Dosya i\u00e7eri\u011fi ara ile bir \u00f6neriyi se\u00e7 veya d\u00fczenle. Belge hen\u00fcz a\u00e7\u0131lmad\u0131."

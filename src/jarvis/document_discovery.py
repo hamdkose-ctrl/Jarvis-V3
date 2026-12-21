@@ -233,8 +233,8 @@ async def _explicit_query_draft(hub, profile, route, request, text, *, action, s
     return json.loads(reply.text, object_pairs_hook=_unique_object) if len(reply.text) <= 2048 else None
 
 
-_PDF_QUERY_DRAFT_SYSTEM = (
-    "Suggest up to three short exact text phrases to look for in a PDF, from only the user's "
+_DOCUMENT_QUERY_DRAFT_SYSTEM = (
+    "Suggest up to three short exact text phrases to look for in a PDF or Word document, from only the user's "
     "search question. You have no files, excerpts, folder names or past conversation. "
     "Use likely equivalent technical terms in Turkish and English when suitable. Never "
     "invent a value, filename, page, organization or date. Do not answer the question, "
@@ -244,10 +244,10 @@ _PDF_QUERY_DRAFT_SYSTEM = (
 )
 
 
-async def draft_pdf_search_phrases(hub, profile, route, request, text):
+async def draft_document_search_phrases(hub, profile, route, request, text):
     try:
         parsed = await _explicit_query_draft(hub, profile, route, request, text,
-                                            action="document.pdf_query_draft", system=_PDF_QUERY_DRAFT_SYSTEM)
+                                            action="document.text_query_draft", system=_DOCUMENT_QUERY_DRAFT_SYSTEM)
         if type(parsed) is not dict or parsed.keys() != {"phrases"}:
             return None
         raw = parsed["phrases"]
