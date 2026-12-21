@@ -408,7 +408,8 @@ class DesktopSession:
             return select_folder_search(chosen, query, suffix=suffix,
                                         modified_from=modified_from, modified_to=modified_to,
                                         pdf_search=getattr(self._structured_preview, "pdf_folder_search", None),
-                                        alternative_phrases=alternative_phrases)
+                                        alternative_phrases=alternative_phrases,
+                                        word_reader=self._structured_preview)
 
         if not self._submit_document_read(path, SEARCH_FOLDER_CONTENT, select):
             return False
@@ -900,6 +901,7 @@ class DesktopSession:
                 watch_selected_folder=self._submit_folder_watch,
                 search_folder_content=self._submit_folder_search,
                 folder_pdf_search=callable(getattr(reader, "pdf_folder_search", None)),
+                folder_word_search=".docx" in suffixes,
                 draft_pdf_query=(self._submit_pdf_query_draft
                                  if callable(getattr(reader, "pdf_folder_search", None)) else None),
             )

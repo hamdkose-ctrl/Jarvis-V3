@@ -15,7 +15,9 @@ import re
 import stat
 import sys
 
-from .file_documents import (DocumentIsolationUnavailable, FileObservationError, PdfTextMatches, SelectedFile, SourceValue, TEXT_PREVIEW_MAX_BYTES, TEXT_PREVIEW_SUFFIXES, _checked_stat,
+from .file_documents import (DocumentIsolationUnavailable, FileObservationError, LocalStructuredPreview, PdfTextMatches,
+                             SelectedFile, SourceValue, STRUCTURED_PREVIEW_MAX_BYTES,
+                             TEXT_PREVIEW_MAX_BYTES, TEXT_PREVIEW_SUFFIXES, _checked_stat,
                              display_name, inventory, local_search_key, read_selected_bytes, read_text_preview,
                              select_file, valid_text_preview)
 
@@ -128,6 +130,7 @@ FOLDER_SEARCH_MAX_FILE_BYTES = 128 * 1024
 FOLDER_SEARCH_MAX_TOTAL_BYTES = FOLDER_PREVIEW_MAX_ENTRIES * TEXT_PREVIEW_MAX_BYTES
 FOLDER_PDF_MAX_FILES = 4
 FOLDER_PDF_MAX_BYTES = 2 * 1024 * 1024
+FOLDER_WORD_MAX_FILES = 4
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,10 +148,17 @@ class PdfMatch:
 
 
 @dataclass(frozen=True, slots=True)
+class WordMatch:
+    block: int
+    quote: str = field(repr=False)
+    digest: str = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
 class ListedFile:
     folder: FolderIdentity = field(repr=False)
     file: SelectedFile = field(repr=False)
-    match: TextMatch | PdfMatch | None = field(default=None, repr=False)
+    match: TextMatch | PdfMatch | WordMatch | None = field(default=None, repr=False)
 
     @property
     def label(self):
@@ -162,6 +172,8 @@ class ListedFile:
     def preview_available(self):
         if isinstance(self.match, PdfMatch):
             return self.file.path.suffix.casefold() == '.pdf' and 0 < self.file.size <= FOLDER_PDF_MAX_BYTES
+        if isinstance(self.match, WordMatch):
+            return self.file.path.suffix.casefold() == ".docx" and 0 < self.file.size <= STRUCTURED_PREVIEW_MAX_BYTES
         limit = TEXT_PREVIEW_MAX_BYTES if self.match is None else FOLDER_SEARCH_MAX_FILE_BYTES
         return self.preview_supported and self.file.size <= limit
 
@@ -180,11 +192,16 @@ def read_document_preview(selection):
     if match is None:
         return _read_listed_document(selection, byte_budget=TEXT_PREVIEW_MAX_BYTES)
 
-    if isinstance(match, PdfMatch):
-        raw = _read_listed_pdf(selection)
+    if isinstance(match, (PdfMatch, WordMatch)):
+        if isinstance(match, WordMatch):
+            raw = _read_listed_binary(selection, suffix=".docx", byte_budget=STRUCTURED_PREVIEW_MAX_BYTES)
+            location = f"bölüm {match.block}"
+        else:
+            raw = _read_listed_pdf(selection)
+            location = f"sayfa {match.page}"
         if sha256(raw).hexdigest() != match.digest:
             raise FileObservationError("selection_changed")
-        result = f"{selection.label} (sayfa {match.page})\n{match.quote}"
+        result = f"{selection.label} ({location})\n{match.quote}"
         if not valid_text_preview(result):
             raise FileObservationError("selected_match_preview_limit")
         return result
@@ -217,14 +234,18 @@ def _read_listed_document(selection, *, byte_budget):
 
 
 def _read_listed_pdf(selection):
-    if selection.file.path.parent != selection.folder.path or selection.file.path.suffix.casefold() != ".pdf":
+    return _read_listed_binary(selection, suffix=".pdf", byte_budget=FOLDER_PDF_MAX_BYTES)
+
+
+def _read_listed_binary(selection, *, suffix, byte_budget):
+    if selection.file.path.parent != selection.folder.path or selection.file.path.suffix.casefold() != suffix:
         raise FileObservationError("listed_file_outside_folder")
     if sys.platform == "win32":
         from .windows_file_effects import read_listed_bytes
-        return read_listed_bytes(selection, byte_budget=FOLDER_PDF_MAX_BYTES)
+        return read_listed_bytes(selection, byte_budget=byte_budget)
     if observe_folder(selection.folder.path) != selection.folder:
         raise FileObservationError("selected_folder_changed")
-    raw = read_selected_bytes(selection.file, byte_budget=FOLDER_PDF_MAX_BYTES)
+    raw = read_selected_bytes(selection.file, byte_budget=byte_budget)
     if observe_folder(selection.folder.path) != selection.folder:
         raise FileObservationError("selected_folder_changed")
     return raw
@@ -255,11 +276,12 @@ class FolderContentSearch:
     modified_to: date | None = None
     pdf_search: Callable[[bytes, str | tuple[str, ...]], PdfTextMatches | tuple[int, PdfTextMatches]] | None = field(default=None, repr=False)
     alternative_phrases: tuple[str, ...] = field(default=(), repr=False)
+    word_reader: LocalStructuredPreview | None = field(default=None, repr=False)
     entries: tuple[ListedFile, ...] = field(default=(), init=False, repr=False)
 
 
 def folder_search_filters(suffix=None, modified_from=None, modified_to=None):
-    if suffix is not None and (not isinstance(suffix, str) or suffix not in (*TEXT_PREVIEW_SUFFIXES, ".pdf")):
+    if suffix is not None and (not isinstance(suffix, str) or suffix not in (*TEXT_PREVIEW_SUFFIXES, ".pdf", ".docx")):
         raise FileObservationError("invalid_search_file_type")
 
     def parse(value):
@@ -280,7 +302,7 @@ def folder_search_filters(suffix=None, modified_from=None, modified_to=None):
 
 
 def select_folder_search(path, query, *, suffix=None, modified_from=None, modified_to=None,
-                         pdf_search=None, alternative_phrases=()):
+                         pdf_search=None, alternative_phrases=(), word_reader=None):
     if (not isinstance(query, str) or not 1 <= len(query.strip()) <= 160
             or not query.isprintable()):
         raise FileObservationError("invalid_content_search")
@@ -296,9 +318,12 @@ def select_folder_search(path, query, *, suffix=None, modified_from=None, modifi
         raise FileObservationError("invalid_search_alternatives")
     if suffix == ".pdf" and not callable(pdf_search):
         raise DocumentIsolationUnavailable("folder_pdf_search_unavailable")
+    if suffix == ".docx" and not isinstance(word_reader, LocalStructuredPreview):
+        raise DocumentIsolationUnavailable("folder_word_search_unavailable")
     return FolderContentSearch(select_folder_preview(path), key, *filters,
                                pdf_search=pdf_search if suffix == ".pdf" else None,
-                               alternative_phrases=alternatives)
+                               alternative_phrases=alternatives,
+                               word_reader=word_reader if suffix == ".docx" else None)
 
 
 def _selected_folder_inventory(folder):
@@ -394,8 +419,28 @@ def _find_listed_pdf(selection, query, search, *, expected_digest=None, alternat
     return match, result.unsearched_pages, result.page_count, digest, phrase
 
 
+def _find_listed_word(selection, query, reader):
+    if not isinstance(reader, LocalStructuredPreview):
+        raise DocumentIsolationUnavailable("folder_word_search_unavailable")
+    raw = _read_listed_binary(selection, suffix=".docx", byte_budget=STRUCTURED_PREVIEW_MAX_BYTES)
+    selected = reader.select(selection.file.path)
+    if selected.source != selection.file:
+        raise FileObservationError("selection_changed")
+    observed = selected.observe()
+    if (sha256(raw).hexdigest() != observed.digest
+            or _read_listed_binary(selection, suffix=".docx", byte_budget=STRUCTURED_PREVIEW_MAX_BYTES) != raw):
+        raise FileObservationError("selection_changed")
+    for row in observed.values:
+        parts = row.location.split(":")
+        if (row.kind == "text" and len(parts) == 4 and parts[:2] == ["body", "block"]
+                and parts[3] in ("text", "paragraph") and parts[2].isascii() and parts[2].isdecimal()
+                and 1 <= len(parts[2]) <= 8 and int(parts[2]) > 0 and query in local_search_key(row.text)):
+            return WordMatch(int(parts[2]), row.text, observed.digest)
+    return None
+
+
 def read_folder_search(request):
-    """Search bounded first-level text files or an explicit isolated PDF selection."""
+    """Search bounded first-level text files or an explicit isolated document format."""
     if not isinstance(request, FolderContentSearch):
         raise FileObservationError("folder_selection_required")
     request.entries = ()
@@ -404,6 +449,8 @@ def read_folder_search(request):
     skipped, read, filtered = len(rejected), 0, 0
     remaining = FOLDER_SEARCH_MAX_TOTAL_BYTES
     pdf_mode = request.suffix == ".pdf"
+    word_mode = request.suffix == ".docx"
+    word_attempted = 0
     if pdf_mode and not callable(request.pdf_search):
         raise DocumentIsolationUnavailable("folder_pdf_search_unavailable")
     pdf_attempted = unread_pages = pdf_size_skips = pdf_count_skips = 0
@@ -455,6 +502,25 @@ def read_folder_search(request):
                 rows.append(row)
             elif candidate_term is not None and unsearched < pages:
                 candidate_files.append((selection, digest))
+            continue
+        if word_mode:
+            if not 0 < file.size <= STRUCTURED_PREVIEW_MAX_BYTES or word_attempted >= FOLDER_WORD_MAX_FILES:
+                skipped += 1
+                continue
+            word_attempted += 1
+            try:
+                match = _find_listed_word(selection, request.query, request.word_reader)
+            except DocumentIsolationUnavailable:
+                raise
+            except FileObservationError as exc:
+                if str(exc) == "selected_folder_changed":
+                    raise
+                skipped += 1
+                continue
+            read += 1
+            if match is not None:
+                entries.append(ListedFile(request.folder, file, match))
+                rows.append(f"{selection.label} (bölüm {match.block})")
             continue
         if not selection.preview_supported or file.size > min(remaining, FOLDER_SEARCH_MAX_FILE_BYTES):
             skipped += 1
@@ -508,6 +574,9 @@ def read_folder_search(request):
             limits.append(f"{pdf_count_skips} PDF dosya sınırı ({FOLDER_PDF_MAX_FILES})")
         if limits:
             summary += " Atlanma nedeni: " + ", ".join(limits) + "."
+    if word_mode:
+        summary += (" Yalnız Word önizlemesindeki paragraflar arandı; tablo ve devamı dahil değil."
+                    f" Sınır: {FOLDER_WORD_MAX_FILES} dosya, dosya başına {STRUCTURED_PREVIEW_MAX_BYTES // 1024} KiB.")
     if unread_pages:
         summary += f" {unread_pages} okunamayan PDF sayfası."
     if skipped or unread_pages:

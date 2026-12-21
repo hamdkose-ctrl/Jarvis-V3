@@ -222,6 +222,9 @@ class SelectedSummaryPreview:
         return "Belgenin seçili kısmı okundu."
 
 
+STRUCTURED_PREVIEW_MAX_BYTES = 64 * 1024
+
+
 @dataclass(frozen=True, slots=True)
 class SelectedStructuredPreview:
     source: SelectedFile
@@ -231,7 +234,7 @@ class SelectedStructuredPreview:
         path = self.source.path
         if not self.reader.supports(path):
             raise FileObservationError("unsupported_preview_format")
-        raw = read_selected_bytes(self.source, byte_budget=64 * 1024)
+        raw = read_selected_bytes(self.source, byte_budget=STRUCTURED_PREVIEW_MAX_BYTES)
         values = self.reader.decode(path.suffix.casefold(), raw)
         if type(values) is not tuple or not 1 <= len(values) <= 32:
             raise FileObservationError("invalid_structured_preview")
@@ -243,7 +246,7 @@ class SelectedStructuredPreview:
         limitations = ("selected_structured_preview_only",)
         if any(item.kind == "ocr" for item in values):
             limitations += ("ocr_estimate_not_verified_transcription",)
-        if read_selected_bytes(self.source, byte_budget=64 * 1024) != raw:
+        if read_selected_bytes(self.source, byte_budget=STRUCTURED_PREVIEW_MAX_BYTES) != raw:
             raise FileObservationError("selection_changed")
         return DocumentRead(self.source, sha256(raw).hexdigest(), values, limitations)
 

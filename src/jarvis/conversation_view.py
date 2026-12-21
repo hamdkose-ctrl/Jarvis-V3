@@ -16,7 +16,7 @@ def inventory_matches(names, query):
     return tuple((index, name) for index, name in enumerate(names) if needle in local_search_key(name))
 
 
-def choose_folder_search_options(parent, *, pdf=False, phrases=()):
+def choose_folder_search_options(parent, *, pdf=False, phrases=(), word=False):
     from tkinter import BooleanVar, messagebox, simpledialog, ttk
 
     class SearchDialog(simpledialog.Dialog):
@@ -26,9 +26,9 @@ def choose_folder_search_options(parent, *, pdf=False, phrases=()):
                       "Son değiştirme: bitiş (YYYY-AA-GG)")
             query_control = (ttk.Combobox(frame, width=34, values=phrases) if pdf and phrases
                              else ttk.Entry(frame, width=34))
+            formats = ("Tümü", "TXT", "MD", "CSV") + (("PDF",) if pdf else ()) + (("DOCX",) if word else ())
             self.controls = (query_control,
-                             ttk.Combobox(frame, values=("Tümü", "TXT", "MD", "CSV", "PDF") if pdf
-                                          else ("Tümü", "TXT", "MD", "CSV"), state="readonly"),
+                             ttk.Combobox(frame, values=formats, state="readonly"),
                              ttk.Entry(frame), ttk.Entry(frame))
             self.controls[1].current(4 if pdf and phrases else 0)
             if pdf and phrases:
@@ -282,7 +282,7 @@ class ConversationView:
                  csv_save: Callable[[str], bool] | None = None,
                  select_rename_file=None, rename_selected_file=None, select_move_file=None,
                  select_move_destination=None, move_selected_file=None, undo_move=None, quarantine_selected_file=None,
-                 watch_selected_folder=None, csv_compare=None, search_folder_content=None, folder_pdf_search=False,
+                 watch_selected_folder=None, csv_compare=None, search_folder_content=None, folder_pdf_search=False, folder_word_search=False,
                  draft_pdf_query=None,
                  csv_combine=None, workbook_compare=None, compare_revisions=None,
                  select_document_export=None, save_document_export=None, search_workbooks=None, draft_workbook_search=None):
@@ -774,8 +774,8 @@ class ConversationView:
                                                mustexist=True)
                 if not path:
                     return
-                options = (choose_folder_search_options(self.frame, pdf=True, phrases=self._pdf_query_draft)
-                           if folder_pdf_search else choose_folder_search_options(self.frame))
+                options = choose_folder_search_options(
+                    self.frame, pdf=folder_pdf_search, phrases=self._pdf_query_draft, word=folder_word_search)
                 if options is not None:
                     query, filters = options
                     if search_folder_content(path, query, **filters):

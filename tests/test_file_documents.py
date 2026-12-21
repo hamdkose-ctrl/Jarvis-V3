@@ -36,6 +36,46 @@ class FileDocumentTests(unittest.TestCase):
         self.assertNotIn("nested.txt", result)
         self.assertNotIn("plain.md", result)
 
+    def test_word_folder_search_reports_a_source_paragraph_and_rejects_replacement(self):
+        from jarvis.file_changes import read_document_preview, read_folder_search, select_folder_search
+        from dataclasses import replace
+        from jarvis.file_documents import LocalStructuredPreview, SourceValue
+
+        class WordReader(LocalStructuredPreview):
+            def supports(self, path):
+                return path.suffix == ".docx"
+
+            def select(self, path):
+                selected = super().select(path)
+                return replace(selected, reader=replace(self, decode=decode))
+
+        def unbound(suffix, raw):
+            raise FileObservationError("unbound_document_target")
+
+        def decode(suffix, raw):
+            if raw == b"target":
+                return (SourceValue("body:block:1:row:1:column:1", "Kenar payı 99 cm."),
+                        SourceValue("body:block:3:paragraph", "Kenar payı 15 cm."))
+            return (SourceValue("body:block:1:row:1:column:1", "Kenar payı 99 cm."),)
+
+        hit = self.make("A.docx", b"target")
+        self.make("B.docx", b"table-only")
+        self.make("C.docx", b"0" * (64 * 1024 + 1))
+        self.make("D.txt", b"Kenar payi")
+        request = select_folder_search(self.root, "kenar payı", suffix=".docx",
+                                       word_reader=WordReader(unbound))
+        result = read_folder_search(request)
+        self.assertIn("A.docx (bölüm 3)", result)
+        self.assertNotIn("B.docx", result)
+        self.assertIn("1 atlanan öğe", result)
+        self.assertIn("önizleme", result)
+        self.assertIn("Tarama eksik", result)
+        self.assertEqual(len(request.entries), 1)
+        self.assertEqual(read_document_preview(request.entries[0]), "A.docx (bölüm 3)\nKenar payı 15 cm.")
+        hit.write_bytes(b"change")
+        with self.assertRaises(FileObservationError):
+            read_document_preview(request.entries[0])
+
     def test_pdf_folder_search_agreed_alternatives_show_each_source_once(self):
         from jarvis.file_changes import read_document_preview, read_folder_search, select_folder_search
         from jarvis.file_documents import FileObservationError, PdfTextMatches, SourceValue
