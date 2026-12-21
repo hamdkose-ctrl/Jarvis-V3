@@ -12,6 +12,8 @@
 
 ## Aktif kart — 15 Dosya ve belge uzmanı (20 Aralık 2026, yerel aday)
 
+- 21 Aralik, 15.2 aktif: 200 sayfalik metin PDF aramasi. d22c42d gercek 2 GiB agsiz Sandbox testinde 64/64 tarandi, 65/150/200 reddedildi. Ayni PDFium aramasi ve mevcut sonuc dogrulayicisi 200 sayfaya kadar tutarli olacak. Byte, bellek, sure ve OCR is limitleri korunacak. Once sonuc sozlesmesi regresyonu, sonra ayni kurulu uygulama akisi ve son sayfa kaniti. Office donusumu sonraki bagimsiz dilim; ag ve merge kapsam disi.
+
 - 21 Aralik, 15.2 aktif: A4 OCR 144 DPI'da 2 milyon pikseli geciyor. OCR mevcut piksel sinirina 96-144 DPI arasinda sigacak; sabit DPI ile disa aktarma ayni kalacak. Raster ve mevcut Sandbox OCR isinde test, paket dogrulamasi ve temiz kurulumla 2 GiB kabul. Ag ayari, bellek varsayilani, model ve merge kapsam disi. Paket kaynagi: 31f0b1b53305c2fdcbbe24c028fe08b2e927a239; guest SHA-256: 50843a31d81d05ccaaec00d25a38f0a86628b7c675bf0f4a72c3ecbca2485264; kurulu host koprusu degismedi. Dort odakli piksel testi basarili. Gercek ekran ve tam Windows kabul kaydi ayrica dogrulanir.
 
 - 21 Aralık, 15.2 kurulum pilotu: hazır bridge.zip ve guest dizinini alan tek çevrimdışı komut, sabit köprü ve mevcut Sandbox paket doğrulayıcısı ile doğrular; kurulu paketi değiştirmez, Sandbox başlatmaz ve desteklenmeyen cihazda kurmaz. Aday paket ve temiz profil kabulü ayrı; dağıtım, Office→PDF motoru ve düşük donanım kabulü açık. Merge yok.

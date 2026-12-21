@@ -19,6 +19,7 @@ from jarvis.windows_file_effects import observe_read_candidate
 HERE = Path(__file__).resolve().parent
 INPUT_BUDGET = 64 * 1024
 PDF_SEARCH_INPUT_BUDGET = 2 * 1024 * 1024
+PDF_SEARCH_PAGE_LIMIT = 200
 OUTPUT_BUDGET = 16 * 1024
 # Diagnostic binary only: docx-wasm 0.4.23-rc1, never downloaded by this adapter.
 DOCX_WASM_SHA256 = "9eef2299f8b8e20d3e0b3e3287ff3bbeaedc818cd19eb04a138af5e748201f38"
@@ -47,7 +48,7 @@ def _verified_module(root, kind):
     return module
 
 
-READER_BUNDLE_SHA256 = "11f8a2fece0c7aa430009d429c3bb2b267b800336a0cdd626ceafdb375cdcc75"
+READER_BUNDLE_SHA256 = "42830d670d732650fcde576611741dde6923d8fb98a8e01172daf39c4791a572"
 READER_BOOTSTRAP = r"""
 const fs = require('node:fs'), crypto = require('node:crypto'), vm = require('node:vm');
 if (!process.permission || process.permission.has('net')) process.exit(21);
@@ -165,7 +166,7 @@ def pdf_ocr_candidate_pages(flags, result):
     if not flags or not flags[-1].startswith('ocr_candidates:'):
         return ()
     raw = flags[-1].removeprefix('ocr_candidates:')
-    if not re.fullmatch(r'[1-9][0-9]?(?:,[1-9][0-9]?){0,63}', raw):
+    if not re.fullmatch(rf'[1-9][0-9]{{0,2}}(?:,[1-9][0-9]{{0,2}}){{0,{PDF_SEARCH_PAGE_LIMIT - 1}}}', raw):
         raise FileObservationError('preview_source_mismatch')
     pages = tuple(map(int, raw.split(',')))
     matched = {int(row.location.split(':')[1]) for row in result.matches}
@@ -181,17 +182,17 @@ def parse_pdf_search_result(rows, flags, query):
         flags = flags[:-1]
     encoded_query = pdf_search_query_bytes(query)
     if (len(flags) not in (3, 4) or flags[0] != f"query:{digest(encoded_query)}"
-            or not re.fullmatch(r"pages:[1-9][0-9]?", flags[1])
-            or not re.fullmatch(r"unsearched:(?:0|[1-9][0-9]?)", flags[2])
+            or not re.fullmatch(r"pages:[1-9][0-9]{0,2}", flags[1])
+            or not re.fullmatch(r"unsearched:(?:0|[1-9][0-9]{0,2})", flags[2])
             or (len(flags) == 4 and (flags[3] != "more_matches" or len(rows) != 12))):
         raise FileObservationError("preview_source_mismatch")
     count, unsearched = int(flags[1].split(":")[1]), int(flags[2].split(":")[1])
-    if not 1 <= count <= 64 or unsearched + len(rows) > count or len(rows) > 12:
+    if not 1 <= count <= PDF_SEARCH_PAGE_LIMIT or unsearched + len(rows) > count or len(rows) > 12:
         raise FileObservationError("preview_source_mismatch")
     previous = 0
     for row in rows:
         if (row["kind"] != "text" or not 1 <= len(row["text"]) <= 242 or not row["text"].isprintable()
-                or not re.fullmatch(r"page:[1-9][0-9]?(?::ocr)?", row["location"])):
+                or not re.fullmatch(r"page:[1-9][0-9]{0,2}(?::ocr)?", row["location"])):
             raise FileObservationError("preview_source_mismatch")
         page = int(row["location"].split(":")[1])
         if not previous < page <= count:

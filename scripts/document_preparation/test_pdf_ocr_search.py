@@ -47,3 +47,18 @@ class PdfOcrSearchTests(unittest.TestCase):
         self.assertEqual(parse_pdf_search_result(rows, flags, "Gri").matches[0].location, "page:2:ocr")
         with self.assertRaises(FileObservationError):
             parse_pdf_search_result([{"location":"page:2","kind":"text","text":"Gri"}, *rows], flags, "Gri")
+
+    def test_search_receipt_binds_native_match_on_page_200(self):
+        flags = ["query:" + digest(b"Gri"), "pages:200", "unsearched:1",
+                 "ocr_candidates:199"]
+        rows = [{"location": "page:200", "kind": "text", "text": "Gri"}]
+        result = parse_pdf_search_result(rows, flags, "Gri")
+        self.assertEqual((result.page_count, result.unsearched_pages), (200, 1))
+        self.assertEqual(result.matches[0].location, "page:200")
+        for bad_flags, bad_rows in (
+            ([flags[0], "pages:201", "unsearched:1", flags[3]], rows),
+            ([*flags[:3], "ocr_candidates:200"], rows),
+            (flags, [{**rows[0], "location": "page:201"}]),
+        ):
+            with self.subTest(flags=bad_flags, rows=bad_rows), self.assertRaises(FileObservationError):
+                parse_pdf_search_result(bad_rows, bad_flags, "Gri")

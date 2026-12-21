@@ -117,7 +117,7 @@ function searchPdfText(moduleBytes, input, query) {
         !query || /[\p{C}\p{Zl}\p{Zp}]/u.test(query)) throw Error('invalid_pdf_search_query');
     const needle = searchKey(query);
     return withPdf(moduleBytes, input, PDF_SEARCH_INPUT_BUDGET, (e, doc, pageCount) => {
-        if (pageCount > 64) throw Error('pdf_search_page_budget_exceeded');
+        if (pageCount > 200) throw Error('pdf_search_page_budget_exceeded');
         const matches = [];
         let unsearchedPages = 0;
         const ocrCandidates = [];
