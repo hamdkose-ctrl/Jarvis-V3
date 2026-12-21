@@ -90,8 +90,9 @@ function readPdfPage(moduleBytes, input, page) {
     if (!Number.isSafeInteger(page) || page < 1 || page > 100) throw Error('invalid_pdf_preview_input');
     return withPdf(moduleBytes, input, 65536, (e, doc, pageCount, blocked) => {
         if (page > pageCount) throw Error('pdf_preview_page_unavailable');
-        const text = readPage(e, doc, page, 4096);
-        if (text === null) throw Error('pdf_preview_text_unavailable');
+        const extracted = readPage(e, doc, page, 8192);
+        if (extracted === null) throw Error('pdf_preview_text_unavailable');
+        const text = extracted.replace(/\r\n/g, '\n').trim();
         if (Buffer.byteLength(text, 'utf8') > 16384) throw Error('pdf_preview_text_too_large');
         return {page, pageCount, text, hostCallsRefused: [...blocked], memoryBytes: e.memory.buffer.byteLength};
     });

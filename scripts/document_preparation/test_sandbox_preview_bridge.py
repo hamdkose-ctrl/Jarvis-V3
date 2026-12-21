@@ -36,6 +36,41 @@ class SandboxTargetTests(unittest.TestCase):
                 with self.assertRaises(FileObservationError):
                     request_target(suffix, target)
 
+    def test_guest_reads_exact_pdf_page_with_the_pinned_offline_reader(self):
+        from json import dumps
+        from sandbox_preview_bridge import guest, parse_receipt
+        from jarvis.file_documents import SourceValue
+
+        nonce, source, node = "a" * 32, b"synthetic PDF fixture", b"test Node identity"
+        with tempfile.TemporaryDirectory() as parent:
+            root = Path(parent)
+            inbox, outbox, lab = (root / x for x in ("in", "out", "lab"))
+            for path in (inbox, outbox, lab / "bin", lab / "scripts/document_preparation/docling_site"):
+                path.mkdir(parents=True)
+            (inbox / (nonce + ".json")).write_text(
+                dumps({"suffix": ".pdf", "page": 2, "sha256": digest(source)}), encoding="utf-8")
+            (inbox / (nonce + ".bin")).write_bytes(source)
+            (lab / "bin/node.exe").write_bytes(node)
+            open_file = Path.open
+            def readonly(path, mode="r", *args, **kwargs):
+                if path.parent == inbox and mode == "xb":
+                    raise PermissionError
+                return open_file(path, mode, *args, **kwargs)
+            value = SourceValue("page:2", "Only the requested page", "text")
+            with (patch.object(Path, "open", readonly), patch("sandbox_preview_bridge.INPUT", str(inbox)),
+                  patch("sandbox_preview_bridge.RECEIPT", str(outbox)),
+                  patch("sandbox_preview_bridge.LAB", str(lab)),
+                  patch("sandbox_preview_bridge.NODE_SHA", digest(node)),
+                  patch("docling_word_fixture.read_pdf_page", side_effect=AssertionError("native reader used")),
+                  patch("wasm_preview_session.synthetic_preview") as reader):
+                reader.return_value.decode.return_value = (value,)
+                guest(nonce)
+            self.assertEqual(reader.call_args.kwargs["pdf_page"], 2)
+            self.assertEqual(reader.call_args.kwargs["appcontainer_profile"], "Jarvis.Readers.Fixture")
+            reader.return_value.decode.assert_called_once_with(".pdf", source)
+            raw = (outbox / (nonce + ".json")).read_bytes()
+            self.assertEqual(parse_receipt(raw, source, nonce, location="page:2"), (value,))
+
 
 @unittest.skipUnless(find_spec("pypdfium2") and find_spec("pypdf"), "explicit PDF codecs required")
 class ReadyPdfPageTests(unittest.TestCase):
