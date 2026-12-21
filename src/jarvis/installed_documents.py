@@ -11,8 +11,8 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 # From the reviewed ab6a021 fixture; the profile cannot substitute either pin.
-BRIDGE_SHA256 = "26fdbe19b8d7146004b9c78ca0ba03d1f719c654edcc454b9f0ad5b8f03f1b56"
-GUEST_SHA256 = "d8e6bc08ef1f24a3425d588da7f2b576447c35e78201946318959d9aadbfc7c2"
+BRIDGE_SHA256 = "4323ab9896bb21508cf7718d242375f9a43ccd13da123bd541d86138dd18973d"
+GUEST_SHA256 = "5c4bb12070d953c296824c606386f5064b4d802869ab3b332e09df21401e2a9c"
 BRIDGE_FILES = (
     "codec_protocol.py", "office_pdf_component.py", "prepare_wasm_readers.py",
     "probe_staging.py", "run_document_desktop.py", "sandbox_fixture_boot.ps1",
