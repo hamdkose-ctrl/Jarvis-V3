@@ -17,7 +17,8 @@ from uuid import UUID, uuid4
 
 from codec_protocol import decode_raster_response, decode_response, digest, encode_response
 from probe_staging import approved_directory
-from wasm_preview_session import (PDF_SEARCH_INPUT_BUDGET, PDF_SEARCH_PAGE_LIMIT, _column_label, parse_pdf_search_result,
+from wasm_preview_session import (PDF_FULL_OCR_INPUT_BUDGET, PDF_SEARCH_INPUT_BUDGET, PDF_SEARCH_PAGE_LIMIT,
+                                  _column_label, parse_pdf_search_result,
                                   pdf_search_query_bytes, render_pdf_search_result)
 from jarvis.document_conversion import (EXPORT_MAX_BYTES, OFFICE_PDF_MAX_BYTES, OFFICE_PDF_SOURCE_MAX_BYTES,
                                         OFFICE_PDF_SUFFIXES, PDF_PNG_MAX_BYTES, PDF_PNG_MAX_PIXELS,
@@ -223,7 +224,7 @@ def fixture_input_budget(suffix, coordinates):
             or ("full_ocr" in coordinates and coordinates["full_ocr"] is not True)):
         raise FileObservationError("invalid_pdf_search_target")
     pdf_search_query_bytes(coordinates["query"])
-    return PDF_SEARCH_INPUT_BUDGET
+    return PDF_FULL_OCR_INPUT_BUDGET if coordinates.get('full_ocr') is True else PDF_SEARCH_INPUT_BUDGET
 
 
 def sandbox_fixture_transport(cli, sandbox_id, inbox, outbox):
@@ -390,13 +391,14 @@ def fixture_preview(choose_target, decode):
         raise FileObservationError("sandbox_document_target_required")
 
     def search(selection, query, *, full=False, cancelled=None, progress=None):
-        data = read_selected_bytes(selection, byte_budget=PDF_SEARCH_INPUT_BUDGET)
+        budget = PDF_FULL_OCR_INPUT_BUDGET if full else PDF_SEARCH_INPUT_BUDGET
+        data = read_selected_bytes(selection, byte_budget=budget)
         if full:
             result = decode(".pdf", data, {"query": query, "full_ocr": True}, None,
                             cancelled=cancelled, progress=progress)
         else:
             result = decode(".pdf", data, {"query": query}, None)
-        if read_selected_bytes(selection, byte_budget=PDF_SEARCH_INPUT_BUDGET) != data:
+        if read_selected_bytes(selection, byte_budget=budget) != data:
             raise FileObservationError("selection_changed")
         label = "Tarama durduruldu.\n" if full and result.unsearched_pages and cancelled and cancelled() else ""
         return label + render_pdf_search_result(result)
@@ -529,6 +531,7 @@ def guest(nonce):
         rows, flags = _selected_workbook_cell(values, selector), []
     elif "query" in selector:
         rows, flags = pdf_search_rows(node, lab / "assets", data, selector["query"],
+                                      full=selector.get("full_ocr") is True,
                                       appcontainer_profile="Jarvis.Readers.Fixture",
                                       approved_root=lab / "approved")
         if (lab / "assets" / "ocr-fixture-manifest.json").is_file():

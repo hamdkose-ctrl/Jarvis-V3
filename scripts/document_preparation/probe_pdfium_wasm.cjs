@@ -5,6 +5,7 @@ const WASM_LENGTH = 5298237;
 const WASM_SHA256 = 'beeaf5bbff216d555fecec7cd486072838c4632a2272d31b52ef1fd05008fe7c';
 
 const PDF_SEARCH_INPUT_BUDGET = 2 * 1024 * 1024;
+const PDF_FULL_OCR_INPUT_BUDGET = 16 * 1024 * 1024;
 
 function withPdf(moduleBytes, input, byteBudget, use) {
     if (!Buffer.isBuffer(moduleBytes) || moduleBytes.length !== WASM_LENGTH ||
@@ -112,11 +113,11 @@ function* matchingLines(lines, needle) {
     }
 }
 
-function searchPdfText(moduleBytes, input, query) {
+function searchPdfText(moduleBytes, input, query, full = false) {
     if (typeof query !== 'string' || query.trim() !== query || Array.from(query).length > 160 ||
         !query || /[\p{C}\p{Zl}\p{Zp}]/u.test(query)) throw Error('invalid_pdf_search_query');
     const needle = searchKey(query);
-    return withPdf(moduleBytes, input, PDF_SEARCH_INPUT_BUDGET, (e, doc, pageCount) => {
+    return withPdf(moduleBytes, input, full === true ? PDF_FULL_OCR_INPUT_BUDGET : PDF_SEARCH_INPUT_BUDGET, (e, doc, pageCount) => {
         if (pageCount > 200) throw Error('pdf_search_page_budget_exceeded');
         const matches = [];
         let unsearchedPages = 0;
@@ -154,7 +155,7 @@ function searchPdfText(moduleBytes, input, query) {
     });
 }
 
-module.exports = {readPdfPage, searchPdfText, PDF_SEARCH_INPUT_BUDGET};
+module.exports = {readPdfPage, searchPdfText, PDF_SEARCH_INPUT_BUDGET, PDF_FULL_OCR_INPUT_BUDGET};
 
 function pdf(){
  const objs=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << /Font << /F1 5 0 R >> >> /Contents 7 0 R >>','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];

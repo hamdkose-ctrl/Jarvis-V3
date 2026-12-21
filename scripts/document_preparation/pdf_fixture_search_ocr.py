@@ -8,7 +8,7 @@ import unicodedata
 from codec_protocol import digest
 from jarvis.file_documents import FileObservationError, SourceValue
 from jarvis.windows_file_effects import observe_read_candidate
-from wasm_preview_session import (PDF_SEARCH_INPUT_BUDGET, PdfFixtureSearchResult,
+from wasm_preview_session import (PDF_FULL_OCR_INPUT_BUDGET, PDF_SEARCH_INPUT_BUDGET, PdfFixtureSearchResult,
                                   parse_pdf_search_result, pdf_ocr_candidate_pages)
 
 OCR_PAGE_LIMIT = 3
@@ -92,10 +92,11 @@ def complete_pdf_ocr(lab, data, query, rows, flags, *, full=False, cancelled=Non
     # Only enabled by an explicitly prepared offline Sandbox. Image rasters
     # and OCR results remain bound to the selected bytes and physical page.
     identity = digest(data)
+    budget = PDF_FULL_OCR_INPUT_BUDGET if full else PDF_SEARCH_INPUT_BUDGET
 
     def read_page(page):
         try:
-            raster = probe_raster(selected, page=page, dpi=144, input_budget=PDF_SEARCH_INPUT_BUDGET,
+            raster = probe_raster(selected, page=page, dpi=144, input_budget=budget,
                                   pixel_budget=2_000_000, png_budget=1_000_000,
                                   memory_bytes=512 * 1024 * 1024, timeout_ms=3500, fit_for_ocr=True,
                                   appcontainer_profile=profile, approved_root=approved)
@@ -103,7 +104,7 @@ def complete_pdf_ocr(lab, data, query, rows, flags, *, full=False, cancelled=Non
                 raise FileObservationError("ocr_wrong_page_evidence")
             result = _observe_image(selected, raster.png, raster.width, raster.height,
                                     engine=engine, tessdata=tessdata, raster=raster,
-                                    input_budget=PDF_SEARCH_INPUT_BUDGET, output_budget=80000, word_budget=200,
+                                    input_budget=budget, output_budget=80000, word_budget=200,
                                     timeout=4, memory_bytes=512 * 1024 * 1024,
                                     profile=profile, approved_root=approved)
             if result.digest != identity:

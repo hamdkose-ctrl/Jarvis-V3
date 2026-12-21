@@ -87,3 +87,11 @@ class PdfOcrSearchTests(unittest.TestCase):
         self.assertEqual(visited, [1, 2, 3, 4])
         self.assertEqual([r.location for r in result.matches], ["page:1:ocr", "page:3:ocr", "page:4:ocr"])
         self.assertEqual(result.unsearched_pages, 197)
+
+    def test_only_explicit_full_ocr_gets_larger_input_budget(self):
+        from sandbox_preview_bridge import fixture_input_budget
+
+        self.assertEqual(fixture_input_budget(".pdf", {"query": "madde"}), 2 * 1024**2)
+        self.assertEqual(fixture_input_budget(".pdf", {"query": "madde", "full_ocr": True}), 16 * 1024**2)
+        with self.assertRaises(FileObservationError):
+            fixture_input_budget(".pdf", {"query": "madde", "full_ocr": 1})

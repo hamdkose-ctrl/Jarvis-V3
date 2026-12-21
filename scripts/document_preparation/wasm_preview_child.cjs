@@ -37,14 +37,17 @@ function main([kind, ...selector]) {
       !process.permission || process.permission.has('net')) {
     throw Error('restricted_preview_runtime_required');
   }
-  const pdf = (kind === 'pdf' || kind === 'pdf-search') ? require('./probe_pdfium_wasm.cjs') : null;
-  const document = boundedRead('input.bin', kind === 'pdf-search' ? pdf.PDF_SEARCH_INPUT_BUDGET : 65536);
+  const full = kind === 'pdf-full-ocr';
+  const searching = full || kind === 'pdf-search';
+  const pdf = (kind === 'pdf' || searching) ? require('./probe_pdfium_wasm.cjs') : null;
+  const document = boundedRead('input.bin', searching
+    ? (full ? pdf.PDF_FULL_OCR_INPUT_BUDGET : pdf.PDF_SEARCH_INPUT_BUDGET) : 65536);
   let rows;
   const limitations = [];
-  if (kind === 'pdf-search' && selector.length === 0) {
+  if (searching && selector.length === 0) {
     const query = boundedRead('query.txt', 640);
     const result = pdf.searchPdfText(boundedRead('pdf.wasm', 8 * 1024 * 1024), document,
-      new TextDecoder('utf-8', {fatal: true}).decode(query));
+      new TextDecoder('utf-8', {fatal: true}).decode(query), full);
     rows = result.matches;
     limitations.push('query:' + createHash('sha256').update(query).digest('hex'),
       'pages:' + result.pageCount, 'unsearched:' + result.unsearchedPages);

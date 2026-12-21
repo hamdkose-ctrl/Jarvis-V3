@@ -12,6 +12,8 @@
 
 ## Aktif kart — 15 Dosya ve belge uzmanı (20 Aralık 2026, yerel aday)
 
+- 21 Aralik, 15.2 agir tarama: 5132e18 farkli 200 A4 JPEG sayfasindan olusan 11.453.215 bayt yapay PDF'yi Sandbox acmadan reddetti. Yalniz acik tam OCR yolunun girdi sinirini 16 MiB olarak yerel adayda dene. Hizli arama 2 MiB; sayfa, RAM, sure, raster pikseli, yetki ve ag sinirlari degismez. Kabul: ayni dosyada 200. sayfa, eski hizli sinir ve 16 MiB ustu ret; Windows, cihaz ve merge ayri.
+
 - 21 Aralik, 15.2 tam tarama: ebc48f0 hizli OCR 3/200, son sayfanin tek basina okundugu dogrulandi. Ayri acik kullanici secimiyle ayni belgenin agsiz Sandbox icinde tek oturumda sayfa sayfa taranmasi; her sayfada mevcut bellek/sure sinirlari, ilerleme, iptal, sonucta gercek kapsama ve kaynak kimligi. Hizli yol, dosya boyutu, ag ayarlari ve merge degismiyor. Ilk kabul: 200. sayfada bulgu ve iptalde yalniz taranan sayfalar; zaman/bellek olcumu ve Windows dogrulamasi sonrasi PR.
 
 - 21 Aralik, 15.2: 68f0e6c yerel adayda agsiz 2 GiB Sandbox ile 150/150 ve 200/200 metin PDF sayfasi tarandi; son madde dogru sayfada, 200 sayfa sicak 3,76 sn. 201 belge reddedildi. Siradaki: ayni LibreOffice yolu ve byte/sure/yalitim limitleriyle 200 sayfaya kadar Office PDF cikti dogrulamasi ve son sayfanin Jarvis ile yeniden okunmasi. OCR kapsami ve merge degismiyor.

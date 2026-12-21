@@ -19,6 +19,7 @@ from jarvis.windows_file_effects import observe_read_candidate
 HERE = Path(__file__).resolve().parent
 INPUT_BUDGET = 64 * 1024
 PDF_SEARCH_INPUT_BUDGET = 2 * 1024 * 1024
+PDF_FULL_OCR_INPUT_BUDGET = 16 * 1024 * 1024
 PDF_SEARCH_PAGE_LIMIT = 200
 OUTPUT_BUDGET = 16 * 1024
 # Diagnostic binary only: docx-wasm 0.4.23-rc1, never downloaded by this adapter.
@@ -48,7 +49,7 @@ def _verified_module(root, kind):
     return module
 
 
-READER_BUNDLE_SHA256 = "42830d670d732650fcde576611741dde6923d8fb98a8e01172daf39c4791a572"
+READER_BUNDLE_SHA256 = "baf879e5b97bae1d3a86dc1797aebd0e8ee4cb3e30f365ff1540093efc55ab38"
 READER_BOOTSTRAP = r"""
 const fs = require('node:fs'), crypto = require('node:crypto'), vm = require('node:vm');
 if (!process.permission || process.permission.has('net')) process.exit(21);
@@ -103,7 +104,7 @@ def _verified_reader_bundle():
     return bundle
 
 
-def _preview_rows(node, assets, kind, data, selector, *, query=None,
+def _preview_rows(node, assets, kind, data, selector, *, query=None, full=False,
                   appcontainer_profile=None, approved_root=None):
     try:
         with staging_directory(appcontainer_profile, approved_root) as root:
@@ -117,9 +118,10 @@ def _preview_rows(node, assets, kind, data, selector, *, query=None,
                 query_file = root / "query.txt"
                 query_file.write_bytes(query)
                 readable += (query_file,)
+            mode = ("pdf-full-ocr" if full else "pdf-search") if query is not None else kind
             args = ("--permission", *(f"--allow-fs-read={path}" for path in readable),
                     f"--allow-fs-write={root / 'preview.json'}", "-e", READER_BOOTSTRAP, READER_BUNDLE_SHA256,
-                    "pdf-search" if query is not None else kind, *selector)
+                    mode, *selector)
             if run_job(node, args, cwd=root,
                        memory_bytes=192 * 1024 * 1024, timeout_ms=3000, fresh_environment=True,
                        appcontainer_profile=appcontainer_profile) != 0:
@@ -154,11 +156,12 @@ def pdf_search_query_bytes(query):
     return query.strip().encode("utf-8")
 
 
-def pdf_search_rows(node, assets, data, query, *, appcontainer_profile=None, approved_root=None):
+def pdf_search_rows(node, assets, data, query, *, full=False, appcontainer_profile=None, approved_root=None):
     node, assets = _fixture_runtime(node, assets)
-    if type(data) is not bytes or not 1 <= len(data) <= PDF_SEARCH_INPUT_BUDGET:
+    budget = PDF_FULL_OCR_INPUT_BUDGET if full is True else PDF_SEARCH_INPUT_BUDGET
+    if type(full) is not bool or type(data) is not bytes or not 1 <= len(data) <= budget:
         raise FileObservationError("invalid_preview_input")
-    return _preview_rows(node, assets, "pdf", data, (), query=pdf_search_query_bytes(query),
+    return _preview_rows(node, assets, "pdf", data, (), query=pdf_search_query_bytes(query), full=full,
                          appcontainer_profile=appcontainer_profile, approved_root=approved_root)
 
 
