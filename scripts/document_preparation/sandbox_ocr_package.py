@@ -176,7 +176,7 @@ if (!process.permission || process.permission.has('net') || process.permission.h
 """
 
 
-def observe_pdf_raster_ocr(lab, prepared, raster, *, input_budget):
+def observe_pdf_raster_ocr(lab, prepared, raster):
     """Run the pinned non-threaded reader in the existing offline guest job."""
     from jarvis.file_documents import read_selected_bytes
     from jarvis.pdf_raster import bind_page_ocr
@@ -202,9 +202,6 @@ def observe_pdf_raster_ocr(lab, prepared, raster, *, input_budget):
             observed_hash, separator, tsv = raw.partition(b"\n")
             if not separator or not re.fullmatch(rb"[0-9a-f]{64}", observed_hash):
                 raise FileObservationError("invalid_ocr_receipt")
-            original = read_selected_bytes(raster.source, byte_budget=input_budget)
-            if sha256(original).hexdigest() != raster.source_digest:
-                raise FileObservationError("ocr_original_pdf_changed")
             return bind_page_ocr(raster, tsv, observed_raster_digest=observed_hash.decode("ascii"),
                                  byte_budget=80000, word_budget=200)
     except (OSError, JobFailure) as error:

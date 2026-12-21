@@ -7,9 +7,8 @@ import unicodedata
 
 from codec_protocol import digest
 from jarvis.file_documents import FileObservationError, SourceValue
-from jarvis.windows_file_effects import observe_read_candidate
-from wasm_preview_session import (PDF_FULL_OCR_INPUT_BUDGET, PDF_SEARCH_INPUT_BUDGET, PdfFixtureSearchResult,
-                                  parse_pdf_search_result, pdf_ocr_candidate_pages, render_pdf_fixture)
+from wasm_preview_session import (PdfFixtureSearchResult, parse_pdf_search_result,
+                                  pdf_ocr_candidate_pages, pdf_ocr_rasters)
 
 OCR_PAGE_LIMIT = 3
 _WORD = re.compile(r"page:([0-9]+):ocr:block:([0-9]+):paragraph:([0-9]+):line:([0-9]+):word:([0-9]+):box:[0-9,]+")
@@ -71,7 +70,6 @@ def merge_ocr_search(base, candidates, query, read_page, *, full=False, cancelle
 def complete_pdf_ocr(lab, data, query, rows, flags, *, full=False, cancelled=None, progress=None):
     """Never called by the normal reader or with unapproved directories."""
     from codec_protocol import ProbeProtocolError
-    from probe_staging import staging_directory
     from windows_job_probe import JobFailure
 
     base = parse_pdf_search_result(rows, flags, query)
@@ -84,29 +82,22 @@ def complete_pdf_ocr(lab, data, query, rows, flags, *, full=False, cancelled=Non
         prefix = prepare_fixture_ocr(root / "assets")
     except FileObservationError:
         return rows, flags
-    profile = "Jarvis.Readers.Fixture"
-    approved = root / "approved"
     # Only enabled by an explicitly prepared offline Sandbox. Image rasters
     # and OCR results remain bound to the selected bytes and physical page.
     identity = digest(data)
-    budget = PDF_FULL_OCR_INPUT_BUDGET if full else PDF_SEARCH_INPUT_BUDGET
 
     def read_page(page):
         try:
-            raster = render_pdf_fixture(lab, selected, page, full=full, for_ocr=True)
+            raster = render(page)
             if raster.source_digest != identity or raster.page != page:
                 raise FileObservationError("ocr_wrong_page_evidence")
-            result = observe_pdf_raster_ocr(root, prefix, raster, input_budget=budget)
+            result = observe_pdf_raster_ocr(root, prefix, raster)
             if result.digest != identity:
                 raise FileObservationError("ocr_wrong_source_evidence")
             return result.values
         except (OSError, ProbeProtocolError, JobFailure) as error:
             raise FileObservationError("ocr_fixture_failed") from error
-    with staging_directory(profile, approved) as staged:
-        source = staged / "selected.pdf"
-        with source.open("xb") as output:
-            output.write(data)
-        selected = observe_read_candidate(source)
+    with pdf_ocr_rasters(root, data, full=full) as render:
         combined = merge_ocr_search(base, candidates, query, read_page,
                                     full=full, cancelled=cancelled, progress=progress)
     final = [flags[0], flags[1], f"unsearched:{combined.unsearched_pages}"]

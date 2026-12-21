@@ -67,3 +67,41 @@ class RasterTransportTests(unittest.TestCase):
                 call.side_effect = changed
                 with self.assertRaisesRegex((FileObservationError, ProbeProtocolError), "selection_changed|original_source_changed"):
                     render_pdf_fixture(root, selected, 2, for_ocr=True)
+
+
+    def test_full_ocr_reuses_verified_input_and_rejects_changes_before_return(self):
+        from contextlib import nullcontext
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from jarvis.file_documents import FileObservationError
+        import wasm_preview_session as reader
+
+        data = b"selected original PDF bytes"
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            def worker(node, args, *, cwd, **options):
+                page = int(args[-2])
+                self.assertEqual((cwd / "input.bin").read_bytes(), data)
+                self.assertFalse((cwd / "preview.json").exists())
+                self.assertFalse((cwd / "raster.png").exists())
+                self.assertEqual(options["memory_bytes"], 192 * 1024**2)
+                (cwd / "preview.json").write_text(json.dumps(
+                    {**self.meta, "page": page, "source_sha256": digest(data)}))
+                (cwd / "raster.png").write_bytes(self.png)
+                return 0
+            with (patch.object(reader, "staging_directory", lambda *_: nullcontext(root)),
+                  patch.object(reader, "_fixture_runtime", return_value=(root / "node.exe", root)),
+                  patch.object(reader, "_verified_module", return_value=b"module") as module,
+                  patch.object(reader, "run_job", side_effect=worker) as job):
+                with self.assertRaisesRegex((FileObservationError, ProbeProtocolError),
+                                            "selection_changed|original_source_changed"):
+                    with reader.pdf_ocr_rasters(root, data, full=True) as render:
+                        first, second = render(2), render(200)
+                        self.assertEqual((first.page, second.page), (2, 200))
+                        self.assertEqual(first.source, second.source)
+                        self.assertEqual(first.source_digest, digest(data))
+                        self.assertEqual(second.png, self.png)
+                        (root / "input.bin").write_bytes(b"changed")
+                module.assert_called_once()
+                self.assertEqual(job.call_count, 2)

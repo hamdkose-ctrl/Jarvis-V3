@@ -1,5 +1,6 @@
 """Opt-in Windows synthetic-document preview through the existing Jarvis session."""
 
+from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
 import json
@@ -106,46 +107,65 @@ def _verified_reader_bundle():
     return bundle
 
 
-def _preview_rows(node, assets, kind, data, selector, *, query=None, full=False, raster=False,
-                  appcontainer_profile=None, approved_root=None):
+@contextmanager
+def _preview_reader(node, assets, kind, data, *, query=None, appcontainer_profile=None, approved_root=None):
+    """Stage one set of verified inputs; each invocation gets a fresh receipt."""
     try:
         with staging_directory(appcontainer_profile, approved_root) as root:
-            module = _verified_module(assets, kind)
-            (root / "input.bin").write_bytes(data)
-            (root / (kind + ".wasm")).write_bytes(module)
-            package = root / "reader.bundle.cjs"
+            package, source, module = root / "reader.bundle.cjs", root / "input.bin", root / (kind + ".wasm")
+            module.write_bytes(_verified_module(assets, kind))
+            source.write_bytes(data)
             package.write_bytes(_verified_reader_bundle())
-            readable = (package, root / "input.bin", root / (kind + ".wasm"))
+            readable = (package, source, module)
             if query is not None:
                 query_file = root / "query.txt"
                 query_file.write_bytes(query)
                 readable += (query_file,)
-            mode = ("pdf-full-ocr" if full else "pdf-search") if query is not None else kind
-            outputs = (root / "preview.json",)
-            if raster:
-                mode = "pdf-render-full" if full else "pdf-render"
-                outputs += (root / "raster.png",)
-            args = ("--permission", *(f"--allow-fs-read={path}" for path in readable),
-                    *(f"--allow-fs-write={path}" for path in outputs), "-e", READER_BOOTSTRAP, READER_BUNDLE_SHA256,
-                    mode, *selector)
-            if run_job(node, args, cwd=root,
-                       memory_bytes=192 * 1024 * 1024, timeout_ms=3000, fresh_environment=True,
-                       appcontainer_profile=appcontainer_profile) != 0:
-                raise FileObservationError("preview_child_failed")
-            output = observe_read_candidate(root / "preview.json")
-            if raster:
-                receipt = read_selected_bytes(output, byte_budget=4096)
-                png = read_selected_bytes(observe_read_candidate(root / "raster.png"), byte_budget=PDF_PNG_MAX_BYTES)
-                width, height = decode_raster_response(receipt, png, source_digest=digest(data),
-                                                      page=int(selector[0]), pixel_budget=PDF_PNG_MAX_PIXELS,
-                                                      png_budget=PDF_PNG_MAX_BYTES)
-                return width, height, png
-            receipt = read_selected_bytes(output, byte_budget=OUTPUT_BUDGET)
-            return decode_response(receipt, source_digest=digest(data),
-                                   output_budget=OUTPUT_BUDGET, value_budget=32,
-                                   character_budget=8192, allow_empty=query is not None)
+            identity = digest(data)
+
+            def read(selector, *, full=False, raster=False):
+                mode = ("pdf-full-ocr" if full else "pdf-search") if query is not None else kind
+                receipt = root / "preview.json"
+                outputs = (receipt,)
+                if raster:
+                    mode = "pdf-render-full" if full else "pdf-render"
+                    outputs += (root / "raster.png",)
+                args = ("--permission", *(f"--allow-fs-read={path}" for path in readable),
+                        *(f"--allow-fs-write={path}" for path in outputs), "-e", READER_BOOTSTRAP,
+                        READER_BUNDLE_SHA256, mode, *selector)
+                try:
+                    if run_job(node, args, cwd=root, memory_bytes=192 * 1024 * 1024,
+                               timeout_ms=3000, fresh_environment=True,
+                               appcontainer_profile=appcontainer_profile) != 0:
+                        raise FileObservationError("preview_child_failed")
+                    output = observe_read_candidate(receipt)
+                    if raster:
+                        evidence = read_selected_bytes(output, byte_budget=4096)
+                        png = read_selected_bytes(observe_read_candidate(outputs[1]), byte_budget=PDF_PNG_MAX_BYTES)
+                        width, height = decode_raster_response(evidence, png, source_digest=identity,
+                                                              page=int(selector[0]), pixel_budget=PDF_PNG_MAX_PIXELS,
+                                                              png_budget=PDF_PNG_MAX_BYTES)
+                        return width, height, png
+                    evidence = read_selected_bytes(output, byte_budget=OUTPUT_BUDGET)
+                    return decode_response(evidence, source_digest=identity,
+                                           output_budget=OUTPUT_BUDGET, value_budget=32,
+                                           character_budget=8192, allow_empty=query is not None)
+                except (OSError, ProbeProtocolError, JobFailure) as error:
+                    raise FileObservationError("preview_child_failed") from error
+                finally:
+                    for output_path in outputs:
+                        output_path.unlink(missing_ok=True)
+
+            yield read, source, identity
     except (OSError, ProbeProtocolError, JobFailure) as error:
         raise FileObservationError("preview_child_failed") from error
+
+
+def _preview_rows(node, assets, kind, data, selector, *, query=None, full=False, raster=False,
+                  appcontainer_profile=None, approved_root=None):
+    with _preview_reader(node, assets, kind, data, query=query,
+                         appcontainer_profile=appcontainer_profile, approved_root=approved_root) as (read, _, _):
+        return read(selector, full=full, raster=raster)
 
 
 def _fixture_runtime(node, assets):
@@ -171,6 +191,29 @@ def render_pdf_fixture(lab, selection, page, *, full=False, for_ocr=False):
     if read_selected_bytes(selection, byte_budget=budget) != raw:
         raise ProbeProtocolError("original_source_changed")
     return PageRaster(selection, digest(raw), page, width, height, png)
+
+
+@contextmanager
+def pdf_ocr_rasters(lab, data, *, full=False):
+    """Bind each raster to one staged snapshot; recheck before publishing results."""
+    budget = PDF_FULL_OCR_INPUT_BUDGET if full is True else PDF_SEARCH_INPUT_BUDGET
+    if type(full) is not bool or type(data) is not bytes or not 1 <= len(data) <= budget:
+        raise FileObservationError("invalid_preview_input")
+    lab = Path(lab)
+    node, assets = _fixture_runtime(lab / "bin/node.exe", lab / "assets")
+    with _preview_reader(node, assets, "pdf", data, appcontainer_profile="Jarvis.Readers.Fixture",
+                         approved_root=lab / "approved") as (read, source, identity):
+        selected = observe_read_candidate(source)
+
+        def render(page):
+            if type(page) is not int or not 1 <= page <= PDF_SEARCH_PAGE_LIMIT:
+                raise FileObservationError("invalid_pdf_raster_request")
+            width, height, png = read((str(page), "ocr"), full=full, raster=True)
+            return PageRaster(selected, identity, page, width, height, png)
+
+        yield render
+        if read_selected_bytes(selected, byte_budget=budget) != data:
+            raise FileObservationError("original_source_changed")
 
 
 def pdf_search_query_bytes(query):
