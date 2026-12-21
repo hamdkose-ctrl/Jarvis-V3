@@ -1,8 +1,6 @@
 """Bounded PNG/JPEG to one image-only PDF, for the isolated codec child."""
-from contextlib import closing
 from dataclasses import dataclass
 from hashlib import sha256
-from io import BytesIO
 import zlib
 
 from .file_documents import FileObservationError, SelectedFile
@@ -56,36 +54,13 @@ def _write_pdf(rgb, width, height):
     return bytes(out)
 
 
-def render_image_pdf(data, *, suffix):
-    """No host paths, original metadata, transparency ambiguity or active PDF content."""
+def image_pdf_from_rgba(data, width, height, rgba):
+    """Flatten exactly one bounded decoded image; preserve neither EXIF nor source paths."""
     if (type(data) is not bytes or not 1 <= len(data) <= IMAGE_INPUT_MAX_BYTES
-            or suffix not in IMAGE_SUFFIXES):
-        raise FileObservationError("invalid_image_pdf_input")
-    expected = "PNG" if suffix == ".png" else "JPEG"
-    if not data.startswith(b"\x89PNG\r\n\x1a\n" if expected == "PNG" else b"\xff\xd8\xff"):
-        raise FileObservationError("image_format_mismatch")
-    try:
-        from PIL import Image, ImageOps
-        import pypdfium2 as pdfium
-
-        with Image.open(BytesIO(data), formats=[expected]) as source:
-            if source.format != expected or getattr(source, "n_frames", 1) != 1:
-                raise FileObservationError("unsupported_image_pdf_input")
-            if source.width * source.height > IMAGE_PDF_MAX_PIXELS:
-                raise FileObservationError("image_pdf_pixel_budget_exceeded")
-            with ImageOps.exif_transpose(source) as oriented, oriented.convert("RGBA") as rgba:
-                width, height = rgba.size
-                with Image.new("RGB", rgba.size, "white") as white, rgba.getchannel("A") as alpha:
-                    white.paste(rgba, mask=alpha)
-                    pdf = _write_pdf(white.tobytes(), width, height)
-        with pdfium.PdfDocument(pdf) as reopened:
-            if len(reopened) != 1:
-                raise FileObservationError("image_pdf_reopen_mismatch")
-            with closing(reopened[0]) as page:
-                if page.get_size() != (width, height):
-                    raise FileObservationError("image_pdf_reopen_mismatch")
-    except FileObservationError:
-        raise
-    except (ImportError, OSError, ValueError, RuntimeError) as error:
-        raise FileObservationError("image_pdf_conversion_failed") from error
-    return ImagePdf(sha256(data).hexdigest(), width, height, pdf)
+            or type(width) is not int or type(height) is not int or min(width, height) < 1
+            or width * height > IMAGE_PDF_MAX_PIXELS
+            or type(rgba) is not bytes or len(rgba) != 4 * width * height):
+        raise FileObservationError("invalid_decoded_image")
+    rgb = bytes((rgba[i + channel] * rgba[i + 3] + 255 * (255 - rgba[i + 3]) + 127) // 255
+                for i in range(0, len(rgba), 4) for channel in range(3))
+    return ImagePdf(sha256(data).hexdigest(), width, height, _write_pdf(rgb, width, height))

@@ -321,6 +321,15 @@ along with the pinned base, wheelhouse, and OCR inputs. The Word archive is
 verified as a whole and includes the exact source-built reader and its notices.
 The package does not use Docling or NumPy to read DOCX.
 
+
+For the isolated image export, stage the verified Jimp 2.3.0 npm artifact's
+`package/dist/browser/index.js` as `jimp-browser.mjs` and `package/LICENSE` as
+`jimp-LICENSE.txt` alongside the verified wheelhouse files. The bundle builder
+checks both digests against `ready_document_components.json`. Jarvis does not
+download or install the library. The guest decodes bounded PNG/JPEG using the
+fixed browser bundle, emits a single image-only PDF, and reopens it in the
+existing isolated PDF reader. Animated PNG and PNG with EXIF are not accepted.
+
 ### Optional Office PDF conversion
 
 In a separately provisioned test profile, standard desktop startup checks

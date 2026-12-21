@@ -5,6 +5,10 @@
     "ocr-fixture.zip": "9d1757a2a219141cda428891e07de61d43b2a44cd566a136d64bd7186fb52b6f"
   },
   "word": "e50a710ee61f5f4e8ac5fa6f1a919250a98370ff682e7213d1c0cacd9a2a4cc8",
+  "image": {
+    "jimp-browser.mjs": "cb87454cffa89417a4720604e7b5c4406feff79d5910f2d02b9101bf5653061e",
+    "jimp-LICENSE.txt": "942eab097945c835cf41abcbf1b9a6659c5d0c3493e60c56796d2e045c219278"
+  },
   "wheels": {
     "annotated_doc-0.0.7-py3-none-any.whl": "6bc31bbbec6dfaaedc1676dbc11dbda96fe22a2b5c400e9ebad113fec44a9dc6",
     "annotated_types-0.8.0-py3-none-any.whl": "f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0",

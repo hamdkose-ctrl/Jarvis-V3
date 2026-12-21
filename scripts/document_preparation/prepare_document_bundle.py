@@ -149,6 +149,10 @@ def prepare_bundle(base, wheelhouse, ocr, word, repo, revision, destination):
                         raise ValueError("unsafe_bundle_entry")
                     claimed.add(key.casefold())
                     entries[key] = data
+        for name, expected in pins["image"].items():
+            target = stage / ("licenses" if name.endswith(".txt") else "assets") / name
+            with target.open("xb") as stream:
+                stream.write(_checked_file(wheelhouse / name, expected))
         for name, expected in pins["ocr"].items():
             with (stage / "assets" / name).open("xb") as stream:
                 stream.write(_checked_file(ocr / name, expected))

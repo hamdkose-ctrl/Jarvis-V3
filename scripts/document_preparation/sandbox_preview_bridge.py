@@ -565,16 +565,9 @@ def guest(nonce):
             else:
                 rows, flags = complete_pdf_ocr(lab, data, selector["query"], rows, flags)
     elif "image_pdf" in selector:
-        from probe_codec import probe_image_pdf
-        from probe_staging import staging_directory
+        from image_pdf_component import convert_image_pdf
 
-        profile, approved = "Jarvis.Readers.Fixture", lab / "approved"
-        with staging_directory(profile, approved) as work:
-            path = work / ("selected" + meta["suffix"])
-            with path.open("xb") as stream:
-                stream.write(data)
-            observed = probe_image_pdf(observe_read_candidate(path), appcontainer_profile=profile, approved_root=approved)
-        art = observed.artifact
+        art = convert_image_pdf(lab, data, meta["suffix"])
         if art.source_digest != meta["sha256"]:
             raise FileObservationError("sandbox_source_mismatch")
         details = {"width": art.width, "height": art.height, "pdf_sha256": digest(art.pdf)}
