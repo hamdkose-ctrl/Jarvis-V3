@@ -136,12 +136,25 @@ def prepare_fixture_ocr(assets):
 # Only trusted application code and pinned OCR assets are loadable. The PNG is
 # data, and the only writable Node path is the bounded evidence receipt.
 _OCR_CHILD = r"""
-const fs = require('node:fs'), crypto = require('node:crypto');
+const fs = require('node:fs'), crypto = require('node:crypto'), vm = require('node:vm');
 const [engine, tur, eng] = process.argv.slice(1);
 if (!process.permission || process.permission.has('net') || process.permission.has('worker'))
   process.exit(21);
 (async () => {
-  const core = await require(engine)();
+  if (fs.statSync(engine).size !== 3896484) process.exit(22);
+  const bundle = fs.readFileSync(engine);
+  // Fixed upstream tesseract.js-core 7.0.0 (non-threaded, embedded WASM).
+  if (crypto.createHash('sha256').update(bundle).digest('hex') !==
+      'eef5f8b2f8e20e150680b20adaec4a60babafee3adbe8a94583c81fee46e8680') process.exit(22);
+  const modules = Object.freeze({fs, crypto});
+  const holder = {exports: {}};
+  const load = name => {
+    if (!Object.hasOwn(modules, name)) throw Error('unapproved_ocr_module');
+    return modules[name];
+  };
+  vm.compileFunction(bundle.toString('utf8'), ['require', 'module', '__filename', '__dirname'],
+      {filename: 'verified-ocr-engine'})(load, holder, engine, engine.slice(0, engine.lastIndexOf('\\')));
+  const core = await holder.exports();
   core.FS.writeFile('/tur.traineddata', fs.readFileSync(tur));
   core.FS.writeFile('/eng.traineddata', fs.readFileSync(eng));
   core.FS.writeFile('/ocr-config', 'tessedit_pageseg_mode 6\n');
