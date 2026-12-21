@@ -16,9 +16,12 @@ _READY = "ready.sha256"
 _EXPANDED_LIMIT = 180 * 1024 * 1024
 _ARCHIVE_LIMIT = 100 * 1024 * 1024
 _MANIFEST_LIMIT = 32768
-_LEAF = re.compile(r"(?:bin/[A-Za-z0-9_+-][A-Za-z0-9._+-]*[.]dll|bin/tesseract[.]exe|lang/(?:tur|eng)[.]traineddata)")
+
 _HASH = re.compile(r"[0-9a-f]{64}")
-_REQUIRED = {"bin/tesseract.exe", "lang/tur.traineddata", "lang/eng.traineddata"}
+_ENGINE = "engine/tesseract-core-lstm.wasm.js"
+_LANGUAGES = ("tur", "eng")
+_REQUIRED = {_ENGINE, "licenses/tesseract-core.txt",
+             *(f"lang/{language}.traineddata" for language in _LANGUAGES)}
 
 
 def _fail():
@@ -52,12 +55,12 @@ def _manifest(path):
             or type(spec["sha256"]) is not str or not _HASH.fullmatch(spec["sha256"])):
         raise _fail()
     files = spec["files"]
-    if (type(files) is not dict or not _REQUIRED <= files.keys() or len(files) > 128
+    if (type(files) is not dict or files.keys() != _REQUIRED
             or len({name.casefold() for name in files}) != len(files)):
         raise _fail()
     total = 0
     for name, row in files.items():
-        if (len(name) > 128 or not _LEAF.fullmatch(name) or isreserved(Path(name).name)
+        if (len(name) > 128 or isreserved(Path(name).name)
                 or type(row) is not list or len(row) != 2 or type(row[0]) is not int
                 or row[0] <= 0 or type(row[1]) is not str or not _HASH.fullmatch(row[1])):
             raise _fail()
@@ -128,3 +131,68 @@ def prepare_fixture_ocr(assets):
     except (OSError, ValueError, BadZipFile, RuntimeError, NotImplementedError) as error:
         raise _fail() from error
     return target
+
+
+# Only trusted application code and pinned OCR assets are loadable. The PNG is
+# data, and the only writable Node path is the bounded evidence receipt.
+_OCR_CHILD = r"""
+const fs = require('node:fs'), crypto = require('node:crypto');
+const [engine, tur, eng] = process.argv.slice(1);
+if (!process.permission || process.permission.has('net') || process.permission.has('worker'))
+  process.exit(21);
+(async () => {
+  const core = await require(engine)();
+  core.FS.writeFile('/tur.traineddata', fs.readFileSync(tur));
+  core.FS.writeFile('/eng.traineddata', fs.readFileSync(eng));
+  core.FS.writeFile('/ocr-config', 'tessedit_pageseg_mode 6\n');
+  const api = new core.TessBaseAPI();
+  try {
+    if (api.Init(null, 'tur+eng', 1, '/ocr-config') !== 0) process.exit(23);
+    if (fs.statSync('fixture.png').size > 1000000) process.exit(23);
+    const image = fs.readFileSync('fixture.png');
+    core.FS.writeFile('/input', image);
+    if (api.SetImageFile(1, 0) !== 0 || api.Recognize(null) !== 0) process.exit(24);
+    const header = 'level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n';
+    const table = api.GetTSVText();
+    const tsv = table.startsWith(header) ? table : header + table;
+    if (Buffer.byteLength(tsv) > 80000) process.exit(25);
+    const fingerprint = crypto.createHash('sha256').update(image).digest('hex');
+    fs.writeFileSync('output.tsv', fingerprint + '\n' + tsv, {flag: 'wx'});
+  } finally { api.End(); }
+})().catch(() => process.exit(26));
+"""
+
+
+def observe_pdf_raster_ocr(lab, prepared, raster, *, input_budget):
+    """Run the pinned non-threaded reader in the existing offline guest job."""
+    from jarvis.file_documents import read_selected_bytes
+    from jarvis.pdf_raster import bind_page_ocr
+    from jarvis.windows_file_effects import observe_read_candidate
+    from probe_staging import staging_directory
+    from windows_job_probe import JobFailure, run_job
+
+    profile = "Jarvis.Readers.Fixture"
+    try:
+        with staging_directory(profile, lab / "approved") as root:
+            source, output = root / "fixture.png", root / "output.tsv"
+            source.write_bytes(raster.png)
+            engine = prepared / _ENGINE
+            languages = tuple(prepared / "lang" / (name + ".traineddata") for name in _LANGUAGES)
+            files = (source, engine, *languages)
+            args = ("--permission", *(f"--allow-fs-read={file}" for file in files),
+                    f"--allow-fs-write={output}", "-e", _OCR_CHILD, str(engine),
+                    *(str(file) for file in languages))
+            if run_job(lab / "bin/node.exe", args, cwd=root, memory_bytes=512 * 1024 * 1024,
+                       timeout_ms=4000, fresh_environment=True, appcontainer_profile=profile) != 0:
+                raise FileObservationError("ocr_fixture_failed")
+            raw = read_selected_bytes(observe_read_candidate(output), byte_budget=80065)
+            observed_hash, separator, tsv = raw.partition(b"\n")
+            if not separator or not re.fullmatch(rb"[0-9a-f]{64}", observed_hash):
+                raise FileObservationError("invalid_ocr_receipt")
+            original = read_selected_bytes(raster.source, byte_budget=input_budget)
+            if sha256(original).hexdigest() != raster.source_digest:
+                raise FileObservationError("ocr_original_pdf_changed")
+            return bind_page_ocr(raster, tsv, observed_raster_digest=observed_hash.decode("ascii"),
+                                 byte_budget=80000, word_budget=200)
+    except (OSError, JobFailure) as error:
+        raise FileObservationError("ocr_fixture_failed") from error

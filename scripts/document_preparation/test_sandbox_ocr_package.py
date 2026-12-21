@@ -17,7 +17,7 @@ class SandboxOcrPackageTests(unittest.TestCase):
         self.assets = Path(tmp.name)
         self.archive = self.assets / "ocr-fixture.zip"
         self.manifest = self.assets / "ocr-fixture-manifest.json"
-        self.files = {"bin/tesseract.exe": b"offline engine", "bin/libstdc++-6.dll": b"offline library",
+        self.files = {"engine/tesseract-core-lstm.wasm.js": b"offline engine", "licenses/tesseract-core.txt": b"license",
                       "lang/tur.traineddata": b"tur", "lang/eng.traineddata": b"eng"}
 
     def write_bundle(self, files=None, metadata=None):
@@ -36,9 +36,9 @@ class SandboxOcrPackageTests(unittest.TestCase):
         ready = prepare_fixture_ocr(self.assets)
         for n, data in self.files.items():
             self.assertEqual((ready / n).read_bytes(), data)
-        before = (ready / "bin" / "tesseract.exe").stat().st_mtime_ns
+        before = (ready / "engine/tesseract-core-lstm.wasm.js").stat().st_mtime_ns
         self.assertEqual(prepare_fixture_ocr(self.assets), ready)
-        self.assertEqual((ready / "bin" / "tesseract.exe").stat().st_mtime_ns, before)
+        self.assertEqual((ready / "engine/tesseract-core-lstm.wasm.js").stat().st_mtime_ns, before)
 
     def test_corrupt_archive_never_becomes_ready(self):
         self.write_bundle()
@@ -55,7 +55,14 @@ class SandboxOcrPackageTests(unittest.TestCase):
         self.assertFalse((self.assets / "ocr").exists())
 
     def test_per_file_digest_failure_never_publishes_partial_extraction(self):
-        self.write_bundle(metadata={"bin/tesseract.exe": [len(self.files["bin/tesseract.exe"]), "0" * 64]})
+        self.write_bundle(metadata={"engine/tesseract-core-lstm.wasm.js": [len(self.files["engine/tesseract-core-lstm.wasm.js"]), "0" * 64]})
+        with self.assertRaises(FileObservationError):
+            prepare_fixture_ocr(self.assets)
+        self.assertFalse((self.assets / "ocr").exists())
+
+
+    def test_native_binary_cannot_be_added_to_wasm_package(self):
+        self.write_bundle({**self.files, "bin/tesseract.exe": b"obsolete"})
         with self.assertRaises(FileObservationError):
             prepare_fixture_ocr(self.assets)
         self.assertFalse((self.assets / "ocr").exists())

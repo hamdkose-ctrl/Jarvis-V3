@@ -71,7 +71,6 @@ def merge_ocr_search(base, candidates, query, read_page, *, full=False, cancelle
 def complete_pdf_ocr(lab, data, query, rows, flags, *, full=False, cancelled=None, progress=None):
     """Never called by the normal reader or with unapproved directories."""
     from codec_protocol import ProbeProtocolError
-    from probe_ocr import _observe_image
     from probe_staging import staging_directory
     from windows_job_probe import JobFailure
 
@@ -80,13 +79,11 @@ def complete_pdf_ocr(lab, data, query, rows, flags, *, full=False, cancelled=Non
     if not candidates:
         return rows, flags
     root = Path(lab)
-    from sandbox_ocr_package import prepare_fixture_ocr
+    from sandbox_ocr_package import observe_pdf_raster_ocr, prepare_fixture_ocr
     try:
         prefix = prepare_fixture_ocr(root / "assets")
     except FileObservationError:
         return rows, flags
-    engine = prefix / "bin" / "tesseract.exe"
-    tessdata = prefix / "lang"
     profile = "Jarvis.Readers.Fixture"
     approved = root / "approved"
     # Only enabled by an explicitly prepared offline Sandbox. Image rasters
@@ -99,11 +96,7 @@ def complete_pdf_ocr(lab, data, query, rows, flags, *, full=False, cancelled=Non
             raster = render_pdf_fixture(lab, selected, page, full=full, for_ocr=True)
             if raster.source_digest != identity or raster.page != page:
                 raise FileObservationError("ocr_wrong_page_evidence")
-            result = _observe_image(selected, raster.png, raster.width, raster.height,
-                                    engine=engine, tessdata=tessdata, raster=raster,
-                                    input_budget=budget, output_budget=80000, word_budget=200,
-                                    timeout=4, memory_bytes=512 * 1024 * 1024,
-                                    profile=profile, approved_root=approved)
+            result = observe_pdf_raster_ocr(root, prefix, raster, input_budget=budget)
             if result.digest != identity:
                 raise FileObservationError("ocr_wrong_source_evidence")
             return result.values

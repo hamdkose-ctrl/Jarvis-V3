@@ -1,8 +1,8 @@
 {
   "base": "c85749262659fae1c310147574a4b098109b3485f0a1a2944412157ca2055b9e",
   "ocr": {
-    "ocr-fixture-manifest.json": "0eafa0f2be5f68fab3f576a086a9e4ed245a9fefe5828e74a00b72d74f31f6bf",
-    "ocr-fixture.zip": "8f1a2b1c7f1ab2517d69db60707724c1c7fcf0a2f704e61ffe947867e1dbaf93"
+    "ocr-fixture-manifest.json": "c86071c3162d905387ab4946e7c2d9f85d9c00ef368e60d9ec3262e7f1c3293a",
+    "ocr-fixture.zip": "9d1757a2a219141cda428891e07de61d43b2a44cd566a136d64bd7186fb52b6f"
   },
   "word": "e50a710ee61f5f4e8ac5fa6f1a919250a98370ff682e7213d1c0cacd9a2a4cc8",
   "wheels": {
