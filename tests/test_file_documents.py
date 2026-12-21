@@ -36,6 +36,44 @@ class FileDocumentTests(unittest.TestCase):
         self.assertNotIn("nested.txt", result)
         self.assertNotIn("plain.md", result)
 
+    def test_pdf_folder_search_agreed_alternatives_show_each_source_once(self):
+        from jarvis.file_changes import read_document_preview, read_folder_search, select_folder_search
+        from jarvis.file_documents import FileObservationError, PdfTextMatches, SourceValue
+
+        docs = {
+            "a": "Fire stopping system: cable openings are sealed with intumescent mastic.",
+            "b": "Firestop sealant inspection at the electrical riser.",
+            "c": "Installation notes: ordinary silicone sealant for bathrooms.",
+        }
+        for name in docs:
+            (self.root / (name + ".pdf")).write_bytes(name.encode("ascii"))
+        calls = []
+        def search(raw, query):
+            name = raw.decode("ascii")
+            calls.append((name, query))
+            value = docs[name]
+            rows = (SourceValue("page:2", value, "text"),) if query in value.lower() else ()
+            return PdfTextMatches(rows, 2, 0, False)
+
+        query = "kablo ge\u00e7i\u015finde yang\u0131n durdurucu"
+        approved = ("intumescent mastic", "firestop sealant")
+        selected = select_folder_search(self.root, query, suffix=".pdf", pdf_search=search,
+                                        alternative_phrases=approved)
+        result = read_folder_search(selected)
+        self.assertIn("a.pdf (sayfa 2)", result)
+        self.assertIn("b.pdf (sayfa 2)", result)
+        self.assertIn("intumescent mastic", result)
+        self.assertIn("firestop sealant", result)
+        self.assertNotIn("c.pdf", result)
+        self.assertEqual(len(selected.entries), 2)
+        self.assertIn("cable openings", read_document_preview(selected.entries[0]))
+        self.assertLessEqual(len(calls), 9)
+        for suffix, terms in ((".txt", approved), (".pdf", ("dup", "DUP")),
+                              (".pdf", ("a", "b", "c"))):
+            with self.subTest(suffix=suffix, terms=terms), self.assertRaises(FileObservationError):
+                select_folder_search(self.root, query, suffix=suffix, pdf_search=search,
+                                     alternative_phrases=terms)
+
     def test_plain_text_search_finds_wrapped_clause_without_crossing_paragraphs_or_csv_rows(self):
         from jarvis.file_changes import read_folder_search, select_folder_search
 

@@ -402,11 +402,13 @@ class DesktopSession:
         self._show_inventory_files(())
         return self._submit_document_read(path, READ_FOLDER_INVENTORY, select_folder_preview)
 
-    def _submit_folder_search(self, path, query, *, suffix=None, modified_from=None, modified_to=None):
+    def _submit_folder_search(self, path, query, *, suffix=None, modified_from=None, modified_to=None,
+                              alternative_phrases=()):
         def select(chosen):
             return select_folder_search(chosen, query, suffix=suffix,
                                         modified_from=modified_from, modified_to=modified_to,
-                                        pdf_search=getattr(self._structured_preview, "pdf_folder_search", None))
+                                        pdf_search=getattr(self._structured_preview, "pdf_folder_search", None),
+                                        alternative_phrases=alternative_phrases)
 
         if not self._submit_document_read(path, SEARCH_FOLDER_CONTENT, select):
             return False

@@ -254,6 +254,7 @@ class FolderContentSearch:
     modified_from: date | None = None
     modified_to: date | None = None
     pdf_search: Callable[[bytes, str], PdfTextMatches] | None = field(default=None, repr=False)
+    alternative_phrases: tuple[str, ...] = field(default=(), repr=False)
     entries: tuple[ListedFile, ...] = field(default=(), init=False, repr=False)
 
 
@@ -278,15 +279,26 @@ def folder_search_filters(suffix=None, modified_from=None, modified_to=None):
     return suffix, start, end
 
 
-def select_folder_search(path, query, *, suffix=None, modified_from=None, modified_to=None, pdf_search=None):
+def select_folder_search(path, query, *, suffix=None, modified_from=None, modified_to=None,
+                         pdf_search=None, alternative_phrases=()):
     if (not isinstance(query, str) or not 1 <= len(query.strip()) <= 160
             or not query.isprintable()):
         raise FileObservationError("invalid_content_search")
     filters = folder_search_filters(suffix, modified_from, modified_to)
+    if (type(alternative_phrases) is not tuple or len(alternative_phrases) > 2
+            or (alternative_phrases and suffix != ".pdf")
+            or any(type(term) is not str or not term.isprintable() or not 3 <= len(term.strip()) <= 100
+                   for term in alternative_phrases)):
+        raise FileObservationError("invalid_search_alternatives")
+    key = local_search_key(query.strip())
+    alternatives = tuple(local_search_key(term.strip()) for term in alternative_phrases)
+    if len({key, *alternatives}) != 1 + len(alternatives):
+        raise FileObservationError("invalid_search_alternatives")
     if suffix == ".pdf" and not callable(pdf_search):
         raise DocumentIsolationUnavailable("folder_pdf_search_unavailable")
-    return FolderContentSearch(select_folder_preview(path), local_search_key(query.strip()), *filters,
-                               pdf_search=pdf_search if suffix == ".pdf" else None)
+    return FolderContentSearch(select_folder_preview(path), key, *filters,
+                               pdf_search=pdf_search if suffix == ".pdf" else None,
+                               alternative_phrases=alternatives)
 
 
 def _selected_folder_inventory(folder):
@@ -354,24 +366,30 @@ def checked_pdf_text_matches(result, query):
     return result
 
 
-def _find_listed_pdf(selection, query, search, *, expected_digest=None):
+def _find_listed_pdf(selection, query, search, *, expected_digest=None, alternatives=()):
     raw = _read_listed_pdf(selection)
     digest = sha256(raw).hexdigest()
     if expected_digest is not None and digest != expected_digest:
         raise FileObservationError("selection_changed")
-    result = search(raw, query)
+    first, page_count, unread_pages = None, None, 0
+    for phrase in (query, *alternatives):
+        current = checked_pdf_text_matches(search(raw, phrase), phrase)
+        if page_count is not None and current.page_count != page_count:
+            raise FileObservationError("invalid_folder_pdf_result")
+        page_count = current.page_count
+        unread_pages = max(unread_pages, current.unsearched_pages)
+        rows = current.matches
+        if expected_digest is not None:
+            # The shortened fallback is allowed only as a complete word.
+            term = re.compile(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)")
+            rows = tuple(row for row in rows if term.search(local_search_key(row.text)))
+        if rows:
+            first = rows[0]
+            break
     if _read_listed_pdf(selection) != raw:
         raise FileObservationError("selection_changed")
-    result = checked_pdf_text_matches(result, query)
-    rows = result.matches
-    if expected_digest is not None:
-        # The reader searches substrings. A shortened term is only meaningful
-        # as a complete word: firestop must not match firestopping.
-        term = re.compile(r"(?<!\w)" + re.escape(query) + r"(?!\w)")
-        rows = tuple(row for row in rows if term.search(local_search_key(row.text)))
-    first = rows[0] if rows else None
     match = PdfMatch(int(first.location[5:]), first.text, digest) if first else None
-    return match, result.unsearched_pages, result.page_count, digest
+    return match, unread_pages, page_count, digest, phrase
 
 
 def read_folder_search(request):
@@ -387,7 +405,7 @@ def read_folder_search(request):
     if pdf_mode and not callable(request.pdf_search):
         raise DocumentIsolationUnavailable("folder_pdf_search_unavailable")
     pdf_attempted = unread_pages = 0
-    candidate_term = _pdf_candidate_term(request.query) if pdf_mode else None
+    candidate_term = _pdf_candidate_term(request.query) if pdf_mode and not request.alternative_phrases else None
     candidate_files = []
     for file in files:
         if request.suffix is not None and file.path.suffix.casefold() != request.suffix:
@@ -410,7 +428,8 @@ def read_folder_search(request):
                 continue
             pdf_attempted += 1
             try:
-                match, unsearched, pages, digest = _find_listed_pdf(selection, request.query, request.pdf_search)
+                match, unsearched, pages, digest, matched_phrase = _find_listed_pdf(
+                    selection, request.query, request.pdf_search, alternatives=request.alternative_phrases)
             except DocumentIsolationUnavailable:
                 raise
             except FileObservationError as exc:
@@ -422,7 +441,10 @@ def read_folder_search(request):
             unread_pages += unsearched
             if match is not None:
                 entries.append(ListedFile(request.folder, file, match))
-                rows.append(f"{selection.label} (sayfa {match.page})")
+                row = f"{selection.label} (sayfa {match.page})"
+                if request.alternative_phrases:
+                    row = f'Aday: {row} | Eşleşen ifade: "{matched_phrase}"'
+                rows.append(row)
             elif candidate_term is not None and unsearched < pages:
                 candidate_files.append((selection, digest))
             continue
@@ -449,7 +471,7 @@ def read_folder_search(request):
     if not exact_count and candidate_term and candidate_files:
         for selection, digest in candidate_files:
             try:
-                match, _, _, _ = _find_listed_pdf(selection, candidate_term, request.pdf_search,
+                match, _, _, _, _ = _find_listed_pdf(selection, candidate_term, request.pdf_search,
                                                   expected_digest=digest)
             except DocumentIsolationUnavailable:
                 raise
@@ -464,6 +486,8 @@ def read_folder_search(request):
     if select_folder_preview(request.folder.path) != request.folder:
         raise FileObservationError("selected_folder_changed")
     summary = f"{exact_count} eşleşen dosya, {read} okunan dosya, {skipped} atlanan öğe."
+    if request.alternative_phrases:
+        summary += " Seçili ifadeler birlikte arandı. Adaylar kaynak alıntısıyla gösterilir; hiçbir dosya seçilmedi."
     if request.suffix is not None or request.modified_from is not None or request.modified_to is not None:
         summary += f" {filtered} filtre dışı."
     if unread_pages:

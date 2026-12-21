@@ -17,7 +17,7 @@ def inventory_matches(names, query):
 
 
 def choose_folder_search_options(parent, *, pdf=False, phrases=()):
-    from tkinter import messagebox, simpledialog, ttk
+    from tkinter import BooleanVar, messagebox, simpledialog, ttk
 
     class SearchDialog(simpledialog.Dialog):
         def body(self, frame):
@@ -36,6 +36,12 @@ def choose_folder_search_options(parent, *, pdf=False, phrases=()):
             for row, (label, control) in enumerate(zip(labels, self.controls, strict=True)):
                 ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", padx=4, pady=3)
                 control.grid(row=row, column=1, sticky="ew", padx=4, pady=3)
+            self.all_phrases = BooleanVar(master=frame, value=False)
+            if pdf and len(phrases) > 1:
+                ttk.Checkbutton(frame, text="Aşağıdaki PDF önerilerini birlikte ara (adayları göster)",
+                                variable=self.all_phrases).grid(row=4, columnspan=2, sticky="w", pady=4)
+                ttk.Label(frame, text="\n".join(phrases), wraplength=360).grid(
+                    row=5, columnspan=2, sticky="w", padx=8)
             return self.controls[0]
 
         def validate(self):
@@ -51,7 +57,14 @@ def choose_folder_search_options(parent, *, pdf=False, phrases=()):
             if not 1 <= len(query) <= 160 or not query.isprintable():
                 messagebox.showwarning("Aranacak metin", "1 ile 160 karakter arasında bir metin gir.", parent=self)
                 return False
-            self.result = (query, dict(suffix=suffix, modified_from=start or None, modified_to=end or None))
+            options = dict(suffix=suffix, modified_from=start or None, modified_to=end or None)
+            if self.all_phrases.get():
+                if suffix != ".pdf" or not 2 <= len(phrases) <= 3:
+                    messagebox.showwarning("PDF önerileri", "Birlikte aramak için PDF dosya türünü seç.", parent=self)
+                    return False
+                query, *others = phrases
+                options["alternative_phrases"] = tuple(others)
+            self.result = (query, options)
             return True
 
     return SearchDialog(parent, "Dosya içeriği ara").result
