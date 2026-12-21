@@ -386,6 +386,40 @@ class FileDocumentTests(unittest.TestCase):
         self.assertIn("sonucu bilinmiyor", unsure)
         self.assertNotIn("metin farkl", unsure)
 
+    def test_mixed_format_revision_compares_verified_paragraph_and_pdf_page_in_either_order(self):
+        from jarvis.document_report import select_revision_comparison
+        from jarvis.file_documents import LocalStructuredPreview, PdfTextMatches, SourceValue
+
+        class Reader(LocalStructuredPreview):
+            def supports(self, path):
+                return path.suffix == ".docx" or super().supports(path)
+
+        word = self.make("word.docx", b"word")
+        pdf = self.make("pdf.pdf", b"pdf")
+        scan = self.make("scan.pdf", b"no text")
+        def word_preview(suffix, raw):
+            return (SourceValue("body:block:1:paragraph", "Bindirme 15 cm."),)
+        def pdf_search(raw, query):
+            self.assertEqual(query, "bindirme")
+            if raw == b"no text":
+                return PdfTextMatches((), 1, 1, False)
+            return PdfTextMatches((SourceValue("page:4", "Bindirme 20 cm."),), 4, 0, False)
+        reader = Reader(word_preview, pdf_folder_search=pdf_search)
+        for paths, old, new in (((word, pdf), "word.docx (bölüm 1)", "pdf.pdf (sayfa 4)"),
+                                ((pdf, word), "pdf.pdf (sayfa 4)", "word.docx (bölüm 1)")):
+            with self.subTest(paths=paths):
+                result = select_revision_comparison(paths, "Bindirme", reader=reader).read()
+                self.assertIn(f"Eski: {old}", result)
+                self.assertIn(f"Yeni: {new}", result)
+                self.assertIn("Bindirme 15 cm.", result)
+                self.assertIn("Bindirme 20 cm.", result)
+                self.assertIn("metin farklı", result)
+        incomplete = select_revision_comparison((word, scan), "Bindirme", reader=reader).read()
+        self.assertIn("sonucu bilinmiyor", incomplete)
+        self.assertNotIn("metin farklı", incomplete)
+        with self.assertRaises(FileObservationError):
+            select_revision_comparison((word, pdf), "", reader=reader)
+
     def test_word_revision_overview_cites_changed_paragraphs_without_mistaking_shift_for_edit(self):
         from jarvis.document_report import select_revision_comparison
         from jarvis.file_documents import LocalStructuredPreview, SourceValue

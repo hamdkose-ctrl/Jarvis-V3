@@ -514,7 +514,7 @@ class ConversationView:
                     return
                 word_pair = Path(old).suffix.casefold() == Path(new).suffix.casefold() == ".docx"
                 prompt = ("Maddeyi yaz veya Word önizlemesindeki farklar için boş bırak." if word_pair
-                          else "Her iki PDF’de aranan maddeyi veya başlığı yaz.")
+                          else "Her iki belgede aranan maddeyi veya başlığı yaz.")
                 focus = simpledialog.askstring("Belge sürümlerini karşılaştır", prompt, parent=self.frame)
                 if focus is not None and (word_pair or focus.strip()):
                     compare_revisions(old, new, focus)

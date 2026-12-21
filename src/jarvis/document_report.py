@@ -160,19 +160,24 @@ class SelectedRevisionComparison:
     sources: tuple[SelectedFile, SelectedFile] = field(repr=False)
     query: str = field(repr=False)
     reader: LocalStructuredPreview = field(repr=False)
-    word: tuple[SelectedStructuredPreview, ...] = field(default=(), repr=False)
+    word: tuple[SelectedStructuredPreview | None, SelectedStructuredPreview | None] = field(
+        default=(None, None), repr=False)
 
     def read(self):
-        if self.word and not self.query:
-            return _word_revision_overview(*(selection.observe() for selection in self.word))
+        if not self.query:
+            old, new = self.word
+            if old is None or new is None:
+                raise FileObservationError("invalid_revision_selection")
+            return _word_revision_overview(old.observe(), new.observe())
         lines = ["S\u00fcr\u00fcm kar\u015f\u0131la\u015ft\u0131rmas\u0131: sadece se\u00e7ilen metin al\u0131nt\u0131lar\u0131."]
         quotes, evidence = [], []
         for index, (label, source) in enumerate(zip(("Eski", "Yeni"), self.sources, strict=True)):
             title = f"{label}: {display_name(source.path.name)}"
-            limit = FOLDER_PDF_MAX_BYTES if not self.word else STRUCTURED_PREVIEW_MAX_BYTES
+            word = self.word[index]
+            limit = STRUCTURED_PREVIEW_MAX_BYTES if word is not None else FOLDER_PDF_MAX_BYTES
             try:
-                if self.word:
-                    read = self.word[index].observe()
+                if word is not None:
+                    read = word.observe()
                     fingerprint = read.digest
                     rows = tuple(v for v in _revision_word_paragraphs(read.values)
                                  if self.query in local_search_key(v.text))
@@ -199,7 +204,7 @@ class SelectedRevisionComparison:
                 lines.extend((f"{title}: {problem}.", scope))
                 continue
             row = rows[0]
-            location = (f"b\u00f6l\u00fcm {row.location.split(':')[2]}" if self.word
+            location = (f"b\u00f6l\u00fcm {row.location.split(':')[2]}" if word is not None
                         else f"sayfa {row.location.split(':')[1]}")
             quote = _literal_match_excerpt(row.text, self.query) if len(row.text) > 242 else row.text
             quotes.append(quote)
@@ -224,15 +229,18 @@ def select_revision_comparison(paths, focus, *, reader):
             or type(focus) is not str or len(focus.strip()) > 160 or (focus and not focus.isprintable())
             or not isinstance(reader, LocalStructuredPreview)):
         raise FileObservationError("invalid_revision_selection")
-    suffixes = {Path(p).suffix.casefold() for p in paths}
-    if suffixes == {".pdf"} and focus.strip() and callable(reader.pdf_folder_search):
-        return SelectedRevisionComparison(_observe_report_sources(paths), local_search_key(focus.strip()), reader)
-    if suffixes == {".docx"} and all(reader.supports(p) for p in paths):
-        word = tuple(reader.select(p) for p in paths)
-        sources = tuple(item.source for item in word)
-        if (sources[0].device, sources[0].inode) != (sources[1].device, sources[1].inode):
-            return SelectedRevisionComparison(sources, local_search_key(focus.strip()), reader, word)
-    raise FileObservationError("invalid_revision_selection")
+    formats = tuple(Path(path).suffix.casefold() for path in paths)
+    if (any(kind not in (".pdf", ".docx") for kind in formats)
+            or (".pdf" in formats and (not focus.strip() or not callable(reader.pdf_folder_search)))
+            or any(kind == ".docx" and not reader.supports(path)
+                   for path, kind in zip(paths, formats, strict=True))):
+        raise FileObservationError("invalid_revision_selection")
+    sources = _observe_report_sources(paths)
+    word = tuple(reader.select(path) if kind == ".docx" else None
+                 for path, kind in zip(paths, formats, strict=True))
+    if any(item is not None and item.source != source for item, source in zip(word, sources, strict=True)):
+        raise FileObservationError("selection_changed")
+    return SelectedRevisionComparison(sources, local_search_key(focus.strip()), reader, word)
 
 
 @dataclass(frozen=True, slots=True)
