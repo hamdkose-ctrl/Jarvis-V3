@@ -4,6 +4,7 @@ Call render only from the GUI thread. No private history is written by this view
 """
 from dataclasses import dataclass, field
 from enum import Enum
+from pathlib import Path
 from typing import Callable
 
 from .file_changes import DOCUMENT_SEARCH_FORMATS, RELOCATION_SUFFIXES, folder_search_filters
@@ -511,9 +512,11 @@ class ConversationView:
                 new = filedialog.askopenfilename(parent=self.frame, title="Yeni belgeyi se\u00e7", filetypes=formats)
                 if not new:
                     return
-                focus = simpledialog.askstring("Belge s\u00fcr\u00fcmlerini kar\u015f\u0131la\u015ft\u0131r",
-                                               "Her iki belgede aranan madde veya ba\u015fl\u0131k:", parent=self.frame)
-                if focus and focus.strip():
+                word_pair = Path(old).suffix.casefold() == Path(new).suffix.casefold() == ".docx"
+                prompt = ("Maddeyi yaz veya Word önizlemesindeki farklar için boş bırak." if word_pair
+                          else "Her iki PDF’de aranan maddeyi veya başlığı yaz.")
+                focus = simpledialog.askstring("Belge sürümlerini karşılaştır", prompt, parent=self.frame)
+                if focus is not None and (word_pair or focus.strip()):
                     compare_revisions(old, new, focus)
 
             self.revision_compare = ttk.Button(documents, text="Belge s\u00fcr\u00fcmlerini kar\u015f\u0131la\u015ft\u0131r",
@@ -521,7 +524,6 @@ class ConversationView:
             self.revision_compare.pack(side="left", padx=(0, 6))
         self.document_export = None
         if select_document_export is not None and save_document_export is not None:
-            from pathlib import Path
             from tkinter import filedialog, messagebox, simpledialog
 
             def choose_export():

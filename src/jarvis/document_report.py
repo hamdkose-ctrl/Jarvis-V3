@@ -2,6 +2,7 @@
 from bisect import bisect_left
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from enum import StrEnum
 from hashlib import sha256
 from itertools import islice, zip_longest
@@ -16,7 +17,7 @@ from .file_changes import (ChangeKind, ChangeObservation, ContentIdentity, FOLDE
                            checked_pdf_text_matches,
                            _selected_folder_inventory, prepare_create, select_folder_preview)
 from .file_documents import (DocumentIsolationUnavailable, DocumentRead, FileObservationError, LocalStructuredPreview, ReadFailure,
-                             SelectedFile, SelectedStructuredPreview, SourceValue,
+                             SelectedFile, SelectedStructuredPreview, SourceValue, STRUCTURED_PREVIEW_MAX_BYTES,
                              display_name, local_search_key, read_documents, read_selected_bytes, select_file,
                              select_text_preview, valid_text_preview)
 
@@ -106,6 +107,54 @@ def _literal_match_excerpt(text, query):
     return ("…" if left else "") + text[left:right] + ("…" if right < len(text) else "")
 
 
+def _revision_word_paragraphs(values):
+    return tuple(v for v in values if v.kind == "text"
+                 and len(parts := v.location.split(":")) == 4
+                 and parts[:2] == ["body", "block"]
+                 and parts[2].isascii() and parts[2].isdecimal()
+                 and parts[3] in ("text", "paragraph") and v.text.strip())
+
+
+def _verify_revision_sources(evidence):
+    for source, limit, fingerprint in evidence:
+        if sha256(read_selected_bytes(source, byte_budget=limit)).hexdigest() != fingerprint:
+            raise FileObservationError("selection_changed")
+
+
+def _word_revision_overview(old, new):
+    before, after = (_revision_word_paragraphs(doc.values) for doc in (old, new))
+    _verify_revision_sources((doc.source, STRUCTURED_PREVIEW_MAX_BYTES, doc.digest) for doc in (old, new))
+    lines = ["Word sürüm farkı: yalnız önizleme paragrafları.",
+             "Tablolar ve önizleme dışındaki bölümler karşılaştırılmadı."]
+    if not before or not after:
+        return "\n".join((*lines, "Sonuç bilinmiyor; iki sürümde de okunabilir paragraf gerekli."))
+    def keys(rows):
+        return [normalize("NFC", " ".join(row.text.split())) for row in rows]
+    matcher = SequenceMatcher(None, keys(before), keys(after), autojunk=False)
+    sections = []
+    for tag, i, j, k, l in matcher.get_opcodes():
+        if tag != "equal":
+            sections.extend((label, doc.source, row)
+                            for label, doc, rows in (("Eski", old, before[i:j]), ("Yeni", new, after[k:l]))
+                            for row in rows)
+    if not sections:
+        return "\n".join((*lines, "Okunan paragraflarda metin farkı bulunmadı."))
+    lines.append(f"{len(sections)} değişiklik satırı (eski ve yeni kaynaklar ayrı sayılır).")
+    shown = 0
+    for label, source, row in sections:
+        loc = row.location.split(":")[2]
+        line = f"{label}: {display_name(source.path.name)} (bölüm {loc})\n{row.text}"
+        remaining = len(sections) - shown - 1
+        tail = f"{remaining} değişiklik satırı çıktı sınırı nedeniyle gösterilmedi." if remaining else ""
+        if shown >= 6 or not valid_text_preview("\n".join((*lines, line, tail))):
+            break
+        lines.append(line)
+        shown += 1
+    if shown < len(sections):
+        lines.append(f"{len(sections) - shown} değişiklik satırı çıktı sınırı nedeniyle gösterilmedi.")
+    return "\n".join(lines)
+
+
 @dataclass(frozen=True, slots=True)
 class SelectedRevisionComparison:
     sources: tuple[SelectedFile, SelectedFile] = field(repr=False)
@@ -114,21 +163,19 @@ class SelectedRevisionComparison:
     word: tuple[SelectedStructuredPreview, ...] = field(default=(), repr=False)
 
     def read(self):
+        if self.word and not self.query:
+            return _word_revision_overview(*(selection.observe() for selection in self.word))
         lines = ["S\u00fcr\u00fcm kar\u015f\u0131la\u015ft\u0131rmas\u0131: sadece se\u00e7ilen metin al\u0131nt\u0131lar\u0131."]
         quotes, evidence = [], []
         for index, (label, source) in enumerate(zip(("Eski", "Yeni"), self.sources, strict=True)):
             title = f"{label}: {display_name(source.path.name)}"
-            limit = FOLDER_PDF_MAX_BYTES if not self.word else 64 * 1024
+            limit = FOLDER_PDF_MAX_BYTES if not self.word else STRUCTURED_PREVIEW_MAX_BYTES
             try:
                 if self.word:
                     read = self.word[index].observe()
                     fingerprint = read.digest
-                    rows = tuple(v for v in read.values if v.kind == "text"
-                                 and len(parts := v.location.split(":")) == 4
-                                 and parts[:2] == ["body", "block"]
-                                 and parts[2].isascii() and parts[2].isdecimal()
-                                 and parts[3] in ("text", "paragraph")
-                                 and self.query in local_search_key(v.text))
+                    rows = tuple(v for v in _revision_word_paragraphs(read.values)
+                                 if self.query in local_search_key(v.text))
                     scope = "Yaln\u0131z Word \u00f6nizlemesindeki paragraflar; tablo ve kalan b\u00f6l\u00fcmler kapsanm\u0131yor."
                     many = len(rows) > 1
                 else:
@@ -158,9 +205,7 @@ class SelectedRevisionComparison:
             quotes.append(quote)
             lines.extend((f"{title} ({location})", quote, scope))
         # Keep both source versions bound through final delivery.
-        for source, limit, fingerprint in evidence:
-            if sha256(read_selected_bytes(source, byte_budget=limit)).hexdigest() != fingerprint:
-                raise FileObservationError("selection_changed")
+        _verify_revision_sources(evidence)
         if len(quotes) != 2:
             lines.append("Kar\u015f\u0131la\u015ft\u0131rma sonucu bilinmiyor; iki do\u011frulanabilir al\u0131nt\u0131 gerekli.")
         else:
@@ -176,11 +221,11 @@ class SelectedRevisionComparison:
 def select_revision_comparison(paths, focus, *, reader):
     if (type(paths) is not tuple or len(paths) != 2
             or any(not isinstance(path, (str, Path)) for path in paths)
-            or type(focus) is not str or not 1 <= len(focus.strip()) <= 160 or not focus.isprintable()
+            or type(focus) is not str or len(focus.strip()) > 160 or (focus and not focus.isprintable())
             or not isinstance(reader, LocalStructuredPreview)):
         raise FileObservationError("invalid_revision_selection")
     suffixes = {Path(p).suffix.casefold() for p in paths}
-    if suffixes == {".pdf"} and callable(reader.pdf_folder_search):
+    if suffixes == {".pdf"} and focus.strip() and callable(reader.pdf_folder_search):
         return SelectedRevisionComparison(_observe_report_sources(paths), local_search_key(focus.strip()), reader)
     if suffixes == {".docx"} and all(reader.supports(p) for p in paths):
         word = tuple(reader.select(p) for p in paths)

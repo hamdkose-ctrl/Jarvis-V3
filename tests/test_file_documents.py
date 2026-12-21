@@ -386,6 +386,37 @@ class FileDocumentTests(unittest.TestCase):
         self.assertIn("sonucu bilinmiyor", unsure)
         self.assertNotIn("metin farkl", unsure)
 
+    def test_word_revision_overview_cites_changed_paragraphs_without_mistaking_shift_for_edit(self):
+        from jarvis.document_report import select_revision_comparison
+        from jarvis.file_documents import LocalStructuredPreview, SourceValue
+
+        class Reader(LocalStructuredPreview):
+            def supports(self, path):
+                return path.suffix == ".docx"
+
+        old = self.make("old.docx", b"old")
+        new = self.make("new.docx", b"new")
+        texts = {b"old": ((1, "Kapsam."), (2, "Bindirme 15 cm."), (3, "Yüzey kuru olmalı.")),
+                 b"new": ((1, "Kapsam."), (2, "Yeni başlık."), (3, "Bindirme 20 cm."),
+                           (4, "Yüzey kuru olmalı."))}
+        def decode(suffix, raw):
+            return tuple(SourceValue(f"body:block:{n}:paragraph", text) for n, text in texts[raw]) + (
+                SourceValue("body:block:6:row:1:column:1", "Tablo farkı: " + raw.decode()),)
+
+        reader = Reader(decode)
+        request = select_revision_comparison((old, new), "", reader=reader)
+        result = request.read()
+        self.assertIn("Eski: old.docx (bölüm 2)\nBindirme 15 cm.", result)
+        self.assertIn("Yeni: new.docx (bölüm 3)\nBindirme 20 cm.", result)
+        self.assertIn("Yeni: new.docx (bölüm 2)\nYeni başlık.", result)
+        self.assertNotIn("Yüzey kuru", result)
+        self.assertNotIn("Kapsam.", result)
+        self.assertNotIn("Tablo farkı", result)
+        self.assertIn("önizleme", result)
+        with self.assertRaises(FileObservationError):
+            new.write_bytes(b"replacement")
+            request.read()
+
     def test_selected_pdf_search_labels_the_verified_source_without_its_path(self):
         from jarvis.file_documents import LocalStructuredPreview
 
