@@ -62,6 +62,9 @@ class FileDocumentTests(unittest.TestCase):
         selected = select_folder_search(self.root, query, suffix=".pdf", pdf_search=search,
                                         alternative_phrases=approved)
         result = read_folder_search(selected)
+        self.assertIn("2 aday dosya", result)
+        self.assertNotIn("2 eşleşen dosya", result)
+        self.assertIn("Yalnız PDF metin katmanı arandı; OCR yapılmadı.", result)
         self.assertIn("a.pdf (sayfa 2)", result)
         self.assertIn("b.pdf (sayfa 2)", result)
         self.assertIn("intumescent mastic", result)
@@ -75,6 +78,29 @@ class FileDocumentTests(unittest.TestCase):
             with self.subTest(suffix=suffix, terms=terms), self.assertRaises(FileObservationError):
                 select_folder_search(self.root, query, suffix=suffix, pdf_search=search,
                                      alternative_phrases=terms)
+
+    def test_pdf_folder_search_discloses_what_was_not_covered(self):
+        from jarvis.file_changes import read_folder_search, select_folder_search
+        from jarvis.file_documents import PdfTextMatches, SourceValue
+
+        self.make("0-large.pdf", b"x" * (2 * 1024 * 1024 + 1))
+        for index in range(1, 6):
+            self.make(f"{index}.pdf", str(index).encode("ascii"))
+        self.make("other.txt", b"target")
+        calls = []
+
+        def search(raw, query):
+            calls.append(raw)
+            rows = (SourceValue("page:1", "target", "text"),) if raw == b"5" else ()
+            return PdfTextMatches(rows, 1, 0, False)
+
+        selected = select_folder_search(self.root, "target", suffix=".pdf", pdf_search=search)
+        result = read_folder_search(selected)
+        self.assertEqual(calls, [b"1", b"2", b"3", b"4"])
+        self.assertEqual(selected.entries, ())
+        self.assertIn("0 e\u015fle\u015fen dosya, 4 okunan dosya, 2 atlanan \u00f6\u011fe", result)
+        self.assertIn("1 PDF boyut s\u0131n\u0131r\u0131 (2 MiB), 1 PDF dosya s\u0131n\u0131r\u0131 (4)", result)
+        self.assertIn("Tarama eksik; atlanan \u00f6\u011feler i\u00e7in sonu\u00e7 bilinmiyor.", result)
 
     def test_plain_text_search_finds_wrapped_clause_without_crossing_paragraphs_or_csv_rows(self):
         from jarvis.file_changes import read_folder_search, select_folder_search

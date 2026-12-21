@@ -406,7 +406,7 @@ def read_folder_search(request):
     pdf_mode = request.suffix == ".pdf"
     if pdf_mode and not callable(request.pdf_search):
         raise DocumentIsolationUnavailable("folder_pdf_search_unavailable")
-    pdf_attempted = unread_pages = 0
+    pdf_attempted = unread_pages = pdf_size_skips = pdf_count_skips = 0
     candidate_term = _pdf_candidate_term(request.query) if pdf_mode and not request.alternative_phrases else None
     candidate_files = []
     for file in files:
@@ -425,8 +425,14 @@ def read_folder_search(request):
                 continue
         selection = ListedFile(request.folder, file)
         if pdf_mode:
-            if pdf_attempted >= FOLDER_PDF_MAX_FILES or not 0 < file.size <= FOLDER_PDF_MAX_BYTES:
+            if not 0 < file.size <= FOLDER_PDF_MAX_BYTES:
                 skipped += 1
+                if file.size > FOLDER_PDF_MAX_BYTES:
+                    pdf_size_skips += 1
+                continue
+            if pdf_attempted >= FOLDER_PDF_MAX_FILES:
+                skipped += 1
+                pdf_count_skips += 1
                 continue
             pdf_attempted += 1
             try:
@@ -487,13 +493,23 @@ def read_folder_search(request):
                 rows.append(f"Aday: {selection.label} (sayfa {match.page})")
     if select_folder_preview(request.folder.path) != request.folder:
         raise FileObservationError("selected_folder_changed")
-    summary = f"{exact_count} eşleşen dosya, {read} okunan dosya, {skipped} atlanan öğe."
+    hit_label = "aday dosya" if request.alternative_phrases else "eşleşen dosya"
+    summary = f"{exact_count} {hit_label}, {read} okunan dosya, {skipped} atlanan öğe."
     if request.alternative_phrases:
         summary += " Seçili ifadeler birlikte arandı. Adaylar kaynak alıntısıyla gösterilir; hiçbir dosya seçilmedi."
     if request.suffix is not None or request.modified_from is not None or request.modified_to is not None:
         summary += f" {filtered} filtre dışı."
+    if pdf_mode:
+        summary += " Yalnız PDF metin katmanı arandı; OCR yapılmadı."
+        limits = []
+        if pdf_size_skips:
+            limits.append(f"{pdf_size_skips} PDF boyut sınırı ({FOLDER_PDF_MAX_BYTES // (1024 * 1024)} MiB)")
+        if pdf_count_skips:
+            limits.append(f"{pdf_count_skips} PDF dosya sınırı ({FOLDER_PDF_MAX_FILES})")
+        if limits:
+            summary += " Atlanma nedeni: " + ", ".join(limits) + "."
     if unread_pages:
-        summary += f" {unread_pages} okunamayan PDF sayfas\u0131 (OCR yap\u0131lmad\u0131)."
+        summary += f" {unread_pages} okunamayan PDF sayfası."
     if skipped or unread_pages:
         summary += " Tarama eksik; atlanan öğeler için sonuç bilinmiyor."
     if rows and not exact_count:
