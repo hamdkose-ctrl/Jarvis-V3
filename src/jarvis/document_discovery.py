@@ -30,6 +30,7 @@ class SearchCandidates:
     sources: tuple[tuple[SelectedFile, str], ...] = field(repr=False)
     excerpts: tuple[CitedValue, ...] = field(repr=False)
     limitations: tuple[str, ...]
+    available_excerpts: int
 
     def model_rows(self):
         """Share only bounded excerpt IDs and content, not filenames or paths."""
@@ -66,9 +67,9 @@ def search_candidates(folder, documents):
     if type(documents) is not tuple or not 1 <= len(documents) <= MAX_DOCUMENTS:
         raise FileObservationError("semantic_document_budget")
     sources = []
-    excerpts = []
+    eligible = []
     names = set()
-    count = 0
+    available = 0
     limitations = ["bounded_observed_excerpts_only"]
     for doc in documents:
         if (type(doc) is not DocumentRead or not isinstance(doc.source, SelectedFile)
@@ -87,12 +88,24 @@ def search_candidates(folder, documents):
                 raise FileObservationError("invalid_semantic_excerpt")
             if not value.text.strip():
                 continue
-            count += len(value.text)
-            if len(value.text) > MAX_EXCERPT or len(excerpts) == MAX_EXCERPTS or count > MAX_CHARACTERS:
-                raise FileObservationError("semantic_excerpt_budget")
-            excerpts.append(item)
+            available += 1
+            if len(value.text) <= MAX_EXCERPT:
+                eligible.append(item)
+    excerpts = _sample_excerpts(eligible)
+    if len(excerpts) < available:
+        limitations.append("excerpt_budget_sample")
     _check_folder(folder)
-    return SearchCandidates(folder, tuple(sources), tuple(excerpts), tuple(dict.fromkeys(limitations)))
+    return SearchCandidates(folder, tuple(sources), excerpts, tuple(dict.fromkeys(limitations)), available)
+
+
+def _sample_excerpts(eligible):
+    # Keep complete excerpts and spread the sample through the observed order.
+    # Never enlarge the existing per-call character or excerpt limits.
+    for size in range(min(len(eligible), MAX_EXCERPTS), 1, -1):
+        sample = tuple(eligible[i * (len(eligible) - 1) // (size - 1)] for i in range(size))
+        if sum(len(item.value.text) for item in sample) <= MAX_CHARACTERS:
+            return sample
+    return tuple(eligible[:1])
 
 
 def _verify_current_sources(candidates):

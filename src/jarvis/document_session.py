@@ -45,7 +45,10 @@ def _document_summary(desktop, selection, request, hub, route, profile):
     if result is None or not result.matches or not desktop.local_effect_allowed():
         return None
     lines = ["Kaynaklı özet: " + display_name(observed.source.path.name),
-             "Yalnızca okunan bölümden özgün alıntılar."]
+             "Yalnızca okunan bölümden özgün alıntılar; belgenin tamamı özetlenmedi."]
+    if len(candidates.excerpts) < candidates.available_excerpts:
+        lines.append(f"Okunan {candidates.available_excerpts} parçanın {len(candidates.excerpts)} tanesi "
+                     "özet için değerlendirildi.")
     for match in result.matches:
         value = match.citation.value
         parts = value.location.split(":")

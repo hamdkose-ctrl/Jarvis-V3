@@ -58,6 +58,23 @@ class DocumentDiscoveryTests(unittest.TestCase):
         with self.assertRaises(FileObservationError):
             _bind_quotes(rank, ())
 
+    def test_large_preview_samples_complete_excerpts_across_the_source(self):
+        from dataclasses import replace
+        from jarvis.file_documents import SourceValue
+        texts = [f"Madde {n:02}: " + "a" * 420 for n in range(1, 33)]
+        texts[15] = "X" * 1001
+        values = tuple(SourceValue(f"page:{n}", text) for n, text in enumerate(texts, 1))
+        rank = search_candidates(self.folder, (replace(self.first, values=values),))
+        rows = rank.model_rows()
+        self.assertEqual(rank.available_excerpts, 32)
+        self.assertLess(len(rows), 32)
+        self.assertLessEqual(sum(len(row["text"]) for row in rows), 8000)
+        self.assertEqual(rows[0]["text"], texts[0])
+        self.assertEqual(rows[-1]["text"], texts[-1])
+        self.assertTrue(all(row["text"] in texts and len(row["text"]) <= 1000 for row in rows))
+        result = _bind_quotes(rank, (SemanticSearchMatch(len(rows), "Madde 32:"),))
+        self.assertEqual(result.matches[0].citation.value.location, "page:32")
+
     def test_no_match_does_not_claim_search_is_complete(self):
         result=_bind_quotes(search_candidates(self.folder,(self.first,)),())
         self.assertEqual(result.status,"no_verified_excerpt")
