@@ -124,6 +124,6 @@ def render_office(lab, suffix, raw):
         if not 16 <= len(payload) <= OFFICE_PDF_MAX_BYTES or source.read_bytes() != raw:
             raise FileObservationError("office_pdf_output_invalid")
         with pypdfium2.PdfDocument(payload) as pdf:
-            if not 1 <= len(pdf) <= 100:
+            if not 1 <= len(pdf) <= 200:
                 raise FileObservationError("office_pdf_pages_invalid")
         return payload
