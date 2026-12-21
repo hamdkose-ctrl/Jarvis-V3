@@ -10,9 +10,9 @@ import sys
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
-# From the b30faae offline fixture; the profile cannot substitute either pin.
-BRIDGE_SHA256 = "fc10850a475e917654f6149e278d4820ecba24e0346334a58ba434e2061df0e3"
-GUEST_SHA256 = "9fd8cf558362c551f803cec1753ebb90f5145d27b8bbf1c30f1a19c4be8434cd"
+# From the 48e72d0 offline fixture; the profile cannot substitute either pin.
+BRIDGE_SHA256 = "34764726c5abe74e86031903c93b30d1d56b5a5e8d3c95ac643c5897fd3aa08a"
+GUEST_SHA256 = "4cbc7733821694b8d4742423c1f74cae9348e798d24bee79a49a82207d905f7c"
 BRIDGE_FILES = (
     "codec_protocol.py", "office_pdf_component.py", "prepare_wasm_readers.py",
     "probe_staging.py", "run_document_desktop.py", "sandbox_fixture_boot.ps1",
