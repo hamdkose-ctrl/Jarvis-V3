@@ -316,11 +316,16 @@ payload. A repeat build of the same revision produces the same ZIP bytes. The
 command prints the ZIP fingerprint and does not install it or turn on the
 normal document path. This is developer preparation, not release authorization.
 
+For the guest archive, also give the builder `--word <source-built-word-candidate.zip>`
+along with the pinned base, wheelhouse, and OCR inputs. The Word archive is
+verified as a whole and includes the exact source-built reader and its notices.
+The package does not use Docling or NumPy to read DOCX.
+
 ### Optional Office PDF conversion
 
 In a separately provisioned test profile, standard desktop startup checks
 `documents/bridge.zip` and `documents/guest` against the fixed reviewed
-`ab6a021` artifacts. An optional `documents/writer-engine.zip` enables
+`14c4623` artifacts. An optional `documents/writer-engine.zip` enables
 Office-to-PDF only after its identity and local runtime files are verified.
 A missing or mismatched Office archive does not disable the other readers.
 The developer runner can also take `office_archive=Path(...)` explicitly.
