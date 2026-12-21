@@ -16,7 +16,7 @@ def inventory_matches(names, query):
     return tuple((index, name) for index, name in enumerate(names) if needle in local_search_key(name))
 
 
-def choose_folder_search_options(parent):
+def choose_folder_search_options(parent, *, pdf=False):
     from tkinter import messagebox, simpledialog, ttk
 
     class SearchDialog(simpledialog.Dialog):
@@ -25,7 +25,8 @@ def choose_folder_search_options(parent):
                       "Son değiştirme: başlangıç (YYYY-AA-GG)",
                       "Son değiştirme: bitiş (YYYY-AA-GG)")
             self.controls = (ttk.Entry(frame, width=34),
-                             ttk.Combobox(frame, values=("Tümü", "TXT", "MD", "CSV"), state="readonly"),
+                             ttk.Combobox(frame, values=("Tümü", "TXT", "MD", "CSV", "PDF") if pdf
+                                          else ("Tümü", "TXT", "MD", "CSV"), state="readonly"),
                              ttk.Entry(frame), ttk.Entry(frame))
             self.controls[1].current(0)
             for row, (label, control) in enumerate(zip(labels, self.controls, strict=True)):
@@ -264,7 +265,8 @@ class ConversationView:
                  csv_save: Callable[[str], bool] | None = None,
                  select_rename_file=None, rename_selected_file=None, select_move_file=None,
                  select_move_destination=None, move_selected_file=None, undo_move=None, quarantine_selected_file=None,
-                 watch_selected_folder=None, csv_compare=None, search_folder_content=None, csv_combine=None, workbook_compare=None,
+                 watch_selected_folder=None, csv_compare=None, search_folder_content=None, folder_pdf_search=False,
+                 csv_combine=None, workbook_compare=None,
                  select_document_export=None, save_document_export=None, search_workbooks=None, draft_workbook_search=None):
         import tkinter as tk
         from tkinter import ttk
@@ -732,7 +734,8 @@ class ConversationView:
                                                mustexist=True)
                 if not path:
                     return
-                options = choose_folder_search_options(self.frame)
+                options = (choose_folder_search_options(self.frame, pdf=True) if folder_pdf_search
+                           else choose_folder_search_options(self.frame))
                 if options is not None:
                     query, filters = options
                     search_folder_content(path, query, **filters)

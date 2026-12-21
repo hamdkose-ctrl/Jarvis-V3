@@ -220,8 +220,8 @@ def fixture_input_budget(suffix, coordinates):
         return INPUT_LIMIT
     if "query" not in coordinates:
         return INPUT_LIMIT
-    if (suffix != ".pdf" or set(coordinates) not in ({"query"}, {"query", "full_ocr"})
-            or ("full_ocr" in coordinates and coordinates["full_ocr"] is not True)):
+    if (suffix != ".pdf" or set(coordinates) not in ({"query"}, {"query", "full_ocr"}, {"query", "native_only"})
+            or any(coordinates[key] is not True for key in ("full_ocr", "native_only") if key in coordinates)):
         raise FileObservationError("invalid_pdf_search_target")
     pdf_search_query_bytes(coordinates["query"])
     return PDF_FULL_OCR_INPUT_BUDGET if coordinates.get('full_ocr') is True else PDF_SEARCH_INPUT_BUDGET
@@ -403,6 +403,9 @@ def fixture_preview(choose_target, decode):
         label = "Tarama durduruldu.\n" if full and result.unsearched_pages and cancelled and cancelled() else ""
         return label + render_pdf_search_result(result)
 
+    def folder_pdf_search(data, query):
+        return decode(".pdf", data, {"query": query, "native_only": True}, None)
+
     def workbook_cells(data):
         return decode(".xlsx", data, {"workbook_cells": True}, None)
 
@@ -436,6 +439,7 @@ def fixture_preview(choose_target, decode):
     return SandboxFixturePreview(unbound, pdf_search=search, bind_target=bind_target,
                                  pdf_full_search=lambda selected, query, stop, progress: search(
                                      selected, query, full=True, cancelled=stop, progress=progress),
+                                 pdf_folder_search=folder_pdf_search,
                                  workbook_cells=workbook_cells, pdf_raster=raster, image_pdf=image_pdf,
                                  pdf_docx=pdf_docx, pdf_table=pdf_table,
                                  office_pdf={suffix: office_converter(suffix) for suffix in OFFICE_PDF_SUFFIXES})
@@ -534,7 +538,7 @@ def guest(nonce):
                                       full=selector.get("full_ocr") is True,
                                       appcontainer_profile="Jarvis.Readers.Fixture",
                                       approved_root=lab / "approved")
-        if (lab / "assets" / "ocr-fixture-manifest.json").is_file():
+        if selector.get("native_only") is not True and (lab / "assets" / "ocr-fixture-manifest.json").is_file():
             from pdf_fixture_search_ocr import complete_pdf_ocr
             if selector.get("full_ocr") is True:
                 deadline = monotonic() + FULL_OCR_SECONDS

@@ -1,6 +1,5 @@
 """Opt-in Windows synthetic-document preview through the existing Jarvis session."""
 
-from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 import json
@@ -11,7 +10,8 @@ from prepare_wasm_readers import ASSETS
 from probe_staging import approved_directory, isolation_root, staging_directory
 from windows_job_probe import JobFailure, run_job
 
-from jarvis.file_documents import FileObservationError, LocalStructuredPreview, SelectedFile, SourceValue, read_selected_bytes
+from jarvis.file_documents import (FileObservationError, LocalStructuredPreview, PdfTextMatches as PdfFixtureSearchResult,
+                                   SelectedFile, SourceValue, read_selected_bytes)
 from jarvis.structured_documents import StructuredLimits, _office_preflight
 from jarvis.windows_file_effects import observe_read_candidate
 
@@ -140,14 +140,6 @@ def _fixture_runtime(node, assets):
     if not node.is_absolute() or node.name.casefold() != "node.exe" or not node.is_file():
         raise ValueError("explicit_local_node_required")
     return node, approved_directory(assets)
-
-
-@dataclass(frozen=True, slots=True)
-class PdfFixtureSearchResult:
-    matches: tuple[SourceValue, ...]
-    page_count: int
-    unsearched_pages: int
-    more_matches: bool
 
 
 def pdf_search_query_bytes(query):

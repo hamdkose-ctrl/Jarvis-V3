@@ -5,6 +5,7 @@ The Core-bound Windows adapter must hold verified handles and a live lease,
 record intent before the physical call, and validate the actual result.
 """
 from bisect import bisect_right
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from hashlib import sha256
@@ -13,7 +14,7 @@ from enum import StrEnum
 import stat
 import sys
 
-from .file_documents import (FileObservationError, SelectedFile, TEXT_PREVIEW_MAX_BYTES, TEXT_PREVIEW_SUFFIXES, _checked_stat,
+from .file_documents import (DocumentIsolationUnavailable, FileObservationError, PdfTextMatches, SelectedFile, SourceValue, TEXT_PREVIEW_MAX_BYTES, TEXT_PREVIEW_SUFFIXES, _checked_stat,
                              display_name, inventory, local_search_key, read_selected_bytes, read_text_preview,
                              select_file, valid_text_preview)
 
@@ -124,6 +125,8 @@ FOLDER_PREVIEW_MAX_ENTRIES = 64
 FOLDER_PREVIEW_MAX_BYTES = 72 * 1024
 FOLDER_SEARCH_MAX_FILE_BYTES = 128 * 1024
 FOLDER_SEARCH_MAX_TOTAL_BYTES = FOLDER_PREVIEW_MAX_ENTRIES * TEXT_PREVIEW_MAX_BYTES
+FOLDER_PDF_MAX_FILES = 4
+FOLDER_PDF_MAX_BYTES = 2 * 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,10 +137,17 @@ class TextMatch:
 
 
 @dataclass(frozen=True, slots=True)
+class PdfMatch:
+    page: int
+    quote: str = field(repr=False)
+    digest: str = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
 class ListedFile:
     folder: FolderIdentity = field(repr=False)
     file: SelectedFile = field(repr=False)
-    match: TextMatch | None = field(default=None, repr=False)
+    match: TextMatch | PdfMatch | None = field(default=None, repr=False)
 
     @property
     def label(self):
@@ -149,6 +159,8 @@ class ListedFile:
 
     @property
     def preview_available(self):
+        if isinstance(self.match, PdfMatch):
+            return self.file.path.suffix.casefold() == '.pdf' and 0 < self.file.size <= FOLDER_PDF_MAX_BYTES
         limit = TEXT_PREVIEW_MAX_BYTES if self.match is None else FOLDER_SEARCH_MAX_FILE_BYTES
         return self.preview_supported and self.file.size <= limit
 
@@ -167,6 +179,14 @@ def read_document_preview(selection):
     if match is None:
         return _read_listed_document(selection, byte_budget=TEXT_PREVIEW_MAX_BYTES)
 
+    if isinstance(match, PdfMatch):
+        raw = _read_listed_pdf(selection)
+        if sha256(raw).hexdigest() != match.digest:
+            raise FileObservationError("selection_changed")
+        result = f"{selection.label} (sayfa {match.page})\n{match.quote}"
+        if not valid_text_preview(result):
+            raise FileObservationError("selected_match_preview_limit")
+        return result
     text = _read_listed_document(selection, byte_budget=FOLDER_SEARCH_MAX_FILE_BYTES)
     if sha256(text.encode("utf-8")).hexdigest() != match.digest:
         raise FileObservationError("selection_changed")
@@ -195,6 +215,20 @@ def _read_listed_document(selection, *, byte_budget):
     return text
 
 
+def _read_listed_pdf(selection):
+    if selection.file.path.parent != selection.folder.path or selection.file.path.suffix.casefold() != ".pdf":
+        raise FileObservationError("listed_file_outside_folder")
+    if sys.platform == "win32":
+        from .windows_file_effects import read_listed_bytes
+        return read_listed_bytes(selection, byte_budget=FOLDER_PDF_MAX_BYTES)
+    if observe_folder(selection.folder.path) != selection.folder:
+        raise FileObservationError("selected_folder_changed")
+    raw = read_selected_bytes(selection.file, byte_budget=FOLDER_PDF_MAX_BYTES)
+    if observe_folder(selection.folder.path) != selection.folder:
+        raise FileObservationError("selected_folder_changed")
+    return raw
+
+
 def select_folder_preview(path):
     if sys.platform == "win32":
         from .windows_file_effects import observe_inventory_folder
@@ -218,11 +252,12 @@ class FolderContentSearch:
     suffix: str | None = None
     modified_from: date | None = None
     modified_to: date | None = None
+    pdf_search: Callable[[bytes, str], PdfTextMatches] | None = field(default=None, repr=False)
     entries: tuple[ListedFile, ...] = field(default=(), init=False, repr=False)
 
 
 def folder_search_filters(suffix=None, modified_from=None, modified_to=None):
-    if suffix is not None and (not isinstance(suffix, str) or suffix not in TEXT_PREVIEW_SUFFIXES):
+    if suffix is not None and (not isinstance(suffix, str) or suffix not in (*TEXT_PREVIEW_SUFFIXES, ".pdf")):
         raise FileObservationError("invalid_search_file_type")
 
     def parse(value):
@@ -242,12 +277,15 @@ def folder_search_filters(suffix=None, modified_from=None, modified_to=None):
     return suffix, start, end
 
 
-def select_folder_search(path, query, *, suffix=None, modified_from=None, modified_to=None):
+def select_folder_search(path, query, *, suffix=None, modified_from=None, modified_to=None, pdf_search=None):
     if (not isinstance(query, str) or not 1 <= len(query.strip()) <= 160
             or not query.isprintable()):
         raise FileObservationError("invalid_content_search")
     filters = folder_search_filters(suffix, modified_from, modified_to)
-    return FolderContentSearch(select_folder_preview(path), local_search_key(query.strip()), *filters)
+    if suffix == ".pdf" and not callable(pdf_search):
+        raise DocumentIsolationUnavailable("folder_pdf_search_unavailable")
+    return FolderContentSearch(select_folder_preview(path), local_search_key(query.strip()), *filters,
+                               pdf_search=pdf_search if suffix == ".pdf" else None)
 
 
 def _selected_folder_inventory(folder):
@@ -285,8 +323,35 @@ def _first_search_span(text, query, *, wrapped):
     return None
 
 
+def _find_listed_pdf(selection, query, search):
+    raw = _read_listed_pdf(selection)
+    result = search(raw, query)
+    if _read_listed_pdf(selection) != raw:
+        raise FileObservationError("selection_changed")
+    if (type(result) is not PdfTextMatches or type(result.page_count) is not int
+            or type(result.unsearched_pages) is not int or not 1 <= result.page_count <= 200
+            or not 0 <= result.unsearched_pages <= result.page_count
+            or type(result.matches) is not tuple or len(result.matches) > 12
+            or len(result.matches) + result.unsearched_pages > result.page_count):
+        raise FileObservationError("invalid_folder_pdf_result")
+    page = 0
+    for row in result.matches:
+        if (type(row) is not SourceValue or row.kind != "text" or not row.location.startswith("page:")
+                or not row.location[5:].isascii() or not row.location[5:].isdigit()
+                or len(row.location[5:]) > 3 or not 1 <= len(row.text) <= 242
+                or not row.text.isprintable() or query not in local_search_key(row.text)):
+            raise FileObservationError("invalid_folder_pdf_result")
+        current = int(row.location[5:])
+        if not page < current <= result.page_count or row.location != f"page:{current}":
+            raise FileObservationError("invalid_folder_pdf_result")
+        page = current
+    first = result.matches[0] if result.matches else None
+    match = PdfMatch(int(first.location[5:]), first.text, sha256(raw).hexdigest()) if first else None
+    return match, result.unsearched_pages
+
+
 def read_folder_search(request):
-    """Search bounded first-level UTF-8 files; report names and first line numbers."""
+    """Search bounded first-level text files or an explicit isolated PDF selection."""
     if not isinstance(request, FolderContentSearch):
         raise FileObservationError("folder_selection_required")
     request.entries = ()
@@ -294,6 +359,10 @@ def read_folder_search(request):
     rows, entries = [], []
     skipped, read, filtered = len(rejected), 0, 0
     remaining = FOLDER_SEARCH_MAX_TOTAL_BYTES
+    pdf_mode = request.suffix == ".pdf"
+    if pdf_mode and not callable(request.pdf_search):
+        raise DocumentIsolationUnavailable("folder_pdf_search_unavailable")
+    pdf_attempted = unread_pages = 0
     for file in files:
         if request.suffix is not None and file.path.suffix.casefold() != request.suffix:
             filtered += 1
@@ -309,6 +378,26 @@ def read_folder_search(request):
                 filtered += 1
                 continue
         selection = ListedFile(request.folder, file)
+        if pdf_mode:
+            if pdf_attempted >= FOLDER_PDF_MAX_FILES or not 0 < file.size <= FOLDER_PDF_MAX_BYTES:
+                skipped += 1
+                continue
+            pdf_attempted += 1
+            try:
+                match, unsearched = _find_listed_pdf(selection, request.query, request.pdf_search)
+            except DocumentIsolationUnavailable:
+                raise
+            except FileObservationError as exc:
+                if str(exc) == "selected_folder_changed":
+                    raise
+                skipped += 1
+                continue
+            read += 1
+            unread_pages += unsearched
+            if match is not None:
+                entries.append(ListedFile(request.folder, file, match))
+                rows.append(f"{selection.label} (sayfa {match.page})")
+            continue
         if not selection.preview_supported or file.size > min(remaining, FOLDER_SEARCH_MAX_FILE_BYTES):
             skipped += 1
             continue
@@ -333,7 +422,9 @@ def read_folder_search(request):
     summary = f"{len(rows)} eşleşen dosya, {read} okunan dosya, {skipped} atlanan öğe."
     if request.suffix is not None or request.modified_from is not None or request.modified_to is not None:
         summary += f" {filtered} filtre dışı."
-    if skipped:
+    if unread_pages:
+        summary += f" {unread_pages} okunamayan PDF sayfas\u0131 (OCR yap\u0131lmad\u0131)."
+    if skipped or unread_pages:
         summary += " Tarama eksik; atlanan öğeler için sonuç bilinmiyor."
     result = "\n".join((summary, *rows))
     if not valid_folder_preview(result):

@@ -77,6 +77,51 @@ class FileDocumentTests(unittest.TestCase):
         self.assertIn("0 e\u015fle\u015fen dosya, 8 okunan dosya, 1 atlanan \u00f6\u011fe", result)
         self.assertIn("Tarama eksik", result)
 
+    def test_selected_folder_pdf_search_binds_quote_and_never_reads_nested_files(self):
+        from jarvis.file_changes import read_document_preview, read_folder_search, select_folder_search
+        from jarvis.file_documents import PdfTextMatches, SourceValue
+
+        target = self.make("revision-b.pdf", b"match")
+        self.make("revision-a.pdf", b"partial")
+        self.make("ignored.txt", b"match")
+        child = self.root / "child"
+        child.mkdir()
+        (child / "nested.pdf").write_bytes(b"match")
+        calls = []
+        def search(data, query):
+            calls.append((data, query))
+            return (PdfTextMatches((SourceValue("page:12", "Basinc testi 30 dakika", "text"),), 12, 0, False)
+                    if data == b"match" else PdfTextMatches((), 2, 1, False))
+        request = select_folder_search(self.root, "basinc testi", suffix=".pdf", pdf_search=search)
+        result = read_folder_search(request)
+        self.assertIn("revision-b.pdf (sayfa 12)", result)
+        self.assertNotIn("revision-a.pdf", result)
+        self.assertIn("1 okunamayan PDF sayfas", result)
+        self.assertEqual(sorted(calls), [(b"match", "basinc testi"), (b"partial", "basinc testi")])
+        self.assertEqual(read_document_preview(request.entries[0]),
+                         "revision-b.pdf (sayfa 12)\nBasinc testi 30 dakika")
+        target.write_bytes(b"changed after search")
+        with self.assertRaises(FileObservationError):
+            read_document_preview(request.entries[0])
+
+    def test_pdf_folder_search_requires_explicit_filter_and_stops_on_isolation_failure(self):
+        from jarvis.file_changes import read_folder_search, select_folder_search
+        from jarvis.file_documents import DocumentIsolationUnavailable
+        self.make("first.pdf", b"generated")
+        self.make("second.pdf", b"also generated")
+        self.make("normal.txt", b"inspection")
+        calls = []
+        def broken(data, query):
+            calls.append(data)
+            raise DocumentIsolationUnavailable("offline reader unavailable")
+        with self.assertRaises(FileObservationError):
+            select_folder_search(self.root, "inspection", suffix=".pdf")
+        read_folder_search(select_folder_search(self.root, "inspection", pdf_search=broken))
+        self.assertEqual(calls, [])
+        with self.assertRaises(DocumentIsolationUnavailable):
+            read_folder_search(select_folder_search(self.root, "inspection", suffix=".pdf", pdf_search=broken))
+        self.assertEqual(calls, [b"generated"])
+
     def test_selected_pdf_search_labels_the_verified_source_without_its_path(self):
         from jarvis.file_documents import LocalStructuredPreview
 

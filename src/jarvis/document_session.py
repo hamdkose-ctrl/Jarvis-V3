@@ -125,6 +125,8 @@ def present_selected_document(item, *, desktop, worker, scope, report,
     elif mode == SEARCH_FOLDER_CONTENT:
         desktop.folder_search_result(None if receipt is None else receipt.observed,
                                      entries=() if receipt is None else selection.entries)
+        if receipt is None and problem == DOCUMENT_ISOLATION_UNAVAILABLE:
+            desktop.notice("A\u011f yal\u0131t\u0131m\u0131 do\u011frulanamad\u0131; klas\u00f6rdeki PDF aramas\u0131 durduruldu.")
     elif mode == WATCH_SELECTED_FOLDER:
         desktop.folder_watch_result(None if receipt is None else receipt.observed)
     elif receipt is None:

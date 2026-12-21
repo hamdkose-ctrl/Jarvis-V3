@@ -400,7 +400,8 @@ class DesktopSession:
     def _submit_folder_search(self, path, query, *, suffix=None, modified_from=None, modified_to=None):
         def select(chosen):
             return select_folder_search(chosen, query, suffix=suffix,
-                                        modified_from=modified_from, modified_to=modified_to)
+                                        modified_from=modified_from, modified_to=modified_to,
+                                        pdf_search=getattr(self._structured_preview, "pdf_folder_search", None))
 
         if not self._submit_document_read(path, SEARCH_FOLDER_CONTENT, select):
             return False
@@ -879,6 +880,7 @@ class DesktopSession:
                 undo_move=self._undo_selected_move, quarantine_selected_file=self._submit_selected_quarantine,
                 watch_selected_folder=self._submit_folder_watch,
                 search_folder_content=self._submit_folder_search,
+                folder_pdf_search=callable(getattr(reader, "pdf_folder_search", None)),
             )
             self.view.frame.pack(fill="both", expand=True)
             for turn in history:

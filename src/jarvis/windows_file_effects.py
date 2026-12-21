@@ -168,6 +168,18 @@ def read_listed_text(selection, *, byte_budget):
         return read_text_preview(selection.file, byte_budget=byte_budget)
 
 
+def read_listed_bytes(selection, *, byte_budget):
+    from .file_documents import read_selected_bytes
+
+    folder = selection.folder
+    if selection.file.path.parent != folder.path:
+        raise FileObservationError("listed_file_outside_folder")
+    with _open_inventory_folder(folder.path) as native_id:
+        if native_id != (folder.device, folder.inode):
+            raise FileObservationError("selected_folder_changed")
+        return read_selected_bytes(selection.file, byte_budget=byte_budget)
+
+
 def read_folder_inventory(folder):
     with _open_inventory_folder(folder.path) as native_id:
         if native_id != (folder.device, folder.inode):
