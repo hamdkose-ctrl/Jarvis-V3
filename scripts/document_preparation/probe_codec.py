@@ -54,7 +54,8 @@ def child(root):
         if source != request["source_sha256"]:
             raise ProbeProtocolError("staged_source_changed")
         width, height, png = render_pdf_bytes(raw, page=request["page"], dpi=request["dpi"],
-            pixel_budget=request["pixel_budget"], png_budget=request["png_budget"])
+            pixel_budget=request["pixel_budget"], png_budget=request["png_budget"],
+            fit_for_ocr=request["fit_for_ocr"])
         with (root / "result.png").open("xb") as stream:
             stream.write(png)
         with (root / "result.json").open("x", encoding="utf-8") as stream:
@@ -112,11 +113,12 @@ def _launch_child(root, *, memory_bytes, timeout_ms, appcontainer_profile):
 
 
 def probe_raster(selection, *, page, dpi, input_budget, pixel_budget, png_budget,
-                 memory_bytes, timeout_ms, appcontainer_profile=None, approved_root=None):
+                 memory_bytes, timeout_ms, appcontainer_profile=None, approved_root=None, fit_for_ocr=False):
     if (selection.path.suffix.casefold() != ".pdf"
             or any(type(n) is not int or n <= 0 for n in
                    (page, dpi, input_budget, pixel_budget, png_budget, memory_bytes, timeout_ms))
-            or not 72 <= dpi <= 600 or timeout_ms >= 0xffffffff):
+            or not 72 <= dpi <= 600 or timeout_ms >= 0xffffffff
+            or type(fit_for_ocr) is not bool or (fit_for_ocr and not 96 <= dpi <= 144)):
         raise ProbeProtocolError("invalid_raster_budget")
     isolation_root(appcontainer_profile, approved_root)
     raw = read_selected_bytes(selection, byte_budget=input_budget)
@@ -126,7 +128,7 @@ def probe_raster(selection, *, page, dpi, input_budget, pixel_budget, png_budget
             stream.write(raw)
         request = {"operation": "raster", "suffix": ".pdf", "input_bytes": len(raw),
                    "source_sha256": identity, "page": page, "dpi": dpi,
-                   "pixel_budget": pixel_budget, "png_budget": png_budget}
+                   "pixel_budget": pixel_budget, "png_budget": png_budget, "fit_for_ocr": fit_for_ocr}
         with (root / "request.json").open("x", encoding="utf-8") as stream:
             json.dump(request, stream)
         _launch_child(root, memory_bytes=memory_bytes, timeout_ms=timeout_ms,

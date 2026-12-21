@@ -90,7 +90,7 @@ def complete_pdf_ocr(lab, data, query, rows, flags):
         try:
             raster = probe_raster(selected, page=page, dpi=144, input_budget=PDF_SEARCH_INPUT_BUDGET,
                                   pixel_budget=2_000_000, png_budget=1_000_000,
-                                  memory_bytes=512 * 1024 * 1024, timeout_ms=3500,
+                                  memory_bytes=512 * 1024 * 1024, timeout_ms=3500, fit_for_ocr=True,
                                   appcontainer_profile=profile, approved_root=approved)
             if raster.source_digest != identity or raster.page != page:
                 raise FileObservationError("ocr_wrong_page_evidence")
