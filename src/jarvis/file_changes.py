@@ -332,17 +332,11 @@ def _pdf_candidate_term(query):
     return None
 
 
-def _find_listed_pdf(selection, query, search, *, expected_digest=None):
-    raw = _read_listed_pdf(selection)
-    digest = sha256(raw).hexdigest()
-    if expected_digest is not None and digest != expected_digest:
-        raise FileObservationError("selection_changed")
-    result = search(raw, query)
-    if _read_listed_pdf(selection) != raw:
-        raise FileObservationError("selection_changed")
+def checked_pdf_text_matches(result, query):
     if (type(result) is not PdfTextMatches or type(result.page_count) is not int
             or type(result.unsearched_pages) is not int or not 1 <= result.page_count <= 200
             or not 0 <= result.unsearched_pages <= result.page_count
+            or type(result.more_matches) is not bool
             or type(result.matches) is not tuple or len(result.matches) > 12
             or len(result.matches) + result.unsearched_pages > result.page_count):
         raise FileObservationError("invalid_folder_pdf_result")
@@ -357,6 +351,18 @@ def _find_listed_pdf(selection, query, search, *, expected_digest=None):
         if not page < current <= result.page_count or row.location != f"page:{current}":
             raise FileObservationError("invalid_folder_pdf_result")
         page = current
+    return result
+
+
+def _find_listed_pdf(selection, query, search, *, expected_digest=None):
+    raw = _read_listed_pdf(selection)
+    digest = sha256(raw).hexdigest()
+    if expected_digest is not None and digest != expected_digest:
+        raise FileObservationError("selection_changed")
+    result = search(raw, query)
+    if _read_listed_pdf(selection) != raw:
+        raise FileObservationError("selection_changed")
+    result = checked_pdf_text_matches(result, query)
     rows = result.matches
     if expected_digest is not None:
         # The reader searches substrings. A shortened term is only meaningful

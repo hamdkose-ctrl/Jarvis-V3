@@ -11,9 +11,11 @@ from pathlib import Path
 
 from .document_analysis import (CitedValue, CombinedCsv, KeyedComparison, SearchReport, TableReport, _xlsx_records,
                                 combine_csv, compare_keyed_tables, group_csv, literal_matches)
-from .file_changes import (ChangeKind, ChangeObservation, ContentIdentity, FolderIdentity,
+from .file_changes import (ChangeKind, ChangeObservation, ContentIdentity, FOLDER_PDF_MAX_BYTES, FolderIdentity,
+                           checked_pdf_text_matches,
                            _selected_folder_inventory, prepare_create, select_folder_preview)
-from .file_documents import (DocumentIsolationUnavailable, DocumentRead, FileObservationError, ReadFailure, SelectedFile, SourceValue,
+from .file_documents import (DocumentIsolationUnavailable, DocumentRead, FileObservationError, LocalStructuredPreview, ReadFailure,
+                             SelectedFile, SelectedStructuredPreview, SourceValue,
                              display_name, local_search_key, read_documents, read_selected_bytes, select_file,
                              select_text_preview, valid_text_preview)
 
@@ -70,10 +72,10 @@ def select_workbook_comparison(paths, sheet, key_column, value_column, *, decode
             or not all(type(x) is str and 0 < len(x) <= 100 and x.isprintable() and x.strip() for x in fields)
             or key_column == value_column or not callable(decode)):
         raise FileObservationError("invalid_workbook_comparison")
-    return WorkbookReportInput(_observe_workbook_sources(paths), sheet, key_column, value_column, decode)
+    return WorkbookReportInput(_observe_report_sources(paths), sheet, key_column, value_column, decode)
 
 
-def _observe_workbook_sources(paths):
+def _observe_report_sources(paths):
     if sys.platform == "win32":
         from .windows_file_effects import observe_read_candidate
         observe = observe_read_candidate
@@ -81,11 +83,11 @@ def _observe_workbook_sources(paths):
         observe = select_file
     sources = tuple(observe(Path(path)) for path in paths)
     if len({(s.device, s.inode) for s in sources}) != len(sources):
-        raise FileObservationError("duplicate_workbook_selection")
+        raise FileObservationError("duplicate_document_selection")
     return sources
 
 
-def _workbook_match_excerpt(text, query):
+def _literal_match_excerpt(text, query):
     """Use the same search key while displaying unchanged source characters."""
     folded_query = local_search_key(query)
     start = local_search_key(text).find(folded_query)
@@ -101,6 +103,90 @@ def _workbook_match_excerpt(text, query):
     left = max(0, first - 48)
     right = min(len(text), last + 1 + 48)
     return ("…" if left else "") + text[left:right] + ("…" if right < len(text) else "")
+
+
+@dataclass(frozen=True, slots=True)
+class SelectedRevisionComparison:
+    sources: tuple[SelectedFile, SelectedFile] = field(repr=False)
+    query: str = field(repr=False)
+    reader: LocalStructuredPreview = field(repr=False)
+    word: tuple[SelectedStructuredPreview, ...] = field(default=(), repr=False)
+
+    def read(self):
+        lines = ["S\u00fcr\u00fcm kar\u015f\u0131la\u015ft\u0131rmas\u0131: sadece se\u00e7ilen metin al\u0131nt\u0131lar\u0131."]
+        quotes, evidence = [], []
+        for index, (label, source) in enumerate(zip(("Eski", "Yeni"), self.sources, strict=True)):
+            title = f"{label}: {display_name(source.path.name)}"
+            limit = FOLDER_PDF_MAX_BYTES if not self.word else 64 * 1024
+            try:
+                if self.word:
+                    read = self.word[index].observe()
+                    fingerprint = read.digest
+                    rows = tuple(v for v in read.values if v.kind == "text"
+                                 and len(parts := v.location.split(":")) == 4
+                                 and parts[:2] == ["body", "block"]
+                                 and parts[2].isascii() and parts[2].isdecimal()
+                                 and parts[3] in ("text", "paragraph")
+                                 and self.query in local_search_key(v.text))
+                    scope = "Yaln\u0131z Word \u00f6nizlemesindeki paragraflar; tablo ve kalan b\u00f6l\u00fcmler kapsanm\u0131yor."
+                    many = len(rows) > 1
+                else:
+                    raw = read_selected_bytes(source, byte_budget=limit)
+                    fingerprint = sha256(raw).hexdigest()
+                    result = checked_pdf_text_matches(self.reader.pdf_folder_search(raw, self.query), self.query)
+                    rows = result.matches
+                    scope = (f"{result.page_count - result.unsearched_pages}/{result.page_count} metin sayfas\u0131 okundu;"
+                             f" {result.unsearched_pages} sayfa okunamad\u0131. OCR ve tablo yap\u0131s\u0131 dahil de\u011fil.")
+                    many = len(rows) > 1 or result.more_matches
+            except DocumentIsolationUnavailable:
+                raise
+            except FileObservationError as exc:
+                if str(exc) == "selection_changed":
+                    raise
+                lines.append(f"{title}: okunamad\u0131.")
+                continue
+            evidence.append((source, limit, fingerprint))
+            if not rows or many:
+                problem = "birden fazla b\u00f6l\u00fcm e\u015fle\u015fti" if many else "se\u00e7ili ifade bulunamad\u0131"
+                lines.extend((f"{title}: {problem}.", scope))
+                continue
+            row = rows[0]
+            location = (f"b\u00f6l\u00fcm {row.location.split(':')[2]}" if self.word
+                        else f"sayfa {row.location.split(':')[1]}")
+            quote = _literal_match_excerpt(row.text, self.query) if len(row.text) > 242 else row.text
+            quotes.append(quote)
+            lines.extend((f"{title} ({location})", quote, scope))
+        # Keep both source versions bound through final delivery.
+        for source, limit, fingerprint in evidence:
+            if sha256(read_selected_bytes(source, byte_budget=limit)).hexdigest() != fingerprint:
+                raise FileObservationError("selection_changed")
+        if len(quotes) != 2:
+            lines.append("Kar\u015f\u0131la\u015ft\u0131rma sonucu bilinmiyor; iki do\u011frulanabilir al\u0131nt\u0131 gerekli.")
+        else:
+            equal = " ".join(quotes[0].split()) == " ".join(quotes[1].split())
+            lines.append("G\u00f6sterilen al\u0131nt\u0131lardaki metin ayn\u0131." if equal else
+                         "G\u00f6sterilen al\u0131nt\u0131lardaki metin farkl\u0131.")
+        output = "\n".join(lines)
+        if not valid_text_preview(output):
+            raise FileObservationError("revision_comparison_output_invalid")
+        return output
+
+
+def select_revision_comparison(paths, focus, *, reader):
+    if (type(paths) is not tuple or len(paths) != 2
+            or any(not isinstance(path, (str, Path)) for path in paths)
+            or type(focus) is not str or not 1 <= len(focus.strip()) <= 160 or not focus.isprintable()
+            or not isinstance(reader, LocalStructuredPreview)):
+        raise FileObservationError("invalid_revision_selection")
+    suffixes = {Path(p).suffix.casefold() for p in paths}
+    if suffixes == {".pdf"} and callable(reader.pdf_folder_search):
+        return SelectedRevisionComparison(_observe_report_sources(paths), local_search_key(focus.strip()), reader)
+    if suffixes == {".docx"} and all(reader.supports(p) for p in paths):
+        word = tuple(reader.select(p) for p in paths)
+        sources = tuple(item.source for item in word)
+        if (sources[0].device, sources[0].inode) != (sources[1].device, sources[1].inode):
+            return SelectedRevisionComparison(sources, local_search_key(focus.strip()), reader, word)
+    raise FileObservationError("invalid_revision_selection")
 
 
 @dataclass(frozen=True, slots=True)
@@ -241,7 +327,7 @@ class SelectedWorkbookSearch:
                 original = item.value.text
                 excerpt = original[:250] + ("…" if len(original) > 250 else "")
             else:
-                excerpt = _workbook_match_excerpt(item.value.text, self.query)
+                excerpt = _literal_match_excerpt(item.value.text, self.query)
             row = f"{labels[item.source]} · {loc}: {excerpt}"
             notice = f"{len(report.matches)} eşleşmeden {displayed + 1} tanesi gösteriliyor."
             if not valid_text_preview("\n".join((*lines, row, notice))):
@@ -270,7 +356,7 @@ def select_workbook_search(paths, query, *, decode, row_filter=None):
             or any(not isinstance(path, (str, Path)) or Path(path).suffix.casefold() != ".xlsx"
                    for path in paths)):
         raise FileObservationError("invalid_workbook_search")
-    return SelectedWorkbookSearch(_observe_workbook_sources(paths), query.strip(), decode)
+    return SelectedWorkbookSearch(_observe_report_sources(paths), query.strip(), decode)
 
 
 def observe_workbook_cells(source, decode):

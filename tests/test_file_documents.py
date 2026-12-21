@@ -157,6 +157,64 @@ class FileDocumentTests(unittest.TestCase):
             read_folder_search(select_folder_search(self.root, "inspection", suffix=".pdf", pdf_search=broken))
         self.assertEqual(calls, [b"generated"])
 
+    def test_selected_revision_comparison_cites_both_and_never_guesses_on_missing_evidence(self):
+        from jarvis.document_report import select_revision_comparison
+        from jarvis.file_documents import LocalStructuredPreview, PdfTextMatches, SourceValue
+
+        old = self.make("old.pdf", b"old")
+        new = self.make("new.pdf", b"new")
+        missing = self.make("scan.pdf", b"scan")
+        def search(raw, query):
+            self.assertEqual(query, "kenar payi")
+            if raw == b"scan":
+                return PdfTextMatches((), 2, 2, False)
+            value = "15" if raw == b"old" else "20"
+            return PdfTextMatches((SourceValue("page:2", f"Kenar payi {value} cm.", "text"),), 2, 0, False)
+        reader = LocalStructuredPreview(None, pdf_folder_search=search)
+        result = select_revision_comparison((old, new), "Kenar payi", reader=reader).read()
+        self.assertIn("Eski: old.pdf (sayfa 2)\nKenar payi 15 cm.", result)
+        self.assertIn("Yeni: new.pdf (sayfa 2)\nKenar payi 20 cm.", result)
+        self.assertIn("metin farkl", result)
+        partial = select_revision_comparison((old, missing), "Kenar payi", reader=reader).read()
+        self.assertIn("2 sayfa okunamad", partial)
+        self.assertIn("sonucu bilinmiyor", partial)
+        self.assertNotIn("metin farkl", partial)
+        self.assertNotIn("metin ayn", partial)
+        with self.assertRaises(FileObservationError):
+            select_revision_comparison((old, old), "Kenar payi", reader=reader)
+
+    def test_word_revision_comparison_ignores_tables_and_refuses_ambiguous_paragraphs(self):
+        from jarvis.document_report import select_revision_comparison
+        from jarvis.file_documents import SourceValue
+
+        old = self.make("earlier.docx", b"old")
+        new = self.make("later.docx", b"new")
+        ambiguous = self.make("ambiguous.docx", b"more")
+        from jarvis.file_documents import LocalStructuredPreview
+
+        class WordPreview(LocalStructuredPreview):
+            def supports(self, path):
+                return Path(path).suffix == ".docx"
+
+        def decode(suffix, raw):
+            self.assertEqual(suffix, ".docx")
+            text = "15" if raw == b"old" else "20"
+            rows = (SourceValue("body:block:2:text", f"Kenar payi {text} cm.", "text"),
+                    SourceValue("body:block:3:table", "Kenar payi 99 cm.", "text"))
+            if raw == b"more":
+                rows += (SourceValue("body:block:4:paragraph", "Kenar payi 30 cm.", "text"),)
+            return rows
+
+        reader = WordPreview(decode)
+        result = select_revision_comparison((old, new), "Kenar payi", reader=reader).read()
+        self.assertIn("Eski: earlier.docx (b\u00f6l\u00fcm 2)\nKenar payi 15 cm.", result)
+        self.assertIn("Yeni: later.docx (b\u00f6l\u00fcm 2)\nKenar payi 20 cm.", result)
+        self.assertNotIn("99 cm", result)
+        unsure = select_revision_comparison((old, ambiguous), "Kenar payi", reader=reader).read()
+        self.assertIn("birden fazla b\u00f6l\u00fcm e\u015fle\u015fti", unsure)
+        self.assertIn("sonucu bilinmiyor", unsure)
+        self.assertNotIn("metin farkl", unsure)
+
     def test_selected_pdf_search_labels_the_verified_source_without_its_path(self):
         from jarvis.file_documents import LocalStructuredPreview
 

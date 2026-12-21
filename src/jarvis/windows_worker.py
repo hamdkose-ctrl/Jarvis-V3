@@ -17,7 +17,7 @@ from .file_changes import ContentIdentity
 from .document_conversion import (DocumentExportSelection, prepare_selected_export,
                                   read_saved_document_export, save_selected_export)
 from .file_events import read_folder_watch
-from .document_report import SelectedWorkbookSearch, CsvReportSave, SavedCsvReport, read_csv_report_preview, read_saved_csv_report, save_csv_report
+from .document_report import SelectedRevisionComparison, SelectedWorkbookSearch, CsvReportSave, SavedCsvReport, read_csv_report_preview, read_saved_csv_report, save_csv_report
 from .catalog import Catalog, CatalogEntry
 from .core import Authorization, Instruction, effect_target
 from .decision import ActionProposal, Argument
@@ -463,7 +463,7 @@ class WindowsWorker:
                         text = read_saved_document_export(selection)
                     elif (key == READ_SELECTED_TEXT and explicit_control
                           and type(selection) in (SelectedStructuredPreview, SelectedPdfSearch, SelectedSummaryPreview,
-                                              SelectedWorkbookSearch)):
+                                              SelectedRevisionComparison, SelectedWorkbookSearch)):
                         text = selection.read()
                     else:
                         text = read(selection)

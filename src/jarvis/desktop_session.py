@@ -21,7 +21,7 @@ from .document_conversion import (OFFICE_PDF_SUFFIXES, DocumentExportSelection, 
                                   export_suffix, select_image_pdf, select_office_pdf, select_pdf_docx, select_pdf_png,
                                   select_pdf_table_xlsx, select_workbook_csv)
 from .document_report import (CsvOperation, CsvReportInput, CsvReportSave, SavedCsvReport, select_csv_report,
-                              select_csv_report_destination, select_workbook_comparison, select_workbook_search,
+                              select_csv_report_destination, select_revision_comparison, select_workbook_comparison, select_workbook_search,
                               SelectedWorkbookSearch, WorkbookReportInput)
 from .request import Request, RequestSource, UIInput
 from .datapolicy import contains_secret
@@ -359,6 +359,11 @@ class DesktopSession:
             return False
         return self._submit_document_read(path, READ_SELECTED_TEXT,
                                           lambda chosen: SelectedSummaryPreview(reader.select(chosen), focus.strip()))
+
+    def _submit_revision_comparison(self, old, new, focus):
+        reader = self._structured_preview
+        return self._submit_document_read((old, new), READ_SELECTED_TEXT,
+                                          lambda paths: select_revision_comparison(paths, focus, reader=reader))
 
     def _submit_pdf_search(self, path, query):
         reader = self._structured_preview
@@ -865,6 +870,8 @@ class DesktopSession:
                 office_pdf_suffixes=tuple(self._office_pdf_converters),
                 pdf_table_export=self._pdf_table_converter is not None,
                 pdf_docx_export=self._pdf_docx_converter is not None,
+                compare_revisions=(self._submit_revision_comparison if
+                                   ".docx" in suffixes or callable(getattr(reader, "pdf_folder_search", None)) else None),
                 summarize_document=(self._submit_document_summary if
                                     any(suffix in (".pdf", ".docx") for suffix in suffixes) else None),
                 search_selected_pdf=(self._submit_pdf_search if reader is not None and reader.pdf_search is not None

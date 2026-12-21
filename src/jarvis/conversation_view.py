@@ -271,7 +271,7 @@ class ConversationView:
                  select_move_destination=None, move_selected_file=None, undo_move=None, quarantine_selected_file=None,
                  watch_selected_folder=None, csv_compare=None, search_folder_content=None, folder_pdf_search=False,
                  draft_pdf_query=None,
-                 csv_combine=None, workbook_compare=None,
+                 csv_combine=None, workbook_compare=None, compare_revisions=None,
                  select_document_export=None, save_document_export=None, search_workbooks=None, draft_workbook_search=None):
         import tkinter as tk
         from tkinter import ttk
@@ -330,6 +330,7 @@ class ConversationView:
                 or preview_last_output is not None or attach_text_file is not None or csv_report is not None
                 or csv_save is not None or select_rename_file is not None
                 or csv_compare is not None or csv_combine is not None or workbook_compare is not None
+                or compare_revisions is not None
                 or (select_document_export is not None and save_document_export is not None)):
             documents = ttk.Frame(self.frame)
             documents.grid(row=8, column=0, sticky="w", pady=(6, 0))
@@ -479,6 +480,26 @@ class ConversationView:
             if workbook_compare is not None:
                 self.workbook_compare = report_button("Excel karşılaştır", workbook_compare,
                     ("Çalışma sayfasının tam adı:", *comparison_prompts), extension="xlsx")
+        self.revision_compare = None
+        if compare_revisions is not None:
+            from tkinter import filedialog, simpledialog
+
+            def choose_revisions():
+                formats = [("PDF", "*.pdf"), ("Word", "*.docx")]
+                old = filedialog.askopenfilename(parent=self.frame, title="Eski belgeyi se\u00e7", filetypes=formats)
+                if not old:
+                    return
+                new = filedialog.askopenfilename(parent=self.frame, title="Yeni belgeyi se\u00e7", filetypes=formats)
+                if not new:
+                    return
+                focus = simpledialog.askstring("Belge s\u00fcr\u00fcmlerini kar\u015f\u0131la\u015ft\u0131r",
+                                               "Her iki belgede aranan madde veya ba\u015fl\u0131k:", parent=self.frame)
+                if focus and focus.strip():
+                    compare_revisions(old, new, focus)
+
+            self.revision_compare = ttk.Button(documents, text="Belge s\u00fcr\u00fcmlerini kar\u015f\u0131la\u015ft\u0131r",
+                                               command=choose_revisions, state="disabled")
+            self.revision_compare.pack(side="left", padx=(0, 6))
         self.document_export = None
         if select_document_export is not None and save_document_export is not None:
             from pathlib import Path
@@ -1036,6 +1057,8 @@ class ConversationView:
             self.quarantine_file.state(availability)
         if self.csv_report is not None:
             self.csv_report.state(availability)
+        if self.revision_compare is not None:
+            self.revision_compare.state(availability)
         if self.document_export is not None:
             self.document_export.state(availability)
         if self.csv_compare is not None:
