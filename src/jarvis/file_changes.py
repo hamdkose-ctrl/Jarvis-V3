@@ -150,7 +150,7 @@ class PdfMatch:
 
 @dataclass(frozen=True, slots=True)
 class WordMatch:
-    block: int
+    location: str
     quote: str = field(repr=False)
     digest: str = field(repr=False)
 
@@ -196,7 +196,7 @@ def read_document_preview(selection):
     if isinstance(match, (PdfMatch, WordMatch)):
         if isinstance(match, WordMatch):
             raw = _read_listed_binary(selection, suffix=".docx", byte_budget=STRUCTURED_PREVIEW_MAX_BYTES)
-            location = f"bölüm {match.block}"
+            location = match.location
         else:
             raw = _read_listed_pdf(selection)
             location = f"sayfa {match.page}"
@@ -437,14 +437,25 @@ def _find_listed_word(selection, phrases, reader):
             or _read_listed_binary(selection, suffix=".docx", byte_budget=STRUCTURED_PREVIEW_MAX_BYTES) != raw):
         raise FileObservationError("selection_changed")
     for row in observed.values:
-        parts = row.location.split(":")
-        if (row.kind == "text" and len(parts) == 4 and parts[:2] == ["body", "block"]
-                and parts[3] in ("text", "paragraph") and parts[2].isascii() and parts[2].isdecimal()
-                and 1 <= len(parts[2]) <= 8 and int(parts[2]) > 0):
-            key = local_search_key(row.text)
-            if (phrase := next((value for value in phrases if value in key), None)) is not None:
-                return WordMatch(int(parts[2]), row.text, observed.digest), phrase
+        location = _word_match_location(row)
+        if location is None:
+            continue
+        key = local_search_key(row.text)
+        if (phrase := next((value for value in phrases if value in key), None)) is not None:
+            return WordMatch(location, row.text, observed.digest), phrase
     return None, None
+
+
+def _word_match_location(row):
+    if row.kind != "text":
+        return None
+    found = re.fullmatch(r"body:block:([1-9][0-9]{0,7}):(?:text|paragraph|row:([1-9][0-9]{0,7}):column:([1-9][0-9]{0,7}))",
+                         row.location)
+    if found is None:
+        return None
+    block, row_number, column = found.groups()
+    section = f"bölüm {block}"
+    return section if row_number is None else f"{section}, tablo satır {row_number}, sütun {column}"
 
 
 def read_folder_search(request):
@@ -533,7 +544,7 @@ def read_folder_search(request):
             read += 1
             if match is not None:
                 entries.append(ListedFile(request.folder, file, match))
-                row = f"{selection.label} (bölüm {match.block})"
+                row = f"{selection.label} ({match.location})"
                 if request.alternative_phrases:
                     row = f'Aday: {row} | Eşleşen ifade: "{matched_phrase}"'
                 rows.append(row)
@@ -591,7 +602,7 @@ def read_folder_search(request):
         if limits:
             summary += " Atlanma nedeni: " + ", ".join(limits) + "."
     if word_mode:
-        summary += (" Yalnız Word önizlemesindeki paragraflar arandı; tablo ve devamı dahil değil."
+        summary += (" Word önizlemesindeki paragraflar ve tablo hücreleri arandı; belgenin devamı dahil değil."
                     f" Sınır: {FOLDER_WORD_MAX_FILES} dosya, dosya başına {STRUCTURED_PREVIEW_MAX_BYTES // 1024} KiB.")
     if unread_pages:
         summary += f" {unread_pages} okunamayan PDF sayfası."

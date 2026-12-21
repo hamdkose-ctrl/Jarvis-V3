@@ -62,7 +62,7 @@ class FileDocumentTests(unittest.TestCase):
         self.make("B.docx", b"table-only")
         self.make("C.docx", b"0" * (64 * 1024 + 1))
         self.make("D.txt", b"Kenar payi")
-        request = select_folder_search(self.root, "kenar payı", suffix=".docx",
+        request = select_folder_search(self.root, "kenar payı 15 cm", suffix=".docx",
                                        word_reader=WordReader(unbound))
         result = read_folder_search(request)
         self.assertIn("A.docx (bölüm 3)", result)
@@ -140,6 +140,32 @@ class FileDocumentTests(unittest.TestCase):
                                "B.docx (bölüm 3)\nApply intumescent mastic."))
         with self.assertRaises(DocumentIsolationUnavailable):
             select_folder_search(self.root, "yangın durdurucu", **(options | {"word_reader": None}))
+
+    def test_word_folder_search_returns_exact_table_cell_and_rejects_changed_source(self):
+        from jarvis.file_changes import read_document_preview, read_folder_search, select_folder_search
+        from jarvis.file_documents import FileObservationError, LocalStructuredPreview, SourceValue
+
+        path = self.root / "spec.docx"
+        path.write_bytes(b"word")
+        class WordReader(LocalStructuredPreview):
+            def supports(self, path):
+                return path.suffix == ".docx"
+
+        reader = WordReader(lambda *_: (
+            SourceValue("body:block:1:paragraph", "Membrane 10 cm"),
+            SourceValue("body:block:2:row:2:column:3", "Membrane 15 cm, only if dry."),
+        ))
+        request = select_folder_search(self.root, "membrane 15 cm", suffix=".docx", word_reader=reader)
+        report = read_folder_search(request)
+        coordinate = "b\u00f6l\u00fcm 2, tablo sat\u0131r 2, s\u00fctun 3"
+        self.assertIn(f"spec.docx ({coordinate})", report)
+        self.assertIn("Word", report)
+        self.assertEqual(len(request.entries), 1)
+        entry = request.entries[0]
+        self.assertEqual(read_document_preview(entry), f"spec.docx ({coordinate})\nMembrane 15 cm, only if dry.")
+        path.write_bytes(b"changed word")
+        with self.assertRaises(FileObservationError):
+            read_document_preview(entry)
 
     def test_pdf_folder_search_agreed_alternatives_show_each_source_once(self):
         from jarvis.file_changes import read_document_preview, read_folder_search, select_folder_search
