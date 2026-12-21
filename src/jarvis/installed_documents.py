@@ -12,7 +12,7 @@ from zipfile import ZipFile
 
 # From the reviewed ab6a021 fixture; the profile cannot substitute either pin.
 BRIDGE_SHA256 = "9ef337742146162163e0ed474a7cbdd2e6d6edf0b45bcaeb381cf0238fb89f8f"
-GUEST_SHA256 = "23a6dce5eb5a1bf9f352270d72c8c0ecbae930dd01533a071a13a378db355ec5"
+GUEST_SHA256 = "50843a31d81d05ccaaec00d25a38f0a86628b7c675bf0f4a72c3ecbca2485264"
 BRIDGE_FILES = (
     "codec_protocol.py", "office_pdf_component.py", "prepare_wasm_readers.py",
     "probe_staging.py", "run_document_desktop.py", "sandbox_fixture_boot.ps1",
