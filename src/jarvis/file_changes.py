@@ -131,6 +131,7 @@ FOLDER_SEARCH_MAX_TOTAL_BYTES = FOLDER_PREVIEW_MAX_ENTRIES * TEXT_PREVIEW_MAX_BY
 FOLDER_PDF_MAX_FILES = 4
 FOLDER_PDF_MAX_BYTES = 2 * 1024 * 1024
 FOLDER_WORD_MAX_FILES = 4
+DOCUMENT_SEARCH_FORMATS = (".pdf", ".docx")
 
 
 @dataclass(frozen=True, slots=True)
@@ -271,7 +272,7 @@ def checked_folder_inventory(folder):
 class FolderContentSearch:
     folder: FolderIdentity = field(repr=False)
     query: str = field(repr=False)
-    suffix: str | None = None
+    suffix: str | tuple[str, str] | None = None
     modified_from: date | None = None
     modified_to: date | None = None
     pdf_search: Callable[[bytes, str | tuple[str, ...]], PdfTextMatches | tuple[int, PdfTextMatches]] | None = field(default=None, repr=False)
@@ -281,7 +282,7 @@ class FolderContentSearch:
 
 
 def folder_search_filters(suffix=None, modified_from=None, modified_to=None):
-    if suffix is not None and (not isinstance(suffix, str) or suffix not in (*TEXT_PREVIEW_SUFFIXES, ".pdf", ".docx")):
+    if suffix is not None and suffix not in (*TEXT_PREVIEW_SUFFIXES, *DOCUMENT_SEARCH_FORMATS, DOCUMENT_SEARCH_FORMATS):
         raise FileObservationError("invalid_search_file_type")
 
     def parse(value):
@@ -307,8 +308,9 @@ def select_folder_search(path, query, *, suffix=None, modified_from=None, modifi
             or not query.isprintable()):
         raise FileObservationError("invalid_content_search")
     filters = folder_search_filters(suffix, modified_from, modified_to)
+    formats = _folder_formats(suffix)
     if (type(alternative_phrases) is not tuple or len(alternative_phrases) > 2
-            or (alternative_phrases and suffix not in (".pdf", ".docx"))
+            or (alternative_phrases and not any(kind in DOCUMENT_SEARCH_FORMATS for kind in formats))
             or any(type(term) is not str or not term.isprintable() or not 3 <= len(term.strip()) <= 100
                    for term in alternative_phrases)):
         raise FileObservationError("invalid_search_alternatives")
@@ -316,14 +318,18 @@ def select_folder_search(path, query, *, suffix=None, modified_from=None, modifi
     alternatives = tuple(local_search_key(term.strip()) for term in alternative_phrases)
     if len({key, *alternatives}) != 1 + len(alternatives):
         raise FileObservationError("invalid_search_alternatives")
-    if suffix == ".pdf" and not callable(pdf_search):
+    if ".pdf" in formats and not callable(pdf_search):
         raise DocumentIsolationUnavailable("folder_pdf_search_unavailable")
-    if suffix == ".docx" and not isinstance(word_reader, LocalStructuredPreview):
+    if ".docx" in formats and not isinstance(word_reader, LocalStructuredPreview):
         raise DocumentIsolationUnavailable("folder_word_search_unavailable")
     return FolderContentSearch(select_folder_preview(path), key, *filters,
-                               pdf_search=pdf_search if suffix == ".pdf" else None,
+                               pdf_search=pdf_search if ".pdf" in formats else None,
                                alternative_phrases=alternatives,
-                               word_reader=word_reader if suffix == ".docx" else None)
+                               word_reader=word_reader if ".docx" in formats else None)
+
+
+def _folder_formats(suffix):
+    return DOCUMENT_SEARCH_FORMATS if suffix == DOCUMENT_SEARCH_FORMATS else (suffix,) if suffix else ()
 
 
 def _selected_folder_inventory(folder):
@@ -450,17 +456,21 @@ def read_folder_search(request):
     rows, entries = [], []
     skipped, read, filtered = len(rejected), 0, 0
     remaining = FOLDER_SEARCH_MAX_TOTAL_BYTES
-    pdf_mode = request.suffix == ".pdf"
-    word_mode = request.suffix == ".docx"
+    formats = _folder_formats(request.suffix)
+    pdf_mode = ".pdf" in formats
+    word_mode = ".docx" in formats
     word_attempted = 0
     word_phrases = (request.query, *request.alternative_phrases) if word_mode else ()
     if pdf_mode and not callable(request.pdf_search):
         raise DocumentIsolationUnavailable("folder_pdf_search_unavailable")
+    if word_mode and not isinstance(request.word_reader, LocalStructuredPreview):
+        raise DocumentIsolationUnavailable("folder_word_search_unavailable")
     pdf_attempted = unread_pages = pdf_size_skips = pdf_count_skips = 0
-    candidate_term = _pdf_candidate_term(request.query) if pdf_mode and not request.alternative_phrases else None
+    candidate_term = _pdf_candidate_term(request.query) if request.suffix == ".pdf" and not request.alternative_phrases else None
     candidate_files = []
     for file in files:
-        if request.suffix is not None and file.path.suffix.casefold() != request.suffix:
+        suffix = file.path.suffix.casefold()
+        if formats and suffix not in formats:
             filtered += 1
             continue
         if request.modified_from is not None or request.modified_to is not None:
@@ -474,7 +484,7 @@ def read_folder_search(request):
                 filtered += 1
                 continue
         selection = ListedFile(request.folder, file)
-        if pdf_mode:
+        if pdf_mode and suffix == ".pdf":
             if not 0 < file.size <= FOLDER_PDF_MAX_BYTES:
                 skipped += 1
                 if file.size > FOLDER_PDF_MAX_BYTES:
@@ -506,7 +516,7 @@ def read_folder_search(request):
             elif candidate_term is not None and unsearched < pages:
                 candidate_files.append((selection, digest))
             continue
-        if word_mode:
+        if word_mode and suffix == ".docx":
             if not 0 < file.size <= STRUCTURED_PREVIEW_MAX_BYTES or word_attempted >= FOLDER_WORD_MAX_FILES:
                 skipped += 1
                 continue

@@ -107,6 +107,40 @@ class FileDocumentTests(unittest.TestCase):
         self.assertIn("Electrical riser: apply intumescent mastic.", read_document_preview(candidates.entries[0]))
         self.assertCountEqual(calls, (b"a", b"b"))
 
+    def test_one_folder_search_keeps_separate_pdf_and_word_evidence(self):
+        from jarvis.file_changes import read_document_preview, read_folder_search, select_folder_search
+        from jarvis.file_documents import DocumentIsolationUnavailable, LocalStructuredPreview, PdfTextMatches, SourceValue
+
+        class WordReader(LocalStructuredPreview):
+            def supports(self, path):
+                return path.suffix == ".docx"
+
+        self.make("A.pdf", b"a")
+        self.make("B.docx", b"b")
+        self.make("C.txt", b"firestop sealant")
+        calls = []
+        def pdf_search(raw, phrases):
+            calls.append(raw)
+            return 1, PdfTextMatches((SourceValue("page:2", "Use firestop sealant at the riser."),), 2, 0, False)
+        def decode(suffix, raw):
+            calls.append(raw)
+            return (SourceValue("body:block:3:paragraph", "Apply intumescent mastic."),)
+
+        options = dict(suffix=(".pdf", ".docx"), alternative_phrases=("firestop sealant", "intumescent mastic"),
+                       pdf_search=pdf_search, word_reader=WordReader(decode))
+        request = select_folder_search(self.root, "yangın durdurucu", **options)
+        result = read_folder_search(request)
+        self.assertIn("2 aday dosya", result)
+        self.assertIn("A.pdf (sayfa 2)", result)
+        self.assertIn("B.docx (bölüm 3)", result)
+        self.assertNotIn("C.txt", result)
+        self.assertCountEqual(calls, (b"a", b"b"))
+        self.assertCountEqual((read_document_preview(entry) for entry in request.entries),
+                              ("A.pdf (sayfa 2)\nUse firestop sealant at the riser.",
+                               "B.docx (bölüm 3)\nApply intumescent mastic."))
+        with self.assertRaises(DocumentIsolationUnavailable):
+            select_folder_search(self.root, "yangın durdurucu", **(options | {"word_reader": None}))
+
     def test_pdf_folder_search_agreed_alternatives_show_each_source_once(self):
         from jarvis.file_changes import read_document_preview, read_folder_search, select_folder_search
         from jarvis.file_documents import FileObservationError, PdfTextMatches, SourceValue

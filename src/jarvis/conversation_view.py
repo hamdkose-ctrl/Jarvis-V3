@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Callable
 
-from .file_changes import RELOCATION_SUFFIXES, folder_search_filters
+from .file_changes import DOCUMENT_SEARCH_FORMATS, RELOCATION_SUFFIXES, folder_search_filters
 from .file_documents import FileObservationError, local_search_key
 
 
@@ -19,6 +19,8 @@ def inventory_matches(names, query):
 def choose_folder_search_options(parent, *, pdf=False, phrases=(), word=False):
     from tkinter import BooleanVar, messagebox, simpledialog, ttk
 
+    both_formats = "PDF ve Word"
+
     class SearchDialog(simpledialog.Dialog):
         def body(self, frame):
             has_draft = bool(phrases) and (pdf or word)
@@ -28,6 +30,8 @@ def choose_folder_search_options(parent, *, pdf=False, phrases=(), word=False):
             query_control = (ttk.Combobox(frame, width=34, values=phrases) if has_draft
                              else ttk.Entry(frame, width=34))
             formats = ("Tümü", "TXT", "MD", "CSV") + (("PDF",) if pdf else ()) + (("DOCX",) if word else ())
+            if pdf and word:
+                formats += (both_formats,)
             self.controls = (query_control,
                              ttk.Combobox(frame, values=formats, state="readonly"),
                              ttk.Entry(frame), ttk.Entry(frame))
@@ -47,7 +51,8 @@ def choose_folder_search_options(parent, *, pdf=False, phrases=(), word=False):
 
         def validate(self):
             query, kind, start, end = (control.get().strip() for control in self.controls)
-            suffix = None if self.controls[1].current() == 0 else f".{kind.lower()}"
+            suffix = (DOCUMENT_SEARCH_FORMATS if kind == both_formats else
+                      None if self.controls[1].current() == 0 else f".{kind.lower()}")
             try:
                 folder_search_filters(suffix, start or None, end or None)
             except FileObservationError:
@@ -60,8 +65,8 @@ def choose_folder_search_options(parent, *, pdf=False, phrases=(), word=False):
                 return False
             options = dict(suffix=suffix, modified_from=start or None, modified_to=end or None)
             if self.all_phrases.get():
-                if suffix not in (".pdf", ".docx") or not 2 <= len(phrases) <= 3:
-                    messagebox.showwarning("Arama önerileri", "Birlikte aramak için PDF veya DOCX seç.", parent=self)
+                if suffix not in (*DOCUMENT_SEARCH_FORMATS, DOCUMENT_SEARCH_FORMATS) or not 2 <= len(phrases) <= 3:
+                    messagebox.showwarning("Arama önerileri", "PDF, DOCX veya ikisini birlikte seç.", parent=self)
                     return False
                 query, *others = phrases
                 options["alternative_phrases"] = tuple(others)
