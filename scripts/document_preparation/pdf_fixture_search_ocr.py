@@ -41,15 +41,22 @@ def _ocr_excerpt(lines, query):
 
 
 def merge_ocr_search(base, candidates, query, read_page, *, full=False, cancelled=None, progress=None,
-                     index_pages=None):
+                     index_pages=None, only_pages=None):
     matches = {int(item.location.split(":")[1]): item for item in base.matches}
     if (tuple(sorted(set(candidates))) != candidates or len(candidates) > base.unsearched_pages
             or any(type(p) is not int or not 1 <= p <= base.page_count or p in matches for p in candidates)):
         raise FileObservationError("preview_source_mismatch")
     unsearched = base.unsearched_pages
-    if progress is not None:
-        progress(base.page_count - unsearched, base.page_count)
     pages = candidates if full else candidates[:OCR_PAGE_LIMIT]
+    if only_pages is not None:
+        if (not full or len(candidates) != base.page_count or base.unsearched_pages != base.page_count
+                or not only_pages or tuple(sorted(set(only_pages))) != only_pages
+                or any(type(page) is not int or page not in candidates for page in only_pages)):
+            raise FileObservationError("ocr_index_coverage_changed")
+        pages = only_pages
+    total = len(pages) if only_pages is not None else base.page_count
+    if progress is not None:
+        progress(base.page_count - unsearched, total)
     collecting = index_pages is not None and full and len(candidates) == base.page_count == base.unsearched_pages
     captured, captured_bytes = [], 0
     for page in pages:
@@ -70,7 +77,7 @@ def merge_ocr_search(base, candidates, query, read_page, *, full=False, cancelle
             else:
                 captured.append(text)
         if progress is not None:
-            progress(base.page_count - unsearched, base.page_count)
+            progress(base.page_count - unsearched, total)
         if excerpt is not None:
             matches[page] = SourceValue(f"page:{page}:ocr", excerpt, "text")
     if collecting and not unsearched and not (cancelled and cancelled()):
@@ -83,7 +90,7 @@ def merge_ocr_search(base, candidates, query, read_page, *, full=False, cancelle
                                   base.more_matches or len(ordered) > 12)
 
 
-def complete_pdf_ocr(lab, data, query, rows, flags, *, full=False, cancelled=None, progress=None, index_pages=None):
+def complete_pdf_ocr(lab, data, query, rows, flags, *, full=False, cancelled=None, progress=None, index_pages=None, only_pages=None):
     """Never called by the normal reader or with unapproved directories."""
     from codec_protocol import ProbeProtocolError
     from windows_job_probe import JobFailure
@@ -91,6 +98,8 @@ def complete_pdf_ocr(lab, data, query, rows, flags, *, full=False, cancelled=Non
     base = parse_pdf_search_result(rows, flags, query)
     candidates = pdf_ocr_candidate_pages(flags, base)
     if not candidates:
+        if only_pages is not None:
+            raise FileObservationError("ocr_index_coverage_changed")
         return rows, flags
     root = Path(lab)
     from sandbox_ocr_package import observe_pdf_raster_ocr, prepare_fixture_ocr
@@ -115,7 +124,7 @@ def complete_pdf_ocr(lab, data, query, rows, flags, *, full=False, cancelled=Non
             raise FileObservationError("ocr_fixture_failed") from error
     with pdf_ocr_rasters(root, data, full=full) as render:
         combined = merge_ocr_search(base, candidates, query, read_page,
-                                    full=full, cancelled=cancelled, progress=progress, index_pages=index_pages)
+                                    full=full, cancelled=cancelled, progress=progress, index_pages=index_pages, only_pages=only_pages)
     final = [flags[0], flags[1], f"unsearched:{combined.unsearched_pages}"]
     if combined.more_matches:
         final.append("more_matches")

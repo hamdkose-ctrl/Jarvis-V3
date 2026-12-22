@@ -236,11 +236,19 @@ def fixture_input_budget(suffix, coordinates):
             raise FileObservationError("invalid_sandbox_workbook_operation")
         return INPUT_LIMIT
     if "query" not in coordinates:
+        if "ocr_pages" in coordinates:
+            raise FileObservationError("invalid_ocr_index_pages")
         return INPUT_LIMIT
     if (suffix != ".pdf" or set(coordinates) not in ({"query"}, {"query", "full_ocr"}, {"query", "native_only"},
-                                                                 {"query", "full_ocr", "full_index"})
+                                                                 {"query", "full_ocr", "full_index"}, {"query", "full_ocr", "ocr_pages"})
             or any(coordinates[key] is not True for key in ("full_ocr", "native_only", "full_index") if key in coordinates)):
         raise FileObservationError("invalid_pdf_search_target")
+    if "ocr_pages" in coordinates:
+        pages = coordinates["ocr_pages"]
+        if (type(pages) is not list or not 1 <= len(pages) <= PDF_SEARCH_PAGE_LIMIT
+                or any(type(page) is not int or not 1 <= page <= PDF_SEARCH_PAGE_LIMIT for page in pages)
+                or pages != sorted(set(pages))):
+            raise FileObservationError("invalid_ocr_index_pages")
     if isinstance(coordinates["query"], (tuple, list)):
         if coordinates.get("native_only") is not True:
             raise FileObservationError("invalid_pdf_search_target")
@@ -458,15 +466,39 @@ def fixture_preview(choose_target, decode):
         folder = select_folder_preview(selection.path.parent)
         identity = digest(data)
         try:
-            with DocumentFolderIndex(index_path, folder, ".pdf:ocr") as index:
-                coverage = index.misses(name, identity, (ocr_search_key(query),))
-                if coverage is not None and not (cancelled and cancelled()):
+            with DocumentFolderIndex(index_path, folder, ".pdf:ocr-pages") as index:
+                key = ocr_search_key(query)
+                page_key = lambda page: f"{page}:{name}"
+                manifest = index.current(name, identity)
+                pages = None
+                if manifest and len(key) >= 3 and not (cancelled and cancelled()):
+                    coverage = manifest[2]
+                    candidates = range(1, coverage + 1)
+                    if all(index.current(page_key(page), identity) for page in candidates):
+                        index.visited.add(name)
+                        pages = [page for page in candidates
+                                 if index.misses(page_key(page), identity, (key,)) is None]
+                if pages == []:
                     if read_selected_bytes(selection, byte_budget=PDF_FULL_OCR_INPUT_BUDGET) != data:
                         raise FileObservationError("selection_changed")
                     if progress:
                         progress(coverage, coverage)
                     return ("Yerel OCR indeksinde e\u015fle\u015fme yok; eski OCR tahmini, yeniden taranmad\u0131.\n"
                             + render_pdf_search_result(PdfFixtureSearchResult((), coverage, 0, False)))
+                if pages and len(pages) < coverage:
+                    result = decode(".pdf", data, {"query": query, "full_ocr": True, "ocr_pages": pages},
+                                    None, cancelled=cancelled, progress=progress)
+                    if read_selected_bytes(selection, byte_budget=PDF_FULL_OCR_INPUT_BUDGET) != data:
+                        raise FileObservationError("selection_changed")
+                    excluded = coverage - len(pages)
+                    if (result.page_count != coverage or result.unsearched_pages < excluded
+                            or any(not row.location.endswith(":ocr") or int(row.location.split(":")[1]) not in pages
+                                   for row in result.matches)):
+                        raise FileObservationError("ocr_index_coverage_changed")
+                    pending = result.unsearched_pages - excluded
+                    label = "Tarama durduruldu.\n" if pending and cancelled and cancelled() else ""
+                    return (label + f"{excluded} sayfa yerel OCR indeksiyle elendi; {len(pages)} aday sayfa.\n"
+                            + render_pdf_search_result(replace(result, page_count=len(pages), unsearched_pages=pending)))
                 result, captured = decode(".pdf", data, {"query": query, "full_ocr": True, "full_index": True},
                                           None, cancelled=cancelled, progress=progress)
                 if read_selected_bytes(selection, byte_budget=PDF_FULL_OCR_INPUT_BUDGET) != data:
@@ -478,8 +510,9 @@ def fixture_preview(choose_target, decode):
                     pages = ()
                 complete = not stopped and not result.unsearched_pages and len(pages) == result.page_count
                 if complete:
-                    index.remember(name, identity, tuple(ocr_search_key(page) for page in pages),
-                                   coverage=len(pages))
+                    index.remember(name, identity, (), coverage=len(pages))
+                    for number, page in enumerate(pages, 1):
+                        index.remember(page_key(number), identity, (ocr_search_key(page),))
                 else:
                     index.forget(name)
                 label = "Tarama durduruldu.\n" if stopped and result.unsearched_pages else ""
@@ -645,7 +678,8 @@ def guest(nonce):
                 rows, flags = complete_pdf_ocr(
                     lab, data, selector["query"], rows, flags, full=True,
                     cancelled=lambda: stop.exists() or monotonic() >= deadline,
-                    progress=save_progress, index_pages=capture)
+                    progress=save_progress, index_pages=capture,
+                    only_pages=tuple(selector["ocr_pages"]) if "ocr_pages" in selector else None)
                 if capture:
                     try:
                         payload = encode_response(digest(data),

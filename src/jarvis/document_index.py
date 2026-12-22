@@ -11,7 +11,7 @@ class DocumentFolderIndex:
     """One bounded folder per profile; no document bodies or quotes stored."""
 
     def __init__(self, path, folder, kind):
-        if kind not in (".docx", ".xlsx", ".pdf", ".pdf+.docx", ".pdf:ocr"):
+        if kind not in (".docx", ".xlsx", ".pdf", ".pdf+.docx", ".pdf:ocr-pages"):
             raise FileObservationError("invalid_document_index_kind")
         self.path = Path(path)
         self.scope = (str(folder.path), str(folder.device), str(folder.inode), GUEST_SHA256 + ":" + kind)

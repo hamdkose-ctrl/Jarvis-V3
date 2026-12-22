@@ -12,6 +12,8 @@
 
 ## Aktif kart — 15 Dosya ve belge uzmanı (20 Aralık 2026, yerel aday)
 
+- 22 Aralik, 15.2 aktif: dogrulanmis tam OCR indeksinde sayfa bazli aday; sadece secili ve degismemis PDF, ayni agsiz okuyucu. Kisa sorgu/eksik indeks tam taramaya gider; iptal ve okunamayan aday kapsami acik bildirilecek. Merge yok.
+
 - 22 Aralik, 15.2 secili PDF tam OCR indeksi (569341b urun SHA): acik yerel OCR indeksi secimi; tum sayfalari OCR ile okunan belgede tam ve kaynak bagli satirlar ayni 512 KiB/200 sayfa FTS5 indeksine girer. Iptal, eksik sayfa, limit asimi veya karisik metin/OCR tam indeks sayilmaz. 11.453.215 bayt 200 sayfalik yapay PDF, gercek Jarvis ekrani, tek agsiz 2 GiB Sandbox: 230,98 sn soguk; 200/200, 0 taranamayan, son madde sayfa 200. Uygulama yeniden acildi, eslesmesiz sorgu 0,29 sn ve Sandbox hic acilmadi. Pozitif aday mevcut tam OCR ile tekrar dogrulanir; kaynak degisikligi indeksi gecersiz kilar. Iki oturum kapandi, kaynak ayni, model yok. 14 OCR protokol/regresyon ve 32 dosya testi basarili; 8 ayri PDF fixture testi beklenen atlama. Genel anlamsal arama, ozet/ceviri, dusuk cihaz kabul ve merge acik.
 
 - 22 Aralık, 15.1 karma Word/PDF indeksi (9ceb479 tabanı): aynı seçili klasörde iki biçim tek FTS5 indeksiyle arandı. Gerçek Jarvis ekranı ve geçici profilde 3/3: 200. sayfada PDF bulundu (32,00 sn), Word bölümü bulundu (3,83 sn), uygulamayı yeniden açınca eşleşmesiz sorgu 0,66 sn ve Sandbox hiç açılmadı. İlk iki sorgu aynı ağsız 2 GiB Sandbox'ta; kaynaklar değişmedi, Sandbox kapandı, model yok. 32 dosya ve 37 oturum testi başarılı, 1 beklenen atlama. Word önizleme ve PDF metin katmanı sınırları korunur; OCR ve genel anlamsal kalite açık. Merge yok.

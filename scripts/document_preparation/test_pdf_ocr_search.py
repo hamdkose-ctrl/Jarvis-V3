@@ -152,6 +152,9 @@ class PdfOcrSearchTests(unittest.TestCase):
             calls = []
             def decode(suffix, raw, coords, location, **opts):
                 calls.append(coords)
+                if "ocr_pages" in coords:
+                    assert coords["ocr_pages"] == [2], coords
+                    return PdfFixtureSearchResult((SourceValue("page:2:ocr", "pressure test"),), 2, 1, False)
                 if raw == b"scanned pages":
                     rows = (SourceValue("page:2:ocr", "pressure test"),) if coords["query"] == "pressure" else ()
                     return PdfFixtureSearchResult(rows, 2, 0, False), ("intro", "pressure test")
@@ -167,11 +170,31 @@ class PdfOcrSearchTests(unittest.TestCase):
             self.assertEqual(len(calls), 1)
             self.assertIn("page:2", run("pressure"))
             self.assertEqual(len(calls), 2)
+            self.assertEqual(calls[-1].get("ocr_pages"), [2])
             pdf.write_bytes(b"changed scan")
             self.assertIn("1/2", run("unrelated"))
             self.assertEqual(len(calls), 3)
             self.assertIn("1/2", run("unrelated"))
             self.assertEqual(len(calls), 4)
+
+    def test_targeted_ocr_leaves_skipped_pages_unverified_in_guest(self):
+        base = PdfFixtureSearchResult((), 200, 200, False)
+        visited = []
+        result = merge_ocr_search(base, tuple(range(1, 201)), "pressure",
+                                  lambda p: visited.append(p) or (word(p, 1, 1, "pressure"),),
+                                  full=True, only_pages=(200,))
+        from sandbox_preview_bridge import fixture_input_budget
+        for pages in ([], [True], [0], [2, 1], [2, 2], [201]):
+            with self.assertRaises(FileObservationError):
+                fixture_input_budget(".pdf", {"query":"test","full_ocr":True,"ocr_pages":pages})
+        self.assertEqual(fixture_input_budget(".pdf", {"query":"test","full_ocr":True,"ocr_pages":[200]}),
+                         16 * 1024**2)
+        self.assertEqual(visited, [200])
+        self.assertEqual(result.unsearched_pages, 199)
+        self.assertEqual(result.matches[0].location, "page:200:ocr")
+        with self.assertRaises(FileObservationError):
+            merge_ocr_search(base, tuple(range(1, 200)), "pressure", lambda p: (),
+                             full=True, only_pages=(199,))
 
     def test_cancel_and_unreadable_pages_never_count_as_searched(self):
         base = PdfFixtureSearchResult((), 200, 200, False)
