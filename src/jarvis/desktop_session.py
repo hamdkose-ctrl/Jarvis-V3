@@ -467,9 +467,10 @@ class DesktopSession:
         selection = self._folder_entries[index]
         if not selection.preview_available:
             return False
-        page_index = getattr(self._structured_preview, "pdf_folder_index", None)
-        if isinstance(selection.match, PdfMatch) and callable(page_index):
-            selection = replace(selection, pdf_page_index=page_index)
+        if isinstance(selection.match, PdfMatch):
+            selection = replace(selection,
+                                pdf_page_read=getattr(self._structured_preview, "pdf_page_read", None),
+                                pdf_page_index=getattr(self._structured_preview, "pdf_folder_index", None))
         return self._submit_control(READ_SELECTED_TEXT, lambda request: DesktopDocumentRead(request, selection))
 
     def _submit_document_read(self, path, operation, observe):

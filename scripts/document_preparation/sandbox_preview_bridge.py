@@ -532,6 +532,18 @@ def fixture_preview(choose_target, decode):
     def folder_pdf_index(data):
         return decode(".pdf", data, {"pdf_index": True}, None)
 
+    def pdf_page_read(data, page):
+        if len(data) > INPUT_LIMIT:
+            return None
+        try:
+            coordinates, location = request_target(".pdf", page)
+        except FileObservationError:
+            return None
+        rows = decode(".pdf", data, coordinates, location)
+        if len(rows) != 1 or rows[0].location != location or rows[0].kind != "text":
+            raise FileObservationError("sandbox_result_wrong_location")
+        return rows[0].text
+
     def workbook_cells(data):
         return decode(".xlsx", data, {"workbook_cells": True}, None)
 
@@ -566,7 +578,7 @@ def fixture_preview(choose_target, decode):
                                  pdf_full_search=lambda selected, query, stop, progress, **options: search(
                                      selected, query, full=True, cancelled=stop, progress=progress, **options),
                                  pdf_folder_search=folder_pdf_search, pdf_folder_index=folder_pdf_index,
-                                 pdf_summary_ocr=pdf_summary_ocr, workbook_cells=workbook_cells,
+                                 pdf_summary_ocr=pdf_summary_ocr, pdf_page_read=pdf_page_read, workbook_cells=workbook_cells,
                                  pdf_raster=raster, image_pdf=image_pdf,
                                  pdf_docx=pdf_docx, pdf_table=pdf_table,
                                  office_pdf={suffix: office_converter(suffix) for suffix in OFFICE_PDF_SUFFIXES})

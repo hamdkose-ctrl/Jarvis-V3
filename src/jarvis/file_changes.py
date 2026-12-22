@@ -161,6 +161,7 @@ class ListedFile:
     file: SelectedFile = field(repr=False)
     match: TextMatch | PdfMatch | WordMatch | None = field(default=None, repr=False)
     pdf_page_index: Callable[[bytes], tuple[str, ...]] | None = field(default=None, repr=False, compare=False)
+    pdf_page_read: Callable[[bytes, int], str | None] | None = field(default=None, repr=False, compare=False)
 
     @property
     def label(self):
@@ -196,10 +197,24 @@ class FolderPreviewRead:
 def _listed_pdf_page_context(selection, raw, header):
     match = selection.match
     try:
-        pages = checked_pdf_index_pages(selection.pdf_page_index(raw))
-        if not 1 <= match.page <= len(pages):
-            raise FileObservationError("selected_pdf_page_unavailable")
-        page = pages[match.page - 1]
+        page = None
+        if callable(selection.pdf_page_read):
+            try:
+                page = selection.pdf_page_read(raw, match.page)
+            except DocumentIsolationUnavailable:
+                raise
+            except FileObservationError as exc:
+                if str(exc) == "selection_changed":
+                    raise
+        if page is None:
+            if not callable(selection.pdf_page_index):
+                raise FileObservationError("selected_pdf_page_unavailable")
+            pages = checked_pdf_index_pages(selection.pdf_page_index(raw))
+            if not 1 <= match.page <= len(pages):
+                raise FileObservationError("selected_pdf_page_unavailable")
+            page = pages[match.page - 1]
+        else:
+            page = checked_pdf_index_pages((page,))[0]
         if local_search_key(match.quote) not in local_search_key(" ".join(page.split())):
             raise FileObservationError("selected_pdf_quote_unavailable")
         result = f"{header}\n\u00d6zg\u00fcn PDF sayfa metni (yaln\u0131z metin katman\u0131):\n{page}"
@@ -233,7 +248,7 @@ def read_document_preview(selection):
         if sha256(raw).hexdigest() != match.digest:
             raise FileObservationError("selection_changed")
         header = f"{selection.label} ({location})"
-        if isinstance(match, PdfMatch) and callable(selection.pdf_page_index):
+        if isinstance(match, PdfMatch) and (callable(selection.pdf_page_read) or callable(selection.pdf_page_index)):
             return _listed_pdf_page_context(selection, raw, header)
         result = f"{header}\n{match.quote}"
         if not valid_text_preview(result):

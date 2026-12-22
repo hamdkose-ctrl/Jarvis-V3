@@ -696,6 +696,29 @@ class FileDocumentTests(unittest.TestCase):
         with self.assertRaises(DocumentIsolationUnavailable):
             read_document_preview(replace(entry, pdf_page_index=unavailable))
 
+    def test_pdf_search_preview_reads_only_selected_page_when_whole_pdf_is_unreadable(self):
+        from dataclasses import replace
+        from jarvis.file_changes import read_document_preview, read_folder_search, select_folder_search
+        from jarvis.file_documents import PdfTextMatches, SourceValue
+
+        target = self.make("spec.pdf", b"source")
+        request = select_folder_search(self.root, "masking tape", suffix=".pdf",
+            pdf_search=lambda raw, query: PdfTextMatches((SourceValue("page:17", "Remove masking tape"),),
+                                                      18, 1, False))
+        read_folder_search(request)
+        calls = []
+        def page(raw, number):
+            calls.append((raw, number))
+            return "Remove masking tape within 10 minutes."
+        selection = replace(request.entries[0], pdf_page_read=page,
+                            pdf_page_index=lambda raw: self.fail("whole PDF must not be read"))
+        self.assertIn("within 10 minutes", read_document_preview(selection))
+        self.assertEqual(calls, [(b"source", 17)])
+        target.write_bytes(b"changed")
+        with self.assertRaisesRegex(FileObservationError, "selection_changed"):
+            read_document_preview(selection)
+        self.assertEqual(len(calls), 1)
+
     def test_selected_folder_pdf_search_binds_quote_and_never_reads_nested_files(self):
         from jarvis.file_changes import read_document_preview, read_folder_search, select_folder_search
         from jarvis.file_documents import PdfTextMatches, SourceValue
