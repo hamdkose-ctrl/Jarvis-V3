@@ -175,8 +175,10 @@ function searchKey(text) {
 function* matchingLines(lines, needle) {
     // Prefer a single extracted line before looking for an adjacent line wrap.
     for (const line of lines) {
-        const at = searchKey(line).indexOf(needle);
-        if (at >= 0) yield {line, at};
+        const key = searchKey(line);
+        for (let at = key.indexOf(needle); at >= 0; at = key.indexOf(needle, at + 1)) {
+            yield {line, at};
+        }
     }
     if (!needle.includes(' ')) return;
     for (let i = 1; i < lines.length; i++) {
@@ -213,8 +215,12 @@ function searchPdfText(moduleBytes, input, query, full = false) {
                 let hitWithoutExcerpt = false;
                 let matched = false;
                 for (const {line, at} of matchingLines(lines, result.needle)) {
+                    if (matched) {
+                        result.moreMatches = true;
+                        break;
+                    }
                     let start = Math.max(0, at - 32);
-                    let end = Math.min(line.length, at + 240);
+                    let end = Math.min(line.length, start + 240);
                     if (/[\uDC00-\uDFFF]/u.test(line.charAt(start))) start--;
                     if (/[\uD800-\uDBFF]/u.test(line.charAt(end - 1))) end++;
                     const excerpt = line.slice(start, end).trim();
@@ -225,7 +231,7 @@ function searchPdfText(moduleBytes, input, query, full = false) {
                     if (result.matches.length === 12) result.moreMatches = true;
                     else result.matches.push({location: 'page:' + page, kind: 'text', text: excerpt});
                     matched = true;
-                    break;
+                    if (hitWithoutExcerpt) result.moreMatches = true;
                 }
                 if (hitWithoutExcerpt && !matched) result.unsearchedPages++;
             }

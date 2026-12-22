@@ -206,20 +206,28 @@ class SelectedRevisionComparison:
                 lines.extend((f"{title}: {problem}.", scope))
                 continue
             row, location = rows[0]
-            quote = _literal_match_excerpt(row.text, self.query) if len(row.text) > 242 else row.text
-            quotes.append(quote)
-            lines.extend((f"{title} ({location})", quote, scope))
+            quotes.append(len(lines) + 1)
+            lines.extend((f"{title} ({location})", row.text, scope))
         # Keep both source versions bound through final delivery.
         _verify_revision_sources(evidence)
         if len(quotes) != 2:
             lines.append("Kar\u015f\u0131la\u015ft\u0131rma sonucu bilinmiyor; iki do\u011frulanabilir al\u0131nt\u0131 gerekli.")
         else:
-            equal = " ".join(quotes[0].split()) == " ".join(quotes[1].split())
-            lines.append("G\u00f6sterilen al\u0131nt\u0131lardaki metin ayn\u0131." if equal else
-                         "G\u00f6sterilen al\u0131nt\u0131lardaki metin farkl\u0131.")
+            equal = " ".join(lines[quotes[0]].split()) == " ".join(lines[quotes[1]].split())
+            if equal and any(word is None for word in self.word):
+                lines.append("PDF alıntıları eşleşiyor; tam maddenin aynı olup olmadığı bilinmiyor.")
+            else:
+                lines.append("G\u00f6sterilen al\u0131nt\u0131lardaki metin ayn\u0131." if equal else
+                             "G\u00f6sterilen al\u0131nt\u0131lardaki metin farkl\u0131.")
         output = "\n".join(lines)
         if not valid_text_preview(output):
-            raise FileObservationError("revision_comparison_output_invalid")
+            for index in quotes:
+                if len(lines[index]) > 242:
+                    lines[index] = _literal_match_excerpt(lines[index], self.query)
+            lines[-1] = "Karşılaştırma sonucu bilinmiyor; alıntı ekrana sığması için kısaltıldı."
+            output = "\n".join(lines)
+            if not valid_text_preview(output):
+                raise FileObservationError("revision_comparison_output_invalid")
         return output
 
 

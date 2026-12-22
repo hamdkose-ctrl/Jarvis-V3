@@ -77,6 +77,22 @@ class SelectedPdfSearchTests(unittest.TestCase):
                              [("page:3", "4.2 Pressure test: hold for 30 minutes.")])
             self.assertEqual(result.unsearched_pages, 0)
 
+    def test_multiple_clauses_on_one_page_are_not_silently_unique(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp).resolve() / "ambiguous.pdf"
+            for text in ("Pressure test 15 cm.\\nPressure test 20 cm.",
+                         "Pressure test 15 cm. Pressure test 20 cm.",
+                         "Pressure\\ntest 15 cm.\\nPressure\\ntest 20 cm."):
+                with self.subTest(text=text):
+                    make_pdf(path, [text.replace("\\n", "\n")])
+                    result = self.search(preview.observe_read_candidate(path), "pressure test")
+                    self.assertEqual(len(result.matches), 1)
+                    self.assertTrue(result.more_matches)
+            make_pdf(path, ["Pressure\ntest 15 cm."])
+            result = self.search(preview.observe_read_candidate(path), "pressure test")
+            self.assertEqual(len(result.matches), 1)
+            self.assertFalse(result.more_matches)
+
     def test_existing_single_page_preview_still_works_with_real_pdf(self):
         with TemporaryDirectory() as tmp:
             path = Path(tmp).resolve() / "small.pdf"

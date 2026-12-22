@@ -412,6 +412,50 @@ class FileDocumentTests(unittest.TestCase):
         self.assertIn("sonucu bilinmiyor", unsure)
         self.assertNotIn("metin farkl", unsure)
 
+    def test_revision_comparison_preserves_late_conditions_within_preview_budget(self):
+        from jarvis.document_report import select_revision_comparison
+        from jarvis.file_documents import LocalStructuredPreview, SourceValue, valid_text_preview
+
+        old = self.make("long-old.docx", b"old")
+        new = self.make("long-new.docx", b"new")
+
+        class WordPreview(LocalStructuredPreview):
+            def supports(self, path):
+                return path.suffix == ".docx"
+
+        def compare(repetitions, *, equal=False):
+            def decode(suffix, raw):
+                value = "15" if raw == b"old" or equal else "20"
+                text = "Bindirme: " + ("Özel teknik şartlar geçerlidir. " * repetitions)
+                text += f"Yalnız kuru yüzeyde {value} cm."
+                return (SourceValue("body:block:2:paragraph", text),)
+            return select_revision_comparison((old, new), "Bindirme", reader=WordPreview(decode)).read()
+
+        self.assertIn("metin aynı", compare(1, equal=True))
+        full = compare(12)
+        self.assertIn("Yalnız kuru yüzeyde 15 cm.", full)
+        self.assertIn("Yalnız kuru yüzeyde 20 cm.", full)
+        self.assertIn("metin farklı", full)
+        limited = compare(240)
+        self.assertTrue(valid_text_preview(limited))
+        self.assertIn("kısaltıldı", limited)
+        self.assertNotIn("metin aynı", limited)
+
+    def test_pdf_revision_comparison_does_not_infer_full_clause_equality(self):
+        from jarvis.document_report import select_revision_comparison
+        from jarvis.file_documents import LocalStructuredPreview, PdfTextMatches, SourceValue
+
+        old = self.make("excerpt-old.pdf", b"old")
+        new = self.make("excerpt-new.pdf", b"new")
+
+        def search(raw, query):
+            return PdfTextMatches((SourceValue("page:1", "Pressure test 15 cm."),), 1, 0, False)
+
+        result = select_revision_comparison((old, new), "Pressure test",
+                                            reader=LocalStructuredPreview(None, pdf_folder_search=search)).read()
+        self.assertIn("tam maddenin aynı olup olmadığı bilinmiyor", result)
+        self.assertNotIn("metin aynı", result)
+
     def test_mixed_format_revision_compares_verified_paragraph_and_pdf_page_in_either_order(self):
         from jarvis.document_report import select_revision_comparison
         from jarvis.file_documents import LocalStructuredPreview, PdfTextMatches, SourceValue
