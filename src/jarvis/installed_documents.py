@@ -12,7 +12,7 @@ from zipfile import ZipFile
 
 # The profile cannot substitute the pinned offline bridge or guest.
 BRIDGE_SHA256 = "2f68d9fd068aeadc34e37d8b8411f4d94dcbe7c7deaf541e3d539b6bdcf0a0fa"
-GUEST_SHA256 = "ed0409ff16e935adf23f4ef68b10a79b2921e499c29c4ad568ce2c6bcec4b177"
+GUEST_SHA256 = "256cffee1ed04081e85a882d74b8057367d7dad4f7efa71c37d16a30ae85b1a7"
 BRIDGE_FILES = (
     "codec_protocol.py", "office_pdf_component.py", "prepare_wasm_readers.py",
     "probe_staging.py", "run_document_desktop.py", "sandbox_fixture_boot.ps1",
