@@ -78,8 +78,12 @@ function readPage(e, doc, page, maxChars) {
         if (!textHandle) throw Error('pdf_preview_text_unavailable');
         const count = e.FPDFText_CountChars(textHandle);
         if (count < 0 || count > maxChars) return null;
-        return Array.from({length: count}, (_, index) =>
-            String.fromCodePoint(e.FPDFText_GetUnicode(textHandle, index))).join('');
+        return Array.from({length: count}, (_, index) => {
+            const code = e.FPDFText_GetUnicode(textHandle, index);
+            // PDFium substitutes U+0002 for a hyphen at a line break.
+            return code === 2 && e.FPDFText_IsHyphen(textHandle, index) === 1
+                ? '-' : String.fromCodePoint(code);
+        }).join('');
     } finally {
         if (textHandle) e.FPDFText_ClosePage(textHandle);
         e.FPDF_ClosePage(handle);
@@ -267,9 +271,9 @@ function countPdfPages(moduleBytes, input) {
 
 module.exports = {readPdfPage, renderPdfPage, searchPdfText, indexPdfText, countPdfPages, PDF_SEARCH_INPUT_BUDGET, PDF_FULL_OCR_INPUT_BUDGET};
 
-function pdf(){
+function pdf(first = 'BT /F1 12 Tf 20 100 Td (Page one marker) Tj ET'){
  const objs=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << /Font << /F1 5 0 R >> >> /Contents 7 0 R >>','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
- for(const x of ['Page one marker','Page two marker']){const c='BT /F1 12 Tf 20 100 Td ('+x+') Tj ET';objs.push('<< /Length '+c.length+' >>\nstream\n'+c+'\nendstream')}
+ for(const c of [first,'BT /F1 12 Tf 20 100 Td (Page two marker) Tj ET']){objs.push('<< /Length '+c.length+' >>\nstream\n'+c+'\nendstream')}
  let pdf='%PDF-1.4\n',offsets=[];
  objs.forEach((x,i)=>{offsets.push(pdf.length);pdf+=(i+1)+' 0 obj\n'+x+'\nendobj\n'});
  const start=pdf.length;pdf+='xref\n0 '+(objs.length+1)+'\n0000000000 65535 f \n'+offsets.map(i=>String(i).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size '+(objs.length+1)+' /Root 1 0 R >>\nstartxref\n'+start+'\n%%EOF\n';
@@ -288,6 +292,13 @@ if (require.main === module) {
     const bytes = buf.subarray(0, length);
     const {text, ...info} = readPdfPage(bytes, pdf(), 2);
     if (text !== 'Page two marker' || info.pageCount !== 2) throw Error('page_source_mismatch');
+    const wrapped = pdf('BT /F1 12 Tf 14 TL 20 150 Td (A reference to water-) Tj T* ' +
+                        '(proof and fire-rated material.) Tj ET');
+    const expected = 'A reference to water-proof and fire-rated material.';
+    if (readPdfPage(bytes, wrapped, 1).text !== expected ||
+        indexPdfText(bytes, wrapped).rows[0].text !== expected ||
+        searchPdfText(bytes, wrapped, 'water-proof').matches[0]?.text !== expected)
+        throw Error('wrapped_hyphen_source_mismatch');
     let malformedRejected = false;
     try {
         readPdfPage(bytes, Buffer.from('not a PDF'), 1);
