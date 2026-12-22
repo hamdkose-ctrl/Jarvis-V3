@@ -12,6 +12,8 @@
 
 ## Aktif kart — 15 Dosya ve belge uzmanı (20 Aralık 2026, yerel aday)
 
+- 23 Aralik, 15.2 hafif onizleme (yalniz yerel dal): Windows 10/11 tek sentetik pakette gercek Tk onizleme 3/3. Mevcut fixture_preview secim/kimlik yoluna yalniz onizleme icin acikca verilen okuyucuyu tak; OCR ve donusumler ayni Sandbox decode yolunu kullanir. Hata otomatik baska okuyucuya gitmez. Baglanti eklendi. Windows: 3 yeni + 4 mevcut hedef testi gecti; secili uc bicim, hata sonrasi otomatik gecis yok ve PDF tablo ciktilari ayni Sandbox yolunda. Sonraki adim: dogrulanmis dar okuyucu paket manifesti, normal kurulum secimi ve yeniden iki cihaz kabul testi. Pin degisikligi, yayin ve merge yok.
+
 - 22 Aralik, 15.2 PDF okuyucu yerel adayi: PDF metnindeki dort bilgi ayiricisi kelimeleri birlestirmeden bosluga donusturulur. Diger denetimler ve yalıtım korunur. Yeni pinli paket tek agsiz oturumda Turkce veri yonetimi rehberini 12/12 ve kontrol sartnamesini 166/166 okudu; OMU acik erisim PDF'sinin karsilanmayan okuyucu yetenegi acik kaldi. Kaynaklar ayni, genel ozet kalitesi acik; #71 ve main degismedi.
 
 - 22 Aralik, 15.2 kaynakli PDF ozetine yerel iyilestirme: uzun sayfalar atilmaz; butce ayni kalir, parca kaynak sayfa ve alinti kimligini korur. Agsiz Sandbox gercek 166 sayfalik sartnamede daha once atlanan 165. sayfadan asil denetim kosulunu model olmadan gosterdi; 743 parcanin 8'i degerlendirildi, kaynak degismedi. Genel ozet kalitesi ve teknik ceviri kabulu acik; bu duzeltme yerel, #71 ve main degismedi.

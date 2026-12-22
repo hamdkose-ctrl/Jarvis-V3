@@ -226,7 +226,8 @@ def _owned_sandbox_transport(cli, package, *, expected_digest, office_archive=No
 
 
 @contextmanager
-def lazy_sandbox_fixture_preview(cli, package, *, expected_digest, choose_target, office_archive=None):
+def lazy_sandbox_fixture_preview(cli, package, *, expected_digest, choose_target, office_archive=None,
+                                 selected_decode=None):
     """Keep one isolated test guest per document scope, not per selection."""
     lock = Lock()
     closed = attempted = network_refused = False
@@ -267,7 +268,7 @@ def lazy_sandbox_fixture_preview(cli, package, *, expected_digest, choose_target
                 raise
 
     try:
-        yield fixture_preview(choose_target, decode)
+        yield fixture_preview(choose_target, decode, selected_decode=selected_decode)
     finally:
         with lock:
             closed = True

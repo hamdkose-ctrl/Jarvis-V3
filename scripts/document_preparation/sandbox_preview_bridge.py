@@ -425,7 +425,9 @@ def sandbox_fixture_transport(cli, sandbox_id, inbox, outbox):
     return decode
 
 
-def fixture_preview(choose_target, decode):
+def fixture_preview(choose_target, decode, *, selected_decode=None):
+    """Keep the selected read distinct from OCR, indexing and conversion."""
+    read_selected = decode if selected_decode is None else selected_decode
     def bind_target(path):
         suffix = path.suffix.casefold()
         target = None if suffix == ".docx" else choose_target(path)
@@ -434,7 +436,7 @@ def fixture_preview(choose_target, decode):
         def bound_decode(actual_suffix, data):
             if actual_suffix != suffix:
                 raise FileObservationError("sandbox_target_format_changed")
-            return decode(actual_suffix, data, coordinates, location)
+            return read_selected(actual_suffix, data, coordinates, location)
 
         return bound_decode
 

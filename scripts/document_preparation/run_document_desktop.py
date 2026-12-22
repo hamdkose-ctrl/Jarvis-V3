@@ -6,7 +6,8 @@ from sandbox_fixture_lifecycle import lazy_sandbox_fixture_preview
 from sandbox_preview_bridge import tk_fixture_target
 
 
-def document_desktop(cli, package, *, expected_digest, editable_pdf=False, office_archive=None):
+def document_desktop(cli, package, *, expected_digest, editable_pdf=False, office_archive=None,
+                     selected_decode=None):
     cli, package = Path(cli), Path(package)
     if (not cli.is_absolute() or cli.name.casefold() != "wsb.exe" or not package.is_absolute()
             or not isinstance(expected_digest, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_digest)):
@@ -23,6 +24,7 @@ def document_desktop(cli, package, *, expected_digest, editable_pdf=False, offic
         with lazy_sandbox_fixture_preview(
             cli, package, expected_digest=expected_digest,
             choose_target=lambda path: tk_fixture_target(root, path),
+            selected_decode=selected_decode,
             **({"office_archive": office_archive} if office_archive is not None else {}),
         ) as reader:
             return DesktopSession(
