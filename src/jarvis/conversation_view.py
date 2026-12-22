@@ -340,7 +340,7 @@ class ConversationView:
                  image_pdf_export: bool = False, office_pdf_suffixes: tuple[str, ...] = (), pdf_table_export: bool = False,
                  pdf_docx_export: bool = False, search_selected_pdf=None, search_pdf_passages=None, summarize_document=None,
                  read_pdf_text_range=None,
-                 full_search_selected_pdf=None, stop_full_pdf_search=None,
+                 full_search_selected_pdf=None, stop_full_pdf_search=None, ocr_index_available=True,
                  list_selected_folder: Callable[[str], bool] | None = None,
                  open_saved_notepad: Callable[[], bool] | None = None,
                  preview_last_output: Callable[[], bool] | None = None,
@@ -643,7 +643,8 @@ class ConversationView:
             self.pdf_search.state(["disabled"])
             if full_search_selected_pdf is not None and stop_full_pdf_search is not None:
                 ocr_index = tk.BooleanVar(master=documents, value=False)
-                ttk.Checkbutton(documents, text="OCR indeksi (yerel)", variable=ocr_index).pack(side="left", padx=(0, 6))
+                if ocr_index_available:
+                    ttk.Checkbutton(documents, text="OCR indeksi (yerel)", variable=ocr_index).pack(side="left", padx=(0, 6))
                 self.pdf_full_search = ttk.Button(
                     documents, text="PDF tam tarama (OCR)",
                     command=lambda: choose_pdf_search(full_search_selected_pdf, use_index=ocr_index.get()))
