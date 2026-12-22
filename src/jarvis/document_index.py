@@ -102,6 +102,10 @@ class DocumentFolderIndex:
             return None
         return row
 
+    def known_partial(self, name, digest):
+        return self.db.execute("SELECT 1 FROM files WHERE name=? AND digest=? AND coverage=0",
+                               (name, digest)).fetchone() is not None
+
     def misses(self, name, digest, phrases):
         self.visited.add(name)
         row = self.current(name, digest)

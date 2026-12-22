@@ -412,24 +412,27 @@ def _find_listed_pdf(selection, query, search, *, expected_digest=None, alternat
     if expected_digest is not None and digest != expected_digest:
         raise FileObservationError("selection_changed")
     phrase = query
+    incomplete = False
     if document_index is not None:
         name = selection.file.path.name
         phrases = (query, *alternatives)
         coverage = document_index.misses(name, digest, phrases)
         if coverage is None and index_read is not None and document_index.current(name, digest) is None:
-            try:
-                pages = checked_pdf_index_pages(index_read(raw))
-            except DocumentIsolationUnavailable:
-                raise
-            except FileObservationError:
-                document_index.forget(name)
-                document_index.incomplete += 1
-            else:
-                if _read_listed_pdf(selection) != raw:
-                    raise FileObservationError("selection_changed")
-                document_index.remember(name, digest, tuple(local_search_key(page) for page in pages),
-                                        coverage=len(pages))
-                coverage = document_index.misses(name, digest, phrases)
+            incomplete = document_index.known_partial(name, digest)
+            if not incomplete:
+                try:
+                    pages = checked_pdf_index_pages(index_read(raw))
+                except DocumentIsolationUnavailable:
+                    raise
+                except FileObservationError:
+                    incomplete = True
+                else:
+                    if _read_listed_pdf(selection) != raw:
+                        raise FileObservationError("selection_changed")
+                    document_index.remember(name, digest, tuple(local_search_key(page) for page in pages),
+                                            coverage=len(pages))
+                    coverage = document_index.misses(name, digest, phrases)
+            document_index.incomplete += int(incomplete)
         if coverage is not None:
             if _read_listed_pdf(selection) != raw:
                 raise FileObservationError("selection_changed")
@@ -447,6 +450,14 @@ def _find_listed_pdf(selection, query, search, *, expected_digest=None, alternat
     result = checked_pdf_text_matches(value, phrase)
     if _read_listed_pdf(selection) != raw:
         raise FileObservationError("selection_changed")
+    if incomplete:
+        # A partial receipt never excludes a file. Skip only a redundant
+        # attempt to build its full index, not the live search.
+        if result.unsearched_pages:
+            if not document_index.known_partial(name, digest):
+                document_index.remember(name, digest, (), coverage=0)
+        else:
+            document_index.forget(name)
     rows = result.matches
     if expected_digest is not None:
         term = re.compile(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)")

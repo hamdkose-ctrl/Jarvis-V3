@@ -103,13 +103,46 @@ class FileDocumentTests(unittest.TestCase):
         indexed.clear(); searched.clear()
         output, rows = run("paint")
         self.assertEqual([r.file.path for r in rows], [second])
-        self.assertEqual(indexed, [b"scan"])
+        self.assertEqual(indexed, [])
+        self.assertIn("1 okunamayan PDF", output)
         self.assertEqual(set(searched), {b"paint", b"scan"})
         first.write_bytes(b"paint changed")
         indexed.clear(); searched.clear()
         output, rows = run("paint")
         self.assertEqual({r.file.path for r in rows}, {first, second})
-        self.assertEqual(set(indexed), {b"paint changed", b"scan"})
+        self.assertEqual(indexed, [b"paint changed"])
+        scan.write_bytes(b"paint replacement")
+        indexed.clear(); searched.clear()
+        output, rows = run("paint")
+        self.assertEqual({r.file.path for r in rows}, {first, second, scan})
+        self.assertEqual(indexed, [b"paint replacement"])
+
+    def test_pdf_index_does_not_cache_a_transient_error_as_partial(self):
+        from jarvis.file_changes import read_folder_search, select_folder_search
+        from jarvis.file_documents import PdfTextMatches
+
+        folder = self.root / "pdf"
+        folder.mkdir()
+        (folder / "source.pdf").write_bytes(b"source")
+        calls = []
+
+        def index_read(raw):
+            calls.append("index")
+            if len(calls) == 1:
+                raise FileObservationError("transient_reader_failure")
+            return ("verified text",)
+
+        def search(raw, phrase):
+            calls.append("search")
+            return PdfTextMatches((), 1, 0, False)
+
+        for _ in range(3):
+            request = select_folder_search(folder, "unrelated", suffix=".pdf", pdf_search=search,
+                                           pdf_index_read=index_read, index_mode="use")
+            request.index_path = self.root / "document-index.sqlite3"
+            read_folder_search(request)
+            self.assertEqual(request.entries, ())
+        self.assertEqual(calls, ["index", "search", "index"])
 
     def test_mixed_format_index_reuses_verified_word_and_pdf_candidates(self):
         from jarvis.file_changes import DOCUMENT_SEARCH_FORMATS, read_folder_search, select_folder_search
