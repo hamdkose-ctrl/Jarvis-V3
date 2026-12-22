@@ -397,6 +397,18 @@ def _normalize_pdf_compounds(phrases, pages):
     return tuple(pattern.sub(lambda match: match.group().replace(" ", ""), phrase) for phrase in phrases)
 
 
+def _bounded_pdf_subquotes(lines):
+    for start in range(len(lines)):
+        quote = ""
+        for line in lines[start:]:
+            extended = f"{quote} {line}" if quote else line
+            if len(extended) > MAX_QUOTE:
+                break
+            quote = extended
+        if quote:
+            yield quote
+
+
 def find_pdf_passages(source, phrases, *, read_pages, required=()):
     """Find up to three local, source-bound candidates, never a verified answer.
 
@@ -431,9 +443,16 @@ def find_pdf_passages(source, phrases, *, read_pages, required=()):
         for page, text in enumerate(pages, 1):
             lines = [" ".join(line.split()) for line in text.splitlines() if line.strip()]
             for start in range(0, len(lines), 2):
-                quote = " ".join(lines[start:start + 4])
-                if 0 < len(quote) <= MAX_QUOTE and all(p.search(quote) for p in identities):
-                    yield page, quote
+                window = lines[start:start + 4]
+                quote = " ".join(window)
+                if len(quote) <= MAX_QUOTE:
+                    quotes = (quote,)
+                else:
+                    # Keep intact short neighbours when a full window is too large.
+                    quotes = _bounded_pdf_subquotes(window)
+                for quote in quotes:
+                    if all(pattern.search(quote) for pattern in identities):
+                        yield page, quote
     try:
         with closing(sqlite3.connect(":memory:")) as db:
             db.execute("CREATE VIRTUAL TABLE passages USING fts5(page UNINDEXED, quote, tokenize='porter unicode61')")

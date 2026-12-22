@@ -12,9 +12,7 @@
 
 ## Aktif kart — 15 Dosya ve belge uzmanı (20 Aralık 2026, yerel aday)
 
-- 22 Aralik, 15.2 serbest belge sorgusu yerel aday ekrani: Ingilizce PDF sorgu taslagi Gemini'ye yalniz soruyu verir; PDF aday ara secilmis dosyayi mevcut Core/Worker okumasinda acar. Duzenlenebilir terim, istege bagli birebir kod, sayfa ve ozgun alinti. Gercek Tk dugmesi, kayitli oneriler ve agsiz 2 GiB Sandbox: sayfa 166 dogru, olmayan ZXQ-410 sonucsuz, 2/2. Kaynaklar ayni, model cagrisi yok. Yeni ekranda canli model ile tam zincir ve urun kabulu acik. #71 ve main degismedi.
-
-- 22 Aralik, 15.2 serbest Turkce sorgu aday deneyi (#71 disi yerel dal): hazir sorgu taslagi sonrasi mevcut agsiz PDF okuyucusu ve bellek ici SQLite siralamasi en fazla uc kaynak bagli sayfa/alinti dondurur. Acikca verilen zorunlu kod ayni alintida bulunmali; degisen dosya ve eksik metin indeksi reddedilir. Testler 50/50, iki kamu PDF'sinde (13 ve 166 sayfa) bes dogru aday ilk ucte ve iki olmayan kod bos; kaynaklar ayni, yeni model yok. Masaustu dugmesine baglanmadi, urun/CI kabulu veya merge yok.
+- 22 Aralik, 15.2 serbest Turkce soru (yerel aday, #71 disi): Gemini yalniz kullanicinin sorusunu alir, secili metinli PDF agsiz yerelde aranir; sayfa ve ozgun alinti en fazla uc aday olarak verilir. Acikca girilen zorunlu kod ayni alintida aranir. Ayri/birlesik yazim belgedeki kullanimla eslesir; uzun satir bitisikteki kisa maddeyi gizlemez. Canli masaustu: 166. sayfadaki egitim tablosu gorundu, olmayan kod sonucsuz. Uc sartnamede bes yeni soru ilk sirada, olmayan kod sonucsuz; kayitli terimlerin duzeltme sonrasi tekrarinda sonuclar korundu. Genel belge ozeti/ceviri, dusuk donanim ve urun kabulu acik; merge yok.
 
 - 22 Aralik, #71 son inceleme: uzun PDF eslesmesi artik ayni belgedeki gecerli kisa alintilari dusurmez; gosterilemeyen alinti ayrica sayilir. Degisen kaynak engeli ve 12 sonuc siniri korunur. 47 belge testi gecti; agsiz Windows Sandbox yapay PDF'de iki kisa alinti korunup bir uzun satir bildirildi, kaynak degismedi. Surumlu kurulum kilavuzu guncellendi. Dusuk donanim ve genel belge ozeti/cevirisi acik; merge yok.
 

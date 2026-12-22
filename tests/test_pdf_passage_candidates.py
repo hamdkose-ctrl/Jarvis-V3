@@ -49,6 +49,17 @@ class PdfPassageCandidatesTests(TestCase):
             self.assertIn("Do not remove", item.match.quote)
 
 
+    def test_long_line_does_not_hide_the_short_source_clause_below_it(self):
+        page = ("Background sentence. " * 25 + "\nInspect the discharge pressure gauge\n"
+                "on KXR-628 before operation.\nEnd of section.")
+        found = find_pdf_passages(self.selected, ("discharge pressure gauge",),
+                                  required=("KXR-628",), read_pages=lambda _: (page,))
+        self.assertEqual(len(found), 1)
+        self.assertIn("Inspect the discharge pressure gauge on KXR-628 before operation.",
+                      found[0].match.quote)
+        self.assertIn(found[0].match.quote, " ".join(read_document_preview(found[0]).split()))
+        self.assertNotIn("Background sentence", found[0].match.quote)
+
     def test_spaced_query_uses_dominant_compound_in_selected_pdf(self):
         pages = (
             "Feed water pump maintenance training at building A.",
