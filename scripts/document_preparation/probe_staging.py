@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import sleep
 from uuid import uuid4
 import ctypes as C
 import ctypes.wintypes as W
@@ -162,13 +163,26 @@ def _grant_reader_scope(root, runtime, workspace, principal):
             raise OSError("temporary_reader_scope_grant_failed")
 
 
+def _cleanup_reader_directory(directory):
+    """Allow a stopped reader's Windows image handle time to be released."""
+    for delay in (0.1, 0.2, 0.4, 0.8, 1.6, None):
+        try:
+            directory.cleanup()
+            return
+        except PermissionError as exc:
+            if delay is None or getattr(exc, "winerror", None) not in (5, 32, 33):
+                raise
+            sleep(delay)
+
+
 @contextmanager
 def temporary_reader_scope(stage_runtime):
     """Create only owned ACLs, under a fresh private folder."""
     if sys.platform != "win32":
         raise ValueError("appcontainer_requires_windows")
-    with TemporaryDirectory(prefix="Jarvis-Selected-Reader-") as tmp:
-        root = approved_directory(Path(tmp))
+    directory = TemporaryDirectory(prefix="Jarvis-Selected-Reader-")
+    try:
+        root = approved_directory(Path(directory.name))
         runtime, workspace = root / "runtime", root / "workspace"
         runtime.mkdir()
         workspace.mkdir()
@@ -176,3 +190,5 @@ def temporary_reader_scope(stage_runtime):
         with _temporary_reader_profile() as (profile, principal):
             _grant_reader_scope(root, runtime, workspace, principal)
             yield runtime, workspace, profile
+    finally:
+        _cleanup_reader_directory(directory)
