@@ -12,6 +12,8 @@
 
 ## Aktif kart — 15 Dosya ve belge uzmanı (20 Aralık 2026, yerel aday)
 
+- 22 Aralik, 15.2 arama taslagi ozete baglandi: kullanicinin acikca istedigi en fazla uc Gemini terimi (yalniz sentetik soru gonderildi) yerel Word/PDF ozet penceresinde secilip duzenlenebilir. Varsayilan secim yok; dosya ve terim onaylanmadan okunmaz; basarili gonderimde taslak temizlenir. Canli yapay Turkce sorgu 'overlap of cladding parts' verdi, kullanici davranisi olarak 'overlap' secilip duzenlendi. Gercek agsiz 200 sayfalik PDF ekrani 21,58 sn, kaynak sayfa 200 ve tam kosul, ozet esnasinda model yok. Bu belge cevirisi veya otomatik capraz dil ozeti degildir; merge yok.
+
 - 22 Aralik, 15.2 modelsiz kaynak alintisi: acik odak ifadesi orneklemde birebir bulunursa en fazla uc tam kaynak parcasi, konumu ve 24 parca siniri gorunur; yerel ya da uzak model cagrilmaz. Serbest odak ve ozet yalniz acik yerel rota ile; kaynagi degisen/olmayan eslesme sonuc verilmez. Gercek 200 sayfalik yapay PDF, tek agsiz 2 GiB Sandbox, 21,53 sn, son sayfanin tam olumsuzlugu ve kosulu. Eski canli Qwen testi ayni ornekte 31,24 sn; Turkce sorunun Ingilizce metinle eslesmesi kabul edilmedi. Merge yok.
 
 - 22 Aralik, 15.2 metinli PDF kaynakli ozet: varsayilan tam metin katmani veya eski tek sayfa secimi. Mevcut agsiz okuyucu en fazla 200 sayfa/2 MiB ve 512 KiB metin; eksik katman ozet sayilmaz. Yerel model 24 parca/8.000 karakter sinirinda, kaynak yeniden dogrulanir. Gercek Jarvis ekraninda 200 sayfalik sentetik PDF 22,06 sn: 24/200 secildi ve sayfa 200'deki tam olumsuzluk ile kosul gosterildi. Yalnizca model cevabi taklit edildi, dosya degismedi, tek 2 GiB agsiz Sandbox kapandi. Taranmis PDF ozeti ve canli model kalitesi ayri; merge yok.

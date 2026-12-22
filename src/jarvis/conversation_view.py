@@ -430,27 +430,37 @@ class ConversationView:
                                     if suffix in (".pdf", ".docx"))
                 path = filedialog.askopenfilename(parent=self.frame, title="Özetlenecek belgeyi seç",
                                                   filetypes=[("PDF ve Word", patterns)])
-                if path and Path(path).suffix.casefold() == ".pdf":
-                    class PdfSummaryOptions(simpledialog.Dialog):
+                pdf = bool(path) and Path(path).suffix.casefold() == ".pdf"
+                draft = self._text_query_draft
+                if path and (pdf or draft):
+                    class SummaryOptions(simpledialog.Dialog):
                         def body(dialog, frame):
-                            dialog.whole = tk.BooleanVar(master=frame, value=True)
-                            ttk.Checkbutton(frame, text="PDF metin katman\u0131n\u0131 ba\u015ftan sona tara",
-                                            variable=dialog.whole).pack(anchor="w")
-                            ttk.Label(frame, wraplength=360,
-                                      text="En fazla 200 sayfa ve 2 MiB. OCR yap\u0131lmaz. "
-                                           "Tek sayfa se\u00e7mek i\u00e7in i\u015fareti kald\u0131r.").pack(anchor="w")
+                            dialog.whole = tk.BooleanVar(master=frame, value=pdf)
+                            if pdf:
+                                ttk.Checkbutton(frame, text="PDF metin katman\u0131n\u0131 ba\u015ftan sona tara",
+                                                variable=dialog.whole).pack(anchor="w")
+                                ttk.Label(frame, wraplength=360,
+                                          text="En fazla 200 sayfa ve 2 MiB. OCR yap\u0131lmaz. "
+                                               "Tek sayfa se\u00e7mek i\u00e7in i\u015fareti kald\u0131r.").pack(anchor="w")
                             ttk.Label(frame, text="Odak ifadesi (iste\u011fe ba\u011fl\u0131)").pack(anchor="w")
-                            dialog.focus_entry = ttk.Entry(frame, width=40)
+                            if draft:
+                                ttk.Label(frame, wraplength=360,
+                                          text="Bir terim se\u00e7 veya kendin yaz. Belge yerelde kal\u0131r."
+                                          ).pack(anchor="w")
+                                dialog.focus_entry = ttk.Combobox(frame, width=40, values=draft)
+                            else:
+                                dialog.focus_entry = ttk.Entry(frame, width=40)
                             dialog.focus_entry.pack(fill="x")
                             return dialog.focus_entry
 
                         def apply(dialog):
                             dialog.result = (dialog.focus_entry.get(), dialog.whole.get())
 
-                    options = PdfSummaryOptions(self.frame, "Kaynakl\u0131 PDF \u00f6zeti").result
+                    options = SummaryOptions(self.frame, "Kaynakl\u0131 \u00f6zet").result
                     if options is not None:
                         focus, whole_pdf = options
-                        summarize_document(path, focus=focus, whole_pdf=whole_pdf)
+                        if summarize_document(path, focus=focus, whole_pdf=whole_pdf) and draft:
+                            self.offer_text_query_draft(None)
                 elif path:
                     focus = simpledialog.askstring(
                         "Kaynaklı özet", "Belgenin önizlemesi özetlenir. Odak konusu yoksa boş bırak.", parent=self.frame,

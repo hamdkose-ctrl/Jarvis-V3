@@ -971,7 +971,7 @@ class DesktopSession:
                 self.view.offer_text_query_draft(value)
                 if value:
                     self._messages.append(Message(Speaker.JARVIS, "Arama s\u00f6z\u00fc \u00f6nerileri: " + " / ".join(value)))
-                    self._status = "Dosya i\u00e7eri\u011fi ara ile bir \u00f6neriyi se\u00e7 veya d\u00fczenle. Belge hen\u00fcz a\u00e7\u0131lmad\u0131."
+                    self._status = "Dosya i\u00e7eri\u011fi ara veya Kaynakl\u0131 \u00f6zet ile bir \u00f6neriyi se\u00e7. Belge hen\u00fcz a\u00e7\u0131lmad\u0131."
                 else:
                     self._status = "\u00d6neri al\u0131namad\u0131. Dosya i\u00e7eri\u011fi ara ile metni elle girebilirsin."
         elif code == "workbook_draft_result":
