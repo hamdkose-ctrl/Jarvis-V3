@@ -9,7 +9,8 @@ from .core import Instruction
 from .core_goals import GoalLifecycle
 from .decision import ActionProposal, Argument, DecisionKind, GoalRelation, TaskShape
 from .file_changes import ChangeKind, FolderPreviewRead, select_folder_preview
-from .file_documents import DOCUMENT_ISOLATION_UNAVAILABLE, FileObservationError, SelectedPdfSearch, SelectedSummaryPreview, display_name
+from .file_documents import (DOCUMENT_ISOLATION_UNAVAILABLE, FileObservationError, SelectedPdfSearch,
+                             SelectedStructuredPreview, SelectedSummaryPreview, display_name)
 from .document_discovery import draft_document_search_phrases, draft_workbook_filter, literal_focus_excerpts, search_candidates, summarize_local_document
 from .provider import ModelAccess, ModelClass, ModelRoute, ProviderError
 from .file_events import FolderWatchRead
@@ -160,6 +161,9 @@ def present_selected_document(item, *, desktop, worker, scope, report,
                 desktop.notice("T\u00fcm PDF metni okunamad\u0131. Taranm\u0131\u015f veya s\u0131n\u0131r\u0131 a\u015fan PDF'lerde tek sayfa se\u00e7.")
         else:
             desktop.selected_file_result(None if receipt is None else receipt.observed)
+            if (receipt is None and type(selection) is SelectedStructuredPreview and selection.page_range is not None
+                    and problem != DOCUMENT_ISOLATION_UNAVAILABLE):
+                desktop.notice("PDF aral\u0131\u011f\u0131 do\u011frulanamad\u0131. Metinli PDF ve daha k\u0131sa bir aral\u0131k dene.")
         if receipt is None and problem == DOCUMENT_ISOLATION_UNAVAILABLE:
             desktop.notice("Ağ yalıtımı doğrulanamadı. Belge açılmadı; belge oturumu kapatıldı.")
     elif mode == READ_CSV_REPORT:

@@ -339,6 +339,7 @@ class ConversationView:
                  worksheet_csv_export: bool = False, pdf_png_export: bool = False,
                  image_pdf_export: bool = False, office_pdf_suffixes: tuple[str, ...] = (), pdf_table_export: bool = False,
                  pdf_docx_export: bool = False, search_selected_pdf=None, summarize_document=None,
+                 read_pdf_text_range=None,
                  full_search_selected_pdf=None, stop_full_pdf_search=None,
                  list_selected_folder: Callable[[str], bool] | None = None,
                  open_saved_notepad: Callable[[], bool] | None = None,
@@ -409,7 +410,7 @@ class ConversationView:
             self.save_text = ttk.Button(compose, text='Yeni dosyaya kaydet', command=self._save_entry)
             self.save_text.grid(row=0, column=2, padx=(6, 0))
             self.save_text.state(['disabled'])
-        if (read_selected_file is not None or list_selected_folder is not None
+        if (read_selected_file is not None or read_pdf_text_range is not None or list_selected_folder is not None
                 or preview_last_output is not None or attach_text_file is not None or csv_report is not None
                 or csv_save is not None or select_rename_file is not None
                 or csv_compare is not None or csv_combine is not None or workbook_compare is not None
@@ -437,6 +438,38 @@ class ConversationView:
             self.selected_file = ttk.Button(documents, text=label, command=choose_file)
             self.selected_file.pack(side="left", padx=(0, 6))
             self.selected_file.state(["disabled"])
+        self.pdf_text_range = None
+        if read_pdf_text_range is not None:
+            from tkinter import filedialog, messagebox, simpledialog
+            from .file_documents import PDF_TEXT_RANGE_MAX_PAGES, checked_pdf_page_range
+
+            def choose_pdf_text_range():
+                path = filedialog.askopenfilename(parent=self.frame, title="Metinli PDF se\u00e7",
+                                                  filetypes=[("PDF", "*.pdf")])
+                if not path:
+                    return
+                raw = simpledialog.askstring("PDF metin d\u00f6k\u00fcm\u00fc",
+                                             f"Sayfa veya aral\u0131k (\u00f6r. 193-200, en fazla {PDF_TEXT_RANGE_MAX_PAGES} sayfa). "
+                                             "Yaln\u0131zca metinli PDF; OCR ve model kullan\u0131lmaz.",
+                                             parent=self.frame)
+                if raw is None:
+                    return
+                parts = tuple(part.strip() for part in raw.split("-"))
+                try:
+                    if not 1 <= len(parts) <= 2 or not all(
+                            part.isascii() and part.isdigit() and len(part) <= 3 for part in parts):
+                        raise ValueError("invalid_pdf_text_range")
+                    first, last = checked_pdf_page_range(int(parts[0]), int(parts[-1]))
+                except ValueError:
+                    messagebox.showwarning("PDF sayfa aral\u0131\u011f\u0131",
+                                           f"1\u2013200 aras\u0131nda en fazla {PDF_TEXT_RANGE_MAX_PAGES} ard\u0131\u015f\u0131k sayfa se\u00e7.",
+                                           parent=self.frame)
+                    return
+                read_pdf_text_range(path, first, last)
+
+            self.pdf_text_range = ttk.Button(documents, text="PDF metin d\u00f6k\u00fcm\u00fc", command=choose_pdf_text_range)
+            self.pdf_text_range.pack(side="left", padx=(0, 6))
+            self.pdf_text_range.state(["disabled"])
         self.document_summary = None
         if summarize_document is not None:
             from tkinter import filedialog, simpledialog
@@ -1167,6 +1200,8 @@ class ConversationView:
             self.selected_file.state(availability)
         if self.document_summary is not None:
             self.document_summary.state(availability)
+        if self.pdf_text_range is not None:
+            self.pdf_text_range.state(availability)
         if self.workbook_search is not None:
             self.workbook_search.state(availability)
             self.workbook_folder_search.state(availability)

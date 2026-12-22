@@ -568,6 +568,31 @@ class FileDocumentTests(unittest.TestCase):
         self.assertNotIn("c.docx", result)
         self.assertNotIn("d.docx", result)
 
+    def test_pdf_text_range_preserves_page_content_and_rejects_partial_reads(self):
+        from jarvis.file_documents import LocalStructuredPreview
+        src = self.make("source.pdf", b"generated")
+        pages = tuple(f"Original page {i:03}." for i in range(1, 199)) + (
+            "Only if the surface is dry.\nDo not apply otherwise.", "Keep a 15 cm overlap.",
+        )
+        reader = LocalStructuredPreview(lambda *_: self.fail("no single-page decoder"),
+                                        pdf_folder_index=lambda _: pages)
+        shown = reader.select_pdf_range(src, 199, 200).read()
+        self.assertIn("199: Only if the surface is dry.\nDo not apply otherwise.", shown)
+        self.assertIn("200: Keep a 15 cm overlap.", shown)
+        self.assertNotIn("Original page 198", shown)
+        for first, last in ((0, 1), (2, 1), (True, 1), (1, 9), (200, 201)):
+            with self.assertRaises(FileObservationError):
+                reader.select_pdf_range(src, first, last)
+        short = LocalStructuredPreview(lambda *_: (), pdf_folder_index=lambda _: ("one",))
+        with self.assertRaises(FileObservationError):
+            short.select_pdf_range(src, 1, 2).read()
+        def change(_):
+            src.write_bytes(b"changed")
+            return pages
+        changing = LocalStructuredPreview(lambda *_: (), pdf_folder_index=change)
+        with self.assertRaisesRegex(FileObservationError, "selection_changed"):
+            changing.select_pdf_range(src, 199, 200).read()
+
     def test_pdf_search_requires_both_phrases_on_same_line(self):
         from jarvis.file_changes import read_folder_search, read_document_preview, select_folder_search
         for name in ("a", "b", "c", "d"):

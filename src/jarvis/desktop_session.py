@@ -349,6 +349,13 @@ class DesktopSession:
         observe = reader.select if path and reader is not None and reader.supports(path) else select_text_preview
         return self._submit_document_read(path, READ_SELECTED_TEXT, observe)
 
+    def _submit_pdf_text_range(self, path, first, last):
+        reader = self._structured_preview
+        if reader is None or reader.pdf_folder_index is None:
+            return False
+        return self._submit_document_read(path, READ_SELECTED_TEXT,
+                                          lambda chosen: reader.select_pdf_range(chosen, first, last))
+
     def _submit_document_summary(self, path, *, focus="", whole_pdf=False, scan_pdf=False):
         reader = self._structured_preview
         if type(focus) is not str or len(focus) > 500 or (focus and not focus.isprintable()):
@@ -899,6 +906,8 @@ class DesktopSession:
                                    ".docx" in suffixes or callable(getattr(reader, "pdf_folder_search", None)) else None),
                 summarize_document=(self._submit_document_summary if
                                     any(suffix in (".pdf", ".docx") for suffix in suffixes) else None),
+                read_pdf_text_range=(self._submit_pdf_text_range if callable(getattr(reader, "pdf_folder_index", None))
+                                     and ".pdf" in suffixes else None),
                 search_selected_pdf=(self._submit_pdf_search if reader is not None and reader.pdf_search is not None
                                      and '.pdf' in suffixes else None),
                 full_search_selected_pdf=(self._submit_pdf_full_search if reader is not None and
