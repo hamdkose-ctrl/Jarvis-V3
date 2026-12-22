@@ -471,21 +471,33 @@ def _contains_required_phrases(text, patterns):
     return all(pattern.search(key) for pattern in patterns)
 
 
-def _find_pdf_line_with_conditions(selection, patterns, read_pages):
+def _find_pdf_lines_with_conditions(selection, patterns, read_pages):
     raw = _read_listed_pdf(selection)
     pages = checked_pdf_index_pages(read_pages(raw))
-    match = next(((number, line) for number, page in enumerate(pages, 1)
-                  for line in page.splitlines()
-                  if _contains_required_phrases(line, patterns)), None)
+    digest = sha256(raw).hexdigest()
+    matches = []
+    seen = set()
+    limited = False
+    for number, page in enumerate(pages, 1):
+        for line in page.splitlines():
+            if not _contains_required_phrases(line, patterns):
+                continue
+            quote = line.strip()
+            if not 1 <= len(quote) <= 242 or not quote.isprintable():
+                raise FileObservationError("required_pdf_quote_unavailable")
+            key = (number, quote)
+            if key in seen:
+                continue
+            if len(matches) == 12:
+                limited = True
+                break
+            seen.add(key)
+            matches.append(PdfMatch(number, quote, digest))
+        if limited:
+            break
     if _read_listed_pdf(selection) != raw:
         raise FileObservationError("selection_changed")
-    if match is None:
-        return None
-    number, line = match
-    quote = line.strip()
-    if not 1 <= len(quote) <= 242 or not quote.isprintable():
-        raise FileObservationError("required_pdf_quote_unavailable")
-    return PdfMatch(number, quote, sha256(raw).hexdigest())
+    return tuple(matches), limited
 
 
 def _find_listed_pdf(selection, query, search, *, expected_digest=None, alternatives=(),
@@ -669,10 +681,9 @@ def _read_folder_search(request, *, index=None, index_cleared=False):
             pdf_attempted += 1
             try:
                 if required_patterns:
-                    match = _find_pdf_line_with_conditions(selection, required_patterns,
-                                                           request.pdf_index_read)
-                    matches = (match,) if match is not None else ()
-                    unsearched, more_matches = 0, False
+                    matches, more_matches = _find_pdf_lines_with_conditions(
+                        selection, required_patterns, request.pdf_index_read)
+                    unsearched = 0
                 else:
                     matches, unsearched, pages, digest, matched_phrase, more_matches = _find_listed_pdf(
                         selection, request.query, request.pdf_search, alternatives=request.alternative_phrases,
@@ -694,6 +705,8 @@ def _read_folder_search(request, *, index=None, index_cleared=False):
                     entry = ListedFile(request.folder, file, match)
                     entries.append(entry)
                     row = entry.inventory_label
+                    if required_patterns:
+                        row = f'{row} | "{match.quote}"'
                     if request.alternative_phrases:
                         row = f'Aday: {row} | Eşleşen ifade: "{matched_phrase}"'
                     rows.append(row)

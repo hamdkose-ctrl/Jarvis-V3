@@ -654,6 +654,25 @@ class FileDocumentTests(unittest.TestCase):
         with self.assertRaises(FileObservationError):
             read_document_preview(request.entries[0])
 
+    def test_pdf_two_phrase_search_keeps_distinct_quotes_on_the_same_page(self):
+        from jarvis.file_changes import read_document_preview, read_folder_search, select_folder_search
+
+        self.make("spec.pdf", b"source")
+        first = "3.4.3 Remove masking tape within 10 minutes."
+        second = "3.5.1 Remove masking tape after 5 to 10 minutes; leave no marks."
+        other = "3.6 Remove tape from the outer surface."
+        request = select_folder_search(self.root, "masking tape", suffix=".pdf",
+            pdf_search=lambda *_: self.fail("no relaxed fallback"),
+            pdf_index_read=lambda raw: ("Contents.", "\n".join((first, other, second, second))),
+            required_phrase="minutes")
+        result = read_folder_search(request)
+        self.assertEqual([entry.match.page for entry in request.entries], [2, 2])
+        self.assertEqual([entry.match.quote for entry in request.entries], [first, second])
+        self.assertIn(first, result)
+        self.assertIn(second, result)
+        self.assertNotIn(other, result)
+        self.assertIn(second, read_document_preview(request.entries[1]))
+
     def test_pdf_search_result_page_context_is_bound_to_original_match(self):
         from dataclasses import replace
         from jarvis.file_changes import ListedFile, PdfMatch, read_document_preview, select_folder_preview
