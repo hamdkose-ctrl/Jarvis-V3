@@ -12,6 +12,8 @@
 
 ## Aktif kart — 15 Dosya ve belge uzmanı (20 Aralık 2026, yerel aday)
 
+- 22 Aralik, 15.2 serbest Turkce sorgu aday deneyi (#71 disi yerel dal): hazir sorgu taslagi sonrasi mevcut agsiz PDF okuyucusu ve bellek ici SQLite siralamasi en fazla uc kaynak bagli sayfa/alinti dondurur. Acikca verilen zorunlu kod ayni alintida bulunmali; degisen dosya ve eksik metin indeksi reddedilir. Testler 50/50, iki kamu PDF'sinde (13 ve 166 sayfa) bes dogru aday ilk ucte ve iki olmayan kod bos; kaynaklar ayni, yeni model yok. Masaustu dugmesine baglanmadi, urun/CI kabulu veya merge yok.
+
 - 22 Aralik, #71 son inceleme: uzun PDF eslesmesi artik ayni belgedeki gecerli kisa alintilari dusurmez; gosterilemeyen alinti ayrica sayilir. Degisen kaynak engeli ve 12 sonuc siniri korunur. 47 belge testi gecti; agsiz Windows Sandbox yapay PDF'de iki kisa alinti korunup bir uzun satir bildirildi, kaynak degismedi. Surumlu kurulum kilavuzu guncellendi. Dusuk donanim ve genel belge ozeti/cevirisi acik; merge yok.
 
 - 22 Aralik, #68/#70 yerel birlesik aday: secili PDF tablosu sayfa 200'e kadar; ayni sayfadaki iki ayri alinti korunur. Yeni belge paketi eski kurulumun yanina gelir, uzerine yazmaz. Sabit pinli paketleme listesi 54'ten 5 wheel'e dusuruldu; guest kaynak ZIP'i 36.777.589 -> 423.531 bayt, kalan girdiler birebir ayni. Agsiz gecici Sandbox: 166. sayfada iki tabloyu Excel'e aktarma ve geri okuma, Word okuma, taranmis PDF OCR, Word/Excel -> PDF ve PDF -> duzenlenebilir Word gecti. Bu disk kazanci; dusuk donanim, RAM ve dagitim kabul kaniti degil. PR'lar ve main degismedi.

@@ -1,6 +1,8 @@
 """Bind a source-backed summary to explicitly observed document excerpts."""
 import json
 import re
+import sqlite3
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import timedelta
 from hashlib import sha256
@@ -8,9 +10,9 @@ from hashlib import sha256
 from .datapolicy import DataSource, Payload, evaluate
 from .document_analysis import CitedValue
 from .document_versions import coordinate_index
-from .file_changes import FolderIdentity, observe_folder
+from .file_changes import FolderIdentity, ListedFile, PdfMatch, observe_folder
 from .file_documents import (DocumentRead, FileObservationError, PDF_OCR_SUMMARY_BYTES, SelectedFile,
-                             SourceValue, local_search_key, read_selected_bytes)
+                             SourceValue, checked_pdf_index_pages, local_search_key, read_selected_bytes)
 from .provider import (MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage,
                        ModelRoute, OutputMode, ProviderError)
 from .request import RequestSource
@@ -342,3 +344,61 @@ async def draft_workbook_filter(hub, profile, route, request, text):
         return WorkbookRowFilter(conditions, parsed["output"])
     except (ProviderError, ValueError, RecursionError, FileObservationError):
         return None
+
+
+_PDF_ENGLISH_STOP = frozenset(
+    "a an and are as at be been by do does for from how i in is it may must of on or shall should the their "
+    "there to use used was were what when where which who will with you".split()
+)
+
+
+def find_pdf_passages(source, phrases, *, read_pages, required=()):
+    """Find up to three local, source-bound candidates, never a verified answer.
+
+    An explicit required identifier is data, not a model-proposed constraint.
+    The desktop decision flow must bind the selected file and these inputs.
+    """
+    if (not isinstance(source, SelectedFile) or source.path.suffix.casefold() != ".pdf"
+            or not callable(read_pages) or type(phrases) is not tuple or not 1 <= len(phrases) <= 3
+            or any(type(x) is not str or not x.isprintable() or not 1 <= len(x.strip()) <= 100 for x in phrases)
+            or type(required) is not tuple or len(required) > 3
+            or any(type(x) is not str or not re.fullmatch(r"[A-Za-z0-9]+(?:[-./][A-Za-z0-9]+)*", x)
+                   or not 3 <= len(x) <= 40 or not any(c.isdigit() for c in x) for x in required)):
+        raise FileObservationError("invalid_pdf_passage_search")
+    tokens = sorted(set(re.findall(r"[a-zA-Z]{3,}", " ".join(phrases).lower())) - _PDF_ENGLISH_STOP)
+    if not tokens:
+        return ()
+    identities = tuple(re.compile(r"(?<![\w/-])(?<!\w\.)" + re.escape(x) + r"(?![\w/-]|\.\w)",
+                                  re.IGNORECASE | re.ASCII) for x in required)
+    folder = observe_folder(source.path.parent)
+    raw = read_selected_bytes(source, byte_budget=MAX_SOURCE_BYTES)
+    pages = checked_pdf_index_pages(read_pages(raw))
+    # The blocks are short overlapping slices of original text, not model output.
+    def blocks():
+        for page, text in enumerate(pages, 1):
+            lines = [" ".join(line.split()) for line in text.splitlines() if line.strip()]
+            for start in range(0, len(lines), 2):
+                quote = " ".join(lines[start:start + 4])
+                if 0 < len(quote) <= MAX_QUOTE and all(p.search(quote) for p in identities):
+                    yield page, quote
+    try:
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.execute("CREATE VIRTUAL TABLE passages USING fts5(page UNINDEXED, quote, tokenize='porter unicode61')")
+            db.executemany("INSERT INTO passages VALUES (?, ?)", blocks())
+            expression = " OR ".join(f'"{word}"' for word in tokens)
+            rows = tuple(db.execute("SELECT page, quote FROM passages WHERE passages MATCH ? "
+                                    "ORDER BY bm25(passages), rowid LIMIT 30", (expression,)))
+    except sqlite3.Error as exc:
+        raise FileObservationError("pdf_passage_search_unavailable") from exc
+    if read_selected_bytes(source, byte_budget=MAX_SOURCE_BYTES) != raw or observe_folder(source.path.parent) != folder:
+        raise FileObservationError("selection_changed")
+    identity = sha256(raw).hexdigest()
+    candidates = []
+    for page, quote in dict.fromkeys(rows):
+        if any(page == prior.match.page and (quote in prior.match.quote or prior.match.quote in quote)
+               for prior in candidates):
+            continue
+        candidates.append(ListedFile(folder, source, PdfMatch(page, quote, identity), pdf_page_index=read_pages))
+        if len(candidates) == 3:
+            break
+    return tuple(candidates)
