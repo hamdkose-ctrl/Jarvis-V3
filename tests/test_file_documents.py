@@ -539,6 +539,35 @@ class FileDocumentTests(unittest.TestCase):
         self.assertIn("0 e\u015fle\u015fen dosya, 8 okunan dosya, 1 atlanan \u00f6\u011fe", result)
         self.assertIn("Tarama eksik", result)
 
+    def test_word_and_pdf_required_phrases_do_not_mix_source_coordinates(self):
+        from jarvis.file_changes import read_document_preview, read_folder_search, select_folder_search
+        from jarvis.file_documents import LocalStructuredPreview, SourceValue
+
+        for name in ("a.pdf", "b.docx", "c.docx", "d.docx"):
+            self.make(name, name.encode())
+
+        class WordReader(LocalStructuredPreview):
+            def supports(self, path):
+                return path.suffix == ".docx"
+
+        sources = {
+            b"b.docx": (SourceValue("body:block:3:row:2:column:1", "November electricity consumption: 82 kWh."),),
+            b"c.docx": (SourceValue("body:block:4:row:2:column:1", "November"),
+                        SourceValue("body:block:4:row:2:column:2", "Electricity consumption: 51 kWh.")),
+            b"d.docx": (SourceValue("body:block:2:paragraph", "November electricity price."),
+                        SourceValue("body:block:3:paragraph", "December electricity consumption.")),
+        }
+        request = select_folder_search(self.root, "November", suffix=(".pdf", ".docx"),
+                                       pdf_search=lambda *_: self.fail("no relaxed fallback"),
+                                       pdf_index_read=lambda _: ("November electricity consumption: 137 kWh.",),
+                                       word_reader=WordReader(lambda _, raw: sources[raw]),
+                                       required_phrase="electricity consumption")
+        result = read_folder_search(request)
+        self.assertEqual([entry.file.path.name for entry in request.entries], ["a.pdf", "b.docx"])
+        self.assertIn("82 kWh", read_document_preview(request.entries[1]))
+        self.assertNotIn("c.docx", result)
+        self.assertNotIn("d.docx", result)
+
     def test_pdf_search_requires_both_phrases_on_same_line(self):
         from jarvis.file_changes import read_folder_search, read_document_preview, select_folder_search
         for name in ("a", "b", "c", "d"):

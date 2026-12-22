@@ -44,8 +44,8 @@ def choose_folder_search_options(parent, *, pdf=False, phrases=(), word=False):
                 ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", padx=4, pady=3)
                 control.grid(row=row, column=1, sticky="ew", padx=4, pady=3)
             self.required = None
-            if pdf:
-                ttk.Label(frame, text="Ayn\u0131 PDF sat\u0131r\u0131nda zorunlu ikinci ifade").grid(
+            if pdf or word:
+                ttk.Label(frame, text="Ayn\u0131 sat\u0131r veya b\u00f6l\u00fcmde zorunlu ikinci ifade").grid(
                     row=8, column=0, sticky="w", padx=4, pady=3)
                 self.required = ttk.Entry(frame, width=34)
                 self.required.grid(row=8, column=1, sticky="ew", padx=4, pady=3)
@@ -112,10 +112,11 @@ def choose_folder_search_options(parent, *, pdf=False, phrases=(), word=False):
                 options["alternative_phrases"] = self.other_phrases(query)
             required = self.required.get().strip() if self.required is not None else ""
             if required:
-                if (suffix != ".pdf" or mode == 1 or self.all_phrases.get() or not 2 <= len(required) <= 160
+                if (suffix not in (*DOCUMENT_SEARCH_FORMATS, DOCUMENT_SEARCH_FORMATS)
+                        or mode == 1 or self.all_phrases.get() or not 2 <= len(required) <= 160
                         or not required.isprintable() or local_search_key(required) == local_search_key(query)):
                     messagebox.showwarning("Zorunlu ikinci ifade",
-                                           "PDF ve normal arama se\u00e7; di\u011fer \u00f6nerileri kapat. "
+                                           "PDF, Word veya ikisini birlikte ve normal arama se\u00e7; di\u011fer \u00f6nerileri kapat. "
                                            "2–160 karakterlik farkl\u0131 bir ifade yaz.", parent=self)
                     return False
                 options["required_phrase"] = required

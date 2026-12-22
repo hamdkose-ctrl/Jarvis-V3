@@ -322,15 +322,16 @@ def select_folder_search(path, query, *, suffix=None, modified_from=None, modifi
                    for term in alternative_phrases)):
         raise FileObservationError("invalid_search_alternatives")
     if (type(required_phrase) is not str or (required_phrase and
-            (suffix != ".pdf" or alternative_phrases or index_mode == "use"
+            (suffix not in (*DOCUMENT_SEARCH_FORMATS, DOCUMENT_SEARCH_FORMATS)
+             or alternative_phrases or index_mode == "use"
              or not 2 <= len(required_phrase.strip()) <= 160 or not required_phrase.isprintable()))):
-        raise FileObservationError("invalid_required_pdf_phrase")
+        raise FileObservationError("invalid_required_document_phrase")
     key = local_search_key(query.strip())
     required_key = local_search_key(required_phrase.strip())
     if required_key:
         if required_key == key:
-            raise FileObservationError("duplicate_required_pdf_phrase")
-        if not callable(pdf_index_read):
+            raise FileObservationError("duplicate_required_document_phrase")
+        if ".pdf" in formats and not callable(pdf_index_read):
             raise DocumentIsolationUnavailable("folder_pdf_index_unavailable")
     alternatives = tuple(local_search_key(term.strip()) for term in alternative_phrases)
     if len({key, *alternatives}) != 1 + len(alternatives):
@@ -417,13 +418,17 @@ def checked_pdf_text_matches(result, query):
     return result
 
 
-def _find_pdf_line_with_conditions(selection, phrases, read_pages):
+def _contains_required_phrases(text, patterns):
+    key = local_search_key(text)
+    return all(pattern.search(key) for pattern in patterns)
+
+
+def _find_pdf_line_with_conditions(selection, patterns, read_pages):
     raw = _read_listed_pdf(selection)
-    patterns = tuple(re.compile(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)") for phrase in phrases)
     pages = checked_pdf_index_pages(read_pages(raw))
     match = next(((number, line) for number, page in enumerate(pages, 1)
                   for line in page.splitlines()
-                  if all(p.search(local_search_key(line)) for p in patterns)), None)
+                  if _contains_required_phrases(line, patterns)), None)
     if _read_listed_pdf(selection) != raw:
         raise FileObservationError("selection_changed")
     if match is None:
@@ -498,7 +503,7 @@ def _find_listed_pdf(selection, query, search, *, expected_digest=None, alternat
     return match, result.unsearched_pages, result.page_count, digest, phrase
 
 
-def _find_listed_word(selection, phrases, reader, *, index=None):
+def _find_listed_word(selection, phrases, reader, *, index=None, required_patterns=()):
     if not isinstance(reader, LocalStructuredPreview):
         raise DocumentIsolationUnavailable("folder_word_search_unavailable")
     raw = _read_listed_binary(selection, suffix=".docx", byte_budget=STRUCTURED_PREVIEW_MAX_BYTES)
@@ -520,6 +525,10 @@ def _find_listed_word(selection, phrases, reader, *, index=None):
     for row in observed.values:
         location = word_preview_location(row)
         if location is None:
+            continue
+        if required_patterns:
+            if _contains_required_phrases(row.text, required_patterns):
+                return WordMatch(location, row.text, observed.digest), phrases[0]
             continue
         key = local_search_key(row.text)
         if (phrase := next((value for value in phrases if value in key), None)) is not None:
@@ -572,6 +581,9 @@ def _read_folder_search(request, *, index=None, index_cleared=False):
     word_mode = ".docx" in formats
     word_attempted = 0
     word_phrases = (request.query, *request.alternative_phrases) if word_mode else ()
+    required_patterns = (tuple(re.compile(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)")
+                               for phrase in (request.query, request.required_phrase))
+                         if request.required_phrase else ())
     if pdf_mode and not callable(request.pdf_search):
         raise DocumentIsolationUnavailable("folder_pdf_search_unavailable")
     if word_mode and not isinstance(request.word_reader, LocalStructuredPreview):
@@ -608,8 +620,8 @@ def _read_folder_search(request, *, index=None, index_cleared=False):
                 continue
             pdf_attempted += 1
             try:
-                if request.required_phrase:
-                    match = _find_pdf_line_with_conditions(selection, (request.query, request.required_phrase),
+                if required_patterns:
+                    match = _find_pdf_line_with_conditions(selection, required_patterns,
                                                            request.pdf_index_read)
                     unsearched = 0
                 else:
@@ -642,7 +654,8 @@ def _read_folder_search(request, *, index=None, index_cleared=False):
                 continue
             word_attempted += 1
             try:
-                match, matched_phrase = _find_listed_word(selection, word_phrases, request.word_reader, index=index)
+                match, matched_phrase = _find_listed_word(selection, word_phrases, request.word_reader, index=index,
+                                                          required_patterns=required_patterns)
             except DocumentIsolationUnavailable:
                 raise
             except FileObservationError as exc:
@@ -704,7 +717,9 @@ def _read_folder_search(request, *, index=None, index_cleared=False):
     if request.suffix is not None or request.modified_from is not None or request.modified_to is not None:
         summary += f" {filtered} filtre dışı."
     if request.required_phrase:
-        summary += " Her iki ifade ayn\u0131 PDF metin sat\u0131r\u0131nda arand\u0131; tek ifadeye d\u00fc\u015f\u00fclmedi."
+        scope = ("PDF metin sat\u0131r\u0131 veya Word paragraf\u0131/h\u00fccresi" if pdf_mode and word_mode else
+                 "PDF metin sat\u0131r\u0131" if pdf_mode else "Word paragraf\u0131/h\u00fccresi")
+        summary += f" Her iki ifade ayn\u0131 {scope} i\u00e7inde arand\u0131; tek ifadeye d\u00fc\u015f\u00fclmedi."
     if pdf_mode:
         summary += " Yalnız PDF metin katmanı arandı; OCR yapılmadı."
         limits = []
