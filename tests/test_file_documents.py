@@ -36,6 +36,107 @@ class FileDocumentTests(unittest.TestCase):
         self.assertNotIn("nested.txt", result)
         self.assertNotIn("plain.md", result)
 
+    def test_explicit_word_index_reuses_verified_digest_and_refreshes_changed_sources(self):
+        from jarvis.file_changes import select_folder_search, read_folder_search
+        from jarvis.file_documents import LocalStructuredPreview, SourceValue
+
+        folder = self.root / "docs"
+        folder.mkdir()
+        old, other = folder / "first.docx", folder / "second.docx"
+        old.write_bytes(b"elektrik")
+        other.write_bytes(b"pressure")
+        index = self.root / "document-index.sqlite3"
+        calls = []
+
+        class Reader(LocalStructuredPreview):
+            def supports(self, path):
+                return path.suffix == ".docx"
+
+        def decode(suffix, raw):
+            calls.append(raw)
+            return (SourceValue("body:block:1:paragraph", raw.decode()),)
+
+        reader = Reader(decode)
+
+        def search(query, *, mode="use"):
+            request = select_folder_search(folder, query, suffix=".docx", word_reader=reader,
+                                           index_mode=mode)
+            request.index_path = index
+            return read_folder_search(request), request.entries
+
+        result, rows = search("elektrik")
+        self.assertEqual([r.file.path for r in rows], [old])
+        self.assertTrue(index.is_file())
+        self.assertEqual(len(calls), 2)
+        calls.clear()
+        result, rows = search("pressure")
+        self.assertEqual([r.file.path for r in rows], [other])
+        self.assertEqual(calls, [b"pressure"])
+        self.assertIn("1 indeks adayı elendi", result)
+        calls.clear()
+        old.write_bytes(b"pressure changed")
+        result, rows = search("pressure")
+        self.assertEqual({r.file.path for r in rows}, {old, other})
+        self.assertEqual(set(calls), {b"pressure", b"pressure changed"})
+        other.unlink()
+        calls.clear()
+        result, rows = search("elektrik")
+        self.assertEqual(rows, ())
+        self.assertEqual(calls, [])
+        result, rows = search("pressure", mode="clear")
+        self.assertEqual([r.file.path for r in rows], [old])
+        self.assertIn("İndeks temizlendi", result)
+        from contextlib import closing
+        import sqlite3
+        with closing(sqlite3.connect(index)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM files").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT count(*) FROM lex").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT count(*) FROM scope").fetchone()[0], 0)
+        calls.clear()
+        search("pressure")
+        self.assertEqual(calls, [b"pressure changed"])
+        calls.clear()
+        result, rows = search("pr")
+        self.assertEqual([r.file.path for r in rows], [old])
+        self.assertEqual(calls, [b"pressure changed"])
+        calls.clear()
+        # A regular search must not use or alter the cached index.
+        original = index.read_bytes()
+        normal = select_folder_search(folder, "pressure", suffix=".docx", word_reader=reader)
+        read_folder_search(normal)
+        self.assertEqual(index.read_bytes(), original)
+        self.assertEqual(calls, [b"pressure changed"])
+
+    def test_word_index_scope_is_replaced_and_other_profile_is_independent(self):
+        from contextlib import closing
+        import sqlite3
+        from jarvis.file_changes import select_folder_search, read_folder_search
+        from jarvis.file_documents import LocalStructuredPreview, SourceValue
+
+        class Reader(LocalStructuredPreview):
+            def supports(self, path):
+                return path.suffix == ".docx"
+
+        reader = Reader(lambda suffix, raw: (SourceValue("body:block:1:text", raw.decode()),))
+        a, b, pa, pb = (self.root / n for n in ("a", "b", "profile-a", "profile-b"))
+        for path in (a, b, pa, pb):
+            path.mkdir()
+        (a / "same.docx").write_bytes(b"pressure test unique")
+        (b / "same.docx").write_bytes(b"paint sample unique")
+        def run(folder, profile, term):
+            request = select_folder_search(folder, term, suffix=".docx", word_reader=reader,
+                                           index_mode="use")
+            request.index_path = profile / "document-index.sqlite3"
+            read_folder_search(request)
+            return request.entries
+        self.assertEqual(len(run(a, pa, "pressure")), 1)
+        self.assertEqual(len(run(a, pb, "pressure")), 1)
+        self.assertEqual(run(b, pa, "pressure"), ())
+        for path, count in ((pa, 0), (pb, 1)):
+            with closing(sqlite3.connect(path / "document-index.sqlite3")) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM lex WHERE lex MATCH ?", ("pressure",)).fetchone()[0],
+                                 count)
+
     def test_word_folder_search_reports_a_source_paragraph_and_rejects_replacement(self):
         from jarvis.file_changes import read_document_preview, read_folder_search, select_folder_search
         from dataclasses import replace

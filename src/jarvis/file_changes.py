@@ -278,6 +278,8 @@ class FolderContentSearch:
     pdf_search: Callable[[bytes, str | tuple[str, ...]], PdfTextMatches | tuple[int, PdfTextMatches]] | None = field(default=None, repr=False)
     alternative_phrases: tuple[str, ...] = field(default=(), repr=False)
     word_reader: LocalStructuredPreview | None = field(default=None, repr=False)
+    index_mode: str | None = None
+    index_path: Path | None = field(default=None, init=False, repr=False)
     entries: tuple[ListedFile, ...] = field(default=(), init=False, repr=False)
 
 
@@ -303,10 +305,12 @@ def folder_search_filters(suffix=None, modified_from=None, modified_to=None):
 
 
 def select_folder_search(path, query, *, suffix=None, modified_from=None, modified_to=None,
-                         pdf_search=None, alternative_phrases=(), word_reader=None):
+                         pdf_search=None, alternative_phrases=(), word_reader=None, index_mode=None):
     if (not isinstance(query, str) or not 1 <= len(query.strip()) <= 160
             or not query.isprintable()):
         raise FileObservationError("invalid_content_search")
+    if index_mode not in (None, "use", "clear") or (index_mode == "use" and suffix != ".docx"):
+        raise FileObservationError("invalid_document_index_mode")
     filters = folder_search_filters(suffix, modified_from, modified_to)
     formats = _folder_formats(suffix)
     if (type(alternative_phrases) is not tuple or len(alternative_phrases) > 2
@@ -325,7 +329,7 @@ def select_folder_search(path, query, *, suffix=None, modified_from=None, modifi
     return FolderContentSearch(select_folder_preview(path), key, *filters,
                                pdf_search=pdf_search if ".pdf" in formats else None,
                                alternative_phrases=alternatives,
-                               word_reader=word_reader if ".docx" in formats else None)
+                               word_reader=word_reader if ".docx" in formats else None, index_mode=index_mode)
 
 
 def _folder_formats(suffix):
@@ -425,10 +429,15 @@ def _find_listed_pdf(selection, query, search, *, expected_digest=None, alternat
     return match, result.unsearched_pages, result.page_count, digest, phrase
 
 
-def _find_listed_word(selection, phrases, reader):
+def _find_listed_word(selection, phrases, reader, *, index=None):
     if not isinstance(reader, LocalStructuredPreview):
         raise DocumentIsolationUnavailable("folder_word_search_unavailable")
     raw = _read_listed_binary(selection, suffix=".docx", byte_budget=STRUCTURED_PREVIEW_MAX_BYTES)
+    digest = sha256(raw).hexdigest()
+    if index is not None and index.misses(selection.file.path.name, digest, phrases):
+        if _read_listed_binary(selection, suffix=".docx", byte_budget=STRUCTURED_PREVIEW_MAX_BYTES) != raw:
+            raise FileObservationError("selection_changed")
+        return None, None
     selected = reader.select(selection.file.path)
     if selected.source != selection.file:
         raise FileObservationError("selection_changed")
@@ -436,6 +445,9 @@ def _find_listed_word(selection, phrases, reader):
     if (sha256(raw).hexdigest() != observed.digest
             or _read_listed_binary(selection, suffix=".docx", byte_budget=STRUCTURED_PREVIEW_MAX_BYTES) != raw):
         raise FileObservationError("selection_changed")
+    if index is not None:
+        index.remember(selection.file.path.name, digest, tuple(local_search_key(row.text)
+                       for row in observed.values if word_preview_location(row) is not None))
     for row in observed.values:
         location = word_preview_location(row)
         if location is None:
@@ -462,6 +474,23 @@ def read_folder_search(request):
     """Search bounded first-level text files or an explicit isolated document format."""
     if not isinstance(request, FolderContentSearch):
         raise FileObservationError("folder_selection_required")
+    if request.index_mode is not None:
+        from .document_index import WordFolderIndex
+        import sqlite3
+        if request.index_path is None:
+            raise FileObservationError("document_index_profile_unavailable")
+        try:
+            with WordFolderIndex(request.index_path, request.folder) as index:
+                if request.index_mode == "clear":
+                    index.clear()
+                    return _read_folder_search(request, index_cleared=True)
+                return _read_folder_search(request, index=index)
+        except sqlite3.Error as exc:
+            raise FileObservationError("document_index_unavailable") from exc
+    return _read_folder_search(request)
+
+
+def _read_folder_search(request, *, index=None, index_cleared=False):
     request.entries = ()
     files, rejected = _selected_folder_inventory(request.folder)
     rows, entries = [], []
@@ -533,12 +562,14 @@ def read_folder_search(request):
                 continue
             word_attempted += 1
             try:
-                match, matched_phrase = _find_listed_word(selection, word_phrases, request.word_reader)
+                match, matched_phrase = _find_listed_word(selection, word_phrases, request.word_reader, index=index)
             except DocumentIsolationUnavailable:
                 raise
             except FileObservationError as exc:
                 if str(exc) == "selected_folder_changed":
                     raise
+                if index is not None:
+                    index.forget(selection.file.path.name)
                 skipped += 1
                 continue
             read += 1
@@ -604,6 +635,10 @@ def read_folder_search(request):
     if word_mode:
         summary += (" Word önizlemesindeki paragraflar ve tablo hücreleri arandı; belgenin devamı dahil değil."
                     f" Sınır: {FOLDER_WORD_MAX_FILES} dosya, dosya başına {STRUCTURED_PREVIEW_MAX_BYTES // 1024} KiB.")
+    if index_cleared:
+        summary += " İndeks temizlendi."
+    if index is not None:
+        summary += f" Yerel Word indeksi: {index.eliminated} indeks adayı elendi; eşleşmeler özgün belgeden yeniden doğrulandı."
     if unread_pages:
         summary += f" {unread_pages} okunamayan PDF sayfası."
     if skipped or unread_pages:

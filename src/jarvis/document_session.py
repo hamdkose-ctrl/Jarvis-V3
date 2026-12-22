@@ -105,6 +105,12 @@ def present_selected_document(item, *, desktop, worker, scope, report,
     elif mode == SEARCH_FOLDER_CONTENT:
         kind = CandidateKind.SELECTED_FOLDER
         selection = item.selection
+        if selection.index_mode is not None:
+            if profile is None or request.profile_id != profile.root.name:
+                desktop.folder_search_result(None)
+                return
+            # Only the active, trusted local session supplies the index destination.
+            selection.index_path = profile.data_dir / "document-index.sqlite3"
     elif mode == WATCH_SELECTED_FOLDER:
         kind = CandidateKind.SELECTED_FOLDER
         selection = FolderWatchRead(item.selection, lambda: not desktop.local_effect_allowed())

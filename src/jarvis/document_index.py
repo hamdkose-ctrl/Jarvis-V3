@@ -1,0 +1,111 @@
+"""Opt-in local Word search index. Derived candidates, never evidence or authority."""
+from pathlib import Path
+from stat import S_ISDIR, S_ISREG
+import sqlite3
+
+from .file_documents import FileObservationError, _checked_stat
+from .installed_documents import GUEST_SHA256
+
+
+class WordFolderIndex:
+    """One bounded folder per profile; no document bodies or quotes stored."""
+
+    def __init__(self, path, folder):
+        self.path = Path(path)
+        self.scope = (str(folder.path), str(folder.device), str(folder.inode), GUEST_SHA256)
+        self.db = None
+        self.visited = set()
+        self.eliminated = 0
+
+    def __enter__(self):
+        try:
+            if not self.path.is_absolute() or self.path.name != "document-index.sqlite3":
+                raise FileObservationError("invalid_document_index_path")
+            for parent in reversed(self.path.parents):
+                if not S_ISDIR(_checked_stat(parent).st_mode):
+                    raise FileObservationError("invalid_document_index_path")
+            for suffix in ("", "-journal", "-wal", "-shm"):
+                path = self.path.with_name(self.path.name + suffix)
+                try:
+                    info = _checked_stat(path)
+                except FileNotFoundError:
+                    continue
+                if not S_ISREG(info.st_mode):
+                    raise FileObservationError("invalid_document_index_path")
+            # There is no sync/cloud writer and no WAL. This is a derived index.
+            self.db = sqlite3.connect(self.path, timeout=2.0)
+            self.db.execute("PRAGMA journal_mode=DELETE")
+            self.db.execute("PRAGMA secure_delete=ON")
+            self.db.execute("BEGIN IMMEDIATE")
+            version = self.db.execute("PRAGMA user_version").fetchone()[0]
+            if version not in (0, 1):
+                raise FileObservationError("unsupported_document_index_version")
+            self.db.execute("CREATE TABLE IF NOT EXISTS scope (path TEXT, device TEXT, inode TEXT, reader TEXT)")
+            self.db.execute("CREATE TABLE IF NOT EXISTS files (id INTEGER PRIMARY KEY, name TEXT UNIQUE, digest TEXT)")
+            self.db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS lex USING fts5(body, content='', contentless_delete=1, tokenize='trigram case_sensitive 1')")
+            self.db.execute("INSERT INTO lex(lex, rank) VALUES('secure-delete', 1)")
+            self.db.execute("PRAGMA user_version=1")
+            if self.db.execute("SELECT path,device,inode,reader FROM scope").fetchall() != [self.scope]:
+                self.clear()
+                self.db.execute("INSERT INTO scope VALUES(?,?,?,?)", self.scope)
+            return self
+        except (sqlite3.Error, OSError) as exc:
+            if self.db is not None:
+                self.db.close()
+            raise FileObservationError("document_index_unavailable") from exc
+        except BaseException:
+            if self.db is not None:
+                self.db.close()
+            raise
+
+    def __exit__(self, typ, value, traceback):
+        try:
+            if typ is None:
+                for rowid, name in self.db.execute("SELECT id,name FROM files").fetchall():
+                    if name not in self.visited:
+                        self._delete(rowid)
+                self.db.commit()
+            else:
+                self.db.rollback()
+        except sqlite3.Error as exc:
+            raise FileObservationError("document_index_unavailable") from exc
+        finally:
+            self.db.close()
+
+    def _delete(self, rowid):
+        self.db.execute("DELETE FROM lex WHERE rowid=?", (rowid,))
+        self.db.execute("DELETE FROM files WHERE id=?", (rowid,))
+
+    def forget(self, name):
+        self.visited.discard(name)
+        row = self.db.execute("SELECT id FROM files WHERE name=?", (name,)).fetchone()
+        if row is not None:
+            self._delete(row[0])
+
+    def clear(self):
+        self.db.execute("DELETE FROM lex")
+        self.db.execute("DELETE FROM files")
+        self.db.execute("DELETE FROM scope")
+        self.visited.clear()
+
+    def misses(self, name, digest, phrases):
+        self.visited.add(name)
+        row = self.db.execute("SELECT id,digest FROM files WHERE name=?", (name,)).fetchone()
+        if row is None or row[1] != digest or any(len(term) < 3 for term in phrases):
+            return False
+        # The index cannot authorize a selection. Treat an absent row as uncertain.
+        if self.db.execute("SELECT rowid FROM lex WHERE rowid=?", (row[0],)).fetchone() is None:
+            return False
+        match = " OR ".join('"' + term.replace('"', '""') + '"' for term in phrases)
+        missing = self.db.execute("SELECT rowid FROM lex WHERE lex MATCH ? AND rowid=?",
+                                  (match, row[0])).fetchone() is None
+        self.eliminated += int(missing)
+        return missing
+
+    def remember(self, name, digest, chunks):
+        self.visited.add(name)
+        row = self.db.execute("SELECT id,digest FROM files WHERE name=?", (name,)).fetchone()
+        if row is not None:
+            self._delete(row[0])
+        rowid = self.db.execute("INSERT INTO files(name,digest) VALUES(?,?)", (name,digest)).lastrowid
+        self.db.execute("INSERT INTO lex(rowid,body) VALUES(?,?)", (rowid, "\n".join(chunks)))

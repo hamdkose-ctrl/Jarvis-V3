@@ -42,6 +42,14 @@ def choose_folder_search_options(parent, *, pdf=False, phrases=(), word=False):
             for row, (label, control) in enumerate(zip(labels, self.controls, strict=True)):
                 ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", padx=4, pady=3)
                 control.grid(row=row, column=1, sticky="ew", padx=4, pady=3)
+            self.index = ttk.Combobox(frame, values=("Normal arama", "Yerel Word indeksi kullan", "İndeksi temizle"),
+                                      state="readonly", width=33)
+            self.index.current(0)
+            ttk.Label(frame, text="İndeks (isteğe bağlı)").grid(row=6, column=0, sticky="w", padx=4, pady=3)
+            self.index.grid(row=6, column=1, sticky="ew", padx=4, pady=3)
+            ttk.Label(frame, text="Yalnız son seçilen Word klasörünün arama terimleri yerel profilde saklanır. "
+                                  "İndeks temizleme asıl dosyaları değiştirmez.", wraplength=360).grid(
+                row=7, columnspan=2, sticky="w", padx=4, pady=3)
             self.all_phrases = BooleanVar(master=frame, value=False)
             if has_draft and len(phrases) > 1:
                 ttk.Checkbutton(frame, text="Aşağıdaki önerileri birlikte ara (adayları göster)",
@@ -65,6 +73,14 @@ def choose_folder_search_options(parent, *, pdf=False, phrases=(), word=False):
                 messagebox.showwarning("Aranacak metin", "1 ile 160 karakter arasında bir metin gir.", parent=self)
                 return False
             options = dict(suffix=suffix, modified_from=start or None, modified_to=end or None)
+            mode = self.index.current()
+            if mode == 1:
+                if suffix != ".docx":
+                    messagebox.showwarning("Yerel indeks", "İlk indeksli arama için DOCX dosya türünü seç.", parent=self)
+                    return False
+                options["index_mode"] = "use"
+            elif mode == 2:
+                options["index_mode"] = "clear"
             if self.all_phrases.get():
                 if suffix not in (*DOCUMENT_SEARCH_FORMATS, DOCUMENT_SEARCH_FORMATS) or not 2 <= len(phrases) <= 3:
                     messagebox.showwarning("Arama önerileri", "PDF, DOCX veya ikisini birlikte seç.", parent=self)
