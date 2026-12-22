@@ -1,5 +1,6 @@
 """Rebuild bounded PDF text and strictly ruled grids inside the offline guest."""
 from bisect import bisect_right
+from collections import defaultdict
 from io import BytesIO
 import json
 from math import isfinite
@@ -15,7 +16,7 @@ from jarvis.file_documents import FileObservationError, read_selected_bytes
 from jarvis.structured_documents import StructuredLimits, _office_preflight
 from jarvis.windows_file_effects import observe_read_candidate
 from probe_staging import staging_directory
-from wasm_preview_session import pdf_export_geometry
+from wasm_preview_session import PDF_SEARCH_PAGE_LIMIT, pdf_export_geometry
 from windows_job_probe import run_job
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
@@ -24,10 +25,54 @@ WRITER_BYTES = 1128766
 WRITER_SHA = 'af80b93f11eee01e4bca5b0e26b4762979b10bd4ded30f65d347e32450346035'
 WORD_WRITER = "\nconst fs=require('node:fs'),vm=require('node:vm'),crypto=require('node:crypto');\nif (!process.permission || process.permission.has('net')) throw Error('isolation');\n(async()=>{\n const bytes=fs.readFileSync('docx-writer.umd.cjs');\n if(bytes.length!==1128766||crypto.createHash('sha256').update(bytes).digest('hex')!==process.argv[1])\n    throw Error('writer identity');\n const holder={exports:{}};\n vm.compileFunction(bytes.toString('utf8'),['module','exports','require'])(\n    holder,holder.exports,()=>{throw Error('external imports prohibited')});\n const {Document,Paragraph,PageBreak,Table,TableRow,TableCell,Packer}=holder.exports;\n const blocks=JSON.parse(fs.readFileSync('layout.json','utf8'));\n const children=blocks.map(([kind,value])=>{\n   if(kind==='paragraph') return new Paragraph(value);\n   if(kind==='break') return new Paragraph({children:[new PageBreak()]});\n   if(kind!=='table') throw Error('unknown word block');\n   return new Table({rows:value.map(row=>new TableRow({children:row.map(cell=>\n      new TableCell({children:[new Paragraph(cell)]}))}))});\n });\n const doc=await Packer.toBuffer(new Document({sections:[{children}]}));\n if(!doc.length||doc.length>131072) throw Error('word budget');\n fs.writeFileSync('result.docx',doc,{flag:'wx'});\n})().catch(()=>{process.exitCode=1});\n"
 
-def grid_for_page(page, include_boxes=False):
+def _box_rule(path):
+    points = path["points"]
+    if (len(points) != 5 or [p[0] for p in points] != [2, 0, 0, 0, 0]
+            or points[0][1:3] != points[-1][1:3] or not points[-1][3]):
+        raise ValueError("unrepresented graphics")
+    xs = sorted({p[1] for p in points})
+    ys = sorted({p[2] for p in points})
+    if (len(xs) != 2 or len(ys) != 2
+            or any(a[1] != b[1] and a[2] != b[2] for a, b in zip(points, points[1:]))):
+        raise ValueError("unrepresented graphics")
+    if path["rgba"] == [255, 255, 255, 255]:
+        return None
+    if path["rgba"] != [0, 0, 0, 255]:
+        raise ValueError("unrepresented graphics")
+    width, height = xs[1] - xs[0], ys[1] - ys[0]
+    if 0 < width <= 1.5 < height:
+        return ("v", round(sum(xs)/2, 1), round(ys[0], 1), round(ys[1], 1))
+    if 0 < height <= 1.5 < width:
+        return ("h", round(sum(ys)/2, 1), round(xs[0], 1), round(xs[1], 1))
+    raise ValueError("unrepresented graphics")
+
+
+def _join_rule_segments(segments):
+    tracks = defaultdict(list)
+    for direction, coordinate, start, end in segments:
+        tracks[direction, coordinate].append((start, end))
+    for (direction, coordinate), spans in tracks.items():
+        merged = []
+        for start, end in sorted(spans):
+            if merged and start <= merged[-1][1]:
+                merged[-1] = merged[-1][0], max(end, merged[-1][1])
+            else:
+                merged.append((start, end))
+        for start, end in merged:
+            yield direction, coordinate, start, end
+
+
+def grid_for_page(page, include_boxes=False, *, selected_table=False):
     chars = _glyphs(page)
     segments=[]
     for path in page["objects"]:
+        if selected_table and path["type"] == 2 and path["fill"] and not path["stroke"]:
+            if page.get("guard") != {"unknownGlyphs": 0, "laterWhiteOverlaps": 0}:
+                raise ValueError("unverified table fill")
+            line = _box_rule(path)
+            if line is not None:
+                segments.append(line)
+            continue
         if path["type"]!=2 or path["fill"] or not path["stroke"]:
             raise ValueError("unrepresented graphics")
         prev=first=None
@@ -52,6 +97,8 @@ def grid_for_page(page, include_boxes=False):
             segments.extend(path_lines)
     segments=sorted(set(segments))
     if len(segments)>1200: raise ValueError("path budget")
+    if selected_table:
+        segments = list(_join_rule_segments(segments))
     parent=list(range(len(segments)))
     def root(i):
         while parent[i]!=i:
@@ -65,14 +112,21 @@ def grid_for_page(page, include_boxes=False):
     components={}
     for i,line in enumerate(segments):components.setdefault(root(i),[]).append(line)
     out=[]
+    decorations=[]
     for line_set in components.values():
+        if selected_table and len(line_set) == 1 and line_set[0][0] == "h":
+            decorations.append(line_set[0])
+            continue
         horizontal={y:(x0,x1) for direction,y,x0,x1 in line_set if direction=="h"}
         vertical={x:(y0,y1) for direction,x,y0,y1 in line_set if direction=="v"}
         xs,ys=sorted(vertical),sorted(horizontal)
         if not (3<=len(xs)<=33 and 3<=len(ys)<=101 and len(xs)+len(ys)==len(line_set)):
             raise ValueError("ambiguous grid")
-        if (not all(extent==(xs[0],xs[-1]) for extent in horizontal.values())
-                or not all(extent==(ys[0],ys[-1]) for extent in vertical.values())):
+        limit = 1.0 if selected_table else 0.0
+        def covers(extent, coordinates):
+            return 0 <= coordinates[0] - extent[0] <= limit and 0 <= extent[1] - coordinates[-1] <= limit
+        if (not all(covers(extent,xs) for extent in horizontal.values())
+                or not all(covers(extent,ys) for extent in vertical.values())):
             raise ValueError("broken grid")
         if any(max(left,xs[0]) < min(right,xs[-1]) and max(low,ys[0]) < min(high,ys[-1])
                for (high,left,low,right),_ in out):
@@ -89,10 +143,17 @@ def grid_for_page(page, include_boxes=False):
             if not c.isspace() and not (xs[col]<=left<=right<=xs[col+1] and ys[row]<=bottom<=top<=ys[row+1]):
                 raise ValueError("glyph crosses a table boundary")
             cells[row][col].append((c,left,right,bottom,top,base))
-        result=tuple(tuple(_cell_text(cell) for cell in row) for row in reversed(cells))
+        if selected_table:
+            result=tuple(tuple(_ordered_cell(cell, header=(i == 0)) for cell in row)
+                         for i,row in enumerate(reversed(cells)))
+        else:
+            result=tuple(tuple(_cell_text(cell) for cell in row) for row in reversed(cells))
         if not any(any(row) for row in result):
             raise ValueError("empty ruled grid")
         out.append(((ys[-1],xs[0],ys[0],xs[-1]),result))
+    for _,y,start,end in decorations:
+        if not any(left < start < end < right and low < y < high for (high,left,low,right),_ in out):
+            raise ValueError("unrepresented graphics")
     if len(out)>16: raise ValueError("table count budget")
     ordered=sorted(out,key=lambda q:(-q[0][0],q[0][1]))
     return ordered if include_boxes else [result for _,result in ordered]
@@ -137,8 +198,17 @@ def _cell_text(glyphs):
     return values[0][1] if values else ""
 
 
+def _ordered_cell(glyphs, *, header):
+    baselines = [y for y,_ in _lines(glyphs)]
+    if len(baselines) > 1 and not header:
+        raise ValueError("multiline cell is ambiguous")
+    if any(sum(abs(y-g[5]) <= 1.25 for y in baselines) != 1 for g in glyphs if not g[0].isspace()):
+        raise ValueError("ambiguous baselines")
+    return " ".join("".join(g[0] for g in glyphs if abs(y-g[5]) <= 1.25).strip() for y in baselines)
+
+
 def _table_grid(page,index):
-    grids=grid_for_page(page)
+    grids=grid_for_page(page, selected_table=True)
     if type(index) is not int or not 1<=index<=len(grids):
         raise ValueError("unavailable table")
     return grids[index-1]
@@ -238,7 +308,8 @@ def convert_pdf_export(lab,data,*,table=None):
     selected,index=table if table is not None else (0,0)
     layout=pdf_export_geometry(lab,data,selected)
     total,pages=layout["total"],layout["pages"]
-    if (type(total) is not int or not 1<=total<=(100 if selected else 10) or type(pages) is not list
+    if (type(total) is not int or not max(1,selected)<=total<=(PDF_SEARCH_PAGE_LIMIT if selected else 10)
+            or type(pages) is not list
             or [page["page"] for page in pages]!=([selected] if selected else list(range(1,total+1)))):
         raise ValueError("incomplete PDF layout")
     if selected:

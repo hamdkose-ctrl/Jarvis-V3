@@ -213,7 +213,7 @@ def fixture_input_budget(suffix, coordinates):
     if "pdf_table" in coordinates:
         table = coordinates["pdf_table"]
         if (suffix != ".pdf" or set(coordinates) != {"pdf_table"} or type(table) is not list or len(table) != 2
-                or any(type(value) is not int or not 1 <= value <= limit for value, limit in zip(table, (100, 16)))):
+                or any(type(value) is not int or not 1 <= value <= limit for value, limit in zip(table, (PDF_SEARCH_PAGE_LIMIT, 16)))):
             raise FileObservationError("invalid_sandbox_pdf_table_operation")
         return PDF_PNG_SOURCE_MAX_BYTES
     if "pdf_docx" in coordinates:

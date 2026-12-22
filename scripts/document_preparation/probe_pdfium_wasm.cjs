@@ -301,7 +301,7 @@ if (require.main === module) {
 
 module.exports.geometry = (wasm,input,selected) => withPdf(wasm,input,PDF_SEARCH_INPUT_BUDGET,(e,doc,total) => {
   if (!Number.isSafeInteger(selected) || selected < 0 || selected > total ||
-      total < 1 || total > (selected ? 100 : 10) || e.FPDF_GetSecurityHandlerRevision(doc) !== -1)
+      total < 1 || total > (selected ? 200 : 10) || e.FPDF_GetSecurityHandlerRevision(doc) !== -1)
     throw Error("unsupported_pdf_export_pages");
   const malloc=e.malloc||e._malloc, free=e.free||e._free;
   const ptr=malloc(64); if(!ptr) throw Error("scratch");
@@ -311,6 +311,11 @@ module.exports.geometry = (wasm,input,selected) => withPdf(wasm,input,PDF_SEARCH
       const h=e.FPDF_LoadPage(doc,page);
       if(!h) throw Error("page load");
       try {
+        const objectOrder=new Map(), textLayers=[];
+        const count=e.FPDFPage_CountObjects(h);
+        if(count<0||count>1200) throw Error("object budget");
+        if(selected)
+          for(let z=0;z<count;z++) objectOrder.set(e.FPDFPage_GetObject(h,z),z);
         const text=e.FPDFText_LoadPage(h);
         if(!text) throw Error("no text handle");
         const chars=[];
@@ -325,12 +330,16 @@ module.exports.geometry = (wasm,input,selected) => withPdf(wasm,input,PDF_SEARCH
                 Math.abs(e.FPDFText_GetCharAngle(text,k)) > 0.01)
               throw Error("unsupported glyph orientation");
             const v=new DataView(e.memory.buffer);
-            chars.push([c,...[0,8,16,24,40].map(x=>+v.getFloat64(ptr+x,true).toFixed(3))]);
+            const glyph=[c,...[0,8,16,24,40].map(x=>+v.getFloat64(ptr+x,true).toFixed(3))];
+            chars.push(glyph);
+            if(selected && c.trim()) {
+              const owner=typeof e.FPDFText_GetTextObject==="function" ? e.FPDFText_GetTextObject(text,k) : 0;
+              textLayers.push({box:glyph.slice(1,5),z:objectOrder.get(owner)??null});
+            }
           }
         } finally {e.FPDFText_ClosePage(text);}
-        const objects=[], n=e.FPDFPage_CountObjects(h);
-        if(n<0||n>1200) throw Error("object budget");
-        for(let k=0;k<n;k++) {
+        const objects=[];
+        for(let k=0;k<count;k++) {
           const o=e.FPDFPage_GetObject(h,k), type=e.FPDFPageObj_GetType(o);
           if(type===1) continue;
           if(type!==2) { objects.push({type}); continue; }
@@ -347,9 +356,26 @@ module.exports.geometry = (wasm,input,selected) => withPdf(wasm,input,PDF_SEARCH
                          !!e.FPDFPathSegment_GetClose(seg)]);
           }
           if(!e.FPDFPath_GetDrawMode(o,ptr,ptr+4)) throw Error("draw mode");
-          objects.push({type,fill:v.getInt32(ptr,true),stroke:!!v.getInt32(ptr+4,true),points});
+          const fill=v.getInt32(ptr,true), stroke=!!v.getInt32(ptr+4,true);
+          let rgba=null;
+          if(selected && fill && typeof e.FPDFPageObj_GetFillColor==="function" &&
+             e.FPDFPageObj_GetFillColor(o,ptr,ptr+4,ptr+8,ptr+12))
+            rgba=[0,4,8,12].map(offset=>v.getUint32(ptr+offset,true));
+          objects.push({type,fill,stroke,points,rgba,z:k});
         }
-        pages.push({page:page+1,rot:e.FPDFPage_GetRotation(h),chars,objects});
+        const guard={unknownGlyphs:0, laterWhiteOverlaps:0};
+        for(const text of textLayers) {
+          if(text.z===null) guard.unknownGlyphs++;
+          const [x0,x1,y0,y1]=text.box;
+          for(const obj of objects) {
+            if(!obj.rgba||!obj.rgba.every(n=>n===255)||obj.z<=text.z) continue;
+            const xs=obj.points.map(p=>p[1]),ys=obj.points.map(p=>p[2]);
+            if(Math.max(x0,Math.min(...xs))<Math.min(x1,Math.max(...xs)) &&
+               Math.max(y0,Math.min(...ys))<Math.min(y1,Math.max(...ys)))
+              guard.laterWhiteOverlaps++;
+          }
+        }
+        pages.push({page:page+1,rot:e.FPDFPage_GetRotation(h),chars,objects,guard});
       } finally {e.FPDF_ClosePage(h);}
     }
     return {total,pages};
