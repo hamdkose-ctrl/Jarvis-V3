@@ -12,6 +12,8 @@
 
 ## Aktif kart — 15 Dosya ve belge uzmanı (20 Aralık 2026, yerel aday)
 
+- 22 Aralik, #71 son inceleme: uzun PDF eslesmesi artik ayni belgedeki gecerli kisa alintilari dusurmez; gosterilemeyen alinti ayrica sayilir. Degisen kaynak engeli ve 12 sonuc siniri korunur. 47 belge testi gecti; agsiz Windows Sandbox yapay PDF'de iki kisa alinti korunup bir uzun satir bildirildi, kaynak degismedi. Surumlu kurulum kilavuzu guncellendi. Dusuk donanim ve genel belge ozeti/cevirisi acik; merge yok.
+
 - 22 Aralik, #68/#70 yerel birlesik aday: secili PDF tablosu sayfa 200'e kadar; ayni sayfadaki iki ayri alinti korunur. Yeni belge paketi eski kurulumun yanina gelir, uzerine yazmaz. Sabit pinli paketleme listesi 54'ten 5 wheel'e dusuruldu; guest kaynak ZIP'i 36.777.589 -> 423.531 bayt, kalan girdiler birebir ayni. Agsiz gecici Sandbox: 166. sayfada iki tabloyu Excel'e aktarma ve geri okuma, Word okuma, taranmis PDF OCR, Word/Excel -> PDF ve PDF -> duzenlenebilir Word gecti. Bu disk kazanci; dusuk donanim, RAM ve dagitim kabul kaniti degil. PR'lar ve main degismedi.
 
 - 22 Aralik, #67 sonrasi ayri PDF arama takibi: UFGS 07 92 00'da literal arama sayfa 2/15/17'yi buluyor, tum metin indeksi ise olusturulamiyordu. Mevcut agsiz tek-sayfa okuyucusu kucuk PDF ve sayfa 1-100 icin arama sonucuna baglandi; mevcut tam indeks yedegi ve kaynagin degismesini/yalitimin kaybini reddetme siniri ayni. Gercek Jarvis ekraninda ag/pano kapali 2 GiB Sandbox: arama 22,51 sn soguk, sayfa 17 onizleme 3,77 sn; 10 dakika kosulu ozgun sayfada gorundu, tam indeks cagrisi sifir. Kaynak degismedi, model yok, Sandbox kapandi. Turkceden Ingilizce otomatik terim bulma kabul edilmedi; merge yok.

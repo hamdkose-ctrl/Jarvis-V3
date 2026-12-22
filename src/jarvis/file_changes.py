@@ -478,13 +478,15 @@ def _find_pdf_lines_with_conditions(selection, patterns, read_pages):
     matches = []
     seen = set()
     limited = False
+    omitted_quotes = 0
     for number, page in enumerate(pages, 1):
         for line in page.splitlines():
             if not _contains_required_phrases(line, patterns):
                 continue
             quote = line.strip()
             if not 1 <= len(quote) <= 242 or not quote.isprintable():
-                raise FileObservationError("required_pdf_quote_unavailable")
+                omitted_quotes += 1
+                continue
             key = (number, quote)
             if key in seen:
                 continue
@@ -497,7 +499,7 @@ def _find_pdf_lines_with_conditions(selection, patterns, read_pages):
             break
     if _read_listed_pdf(selection) != raw:
         raise FileObservationError("selection_changed")
-    return tuple(matches), limited
+    return tuple(matches), limited, omitted_quotes
 
 
 def _find_listed_pdf(selection, query, search, *, expected_digest=None, alternatives=(),
@@ -652,6 +654,7 @@ def _read_folder_search(request, *, index=None, index_cleared=False):
                       and not request.alternative_phrases and not request.required_phrase else None)
     candidate_files = []
     pdf_limited = False
+    omitted_pdf_quotes = 0
     for file in files:
         suffix = file.path.suffix.casefold()
         if formats and suffix not in formats:
@@ -681,8 +684,9 @@ def _read_folder_search(request, *, index=None, index_cleared=False):
             pdf_attempted += 1
             try:
                 if required_patterns:
-                    matches, more_matches = _find_pdf_lines_with_conditions(
+                    matches, more_matches, omitted = _find_pdf_lines_with_conditions(
                         selection, required_patterns, request.pdf_index_read)
+                    omitted_pdf_quotes += omitted
                     unsearched = 0
                 else:
                     matches, unsearched, pages, digest, matched_phrase, more_matches = _find_listed_pdf(
@@ -778,6 +782,8 @@ def _read_folder_search(request, *, index=None, index_cleared=False):
     if select_folder_preview(request.folder.path) != request.folder:
         raise FileObservationError("selected_folder_changed")
     hit_label = "aday dosya" if request.alternative_phrases else "eşleşen dosya"
+    if omitted_pdf_quotes and not request.alternative_phrases:
+        hit_label = "alıntısı gösterilen eşleşen dosya"
     summary = f"{exact_count} {hit_label}, {read} okunan dosya, {skipped} atlanan öğe."
     if request.alternative_phrases:
         summary += " Seçili ifadeler birlikte arandı. Adaylar kaynak alıntısıyla gösterilir; hiçbir dosya seçilmedi."
@@ -812,6 +818,8 @@ def _read_folder_search(request, *, index=None, index_cleared=False):
             summary += f" Yerel Word indeksi: {index.eliminated} indeks adayı elendi; eşleşmeler özgün belgeden yeniden doğrulandı."
     if pdf_limited:
         summary += " PDF sonuç sınırına ulaşıldı; daha dar bir ifadeyle tekrar arayabilirsiniz."
+    if omitted_pdf_quotes:
+        summary += f" {omitted_pdf_quotes} PDF eşleşmesi alıntı sınırı nedeniyle gösterilmedi."
     if unread_pages:
         summary += f" {unread_pages} okunamayan PDF sayfası."
     if skipped or unread_pages:

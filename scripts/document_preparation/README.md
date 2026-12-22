@@ -345,10 +345,17 @@ and text alongside a table are refused rather than estimated.
 
 ### Optional Office PDF conversion
 
-In a separately provisioned test profile, standard desktop startup checks
-`documents/bridge.zip` and `documents/guest` against the fixed reviewed
-`14c4623` artifacts. An optional `documents/writer-engine.zip` enables
-Office-to-PDF only after its identity and local runtime files are verified.
+The explicit installer stages the verified bridge and guest into
+`documents-<package-id>` inside the selected Jarvis profile. The application
+derives the slot ID from its fixed bridge and guest pins; the old `documents`
+folder is left intact. A missing current slot may use the old reader only if
+it matches the current pins; a damaged current slot does not trigger a
+reader fallback.
+
+The optional `writer-engine.zip` lives in the current slot. If absent there,
+the previously staged `documents/writer-engine.zip` can still be used. In
+either location the archive and local runtime files must match their pins.
+A mismatched current archive does not trigger an Office fallback.
 A missing or mismatched Office archive does not disable the other readers.
 The developer runner can also take `office_archive=Path(...)` explicitly.
 
