@@ -425,6 +425,48 @@ def sandbox_fixture_transport(cli, sandbox_id, inbox, outbox):
     return decode
 
 
+def protected_selected_decode(node, assets, *, profile, staging):
+    """Adapt only one selected page, Word body or Excel cell to the pinned worker."""
+    from wasm_preview_session import DOCX_LOCATION, _preview_rows
+
+    if not profile or staging is None:
+        raise DocumentIsolationUnavailable("selected_preview_isolation_required")
+
+    def decode(suffix, data, coordinates, location):
+        if type(data) is not bytes or not 1 <= len(data) <= INPUT_LIMIT:
+            raise FileObservationError("invalid_preview_input")
+        if suffix == ".pdf":
+            target = coordinates.get("page")
+        elif suffix == ".xlsx":
+            target = location
+        elif suffix == ".docx":
+            target = None
+        else:
+            raise FileObservationError("unsupported_preview_format")
+        if request_target(suffix, target) != (coordinates, location):
+            raise FileObservationError("preview_source_mismatch")
+        if suffix == ".pdf":
+            selectors = (str(target),)
+        elif suffix == ".xlsx":
+            selectors = (coordinates["sheet"], *map(str, coordinates["range"]))
+        else:
+            selectors = ()
+        rows, flags = _preview_rows(node, assets, suffix[1:], data, selectors,
+                                    appcontainer_profile=profile, approved_root=staging)
+        if flags == ["pdf_selected_page_no_text"] and suffix == ".pdf":
+            raise FileObservationError("pdf_preview_text_unavailable")
+        expected_flags = ["docx_body_paragraphs_and_tables_only"] if suffix == ".docx" else []
+        if flags != expected_flags or not rows or (location is not None and len(rows) != 1):
+            raise FileObservationError("preview_source_mismatch")
+        kinds = {"text", "number", "boolean"} if suffix == ".xlsx" else {"text"}
+        if any(row["kind"] not in kinds or (row["location"] != location if location is not None
+                                            else not DOCX_LOCATION.fullmatch(row["location"])) for row in rows):
+            raise FileObservationError("preview_source_mismatch")
+        return tuple(SourceValue(**row) for row in rows)
+
+    return decode
+
+
 def fixture_preview(choose_target, decode, *, selected_decode=None):
     """Keep the selected read distinct from OCR, indexing and conversion."""
     read_selected = decode if selected_decode is None else selected_decode
