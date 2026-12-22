@@ -66,10 +66,20 @@ def _verified_component(path, expected, maximum, *, exact_size=None):
         return False
 
 
-def _optional_office(slot):
+def _optional_office(slot, fallback=None):
     # Pin and limits come from the already verified bridge, never from the profile.
     office = import_module("office_pdf_component")
     path = slot / office.ARCHIVE
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        try:
+            if fallback is not None and _plain(fallback, S_ISDIR):
+                path = fallback / office.ARCHIVE
+        except OSError:
+            return {}
+    except OSError:
+        return {}
     if not _verified_component(path, office.ARCHIVE_PIN, office.ARCHIVE_SIZE, exact_size=office.ARCHIVE_SIZE):
         return {}
     if office.RUNTIME:
@@ -115,7 +125,7 @@ def _loaded_bridge(files, directory):
             sys.modules.pop(name, None)
 
 
-def installed_document_runner(slot):
+def installed_document_runner(slot, *, office_fallback=None):
     """Return the installed bridge only when its exact trusted archive is present."""
     bridge = _verified_bridge(slot)
     if bridge is None:
@@ -130,11 +140,31 @@ def installed_document_runner(slot):
             with _loaded_bridge(files, directory) as module_names:
                 runner = import_module("run_document_desktop").document_desktop(
                     cli, slot / "guest", expected_digest=GUEST_SHA256, editable_pdf=True,
-                    **(_optional_office(slot) if "office_pdf_component" in module_names else {}),
+                    **(_optional_office(slot, office_fallback) if "office_pdf_component" in module_names else {}),
                 )
                 return runner(root, session)
 
     return run
+
+
+def document_package_slot(profile_root):
+    # The application, not profile state, selects the exact compatible slot.
+    version = sha256(bytes.fromhex(BRIDGE_SHA256 + GUEST_SHA256)).hexdigest()
+    return profile_root / f"documents-{version[:24]}"
+
+
+def profile_document_runner(profile_root):
+    current = document_package_slot(profile_root)
+    legacy = profile_root / "documents"
+    try:
+        current.lstat()
+    except FileNotFoundError:
+        # A legacy package is used only if its pins match this application.
+        return installed_document_runner(legacy)
+    except OSError:
+        return None
+    # Never fall back to another reader when an installed slot is damaged.
+    return installed_document_runner(current, office_fallback=legacy)
 
 
 def install_document_package(source, destination):
@@ -175,7 +205,7 @@ def main():
     parser.add_argument("package", type=Path, help="bridge.zip ve guest klasörü bulunan hazır paket dizini")
     args = parser.parse_args()
     try:
-        install_document_package(args.package.absolute(), development_profile().root / "documents")
+        install_document_package(args.package.absolute(), document_package_slot(development_profile().root))
     except (OSError, RuntimeError, ValueError) as exc:
         messages = {
             "sandbox_unavailable": "Bu Windows'ta Jarvis'in gerektirdiği Windows Sandbox komutu yok. Temel Jarvis işlevleri değişmedi.",

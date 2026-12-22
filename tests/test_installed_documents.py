@@ -67,12 +67,41 @@ RUNTIME = {}
                   patch.object(runtime, "_sandbox_cli", return_value=host / "wsb.exe")):
                 ordinary = installed_document_runner(host)(None, None)
                 self.assertEqual(ordinary, {"expected_digest": runtime.GUEST_SHA256, "editable_pdf": True})
+                legacy = host.parent / "legacy"
+                legacy.mkdir()
+                legacy_archive = legacy / "writer-engine.zip"
+                legacy_archive.write_bytes(b"office")
+                self.assertEqual(installed_document_runner(host, office_fallback=legacy)(None, None),
+                                 dict(ordinary, office_archive=legacy_archive))
                 archive = host / "writer-engine.zip"
                 archive.write_bytes(b"unsafe")
                 self.assertEqual(installed_document_runner(host)(None, None), ordinary)
+                self.assertEqual(installed_document_runner(host, office_fallback=legacy)(None, None), ordinary)
                 archive.write_bytes(b"office")
                 self.assertEqual(installed_document_runner(host)(None, None),
                                  dict(ordinary, office_archive=archive))
+
+    def test_current_package_has_versioned_slot_without_renaming_legacy(self):
+        from jarvis import installed_documents as runtime
+
+        with TemporaryDirectory() as scratch:
+            root = Path(scratch).resolve()
+            legacy = root / "documents"
+            legacy.mkdir()
+            (legacy / "keep").write_bytes(b"old pilot")
+            current = runtime.document_package_slot(root)
+            self.assertNotEqual(current, legacy)
+            self.assertEqual(current.parent, root)
+            with patch.object(runtime, "GUEST_SHA256", "f" * 64):
+                self.assertNotEqual(runtime.document_package_slot(root), current)
+            with patch.object(runtime, "installed_document_runner", return_value=None) as runner:
+                self.assertIsNone(runtime.profile_document_runner(root))
+                runner.assert_called_once_with(legacy)
+                runner.reset_mock()
+                current.mkdir()
+                self.assertIsNone(runtime.profile_document_runner(root))
+                runner.assert_called_once_with(current, office_fallback=legacy)
+            self.assertEqual((legacy / "keep").read_bytes(), b"old pilot")
 
     def test_explicit_package_install_is_atomic_and_never_overwrites(self):
         from jarvis import installed_documents as runtime
