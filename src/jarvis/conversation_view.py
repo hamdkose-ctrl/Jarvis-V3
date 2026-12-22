@@ -338,7 +338,7 @@ class ConversationView:
                  structured_file_suffixes: tuple[str, ...] = (), structured_export: bool = False,
                  worksheet_csv_export: bool = False, pdf_png_export: bool = False,
                  image_pdf_export: bool = False, office_pdf_suffixes: tuple[str, ...] = (), pdf_table_export: bool = False,
-                 pdf_docx_export: bool = False, search_selected_pdf=None, summarize_document=None,
+                 pdf_docx_export: bool = False, search_selected_pdf=None, search_pdf_passages=None, summarize_document=None,
                  read_pdf_text_range=None,
                  full_search_selected_pdf=None, stop_full_pdf_search=None,
                  list_selected_folder: Callable[[str], bool] | None = None,
@@ -414,7 +414,7 @@ class ConversationView:
                 or preview_last_output is not None or attach_text_file is not None or csv_report is not None
                 or csv_save is not None or select_rename_file is not None
                 or csv_compare is not None or csv_combine is not None or workbook_compare is not None
-                or compare_revisions is not None
+                or compare_revisions is not None or search_pdf_passages is not None
                 or (select_document_export is not None and save_document_export is not None)):
             documents = ttk.Frame(self.frame)
             documents.grid(row=8, column=0, sticky="w", pady=(6, 0))
@@ -578,7 +578,52 @@ class ConversationView:
                 self.workbook_draft_button = ttk.Button(documents, text="Excel filtre taslağı", command=ask_workbook_draft)
                 self.workbook_draft_button.pack(side="left", padx=(0, 6))
                 self.workbook_draft_button.state(["disabled"])
-        self.pdf_search = self.pdf_full_search = self.pdf_full_stop = None
+        self.pdf_search = self.pdf_full_search = self.pdf_full_stop = self.pdf_passage_search = None
+        if search_pdf_passages is not None:
+            from tkinter import filedialog, simpledialog, messagebox
+
+            def choose_pdf_passages():
+                path = filedialog.askopenfilename(parent=self.frame, title="Aranacak metinli PDF'yi se\u00e7",
+                                                  filetypes=[("PDF", "*.pdf")])
+                if not path:
+                    return
+                draft = self._text_query_draft
+
+                class PassageOptions(simpledialog.Dialog):
+                    def body(dialog, frame):
+                        labels = ("\u0130ngilizce arama ifadesi", "\u0130kinci ifade (iste\u011fe ba\u011fl\u0131)",
+                                  "Birebir aranacak kod (iste\u011fe ba\u011fl\u0131)")
+                        entries = []
+                        for line, label in enumerate(labels):
+                            ttk.Label(frame, text=label).grid(row=line, column=0, sticky="w", padx=4, pady=3)
+                            entry = ttk.Entry(frame, width=36)
+                            entry.grid(row=line, column=1, sticky="ew", padx=4)
+                            if line < 2 and line < len(draft):
+                                entry.insert(0, draft[line])
+                            entries.append(entry)
+                        dialog.entries = entries
+                        return entries[0]
+
+                    def validate(dialog):
+                        first, second, code = (entry.get().strip() for entry in dialog.entries)
+                        if (not first or any(len(t) > 100 or (t and not t.isprintable()) for t in (first, second))
+                                or (code and (len(code) > 40 or not code.isascii() or not any(c.isdigit() for c in code)
+                                              or any(not (c.isalnum() or c in "-./") for c in code)))):
+                            messagebox.showwarning("PDF aday aramas\u0131", "K\u0131sa ifade ve varsa ge\u00e7erli belge kodu yaz.",
+                                                   parent=dialog)
+                            return False
+                        return True
+
+                    def apply(dialog):
+                        first, second, code = (entry.get().strip() for entry in dialog.entries)
+                        dialog.result = (tuple(t for t in (first, second) if t), (code,) if code else ())
+
+                chosen = PassageOptions(self.frame, "PDF aday aramas\u0131 (yerel)").result
+                if chosen is not None and search_pdf_passages(path, chosen[0], required=chosen[1]) and draft:
+                    self.offer_text_query_draft(None)
+
+            self.pdf_passage_search = ttk.Button(documents, text="PDF aday ara", command=choose_pdf_passages, state="disabled")
+            self.pdf_passage_search.pack(side="left", padx=(0, 6))
         if search_selected_pdf is not None and read_selected_file is not None:
             from tkinter import simpledialog
 
@@ -924,7 +969,7 @@ class ConversationView:
             self.inventory_count = ttk.Label(search_inventory)
             self.inventory_count.pack(side="left")
             self.inventory_query.trace_add("write", lambda *_: self._filter_inventory())
-        self.content_search = self.text_query_draft_button = None
+        self.content_search = self.text_query_draft_button = self.english_pdf_draft_button = None
         self._text_query_draft = ()
         if search_folder_content is not None and self.selected_folder is not None:
             def choose_content_search():
@@ -945,22 +990,30 @@ class ConversationView:
             if (folder_pdf_search or folder_word_search) and draft_text_query is not None:
                 from tkinter import messagebox, simpledialog
 
-                def ask_document_draft():
+                def ask_document_draft(*, english_passages=False):
                     text = simpledialog.askstring(
                         "Belge arama s\u00f6z\u00fc \u00f6ner (Gemini)",
                         "Yaln\u0131zca buraya yazd\u0131\u011f\u0131n soru Gemini\u2019ye g\u00f6nderilir. "
                         "Klas\u00f6r ve belge g\u00f6nderilmez. \u00d6zel bilgi yazma.",
                         parent=self.frame)
                     if text and text.strip():
-                        if draft_text_query(text):
+                        options = {"english_passages": True} if english_passages else {}
+                        if draft_text_query(text, **options):
                             self.offer_text_query_draft(None)
                         else:
                             messagebox.showwarning("Belge arama s\u00f6z\u00fc", "K\u0131sa ve gizli bilgi i\u00e7ermeyen bir soru yaz.",
                                                    parent=self.frame)
 
+                draft_controls = ttk.Frame(self.frame)
+                draft_controls.grid(row=11, column=0, sticky="w", pady=(4, 0))
                 self.text_query_draft_button = ttk.Button(
-                    self.frame, text="Belge arama s\u00f6z\u00fc \u00f6ner (Gemini)", command=ask_document_draft, state="disabled")
-                self.text_query_draft_button.grid(row=11, column=0, sticky="w", pady=(4, 0))
+                    draft_controls, text="Belge arama s\u00f6z\u00fc \u00f6ner (Gemini)", command=ask_document_draft, state="disabled")
+                self.text_query_draft_button.pack(side="left", padx=(0, 6))
+                if search_pdf_passages is not None:
+                    self.english_pdf_draft_button = ttk.Button(
+                        draft_controls, text="\u0130ngilizce PDF arama tasla\u011f\u0131 (Gemini)", state="disabled",
+                        command=lambda: ask_document_draft(english_passages=True))
+                    self.english_pdf_draft_button.pack(side="left")
         self._inventory_names = ()
         self._inventory_supported = ()
         self._inventory_rows = ()
@@ -1217,6 +1270,10 @@ class ConversationView:
             self.workbook_draft_button.state(availability)
         if self.text_query_draft_button is not None:
             self.text_query_draft_button.state(availability)
+        if self.pdf_passage_search is not None:
+            self.pdf_passage_search.state(availability)
+        if self.english_pdf_draft_button is not None:
+            self.english_pdf_draft_button.state(availability)
         if self.pdf_search is not None:
             self.pdf_search.state(availability)
         if self.pdf_full_search is not None:

@@ -12,7 +12,7 @@ from .document_analysis import CitedValue
 from .document_versions import coordinate_index
 from .file_changes import FolderIdentity, ListedFile, PdfMatch, observe_folder
 from .file_documents import (DocumentRead, FileObservationError, PDF_OCR_SUMMARY_BYTES, SelectedFile,
-                             SourceValue, checked_pdf_index_pages, local_search_key, read_selected_bytes)
+                             SelectedPdfSearch, SourceValue, checked_pdf_index_pages, local_search_key, read_selected_bytes, select_file)
 from .provider import (MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage,
                        ModelRoute, OutputMode, ProviderError)
 from .request import RequestSource
@@ -294,10 +294,20 @@ _DOCUMENT_QUERY_DRAFT_SYSTEM = (
 )
 
 
-async def draft_document_search_phrases(hub, profile, route, request, text):
+_PDF_PASSAGE_QUERY_SYSTEM = (
+    "Translate the Turkish search question into short professional English for retrieval in an English construction "
+    "specification. Use technical terms, preserve conditions, exceptions, negations and explicit identifiers. "
+    "Do not answer or invent values, pages or filenames. Return a concise English query and an alternate technical "
+    "reformulation, each at most 90 characters. For an unclear subject return an empty array. "
+    'Return only JSON {"phrases":["search query","reformulation"]}.'
+)
+
+
+async def draft_document_search_phrases(hub, profile, route, request, text, *, english_passages=False):
     try:
+        system = _PDF_PASSAGE_QUERY_SYSTEM if english_passages else _DOCUMENT_QUERY_DRAFT_SYSTEM
         parsed = await _explicit_query_draft(hub, profile, route, request, text,
-                                            action="document.text_query_draft", system=_DOCUMENT_QUERY_DRAFT_SYSTEM)
+                                            action="document.text_query_draft", system=system)
         if type(parsed) is not dict or parsed.keys() != {"phrases"}:
             return None
         raw = parsed["phrases"]
@@ -402,3 +412,18 @@ def find_pdf_passages(source, phrases, *, read_pages, required=()):
         if len(candidates) == 3:
             break
     return tuple(candidates)
+
+
+def select_pdf_passage_search(path, phrases, *, read_pages, required=()):
+    if type(phrases) is not tuple or not phrases:
+        raise FileObservationError("invalid_pdf_passage_search")
+
+    def candidates(source, _query):
+        hits = find_pdf_passages(source, phrases, required=required, read_pages=read_pages)
+        if not hits:
+            return ("Zorunlu kodu i\u00e7eren aday bulunamad\u0131." if required
+                    else "PDF metin katman\u0131nda kaynakl\u0131 aday bulunamad\u0131.")
+        return "\n".join(("PDF metin katman\u0131ndan adaylar; kesin cevap de\u011fil.",
+                          *(f"Sayfa {hit.match.page}: {hit.match.quote}" for hit in hits)))
+
+    return SelectedPdfSearch(select_file(path), phrases[0], candidates)

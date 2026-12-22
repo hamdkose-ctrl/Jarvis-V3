@@ -16,6 +16,7 @@ from .file_changes import (FOLDER_PREVIEW_MAX_ENTRIES, FolderContentSearch, Fold
 from .file_documents import (FileObservationError, LocalStructuredPreview, SelectedFile, SelectedPdfSearch, SelectedSummaryPreview,
                              select_text_preview)
 from .file_changes import ContentIdentity
+from .document_discovery import select_pdf_passage_search
 from .document_conversion import (OFFICE_PDF_SUFFIXES, DocumentExportSelection, SelectedImagePdf,
                                   SelectedOfficePdf, SelectedPdfDocx, SelectedPdfPng, SelectedPdfTableXlsx, SelectedWorkbookCsv, bind_export_destination,
                                   export_suffix, select_image_pdf, select_office_pdf, select_pdf_docx, select_pdf_png,
@@ -68,6 +69,7 @@ class DesktopCalculatorRead:
 class DesktopDocumentDraft:
     request: Request
     text: str = field(repr=False)
+    english_passages: bool = False
 
 
 @dataclass(frozen=True)
@@ -385,6 +387,13 @@ class DesktopSession:
             return False
         return self._submit_document_read(path, READ_SELECTED_TEXT, lambda chosen: reader.select_pdf(chosen, query))
 
+    def _submit_pdf_passages(self, path, phrases, *, required=()):
+        read_pages = getattr(self._structured_preview, "pdf_folder_index", None)
+        if not callable(read_pages):
+            return False
+        return self._submit_document_read(path, READ_SELECTED_TEXT, lambda chosen: select_pdf_passage_search(
+            chosen, phrases, required=required, read_pages=read_pages))
+
     def _submit_pdf_full_search(self, path, query, *, use_index=False):
         reader = self._structured_preview
         if (self._pdf_scan_stop is not None or reader is None or reader.pdf_full_search is None
@@ -499,14 +508,14 @@ class DesktopSession:
         return self._submit_control("document.workbook_filter_draft",
                                     lambda request: DesktopDocumentDraft(request, text.strip()))
 
-    def _submit_text_query_draft(self, text):
+    def _submit_text_query_draft(self, text, *, english_passages=False):
         reader = self._structured_preview
         if (not (callable(getattr(reader, "pdf_folder_search", None))
                  or (reader is not None and reader.supports("document.docx"))) or type(text) is not str
                 or not 1 <= len(text.strip()) <= 500 or not text.isprintable() or contains_secret(text)):
             return False
         return self._submit_control("document.text_query_draft",
-                                    lambda request: DesktopDocumentDraft(request, text.strip()))
+                                    lambda request: DesktopDocumentDraft(request, text.strip(), english_passages))
 
     def text_query_draft_result(self, draft):
         self._events.put(("text_query_draft_result", draft))
@@ -914,6 +923,8 @@ class DesktopSession:
                                     any(suffix in (".pdf", ".docx") for suffix in suffixes) else None),
                 read_pdf_text_range=(self._submit_pdf_text_range if callable(getattr(reader, "pdf_folder_index", None))
                                      and ".pdf" in suffixes else None),
+                search_pdf_passages=(self._submit_pdf_passages if callable(getattr(reader, "pdf_folder_index", None))
+                                     and ".pdf" in suffixes else None),
                 search_selected_pdf=(self._submit_pdf_search if reader is not None and reader.pdf_search is not None
                                      and '.pdf' in suffixes else None),
                 full_search_selected_pdf=(self._submit_pdf_full_search if reader is not None and
@@ -1004,7 +1015,7 @@ class DesktopSession:
                 self.view.offer_text_query_draft(value)
                 if value:
                     self._messages.append(Message(Speaker.JARVIS, "Arama s\u00f6z\u00fc \u00f6nerileri: " + " / ".join(value)))
-                    self._status = "Dosya i\u00e7eri\u011fi ara veya Kaynakl\u0131 \u00f6zet ile bir \u00f6neriyi se\u00e7. Belge hen\u00fcz a\u00e7\u0131lmad\u0131."
+                    self._status = "Bir \u00f6neriyi belge aramas\u0131 veya PDF aday aramas\u0131nda kullanabilirsin. Belge hen\u00fcz a\u00e7\u0131lmad\u0131."
                 else:
                     self._status = "\u00d6neri al\u0131namad\u0131. Dosya i\u00e7eri\u011fi ara ile metni elle girebilirsin."
         elif code == "workbook_draft_result":

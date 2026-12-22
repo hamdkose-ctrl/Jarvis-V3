@@ -47,3 +47,28 @@ class PdfPassageCandidatesTests(TestCase):
         for item in found:
             self.assertEqual(item.match.quote, " ".join(pages[item.match.page - 1].split()))
             self.assertIn("Do not remove", item.match.quote)
+
+
+    def test_desktop_applies_local_passages_via_existing_selected_read(self):
+        from unittest.mock import Mock, patch
+        from jarvis.desktop_session import DesktopSession
+        from jarvis.file_documents import LocalStructuredPreview, SelectedPdfSearch
+        from jarvis.windows_worker import READ_SELECTED_TEXT
+
+        desktop = DesktopSession(Mock(), structured_preview=LocalStructuredPreview(
+            decode=Mock(), pdf_folder_index=lambda _: ("Inspect pressure gauge on ZXQ-410.",)))
+        submitted = []
+        def submit(path, operation, observe):
+            self.assertEqual(operation, READ_SELECTED_TEXT)
+            item = observe(path)
+            self.assertIs(type(item), SelectedPdfSearch)
+            submitted.append(item.read())
+            return True
+        with patch.object(desktop, "_submit_document_read", side_effect=submit):
+            self.assertTrue(desktop._submit_pdf_passages(self.path, ("pressure gauge",), required=("ZXQ-410",)))
+            self.assertTrue(desktop._submit_pdf_passages(self.path, ("pressure gauge",), required=("ZXQ-411",)))
+        self.assertIn("Sayfa 1", submitted[0])
+        self.assertIn("Inspect pressure gauge on ZXQ-410.", submitted[0])
+        self.assertIn("kesin", submitted[0].lower())
+        self.assertNotIn("Inspect pressure gauge", submitted[1])
+        self.assertIn("bulunamad", submitted[1])
