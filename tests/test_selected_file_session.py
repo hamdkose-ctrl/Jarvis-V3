@@ -287,6 +287,11 @@ class SelectedFileSessionTests(unittest.TestCase):
             self.assertIn("Kısmi", output)
             self.assertNotIn("b.xlsx", output)
             self.assertNotIn("161", output)
+            self.assertIn('Energy!A2: "Şubat"', output)
+            self.assertIn('Energy!B2: "Bursa"', output)
+            self.assertIn('Energy!C2: "Gerçek"', output)
+            self.assertIn('Energy!D2: "kWh"', output)
+            self.assertIn("Birden fazla aday", output)
 
 
     @unittest.skipUnless(sys.platform == "win32", "real Windows desktop route")

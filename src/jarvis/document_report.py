@@ -274,6 +274,7 @@ def _exact_cell_value_key(value):
 
 def _filtered_workbook_rows(reads, row_filter):
     matches, failures, limits = [], [], []
+    evidence = {}
     keys = tuple(local_search_key(name) for name, _ in row_filter.conditions)
     wanted = tuple(_exact_cell_value_key(value) for _, value in row_filter.conditions)
     output_key = local_search_key(row_filter.result_column)
@@ -309,10 +310,20 @@ def _filtered_workbook_rows(reads, row_filter):
                     uncertain = True
                     continue
                 matches.append(CitedValue(doc.source, doc.digest, result))
+                evidence[doc.source, result.location] = tuple(terms)
         limits.extend((doc.source, limitation) for limitation in doc.limitations)
         if uncertain:
             limits.append((doc.source, "row_filter_evidence_missing"))
-    return SearchReport(tuple(matches), tuple(failures), tuple(limits))
+    return SearchReport(tuple(matches), tuple(failures), tuple(limits)), evidence
+
+
+def _workbook_cell_location(location):
+    parts = location.split(":", 2)
+    if len(parts) == 3 and parts[0] == "sheet" and parts[1].isdigit():
+        sheet, sep, cell = parts[2].rpartition(":")
+        if sep:
+            return f"{sheet}!{cell}"
+    return location
 
 
 @dataclass(frozen=True, slots=True)
@@ -381,8 +392,10 @@ class SelectedWorkbookSearch:
                 sealed.append(DocumentRead(doc.source, doc.digest, values, doc.limitations))
         if self.folder is not None and select_folder_preview(self.folder.path) != self.folder:
             raise FileObservationError("selected_folder_changed")
-        report = (_filtered_workbook_rows(sealed, self.row_filter) if self.row_filter is not None
-                  else literal_matches(sealed, self.query))
+        if self.row_filter is None:
+            report, evidence = literal_matches(sealed, self.query), {}
+        else:
+            report, evidence = _filtered_workbook_rows(sealed, self.row_filter)
         lines = [title, "Durum: Tam" if report.complete and not skipped else
                  "Durum: Kısmi; bazı kaynaklar veya kanıtlar eksik."]
         if index is not None:
@@ -407,23 +420,24 @@ class SelectedWorkbookSearch:
             lines.append(f"{len(by_source)} dosyada eşleşme; hiçbir dosya otomatik seçilmedi.")
         else:
             lines.append("Doğrulanmış eşleşme yok.")
+        if self.row_filter is not None and len(report.matches) > 1:
+            lines.append("Birden fazla aday ayn\u0131 \u015fartlar\u0131 kar\u015f\u0131l\u0131yor; tek sonu\u00e7 kesinle\u015fmedi.")
         # Show each source's first matching cell before spending the budget on
         # more matches from one file. Source order remains deterministic.
         balanced = (item for group in zip_longest(*by_source.values()) for item in group if item is not None)
         displayed = 0
         for item in islice(balanced, 12):
-            loc = item.value.location
-            parts = loc.split(":", 2)
-            if len(parts) == 3 and parts[0] == "sheet" and parts[1].isdigit():
-                sheet, sep, cell = parts[2].rpartition(":")
-                if sep:
-                    loc = sheet + "!" + cell
+            loc = _workbook_cell_location(item.value.location)
             if self.row_filter is not None:
                 original = item.value.text
                 excerpt = original[:250] + ("…" if len(original) > 250 else "")
             else:
                 excerpt = _literal_match_excerpt(item.value.text, self.query)
             row = f"{labels[item.source]} · {loc}: {excerpt}"
+            if self.row_filter is not None:
+                values = evidence[item.source, item.value.location]
+                proof = "; ".join(f'{_workbook_cell_location(cell.location)}: "{cell.text}"' for cell in values)
+                row += " | Ayn\u0131 sat\u0131rdaki kan\u0131t: " + proof
             notice = f"{len(report.matches)} eşleşmeden {displayed + 1} tanesi gösteriliyor."
             if not valid_text_preview("\n".join((*lines, row, notice))):
                 break
