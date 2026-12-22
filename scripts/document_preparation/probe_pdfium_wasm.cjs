@@ -80,6 +80,8 @@ function readPage(e, doc, page, maxChars) {
         if (count < 0 || count > maxChars) return null;
         return Array.from({length: count}, (_, index) => {
             const code = e.FPDFText_GetUnicode(textHandle, index);
+            // PDF text can use Unicode information separators as layout breaks.
+            if (code >= 0x1c && code <= 0x1f) return ' ';
             // PDFium substitutes U+0002 for a hyphen at a line break.
             return code === 2 && e.FPDFText_IsHyphen(textHandle, index) === 1
                 ? '-' : String.fromCodePoint(code);
@@ -299,6 +301,15 @@ if (require.main === module) {
         indexPdfText(bytes, wrapped).rows[0].text !== expected ||
         searchPdfText(bytes, wrapped, 'water-proof').matches[0]?.text !== expected)
         throw Error('wrapped_hyphen_source_mismatch');
+    const glyphs = 'one\x1ctwo\x1dthree\x1efour\x1ffive\x01';
+    const fakeTextApi = {
+        FPDF_LoadPage: () => 1, FPDFText_LoadPage: () => 1,
+        FPDFText_CountChars: () => glyphs.length,
+        FPDFText_GetUnicode: (_, index) => glyphs.charCodeAt(index),
+        FPDFText_ClosePage() {}, FPDF_ClosePage() {}
+    };
+    if (readPage(fakeTextApi, 1, 1, 80) !== 'one two three four five\x01')
+        throw Error('pdf_information_separator_mismatch');
     let malformedRejected = false;
     try {
         readPdfPage(bytes, Buffer.from('not a PDF'), 1);
