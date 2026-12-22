@@ -75,8 +75,8 @@ def choose_folder_search_options(parent, *, pdf=False, phrases=(), word=False):
             options = dict(suffix=suffix, modified_from=start or None, modified_to=end or None)
             mode = self.index.current()
             if mode == 1:
-                if suffix not in (".docx", ".pdf"):
-                    messagebox.showwarning("Yerel indeks", "İndeksli arama için PDF veya DOCX dosya türünü seç.", parent=self)
+                if suffix not in (*DOCUMENT_SEARCH_FORMATS, DOCUMENT_SEARCH_FORMATS):
+                    messagebox.showwarning("Yerel indeks", "İndeksli arama için PDF, DOCX veya ikisini birlikte seç.", parent=self)
                     return False
                 options["index_mode"] = "use"
             elif mode == 2:

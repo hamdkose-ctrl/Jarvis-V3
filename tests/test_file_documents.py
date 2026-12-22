@@ -111,6 +111,62 @@ class FileDocumentTests(unittest.TestCase):
         self.assertEqual({r.file.path for r in rows}, {first, second})
         self.assertEqual(set(indexed), {b"paint changed", b"scan"})
 
+    def test_mixed_format_index_reuses_verified_word_and_pdf_candidates(self):
+        from jarvis.file_changes import DOCUMENT_SEARCH_FORMATS, read_folder_search, select_folder_search
+        from jarvis.file_documents import LocalStructuredPreview, SourceValue, PdfTextMatches
+
+        folder = self.root / "mixed"
+        folder.mkdir()
+        pdf, word = folder / "a.pdf", folder / "a.docx"
+        pdf.write_bytes(b"pressure test")
+        word.write_bytes(b"electricity consumption")
+        index = self.root / "document-index.sqlite3"
+        calls = []
+
+        class Reader(LocalStructuredPreview):
+            def supports(self, path):
+                return path.suffix == ".docx"
+
+        def decode(suffix, raw):
+            calls.append(("word", raw))
+            return (SourceValue("body:block:1:paragraph", raw.decode()),)
+
+        def index_read(raw):
+            calls.append(("index", raw))
+            return ("intro", raw.decode())
+
+        def pdf_search(raw, phrase):
+            calls.append(("pdf", raw))
+            return PdfTextMatches((SourceValue("page:2", raw.decode()),)
+                                  if phrase in raw.decode() else (), 2, 0, False)
+
+        def run(query, mode="use"):
+            selection = select_folder_search(folder, query, suffix=DOCUMENT_SEARCH_FORMATS,
+                                             word_reader=Reader(decode), pdf_search=pdf_search,
+                                             pdf_index_read=index_read, index_mode=mode)
+            selection.index_path = index
+            result = read_folder_search(selection)
+            return result, selection.entries
+
+        _, rows = run("pressure")
+        self.assertEqual([r.file.path for r in rows], [pdf])
+        self.assertEqual(rows[0].match.page, 2)
+        calls.clear()
+        _, rows = run("electricity")
+        self.assertEqual([r.file.path for r in rows], [word])
+        self.assertEqual(calls, [("word", b"electricity consumption")])
+        calls.clear()
+        _, rows = run("unrelated")
+        self.assertEqual(rows, ())
+        self.assertEqual(calls, [])
+        word.write_bytes(b"pressure changed")
+        _, rows = run("pressure")
+        self.assertEqual({r.file.path for r in rows}, {pdf, word})
+        self.assertEqual(set(calls), {("word", b"pressure changed"), ("pdf", b"pressure test")})
+        calls.clear()
+        run("pressure", "clear")
+        self.assertEqual(set(calls), {("word", b"pressure changed"), ("pdf", b"pressure test")})
+
     def test_explicit_word_index_reuses_verified_digest_and_refreshes_changed_sources(self):
         from jarvis.file_changes import select_folder_search, read_folder_search
         from jarvis.file_documents import LocalStructuredPreview, SourceValue

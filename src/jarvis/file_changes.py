@@ -310,7 +310,7 @@ def select_folder_search(path, query, *, suffix=None, modified_from=None, modifi
     if (not isinstance(query, str) or not 1 <= len(query.strip()) <= 160
             or not query.isprintable()):
         raise FileObservationError("invalid_content_search")
-    if index_mode not in (None, "use", "clear") or (index_mode == "use" and suffix not in (".docx", ".pdf")):
+    if index_mode not in (None, "use", "clear") or (index_mode == "use" and suffix not in (*DOCUMENT_SEARCH_FORMATS, DOCUMENT_SEARCH_FORMATS)):
         raise FileObservationError("invalid_document_index_mode")
     filters = folder_search_filters(suffix, modified_from, modified_to)
     formats = _folder_formats(suffix)
@@ -325,7 +325,7 @@ def select_folder_search(path, query, *, suffix=None, modified_from=None, modifi
         raise FileObservationError("invalid_search_alternatives")
     if ".pdf" in formats and not callable(pdf_search):
         raise DocumentIsolationUnavailable("folder_pdf_search_unavailable")
-    if index_mode == "use" and suffix == ".pdf" and not callable(pdf_index_read):
+    if index_mode == "use" and ".pdf" in formats and not callable(pdf_index_read):
         raise DocumentIsolationUnavailable("folder_pdf_index_unavailable")
     if ".docx" in formats and not isinstance(word_reader, LocalStructuredPreview):
         raise DocumentIsolationUnavailable("folder_word_search_unavailable")
@@ -333,7 +333,7 @@ def select_folder_search(path, query, *, suffix=None, modified_from=None, modifi
                                pdf_search=pdf_search if ".pdf" in formats else None,
                                alternative_phrases=alternatives,
                                word_reader=word_reader if ".docx" in formats else None, index_mode=index_mode,
-                               pdf_index_read=pdf_index_read if suffix == ".pdf" else None)
+                               pdf_index_read=pdf_index_read if ".pdf" in formats else None)
 
 
 def _folder_formats(suffix):
@@ -508,6 +508,7 @@ def read_folder_search(request):
             raise FileObservationError("document_index_profile_unavailable")
         try:
             with DocumentFolderIndex(request.index_path, request.folder,
+                                     ".pdf+.docx" if request.suffix == DOCUMENT_SEARCH_FORMATS else
                                      ".pdf" if request.suffix == ".pdf" else ".docx") as index:
                 if request.index_mode == "clear":
                     index.clear()
@@ -670,7 +671,9 @@ def _read_folder_search(request, *, index=None, index_cleared=False):
         summary += " İndeks temizlendi."
     if index is not None:
         if pdf_mode:
-            summary += f" Yerel PDF indeksi: {index.eliminated} arama geçişi gereksiz kaldı; eşleşmeler özgün sayfadan yeniden doğrulandı."
+            label = "Word/PDF" if word_mode else "PDF"
+            source = "belgeden" if word_mode else "sayfadan"
+            summary += f" Yerel {label} indeksi: {index.eliminated} arama geçişi gereksiz kaldı; eşleşmeler özgün {source} yeniden doğrulandı."
             if index.incomplete:
                 summary += f" {index.incomplete} PDF tam indekslenemedi; normal arama uygulandı."
         else:
