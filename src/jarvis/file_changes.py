@@ -475,12 +475,12 @@ def read_folder_search(request):
     if not isinstance(request, FolderContentSearch):
         raise FileObservationError("folder_selection_required")
     if request.index_mode is not None:
-        from .document_index import WordFolderIndex
+        from .document_index import DocumentFolderIndex
         import sqlite3
         if request.index_path is None:
             raise FileObservationError("document_index_profile_unavailable")
         try:
-            with WordFolderIndex(request.index_path, request.folder) as index:
+            with DocumentFolderIndex(request.index_path, request.folder, ".docx") as index:
                 if request.index_mode == "clear":
                     index.clear()
                     return _read_folder_search(request, index_cleared=True)

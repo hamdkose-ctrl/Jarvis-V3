@@ -13,7 +13,7 @@ from .file_documents import DOCUMENT_ISOLATION_UNAVAILABLE, FileObservationError
 from .document_discovery import draft_document_search_phrases, draft_workbook_filter, search_candidates, summarize_local_document
 from .provider import ModelAccess, ModelClass, ModelRoute, ProviderError
 from .file_events import FolderWatchRead
-from .document_report import CsvReportRead, WorkbookReportInput
+from .document_report import CsvReportRead, SelectedWorkbookSearch, WorkbookReportInput
 from .request import ContextReference
 from .windows_worker import (READ_CSV_REPORT, READ_FOLDER_INVENTORY, READ_SELECTED_TEXT,
                              MOVE_SELECTED_FILE, QUARANTINE_SELECTED_FILE, RESTORE_SELECTED_MOVE, RENAME_SELECTED_FILE, SAVE_CSV_REPORT, SAVE_DOCUMENT_EXPORT,
@@ -120,6 +120,11 @@ def present_selected_document(item, *, desktop, worker, scope, report,
     elif mode == READ_SELECTED_TEXT:
         kind = CandidateKind.SELECTED_FILE
         selection = item.selection
+        if isinstance(selection, SelectedWorkbookSearch) and selection.index_mode is not None:
+            if profile is None or request.profile_id != profile.root.name:
+                desktop.selected_file_result(None)
+                return
+            selection = replace(selection, index_path=profile.data_dir / "document-index.sqlite3")
     else:
         return
     ref = ContextReference(kind.value, request.request_id)

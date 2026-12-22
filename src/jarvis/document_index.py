@@ -1,4 +1,4 @@
-"""Opt-in local Word search index. Derived candidates, never evidence or authority."""
+"""Opt-in local document search index. Derived candidates, never evidence or authority."""
 from pathlib import Path
 from stat import S_ISDIR, S_ISREG
 import sqlite3
@@ -7,12 +7,14 @@ from .file_documents import FileObservationError, _checked_stat
 from .installed_documents import GUEST_SHA256
 
 
-class WordFolderIndex:
+class DocumentFolderIndex:
     """One bounded folder per profile; no document bodies or quotes stored."""
 
-    def __init__(self, path, folder):
+    def __init__(self, path, folder, kind):
+        if kind not in (".docx", ".xlsx"):
+            raise FileObservationError("invalid_document_index_kind")
         self.path = Path(path)
-        self.scope = (str(folder.path), str(folder.device), str(folder.inode), GUEST_SHA256)
+        self.scope = (str(folder.path), str(folder.device), str(folder.inode), GUEST_SHA256 + ":" + kind)
         self.db = None
         self.visited = set()
         self.eliminated = 0

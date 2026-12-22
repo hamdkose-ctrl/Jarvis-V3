@@ -23,6 +23,73 @@ from jarvis.paths import ProfilePaths
 class SelectedFileSessionTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "win32", "real Windows selected-file identity")
+    def test_excel_index_nominates_only_validated_cells_in_explicit_folder(self):
+        from dataclasses import replace
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from jarvis.document_report import select_workbook_search, WorkbookRowFilter
+        from jarvis.file_documents import FileObservationError, SourceValue
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            folder = root / "books"
+            folder.mkdir()
+            first, second = folder / "first.xlsx", folder / "second.xlsx"
+            first.write_bytes(b"electricity")
+            second.write_bytes(b"paint")
+            index = root / "document-index.sqlite3"
+            calls = []
+            def decode(data):
+                calls.append(data)
+                return (SourceValue("sheet:1:Energy:A1", data.decode()),
+                        SourceValue("sheet:1:Energy:B1", "=electricity", "formula"))
+            def search(query, mode="use"):
+                request = select_workbook_search(folder, query, decode=decode, index_mode=mode)
+                return replace(request, index_path=index).read()
+            self.assertIn("first.xlsx", search("electricity"))
+            self.assertEqual(len(calls), 2)
+            calls.clear()
+            result = search("electricity")
+            self.assertIn("first.xlsx", result)
+            self.assertNotIn("second.xlsx", result)
+            self.assertNotIn("=electricity", result)
+            self.assertEqual(calls, [b"electricity"])
+            self.assertIn("1 indeks adayı elendi", result)
+            calls.clear()
+            second.write_bytes(b"electricity corrected")
+            result = search("electricity")
+            self.assertIn("second.xlsx", result)
+            self.assertEqual(set(calls), {b"electricity", b"electricity corrected"})
+            self.assertIn("İndeks temizlendi", search("electricity", "clear"))
+            with self.assertRaises(FileObservationError):
+                select_workbook_search((first,), "electricity", decode=decode, index_mode="use")
+            with self.assertRaises(FileObservationError):
+                select_workbook_search(folder, "", decode=decode,
+                                       row_filter=WorkbookRowFilter((("Branch", "Bursa"),), "Energy"),
+                                       index_mode="use")
+
+            from contextlib import closing
+            import sqlite3
+            from jarvis.file_changes import select_folder_search, read_folder_search
+            from jarvis.file_documents import LocalStructuredPreview
+
+            class WordReader(LocalStructuredPreview):
+                def supports(self, path):
+                    return path.suffix == ".docx"
+
+            (folder / "third.docx").write_bytes(b"word unique")
+            word = select_folder_search(folder, "word", suffix=".docx", index_mode="use",
+                                        word_reader=WordReader(lambda _, raw: (
+                                            SourceValue("body:block:1:text", raw.decode()),)))
+            word.index_path = index
+            read_folder_search(word)
+            self.assertEqual(len(word.entries), 1)
+            search("electricity")
+            with closing(sqlite3.connect(index)) as db:
+                self.assertEqual(db.execute("SELECT name FROM files ORDER BY name").fetchall(),
+                                 [("first.xlsx",), ("second.xlsx",)])
+                self.assertEqual(db.execute("SELECT count(*) FROM lex WHERE lex MATCH ?", ("word",)).fetchone()[0], 0)
+
     def test_selected_workbook_search_shows_cell_and_incomplete_coverage(self):
         from jarvis.file_documents import FileObservationError, SourceValue
 

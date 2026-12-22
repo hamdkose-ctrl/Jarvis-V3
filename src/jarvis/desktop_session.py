@@ -483,11 +483,11 @@ class DesktopSession:
     def workbook_draft_result(self, draft):
         self._events.put(("workbook_draft_result", draft))
 
-    def _submit_workbook_search(self, paths, query, *, row_filter=None):
+    def _submit_workbook_search(self, paths, query, *, row_filter=None, index_mode=None):
         if self._workbook_report_decoder is None:
             return False
         return self._submit_document_read(paths, READ_SELECTED_TEXT, lambda chosen: select_workbook_search(
-            chosen, query, decode=self._workbook_report_decoder, row_filter=row_filter))
+            chosen, query, decode=self._workbook_report_decoder, row_filter=row_filter, index_mode=index_mode))
 
     def _submit_workbook_comparison(self, paths, sheet, key_column, value_column):
         decode = self._workbook_report_decoder

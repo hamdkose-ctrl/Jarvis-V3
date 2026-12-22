@@ -323,8 +323,27 @@ class SelectedWorkbookSearch:
 
     folder: FolderIdentity | None = field(default=None, repr=False)
     row_filter: WorkbookRowFilter | None = field(default=None, repr=False)
+    index_mode: str | None = None
+    index_path: Path | None = field(default=None, repr=False)
 
     def read(self):
+        if self.index_mode is None:
+            return self._read()
+        from .document_index import DocumentFolderIndex
+        import sqlite3
+
+        if self.folder is None or self.index_path is None:
+            raise FileObservationError("document_index_profile_unavailable")
+        try:
+            with DocumentFolderIndex(self.index_path, self.folder, ".xlsx") as index:
+                if self.index_mode == "clear":
+                    index.clear()
+                    return self._read(index_cleared=True)
+                return self._read(index=index)
+        except sqlite3.Error as exc:
+            raise FileObservationError("document_index_unavailable") from exc
+
+    def _read(self, *, index=None, index_cleared=False):
         sources, skipped = self.sources, 0
         title = "Seçili Excel dosyalarında birebir metin araması (formüller hariç)."
         if self.folder is not None:
@@ -337,10 +356,12 @@ class SelectedWorkbookSearch:
             if self.row_filter is not None:
                 title = "Excel satır filtresi: tüm şartlar aynı satırda (başlıklar ilk satırda olmalı)."
             if not sources:
+                notice = "\nİndeks temizlendi." if index_cleared else ""
                 if skipped:
-                    return f"{title}\nDurum: Kısmi; {skipped} Excel adayı atlandı. Arama sonucu bilinmiyor."
-                return f"{title}\nKlasörün bu düzeyinde Excel (.xlsx) dosyası yok."
-        reads = _read_workbooks(sources, self.decode, reject_isolation_loss=True)
+                    return f"{title}\nDurum: Kısmi; {skipped} Excel adayı atlandı. Arama sonucu bilinmiyor." + notice
+                return f"{title}\nKlasörün bu düzeyinde Excel (.xlsx) dosyası yok." + notice
+        reads = _read_workbooks(sources, self.decode, reject_isolation_loss=True,
+                                index=index, query=self.query)
         sealed = []
         for doc in reads:
             if isinstance(doc, ReadFailure):
@@ -351,6 +372,8 @@ class SelectedWorkbookSearch:
                 if sha256(current).hexdigest() != doc.digest:
                     raise FileObservationError("workbook_source_changed")
             except (OSError, ValueError):
+                if index is not None:
+                    index.forget(doc.source.path.name)
                 sealed.append(ReadFailure(doc.source, "workbook_source_changed"))
             else:
                 values = doc.values if self.row_filter is not None else tuple(
@@ -362,6 +385,10 @@ class SelectedWorkbookSearch:
                   else literal_matches(sealed, self.query))
         lines = [title, "Durum: Tam" if report.complete and not skipped else
                  "Durum: Kısmi; bazı kaynaklar veya kanıtlar eksik."]
+        if index is not None:
+            lines.append(f"Yerel Excel indeksi: {index.eliminated} indeks adayı elendi; eşleşmeler özgün hücrelerden yeniden doğrulandı.")
+        if index_cleared:
+            lines.append("İndeks temizlendi.")
         if self.row_filter is not None:
             lines.append("Şartlar: " + "; ".join(f"{key} = {value}" for key, value in self.row_filter.conditions))
         if skipped:
@@ -410,7 +437,11 @@ class SelectedWorkbookSearch:
         return output
 
 
-def select_workbook_search(paths, query, *, decode, row_filter=None):
+def select_workbook_search(paths, query, *, decode, row_filter=None, index_mode=None):
+    if (index_mode not in (None, "use", "clear")
+            or index_mode is not None and not isinstance(paths, (str, Path))
+            or index_mode == "use" and row_filter is not None):
+        raise FileObservationError("invalid_document_index_mode")
     if not callable(decode):
         raise FileObservationError("invalid_workbook_search")
     if row_filter is not None:
@@ -419,7 +450,7 @@ def select_workbook_search(paths, query, *, decode, row_filter=None):
     elif type(query) is not str or not 0 < len(query.strip()) <= 160 or not query.isprintable():
         raise FileObservationError("invalid_workbook_search")
     if isinstance(paths, (str, Path)):
-        return SelectedWorkbookSearch((), query.strip(), decode, select_folder_preview(paths), row_filter)
+        return SelectedWorkbookSearch((), query.strip(), decode, select_folder_preview(paths), row_filter, index_mode)
     if (type(paths) is not tuple or not 1 <= len(paths) <= 8
             or any(not isinstance(path, (str, Path)) or Path(path).suffix.casefold() != ".xlsx"
                    for path in paths)):
@@ -444,7 +475,7 @@ def observe_workbook_cells(source, decode):
     return DocumentRead(source, sha256(data).hexdigest(), values)
 
 
-def _read_workbooks(sources, decode, *, reject_isolation_loss=False):
+def _read_workbooks(sources, decode, *, reject_isolation_loss=False, index=None, query=None):
     remaining = 128 * 1024
     reads = []
     for source in sources:
@@ -453,12 +484,25 @@ def _read_workbooks(sources, decode, *, reject_isolation_loss=False):
             continue
         remaining -= source.size
         try:
-            reads.append(observe_workbook_cells(source, decode))
+            if index is not None:
+                digest = sha256(read_selected_bytes(source, byte_budget=source.size)).hexdigest()
+                if index.misses(source.path.name, digest, (local_search_key(query),)):
+                    reads.append(DocumentRead(source, digest, ()))
+                    continue
+            doc = observe_workbook_cells(source, decode)
+            if index is not None:
+                if doc.digest != digest:
+                    raise FileObservationError("workbook_source_changed")
+                index.remember(source.path.name, digest, tuple(local_search_key(v.text)
+                               for v in doc.values if v.kind != "formula"))
+            reads.append(doc)
         except DocumentIsolationUnavailable:
             if reject_isolation_loss:
                 raise
             reads.append(ReadFailure(source, "workbook_unavailable"))
         except (OSError, ValueError):
+            if index is not None:
+                index.forget(source.path.name)
             reads.append(ReadFailure(source, "workbook_unavailable"))
     return reads
 
