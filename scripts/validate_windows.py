@@ -16,11 +16,15 @@ import tempfile
 import time
 import traceback
 import unittest
+from functools import partial
 from pathlib import Path
 
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_file_documents.FileDocumentTests.test_document_index_purges_deleted_terms_without_losing_other_files",
+    "test_file_documents.FileDocumentTests.test_document_index_rebuilds_version_two_without_legacy_terms",
+    "test_validation_policy.AcceptancePolicyTests.test_timeout_reports_only_bounded_test_identity_and_state",
     "test_youtube_window.YouTubeWindowTests.test_control_never_accepts_a_different_video_ad_or_failed_admission",
     "test_youtube_window.YouTubeWindowTests.test_native_media_actions_verify_fresh_state_without_retry",
     "test_youtube_window.YouTubeWindowTests.test_youtube_search_only_opens_native_results_and_never_selects_a_video",
@@ -537,6 +541,11 @@ REQUIRED_TESTS = frozenset({
     "test_paths.ProfilePathsTests.test_development_and_test_roots_are_separate_without_side_effects",
     "test_paths.ProfilePathsTests.test_missing_local_app_data_fails_explicitly",
     "test_paths.ProfilePathsTests.test_relative_profile_root_is_rejected",
+    "test_desktop_export.DesktopExportTests.test_explicit_csv_export_uses_bound_source_and_verified_output",
+    "test_desktop_export.DesktopExportTests.test_normal_csv_export_rejects_structured_reader_even_when_injected",
+    "test_export_delivery.ExportDeliveryTests.test_semicolon_csv_preserves_decimal_comma_and_exact_cells",
+    "test_export_delivery.ExportDeliveryTests.test_mixed_irregular_csv_never_guesses_a_delimiter_or_writes",
+    "test_validation_policy.AcceptancePolicyTests.test_missing_or_skipped_csv_export_checks_cannot_pass_windows_acceptance",
     "test_validation_policy.AcceptancePolicyTests.test_expected_platform_skip_only",
     "test_validation_policy.AcceptancePolicyTests.test_empty_missing_or_unrun_suite_cannot_pass",
     "test_validation_policy.AcceptancePolicyTests.test_failed_and_expected_failure_cannot_pass",
@@ -546,10 +555,11 @@ EXPECTED_SKIP = "test_application.UnsupportedPlatformTests.test_non_windows_fail
 
 
 class ValidationError(Exception):
-    def __init__(self, code, exit_code=1):
+    def __init__(self, code, exit_code=1, *, test_progress=None):
         super().__init__(code)
         self.code = code
         self.exit_code = exit_code
+        self.test_progress = test_progress
 
 
 def runtime():
@@ -572,14 +582,31 @@ def require_runtime(info):
         raise ValidationError("unsupported_acceptance_runtime")
 
 
+_TEST_PROGRESS = re.compile(rb"JARVIS_TEST_PROGRESS (started|finished) ([A-Za-z0-9_.]{1,240})")
+
+
+def _last_test_progress(stderr):
+    if isinstance(stderr, str):
+        stderr = stderr[-4096:].encode("utf-8", errors="replace")
+    if not isinstance(stderr, bytes):
+        return None
+    for line in reversed(stderr[-4096:].splitlines()):
+        match = _TEST_PROGRESS.fullmatch(line)
+        if match:
+            state, test = (part.decode("ascii") for part in match.groups())
+            return {"test": test, "state": state}
+    return None
+
+
 def command(args, repo, env, timeout, code):
     try:
         return subprocess.run(args, cwd=repo, env=env, stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               text=True, encoding="utf-8", errors="replace",
                               timeout=timeout, check=False)
-    except subprocess.TimeoutExpired:
-        raise ValidationError(code + "_timeout", 124) from None
+    except subprocess.TimeoutExpired as exc:
+        progress = _last_test_progress(exc.stderr) if code == "tests" else None
+        raise ValidationError(code + "_timeout", 124, test_progress=progress) from None
     except OSError:
         raise ValidationError(code + "_launch_failed") from None
 
@@ -640,9 +667,24 @@ def suite_policy(summary):
 class DiagnosticResult(unittest.TextTestResult):
     """Keep failing test identity and safe stack locations, never messages or source text."""
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, progress=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.diagnostics = []
+        self.progress = progress
+
+    def _progress(self, test, state):
+        if self.progress is not None:
+            name = test.id()
+            if re.fullmatch(r"[A-Za-z0-9_.]{1,240}", name):
+                print(f"JARVIS_TEST_PROGRESS {state} {name}", file=self.progress, flush=True)
+
+    def startTest(self, test):
+        super().startTest(test)
+        self._progress(test, "started")
+
+    def stopTest(self, test):
+        self._progress(test, "finished")
+        super().stopTest(test)
 
     def _diagnostic(self, test, err, kind):
         name = err[0].__name__
@@ -684,11 +726,12 @@ def run_suite(repo):
     if Path(jarvis.__file__).resolve() != (repo / "src/jarvis/__init__.py").resolve():
         raise ValidationError("wrong_package_source")
     # Test output may contain host paths or test inputs; only emit safe counts/IDs.
+    progress = sys.stderr
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         suite = unittest.defaultTestLoader.discover(str(repo / "tests"))
         discovered = list(test_ids(suite))
         result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0,
-                                         resultclass=DiagnosticResult).run(suite)
+                                         resultclass=partial(DiagnosticResult, progress=progress)).run(suite)
     summary = {
         "discovered": discovered,
         "ran": result.testsRun,
@@ -705,7 +748,7 @@ def run_suite(repo):
     return 0 if summary["policy_error"] is None else 1
 
 
-def validate(repo, sha, uv, offline):
+def validate(repo, sha, uv, offline, offline_cache=None):
     started = time.monotonic()
     report = {"schema_version": 1, "sha": sha, "validation": {"exit_code": 1},
               "runtime": runtime(), "stages": []}
@@ -737,12 +780,17 @@ def validate(repo, sha, uv, offline):
             env["LOCALAPPDATA"] = str(workspace / "profile")
             env["PYTHONIOENCODING"] = "utf-8"
             flags = ["--no-python-downloads", "--python", sys.executable]
+            # Do not inherit ambient uv settings or change the online CI path.
+            uv_env = env
+            if offline_cache is not None:
+                uv_env = env | {"UV_CACHE_DIR": str(offline_cache)}
+                report["explicit_offline_cache"] = True
             stage = "lock_check"
-            checked([uv, "lock", "--check", "--offline", *flags], repo, env, 60, stage)
+            checked([uv, "lock", "--check", "--offline", *flags], repo, uv_env, 60, stage)
             report["stages"].append({"name": stage, "status": "ok"})
             stage = "locked_sync"
-            checked([uv, "sync", "--locked", *flags, *(["--offline"] if offline else [])],
-                    repo, env, 180, stage)
+            checked([uv, "sync", "--locked", "--extra", "documents", *flags, *(["--offline"] if offline else [])],
+                    repo, uv_env, 180, stage)
             report["stages"].append({"name": stage, "status": "ok"})
             stage = "tests"
             python = workspace / "venv" / "Scripts" / "python.exe"
@@ -772,7 +820,10 @@ def validate(repo, sha, uv, offline):
         report["stages"].append({"name": stage, "status": "ok"})
         exit_code = 0
     except ValidationError as error:
-        report["stages"].append({"name": stage, "status": "error", "code": error.code})
+        failure = {"name": stage, "status": "error", "code": error.code}
+        if error.test_progress is not None:
+            failure["test_progress"] = error.test_progress
+        report["stages"].append(failure)
         exit_code = error.exit_code
     except KeyboardInterrupt:
         report["stages"].append({"name": stage, "status": "error", "code": "interrupted"})
@@ -798,8 +849,20 @@ def main():
     parser.add_argument("--sha", required=True)
     parser.add_argument("--uv", required=True, help="Path to approved uv 0.13.13 executable")
     parser.add_argument("--offline", action="store_true", help="Require cached build dependencies")
+    parser.add_argument("--offline-cache", type=Path, help="Existing absolute uv cache, only with --offline")
     args = parser.parse_args()
-    return validate(args.repo.resolve(), args.sha, args.uv, args.offline)
+    repo = args.repo.resolve()
+    cache = args.offline_cache
+    if cache is not None:
+        if not args.offline or not cache.is_absolute():
+            parser.error("--offline-cache requires --offline and an absolute path")
+        try:
+            cache = cache.resolve(strict=True)
+        except (OSError, RuntimeError):
+            parser.error("--offline-cache must be an existing directory")
+        if not cache.is_dir() or cache.is_relative_to(repo) or repo.is_relative_to(cache):
+            parser.error("--offline-cache must be outside and separate from the checkout")
+    return validate(repo, args.sha, args.uv, args.offline, cache)
 
 
 if __name__ == "__main__":

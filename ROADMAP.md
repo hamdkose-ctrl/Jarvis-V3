@@ -431,7 +431,7 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. 21.6 deney hedefleri: konuşma bit
 
 ### 15 — Dosya ve belge uzmanı
 
-**Durum:** BAŞLANMADI  
+**Durum:** YEREL ADAY — üretim kabulü tamamlanmadı
 **Bağımlılık:** 11,13–14  
 **Kazanım:** Gerçek belge ve dosya çalışanı.
 
@@ -445,7 +445,7 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. 21.6 deney hedefleri: konuşma bit
 
 **Gerçek kabul:** PDF sayfası/Excel hücresi kaynaklı sonuç; birden çok dosyadan doğru rapor, gerçek dosya tekrar açılır. Değişen seçim/çakışma/geri alma; izinsiz kaynak ezme yok.
 
-**Kanıt / SHA:** Henüz yok.
+**Kanıt / SHA:** Yerel Windows doğrulayıcısı, açık çevrimdışı paket önbelleğiyle `13390b3` üzerinde 8/8 aşama, 801 başarılı test, 1 beklenen atlama ve 0 hata verdi. GitHub CI ve günlük cihaz kabulü yok. Alt özellikler ve engeller PROGRESS.md’de.
 
 ### 16 — İletişim ve günlük uzmanı
 

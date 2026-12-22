@@ -1,0 +1,129 @@
+"""Run explicitly in a separately provisioned candidate environment.
+
+No skip-on-missing: the experiment fails if its candidate packages are absent.
+"""
+from pathlib import Path
+from hashlib import sha256
+from zipfile import ZipFile
+from xml.etree import ElementTree
+from tempfile import TemporaryDirectory
+import unittest
+
+from docx import Document
+from openpyxl import Workbook, load_workbook
+from pypdf import PdfWriter
+from pypdf.generic import DictionaryObject, NameObject, DecodedStreamObject
+
+from jarvis.file_documents import DocumentRead, read_document, read_selected_bytes, select_file
+from jarvis.structured_documents import StructuredLimits
+from jarvis.file_changes import observe_folder, observe_after_change
+from jarvis.file_documents import FileObservationError
+from jarvis.workbook_conversion import prepare_csv_workbook
+from legacy_document_codecs import decode_legacy_document, raster_pdf_page
+
+
+class RealDocumentCandidates(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        self.limits = StructuredLimits(8_000_000, 1000, 10000, 100000, 10)
+
+    def read(self, path):
+        selection = select_file(path)
+        if path.suffix in (".pdf", ".docx"):
+            raw = read_selected_bytes(selection, byte_budget=selection.size)
+            values, limitations = decode_legacy_document(raw, path.suffix, self.limits)
+            return DocumentRead(selection, sha256(raw).hexdigest(), values, limitations)
+        return read_document(selection, byte_budget=selection.size, structured_limits=self.limits)
+
+    def test_docx_body_and_table(self):
+        path = self.root / "word.docx"
+        doc = Document()
+        doc.add_paragraph("Türkçe kaynak")
+        doc.add_table(rows=1, cols=1).cell(0, 0).text = "Değer"
+        doc.save(path)
+        result = self.read(path)
+        self.assertEqual([(v.location, v.text) for v in result.values], [
+            ("body:block:1:paragraph", "Türkçe kaynak"),
+            ("body:block:2:row:1:column:1", "Değer")])
+        self.assertTrue(result.limitations)
+
+    def test_xlsx_sheet_cell_formula(self):
+        path = self.root / "table.xlsx"
+        book = Workbook()
+        sheet = book.active
+        sheet.title = "Satış"
+        sheet["B3"] = 42
+        sheet["C3"] = "=B3*2"
+        book.save(path)
+        book.close()
+        result = self.read(path)
+        self.assertEqual([(v.location, v.text) for v in result.values], [
+            ("sheet:1:Satış:B3", "42"), ("sheet:1:Satış:C3:formula", "=B3*2")])
+        self.assertTrue(result.limitations)
+
+    def test_real_csv_workbook_text_no_formula(self):
+        path = self.root / "source.csv"
+        raw = ('team,value,notes\r\nA,=1+1,"first\r\nsecond"\r\n'
+               'B,0012,\u0130stanbul\r\nC,#DIV/0!,\r\n').encode()
+        path.write_bytes(raw)
+        doc = read_document(select_file(path), byte_budget=len(raw))
+        change, artifact = prepare_csv_workbook(doc, observe_folder(self.root),
+            "export.xlsx", output_budget=1000000, limits=self.limits)
+        with change.output_path.open("xb") as stream:
+            stream.write(artifact.data)
+        observe_after_change(change, byte_budget=1000000)
+        self.assertEqual(artifact.source_digest, sha256(raw).hexdigest())
+        with ZipFile(change.output_path) as package:
+            self.assertFalse(any("externalLinks" in name for name in package.namelist()))
+            sheet = ElementTree.fromstring(package.read("xl/worksheets/sheet1.xml"))
+            self.assertEqual(sheet.findall(".//{*}f"), [])
+        book = load_workbook(change.output_path, data_only=False, keep_links=True)
+        try:
+            cells = [book.active[f"B{row}"] for row in (2, 3, 4)]
+            self.assertEqual([cell.value for cell in cells], ["=1+1", "0012", "#DIV/0!"])
+            self.assertTrue(all(cell.data_type == "s" for cell in cells))
+            self.assertEqual(book.active["C2"].value, "first\r\nsecond")
+            self.assertEqual(book.active["C3"].value, "\u0130stanbul")
+        finally:
+            book.close()
+        self.assertEqual(path.read_bytes(), raw)
+
+    def test_real_pdf_raster_and_pixel_limit(self):
+        path = self.root / "raster.pdf"
+        writer = PdfWriter()
+        writer.add_blank_page(width=144, height=72)
+        writer.write(path)
+        selected = select_file(path)
+        raster = raster_pdf_page(selected, page=1, dpi=144, byte_budget=1000000,
+                                 pixel_budget=1000000, png_budget=1000000)
+        self.assertEqual((raster.width, raster.height), (288, 144))
+        self.assertEqual(raster.source_digest, sha256(path.read_bytes()).hexdigest())
+        with self.assertRaisesRegex(FileObservationError, "raster_pixel_budget_exceeded"):
+            raster_pdf_page(selected, page=1, dpi=144, byte_budget=1000000,
+                            pixel_budget=100, png_budget=1000000)
+
+    def test_pdf_text_page_and_blank_page(self):
+        path = self.root / "pages.pdf"
+        writer = PdfWriter()
+        page = writer.add_blank_page(width=300, height=300)
+        font = DictionaryObject({
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica")})
+        page[NameObject("/Resources")] = DictionaryObject({
+            NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})})
+        stream = DecodedStreamObject()
+        stream.set_data(b"BT /F1 12 Tf 20 100 Td (Source 42) Tj ET")
+        page[NameObject("/Contents")] = writer._add_object(stream)
+        writer.add_blank_page(width=300, height=300)
+        writer.write(path)
+        result = self.read(path)
+        self.assertEqual(result.values[0].location, "page:1")
+        self.assertIn("Source 42", result.values[0].text)
+        self.assertIn("page:2:no_extracted_text_ocr_or_blank", result.limitations)
+
+
+if __name__ == "__main__":
+    unittest.main()

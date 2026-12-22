@@ -1,0 +1,192 @@
+"""Opt-in installed document bridge. No discovery on PATH or automatic install."""
+from contextlib import contextmanager
+from hashlib import sha256
+from importlib import import_module
+from io import BytesIO
+import os
+from pathlib import Path
+from stat import S_ISDIR, S_ISREG
+import sys
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
+
+# The profile cannot substitute the pinned offline bridge or guest.
+BRIDGE_SHA256 = "dac65a247bb33512899266e40558b7ca1495f1b59b5d16ad20bcd207e9b51636"
+GUEST_SHA256 = "9b787881da998662ced3fa470103cad4cf9f13bdd0998533eeab72397da650ac"
+BRIDGE_FILES = (
+    "codec_protocol.py", "office_pdf_component.py", "prepare_wasm_readers.py",
+    "probe_staging.py", "run_document_desktop.py", "sandbox_fixture_boot.ps1",
+    "sandbox_fixture_lifecycle.py", "sandbox_preview_bridge.py", "wasm_preview_session.py",
+    "windows_job_probe.py",
+)
+
+
+def _sandbox_cli():
+    if sys.platform != "win32":
+        return None
+    from ctypes import WinDLL, create_unicode_buffer
+
+    # OS-resolved Local AppData, not a profile's override, PATH or cwd.
+    local = create_unicode_buffer(260)
+    if WinDLL("shell32").SHGetFolderPathW(None, 28, None, 0, local) != 0:
+        return None
+    cli = (Path(local.value) / "Microsoft" / "WindowsApps"
+           / "MicrosoftWindows.WindowsSandbox_cw5n1h2txyewy" / "wsb.exe")
+    try:
+        if getattr(cli.lstat(), "st_reparse_tag", 0) == 0x8000001B:
+            return cli
+    except OSError:
+        pass
+    return None
+
+
+def _plain(path, predicate):
+    info = path.lstat()
+    return predicate(info.st_mode) and not getattr(info, "st_file_attributes", 0) & 0x400
+
+
+def _verified_component(path, expected, maximum, *, exact_size=None):
+    try:
+        if not _plain(path, S_ISREG):
+            return False
+        digest = sha256()
+        with path.open("rb") as stream:
+            size = os.fstat(stream.fileno()).st_size
+            if not 0 < size <= maximum or (exact_size is not None and size != exact_size):
+                return False
+            remaining = size
+            while remaining:
+                block = stream.read(min(remaining, 1024**2))
+                if not block:
+                    return False
+                digest.update(block)
+                remaining -= len(block)
+            return not stream.read(1) and digest.hexdigest() == expected
+    except OSError:
+        return False
+
+
+def _optional_office(slot):
+    # Pin and limits come from the already verified bridge, never from the profile.
+    office = import_module("office_pdf_component")
+    path = slot / office.ARCHIVE
+    if not _verified_component(path, office.ARCHIVE_PIN, office.ARCHIVE_SIZE, exact_size=office.ARCHIVE_SIZE):
+        return {}
+    if office.RUNTIME:
+        windows = os.environ.get("SystemRoot")
+        if not windows or not all(_verified_component(Path(windows) / "System32" / name, pin, 2 * 1024**2)
+                                  for name, pin in office.RUNTIME.items()):
+            return {}
+    return {"office_archive": path}
+
+
+def _verified_bridge(slot):
+    bridge, guest = slot / "bridge.zip", slot / "guest"
+    try:
+        if not (_plain(slot, S_ISDIR) and _plain(guest, S_ISDIR) and _plain(bridge, S_ISREG)):
+            return None
+        with bridge.open("rb") as stream:
+            data = stream.read(128 * 1024 + 1)
+    except OSError:
+        return None
+    if len(data) > 128 * 1024 or sha256(data).hexdigest() != BRIDGE_SHA256:
+        return None
+    with ZipFile(BytesIO(data)) as archive:
+        members = archive.namelist()
+        if len(members) != len(BRIDGE_FILES) or set(members) != set(BRIDGE_FILES):
+            return None
+        return data, {name: archive.read(name) for name in BRIDGE_FILES}
+
+
+@contextmanager
+def _loaded_bridge(files, directory):
+    module_names = {Path(name).stem for name in files if name.endswith(".py")}
+    if module_names.intersection(sys.modules):
+        raise ValueError("document_bridge_already_loaded")
+    for name, payload in files.items():
+        with (Path(directory) / name).open("xb") as stream:
+            stream.write(payload)
+    sys.path.insert(0, directory)
+    try:
+        yield module_names
+    finally:
+        sys.path.remove(directory)
+        for name in module_names:
+            sys.modules.pop(name, None)
+
+
+def installed_document_runner(slot):
+    """Return the installed bridge only when its exact trusted archive is present."""
+    bridge = _verified_bridge(slot)
+    if bridge is None:
+        return None
+    _, files = bridge
+    cli = _sandbox_cli()
+    if cli is None or any(Path(name).stem in sys.modules for name in files if name.endswith(".py")):
+        return None
+
+    def run(root, session):
+        with TemporaryDirectory(prefix="Jarvis-DocumentBridge-") as directory:
+            with _loaded_bridge(files, directory) as module_names:
+                runner = import_module("run_document_desktop").document_desktop(
+                    cli, slot / "guest", expected_digest=GUEST_SHA256, editable_pdf=True,
+                    **(_optional_office(slot) if "office_pdf_component" in module_names else {}),
+                )
+                return runner(root, session)
+
+    return run
+
+
+def install_document_package(source, destination):
+    """Offline opt-in from a prepared package; publish only the verified snapshot."""
+    if _sandbox_cli() is None:
+        raise ValueError("sandbox_unavailable")
+    try:
+        destination.lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        raise ValueError("documents_already_installed")
+    bridge = _verified_bridge(source)
+    if bridge is None:
+        raise ValueError("document_package_bridge_mismatch")
+    data, files = bridge
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if not _plain(destination.parent, S_ISDIR):
+        raise ValueError("unsafe_document_profile")
+    with (TemporaryDirectory(prefix="Jarvis-DocumentInstall-", dir=destination.parent) as scratch,
+          TemporaryDirectory(prefix="Jarvis-DocumentBridge-") as tools):
+        staged = Path(scratch) / "documents"
+        staged.mkdir()
+        with _loaded_bridge(files, tools):
+            # Use the exact same verifier as the first protected document read.
+            import_module("sandbox_fixture_lifecycle")._stage_verified_package(
+                source / "guest", staged / "guest", GUEST_SHA256)
+        (staged / "bridge.zip").write_bytes(data)
+        # On Windows rename does not replace an existing destination.
+        staged.rename(destination)
+
+
+def main():
+    import argparse
+    from .paths import development_profile
+
+    parser = argparse.ArgumentParser(description="Hazır, çevrimdışı Jarvis belge paketini kur.")
+    parser.add_argument("package", type=Path, help="bridge.zip ve guest klasörü bulunan hazır paket dizini")
+    args = parser.parse_args()
+    try:
+        install_document_package(args.package.absolute(), development_profile().root / "documents")
+    except (OSError, RuntimeError, ValueError) as exc:
+        messages = {
+            "sandbox_unavailable": "Bu Windows'ta Jarvis'in gerektirdiği Windows Sandbox komutu yok. Temel Jarvis işlevleri değişmedi.",
+            "documents_already_installed": "Belge bileşeni zaten var; mevcut kurulum değiştirilmedi.",
+        }
+        print(messages.get(str(exc), "Belge paketi doğrulanamadı veya kurulamadı; mevcut kurulum değiştirilmedi."),
+              file=sys.stderr)
+        return 1
+    print("Belge bileşeni doğrulandı ve kuruldu. Jarvis yeniden açıldığında kullanılabilir.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

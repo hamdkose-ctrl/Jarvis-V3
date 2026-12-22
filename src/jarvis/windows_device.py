@@ -1897,9 +1897,9 @@ class WindowsDevice:
                         raise OSError("saved document not verified")
             return identity, self._saved_file_identity(saved)
 
-    def verify_text_file(self, value, expected):
+    def verify_text_file(self, value, expected, *, saved_identity=None):
         """Read and compare an explicit existing file without exposing its data."""
-        with self._checked_text_file(value, expected):
+        with self._checked_text_file(value, expected, saved_identity=saved_identity):
             pass
 
     def open_saved_notepad(self, value, expected, *, admit, cancelled, saved_identity=None):

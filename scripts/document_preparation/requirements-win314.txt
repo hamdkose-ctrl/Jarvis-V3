@@ -1,0 +1,22 @@
+# Experimental Windows CPython 3.14 x64 wheels, not production uv.lock.
+# SHA-256 from versioned PyPI release file details, checked 2026-12-15.
+--only-binary=:all:
+--require-hashes
+# https://pypi.org/project/pypdf/7.4.0/
+pypdf==7.4.0 --hash=sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9
+# https://pypi.org/project/python-docx/1.2.0/
+python-docx==1.2.0 --hash=sha256:3fd478f3250fbbbfd3b94fe1e985955737c145627498896a8a6bf81f4baf66c7
+# https://pypi.org/project/openpyxl/3.1.5/
+openpyxl==3.1.5 --hash=sha256:5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2
+# https://pypi.org/project/et-xmlfile/2.0.0/
+et-xmlfile==2.0.0 --hash=sha256:7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa
+# https://pypi.org/project/defusedxml/0.7.1/
+defusedxml==0.7.1 --hash=sha256:a352e7e428770286cc899e2542b6cdaedb2b4953ff269a210103ec58f6198a61
+# https://pypi.org/project/typing-extensions/4.16.0/
+typing-extensions==4.16.0 --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8
+# https://pypi.org/project/lxml/6.2.1/
+lxml==6.2.1 --hash=sha256:4507e3c6e0586c7d26aae76afe0c397a438f428ec8b9924ed60b2a482b6c24c7
+# https://pypi.org/project/pypdfium2/5.15.2/
+pypdfium2==5.15.2 --hash=sha256:74d1bace34fb01c660d0b64344d5a4b7d276942b7c6623c88ab59ea21c5acfbd
+# https://pypi.org/project/Pillow/13.0.0/
+Pillow==13.0.0 --hash=sha256:f7cbb7a64e7ec664775195e4f81923bc8a93d9451b963f844e59118f63147a7a
