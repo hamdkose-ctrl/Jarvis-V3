@@ -36,6 +36,32 @@ class FileDocumentTests(unittest.TestCase):
         self.assertNotIn("nested.txt", result)
         self.assertNotIn("plain.md", result)
 
+    def test_document_index_version_one_is_rebuilt_with_exact_page_coverage(self):
+        import sqlite3
+        from contextlib import closing
+        from jarvis.document_index import DocumentFolderIndex
+        from jarvis.file_changes import select_folder_preview
+
+        folder = self.root / "docs"
+        folder.mkdir()
+        index = self.root / "document-index.sqlite3"
+        with closing(sqlite3.connect(index)) as db:
+            db.execute("CREATE TABLE scope(path TEXT, device TEXT, inode TEXT, reader TEXT)")
+            db.execute("CREATE TABLE files(id INTEGER PRIMARY KEY, name TEXT UNIQUE, digest TEXT)")
+            db.execute("CREATE VIRTUAL TABLE lex USING fts5(body, content='', contentless_delete=1, tokenize='trigram case_sensitive 1')")
+            db.execute("INSERT INTO files VALUES(1,'old.docx','old')")
+            db.execute("INSERT INTO lex(rowid,body) VALUES(1,'legacy')")
+            db.execute("PRAGMA user_version=1")
+            db.commit()
+        scope = select_folder_preview(folder)
+        with DocumentFolderIndex(index, scope, ".pdf") as view:
+            self.assertIsNone(view.current("old.docx", "old"))
+            view.remember("200.pdf", "sha", ("pressure",), coverage=200)
+        with DocumentFolderIndex(index, scope, ".pdf") as view:
+            self.assertEqual(view.misses("200.pdf", "sha", ("paint",)), 200)
+            self.assertIsNone(view.misses("200.pdf", "sha", ("pressure",)))
+            self.assertIsNone(view.misses("200.pdf", "changed", ("paint",)))
+
     def test_pdf_index_reuses_only_complete_source_bound_text_and_keeps_page_evidence(self):
         from jarvis.file_changes import read_folder_search, select_folder_search
         from jarvis.file_documents import PdfTextMatches, SourceValue, FileObservationError
