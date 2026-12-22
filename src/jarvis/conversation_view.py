@@ -18,7 +18,7 @@ def inventory_matches(names, query):
 
 
 def choose_folder_search_options(parent, *, pdf=False, phrases=(), word=False):
-    from tkinter import BooleanVar, messagebox, simpledialog, ttk
+    from tkinter import BooleanVar, StringVar, messagebox, simpledialog, ttk
 
     both_formats = "PDF ve Word"
 
@@ -28,8 +28,9 @@ def choose_folder_search_options(parent, *, pdf=False, phrases=(), word=False):
             labels = ("Aranacak metin", "Dosya türü (isteğe bağlı)",
                       "Son değiştirme: başlangıç (YYYY-AA-GG)",
                       "Son değiştirme: bitiş (YYYY-AA-GG)")
-            query_control = (ttk.Combobox(frame, width=34, values=phrases) if has_draft
-                             else ttk.Entry(frame, width=34))
+            self.query_text = StringVar(master=frame)
+            query_control = (ttk.Combobox(frame, width=34, values=phrases, textvariable=self.query_text) if has_draft
+                             else ttk.Entry(frame, width=34, textvariable=self.query_text))
             formats = ("Tümü", "TXT", "MD", "CSV") + (("PDF",) if pdf else ()) + (("DOCX",) if word else ())
             if pdf and word:
                 formats += (both_formats,)
@@ -50,13 +51,30 @@ def choose_folder_search_options(parent, *, pdf=False, phrases=(), word=False):
             ttk.Label(frame, text= "Yalnız son seçilen Word, PDF (OCR dahil) veya Excel klasörünün arama terimleri yerel profilde saklanır. "
                                   "İndeks temizleme asıl dosyaları değiştirmez.", wraplength=360).grid(
                 row=7, columnspan=2, sticky="w", padx=4, pady=3)
-            self.all_phrases = BooleanVar(master=frame, value=False)
+            self.all_phrases = BooleanVar(master=frame, value=has_draft and len(phrases) > 1)
             if has_draft and len(phrases) > 1:
-                ttk.Checkbutton(frame, text="Aşağıdaki önerileri birlikte ara (adayları göster)",
+                ttk.Checkbutton(frame, text="Di\u011fer \u00f6nerileri de yerelde ara (adaylar\u0131 g\u00f6ster)",
                                 variable=self.all_phrases).grid(row=4, columnspan=2, sticky="w", pady=4)
-                ttk.Label(frame, text="\n".join(phrases), wraplength=360).grid(
+                self.preview_terms = StringVar(master=frame)
+                ttk.Label(frame, textvariable=self.preview_terms, wraplength=360).grid(
                     row=5, columnspan=2, sticky="w", padx=8)
+                def update_terms(*_):
+                    query = self.query_text.get().strip()
+                    terms = (query, *self.other_phrases(query)) if self.all_phrases.get() else (query,)
+                    self.preview_terms.set("\\n".join(terms))
+                def choose_format(_):
+                    if self.controls[1].get() not in ("PDF", "DOCX", both_formats):
+                        self.all_phrases.set(False)
+                self.controls[1].bind("<<ComboboxSelected>>", choose_format)
+                self.query_text.trace_add("write", update_terms)
+                self.all_phrases.trace_add("write", update_terms)
+                update_terms()
             return self.controls[0]
+
+        def other_phrases(self, query):
+            key = local_search_key(query)
+            proposed = phrases if any(local_search_key(term) == key for term in phrases) else phrases[1:]
+            return tuple(term for term in proposed if local_search_key(term) != key)[:2]
 
         def validate(self):
             query, kind, start, end = (control.get().strip() for control in self.controls)
@@ -85,8 +103,7 @@ def choose_folder_search_options(parent, *, pdf=False, phrases=(), word=False):
                 if suffix not in (*DOCUMENT_SEARCH_FORMATS, DOCUMENT_SEARCH_FORMATS) or not 2 <= len(phrases) <= 3:
                     messagebox.showwarning("Arama önerileri", "PDF, DOCX veya ikisini birlikte seç.", parent=self)
                     return False
-                query, *others = phrases
-                options["alternative_phrases"] = tuple(others)
+                options["alternative_phrases"] = self.other_phrases(query)
             self.result = (query, options)
             return True
 
