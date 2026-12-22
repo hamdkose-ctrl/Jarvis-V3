@@ -1,6 +1,8 @@
 """Bind a source-backed summary to explicitly observed document excerpts."""
 import json
 import re
+import sqlite3
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import timedelta
 from hashlib import sha256
@@ -8,9 +10,9 @@ from hashlib import sha256
 from .datapolicy import DataSource, Payload, evaluate
 from .document_analysis import CitedValue
 from .document_versions import coordinate_index
-from .file_changes import FolderIdentity, observe_folder
+from .file_changes import FolderIdentity, ListedFile, PdfMatch, observe_folder
 from .file_documents import (DocumentRead, FileObservationError, PDF_OCR_SUMMARY_BYTES, SelectedFile,
-                             SourceValue, local_search_key, read_selected_bytes)
+                             SelectedPdfSearch, SourceValue, checked_pdf_index_pages, local_search_key, read_selected_bytes, select_file)
 from .provider import (MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage,
                        ModelRoute, OutputMode, ProviderError)
 from .request import RequestSource
@@ -93,14 +95,43 @@ def search_candidates(folder, documents, *, focus=""):
                 raise FileObservationError("invalid_semantic_excerpt")
             if not value.text.strip():
                 continue
-            available += 1
             if len(value.text) <= MAX_EXCERPT:
+                available += 1
                 eligible.append(item)
+            elif doc.source.path.suffix.casefold() == ".pdf" and value.location.startswith("page:"):
+                for excerpt in _pdf_summary_excerpts(value.text):
+                    available += 1
+                    eligible.append(CitedValue(item.source, item.digest, SourceValue(value.location, excerpt, value.kind)))
+            else:
+                available += 1
     excerpts = _sample_excerpts(eligible, focus)
     if len(excerpts) < available:
         limitations.append("excerpt_budget_sample")
     _check_folder(folder)
     return SearchCandidates(folder, tuple(sources), excerpts, tuple(dict.fromkeys(limitations)), available)
+
+
+def _pdf_summary_excerpts(text):
+    # Overlap by more than the maximum accepted focus (500 characters).
+    # Excerpts stay verbatim and retain the original page coordinate.
+    start = 0
+    while start < len(text):
+        limit = min(start + MAX_EXCERPT, len(text))
+        end = limit
+        if limit < len(text):
+            breaks = list(re.finditer(r"\s+", text[limit - 32:limit]))
+            if breaks:
+                end = limit - 32 + breaks[-1].start()
+        excerpt = text[start:end].strip()
+        if excerpt:
+            yield excerpt
+        if limit == len(text):
+            return
+        start = end - 540
+        if not text[start - 1].isspace():
+            boundary = re.search(r"\s", text[start:start + 32])
+            if boundary:
+                start += boundary.end()
 
 
 def _spread(items, size):
@@ -144,8 +175,11 @@ def _verify_current_sources(candidates):
 def literal_focus_excerpts(candidates, focus):
     """Show original source text; never a generic summary or a model claim."""
     exact = _focus_pattern(focus)
-    matches = tuple(BoundSearchMatch(item, item.value.text) for item in candidates.excerpts
-                    if _focus_matches(exact, item.value.text))[:3]
+    by_location = {}
+    for item in candidates.excerpts:
+        if _focus_matches(exact, item.value.text):
+            by_location.setdefault((item.source.path, item.value.location), item)
+    matches = tuple(BoundSearchMatch(item, item.value.text) for item in tuple(by_location.values())[:3])
     if not matches:
         return None
     _verify_current_sources(candidates)
@@ -292,10 +326,20 @@ _DOCUMENT_QUERY_DRAFT_SYSTEM = (
 )
 
 
-async def draft_document_search_phrases(hub, profile, route, request, text):
+_PDF_PASSAGE_QUERY_SYSTEM = (
+    "Translate the Turkish search question into short professional English for retrieval in an English construction "
+    "specification. Use technical terms, preserve conditions, exceptions, negations and explicit identifiers. "
+    "Do not answer or invent values, pages or filenames. Return a concise English query and an alternate technical "
+    "reformulation, each at most 90 characters. For an unclear subject return an empty array. "
+    'Return only JSON {"phrases":["search query","reformulation"]}.'
+)
+
+
+async def draft_document_search_phrases(hub, profile, route, request, text, *, english_passages=False):
     try:
+        system = _PDF_PASSAGE_QUERY_SYSTEM if english_passages else _DOCUMENT_QUERY_DRAFT_SYSTEM
         parsed = await _explicit_query_draft(hub, profile, route, request, text,
-                                            action="document.text_query_draft", system=_DOCUMENT_QUERY_DRAFT_SYSTEM)
+                                            action="document.text_query_draft", system=system)
         if type(parsed) is not dict or parsed.keys() != {"phrases"}:
             return None
         raw = parsed["phrases"]
@@ -342,3 +386,138 @@ async def draft_workbook_filter(hub, profile, route, request, text):
         return WorkbookRowFilter(conditions, parsed["output"])
     except (ProviderError, ValueError, RecursionError, FileObservationError):
         return None
+
+
+_PDF_ENGLISH_STOP = frozenset(
+    "a an and are as at be been by do does for from how i in is it may must of on or shall should the their "
+    "there to use used was were what when where which who will with you".split()
+)
+
+
+def _normalize_pdf_compounds(phrases, pages):
+    # Prefer a document's dominant spelling, not an external synonym list.
+    pairs = {
+        (first, second)
+        for phrase in phrases
+        for first, second in re.findall(
+            r"(?<![\w./-])(?=([a-z]{3,}) +([a-z]{3,})(?![\w./-]))", phrase)
+        if first not in _PDF_ENGLISH_STOP and second not in _PDF_ENGLISH_STOP
+    }
+    if not pairs:
+        return phrases
+    joined = {a + b: 0 for a, b in pairs}
+    spaced = dict.fromkeys(pairs, 0)
+    for page in pages:
+        page = page.lower()
+        prior, end = "", 0
+        for word in re.finditer(r"\b[a-z]+\b", page):
+            token = word.group()
+            if token in joined:
+                joined[token] += 1
+            pair = prior, token
+            if pair in spaced and re.fullmatch(r"[ \t]+", page[end:word.start()]):
+                spaced[pair] += 1
+            prior, end = token, word.end()
+    # Leave mixed spellings alone unless the joined form clearly dominates.
+    dominant = [
+        a + r" +" + b for a, b in sorted(pairs)
+        if joined[a + b] >= max(2, 4 * spaced[a, b])
+    ]
+    if not dominant:
+        return phrases
+    pattern = re.compile(r"(?<![\w./-])(?:" + "|".join(dominant) + r")(?![\w./-])")
+    return tuple(pattern.sub(lambda match: match.group().replace(" ", ""), phrase) for phrase in phrases)
+
+
+def _bounded_pdf_subquotes(lines):
+    for start in range(len(lines)):
+        quote = ""
+        for line in lines[start:]:
+            extended = f"{quote} {line}" if quote else line
+            if len(extended) > MAX_QUOTE:
+                break
+            quote = extended
+        if quote:
+            yield quote
+
+
+def find_pdf_passages(source, phrases, *, read_pages, required=()):
+    """Find up to three local, source-bound candidates, never a verified answer.
+
+    An explicit required identifier is data, not a model-proposed constraint.
+    The desktop decision flow must bind the selected file and these inputs.
+    """
+    if (not isinstance(source, SelectedFile) or source.path.suffix.casefold() != ".pdf"
+            or not callable(read_pages) or type(phrases) is not tuple or not 1 <= len(phrases) <= 3
+            or any(type(x) is not str or not x.isprintable() or not 1 <= len(x.strip()) <= 100 for x in phrases)
+            or type(required) is not tuple or len(required) > 3
+            or any(type(x) is not str or not re.fullmatch(r"[A-Za-z0-9]+(?:[-./][A-Za-z0-9]+)*", x)
+                   or not 3 <= len(x) <= 40 or not any(c.isdigit() for c in x) for x in required)):
+        raise FileObservationError("invalid_pdf_passage_search")
+    phrases = tuple(phrase.lower() for phrase in phrases)
+
+    def query_tokens(parts):
+        return set(re.findall(r"[a-z]{3,}", " ".join(parts))) - _PDF_ENGLISH_STOP
+
+    tokens = query_tokens(phrases)
+    if not tokens:
+        return ()
+    identities = tuple(re.compile(r"(?<![\w/-])(?<!\w\.)" + re.escape(x) + r"(?![\w/-]|\.\w)",
+                                  re.IGNORECASE | re.ASCII) for x in required)
+    folder = observe_folder(source.path.parent)
+    raw = read_selected_bytes(source, byte_budget=MAX_SOURCE_BYTES)
+    pages = checked_pdf_index_pages(read_pages(raw))
+    normalized = _normalize_pdf_compounds(phrases, pages)
+    if normalized != phrases:
+        tokens = query_tokens(normalized)
+    # The blocks are short overlapping slices of original text, not model output.
+    def blocks():
+        for page, text in enumerate(pages, 1):
+            lines = [" ".join(line.split()) for line in text.splitlines() if line.strip()]
+            for start in range(0, len(lines), 2):
+                window = lines[start:start + 4]
+                quote = " ".join(window)
+                if len(quote) <= MAX_QUOTE:
+                    quotes = (quote,)
+                else:
+                    # Keep intact short neighbours when a full window is too large.
+                    quotes = _bounded_pdf_subquotes(window)
+                for quote in quotes:
+                    if all(pattern.search(quote) for pattern in identities):
+                        yield page, quote
+    try:
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.execute("CREATE VIRTUAL TABLE passages USING fts5(page UNINDEXED, quote, tokenize='porter unicode61')")
+            db.executemany("INSERT INTO passages VALUES (?, ?)", blocks())
+            expression = " OR ".join(f'"{word}"' for word in sorted(tokens))
+            rows = tuple(db.execute("SELECT page, quote FROM passages WHERE passages MATCH ? "
+                                    "ORDER BY bm25(passages), rowid LIMIT 30", (expression,)))
+    except sqlite3.Error as exc:
+        raise FileObservationError("pdf_passage_search_unavailable") from exc
+    if read_selected_bytes(source, byte_budget=MAX_SOURCE_BYTES) != raw or observe_folder(source.path.parent) != folder:
+        raise FileObservationError("selection_changed")
+    identity = sha256(raw).hexdigest()
+    candidates = []
+    for page, quote in dict.fromkeys(rows):
+        if any(page == prior.match.page and (quote in prior.match.quote or prior.match.quote in quote)
+               for prior in candidates):
+            continue
+        candidates.append(ListedFile(folder, source, PdfMatch(page, quote, identity), pdf_page_index=read_pages))
+        if len(candidates) == 3:
+            break
+    return tuple(candidates)
+
+
+def select_pdf_passage_search(path, phrases, *, read_pages, required=()):
+    if type(phrases) is not tuple or not phrases:
+        raise FileObservationError("invalid_pdf_passage_search")
+
+    def candidates(source, _query):
+        hits = find_pdf_passages(source, phrases, required=required, read_pages=read_pages)
+        if not hits:
+            return ("Zorunlu kodu i\u00e7eren aday bulunamad\u0131." if required
+                    else "PDF metin katman\u0131nda kaynakl\u0131 aday bulunamad\u0131.")
+        return "\n".join(("PDF metin katman\u0131ndan adaylar; kesin cevap de\u011fil.",
+                          *(f"Sayfa {hit.match.page}: {hit.match.quote}" for hit in hits)))
+
+    return SelectedPdfSearch(select_file(path), phrases[0], candidates)

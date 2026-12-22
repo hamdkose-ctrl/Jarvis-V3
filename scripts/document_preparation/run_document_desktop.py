@@ -1,30 +1,50 @@
-"""Explicit developer bridge; normal desktop startup never imports it."""
+"""Bind a verified document package to the existing desktop session."""
+from contextlib import ExitStack
 from pathlib import Path
 import re
 
 from sandbox_fixture_lifecycle import lazy_sandbox_fixture_preview
-from sandbox_preview_bridge import tk_fixture_target
+from sandbox_preview_bridge import fixture_preview, isolated_selected_reader, tk_fixture_target
 
 
-def document_desktop(cli, package, *, expected_digest, editable_pdf=False, office_archive=None):
-    cli, package = Path(cli), Path(package)
-    if (not cli.is_absolute() or cli.name.casefold() != "wsb.exe" or not package.is_absolute()
+def document_desktop(cli, package, *, expected_digest, editable_pdf=False, office_archive=None,
+                     selected_xlsx=None):
+    cli = Path(cli) if cli is not None else None
+    package = Path(package)
+    if ((cli is not None and (not cli.is_absolute() or cli.name.casefold() != "wsb.exe"))
+            or (cli is None and selected_xlsx is None) or not package.is_absolute()
             or not isinstance(expected_digest, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_digest)):
         raise ValueError("explicit_verified_document_package_required")
-
     if office_archive is not None:
         office_archive = Path(office_archive)
         if not office_archive.is_absolute():
             raise ValueError("explicit_office_archive_required")
+    if selected_xlsx is not None and not Path(selected_xlsx).is_absolute():
+        raise ValueError("explicit_xlsx_preview_asset_required")
 
     def run(root, session):
         from jarvis.desktop_session import DesktopSession
 
-        with lazy_sandbox_fixture_preview(
-            cli, package, expected_digest=expected_digest,
-            choose_target=lambda path: tk_fixture_target(root, path),
-            **({"office_archive": office_archive} if office_archive is not None else {}),
-        ) as reader:
+        def choose(path):
+            return tk_fixture_target(root, path)
+
+        with ExitStack() as stack:
+            decoder = None
+
+            def select_decode(*args):
+                nonlocal decoder
+                if decoder is None:
+                    decoder = stack.enter_context(isolated_selected_reader(package, xlsx_module=selected_xlsx))
+                return decoder(*args)
+
+            if cli is None:
+                reader = fixture_preview(choose, None, selected_decode=select_decode)
+                return DesktopSession(root, structured_preview=reader).run(session)
+            reader = stack.enter_context(lazy_sandbox_fixture_preview(
+                cli, package, expected_digest=expected_digest, choose_target=choose,
+                selected_decode=select_decode if selected_xlsx is not None else None,
+                **({"office_archive": office_archive} if office_archive is not None else {}),
+            ))
             return DesktopSession(
                 root, structured_preview=reader, experimental_exports=True,
                 workbook_report_decoder=reader.workbook_cells,

@@ -161,6 +161,7 @@ class ListedFile:
     file: SelectedFile = field(repr=False)
     match: TextMatch | PdfMatch | WordMatch | None = field(default=None, repr=False)
     pdf_page_index: Callable[[bytes], tuple[str, ...]] | None = field(default=None, repr=False, compare=False)
+    pdf_page_read: Callable[[bytes, int], str | None] | None = field(default=None, repr=False, compare=False)
 
     @property
     def label(self):
@@ -196,10 +197,24 @@ class FolderPreviewRead:
 def _listed_pdf_page_context(selection, raw, header):
     match = selection.match
     try:
-        pages = checked_pdf_index_pages(selection.pdf_page_index(raw))
-        if not 1 <= match.page <= len(pages):
-            raise FileObservationError("selected_pdf_page_unavailable")
-        page = pages[match.page - 1]
+        page = None
+        if callable(selection.pdf_page_read):
+            try:
+                page = selection.pdf_page_read(raw, match.page)
+            except DocumentIsolationUnavailable:
+                raise
+            except FileObservationError as exc:
+                if str(exc) == "selection_changed":
+                    raise
+        if page is None:
+            if not callable(selection.pdf_page_index):
+                raise FileObservationError("selected_pdf_page_unavailable")
+            pages = checked_pdf_index_pages(selection.pdf_page_index(raw))
+            if not 1 <= match.page <= len(pages):
+                raise FileObservationError("selected_pdf_page_unavailable")
+            page = pages[match.page - 1]
+        else:
+            page = checked_pdf_index_pages((page,))[0]
         if local_search_key(match.quote) not in local_search_key(" ".join(page.split())):
             raise FileObservationError("selected_pdf_quote_unavailable")
         result = f"{header}\n\u00d6zg\u00fcn PDF sayfa metni (yaln\u0131z metin katman\u0131):\n{page}"
@@ -233,7 +248,7 @@ def read_document_preview(selection):
         if sha256(raw).hexdigest() != match.digest:
             raise FileObservationError("selection_changed")
         header = f"{selection.label} ({location})"
-        if isinstance(match, PdfMatch) and callable(selection.pdf_page_index):
+        if isinstance(match, PdfMatch) and (callable(selection.pdf_page_read) or callable(selection.pdf_page_index)):
             return _listed_pdf_page_context(selection, raw, header)
         result = f"{header}\n{match.quote}"
         if not valid_text_preview(result):
@@ -456,21 +471,35 @@ def _contains_required_phrases(text, patterns):
     return all(pattern.search(key) for pattern in patterns)
 
 
-def _find_pdf_line_with_conditions(selection, patterns, read_pages):
+def _find_pdf_lines_with_conditions(selection, patterns, read_pages):
     raw = _read_listed_pdf(selection)
     pages = checked_pdf_index_pages(read_pages(raw))
-    match = next(((number, line) for number, page in enumerate(pages, 1)
-                  for line in page.splitlines()
-                  if _contains_required_phrases(line, patterns)), None)
+    digest = sha256(raw).hexdigest()
+    matches = []
+    seen = set()
+    limited = False
+    omitted_quotes = 0
+    for number, page in enumerate(pages, 1):
+        for line in page.splitlines():
+            if not _contains_required_phrases(line, patterns):
+                continue
+            quote = line.strip()
+            if not 1 <= len(quote) <= 242 or not quote.isprintable():
+                omitted_quotes += 1
+                continue
+            key = (number, quote)
+            if key in seen:
+                continue
+            if len(matches) == 12:
+                limited = True
+                break
+            seen.add(key)
+            matches.append(PdfMatch(number, quote, digest))
+        if limited:
+            break
     if _read_listed_pdf(selection) != raw:
         raise FileObservationError("selection_changed")
-    if match is None:
-        return None
-    number, line = match
-    quote = line.strip()
-    if not 1 <= len(quote) <= 242 or not quote.isprintable():
-        raise FileObservationError("required_pdf_quote_unavailable")
-    return PdfMatch(number, quote, sha256(raw).hexdigest())
+    return tuple(matches), limited, omitted_quotes
 
 
 def _find_listed_pdf(selection, query, search, *, expected_digest=None, alternatives=(),
@@ -625,6 +654,7 @@ def _read_folder_search(request, *, index=None, index_cleared=False):
                       and not request.alternative_phrases and not request.required_phrase else None)
     candidate_files = []
     pdf_limited = False
+    omitted_pdf_quotes = 0
     for file in files:
         suffix = file.path.suffix.casefold()
         if formats and suffix not in formats:
@@ -654,10 +684,10 @@ def _read_folder_search(request, *, index=None, index_cleared=False):
             pdf_attempted += 1
             try:
                 if required_patterns:
-                    match = _find_pdf_line_with_conditions(selection, required_patterns,
-                                                           request.pdf_index_read)
-                    matches = (match,) if match is not None else ()
-                    unsearched, more_matches = 0, False
+                    matches, more_matches, omitted = _find_pdf_lines_with_conditions(
+                        selection, required_patterns, request.pdf_index_read)
+                    omitted_pdf_quotes += omitted
+                    unsearched = 0
                 else:
                     matches, unsearched, pages, digest, matched_phrase, more_matches = _find_listed_pdf(
                         selection, request.query, request.pdf_search, alternatives=request.alternative_phrases,
@@ -679,6 +709,8 @@ def _read_folder_search(request, *, index=None, index_cleared=False):
                     entry = ListedFile(request.folder, file, match)
                     entries.append(entry)
                     row = entry.inventory_label
+                    if required_patterns:
+                        row = f'{row} | "{match.quote}"'
                     if request.alternative_phrases:
                         row = f'Aday: {row} | Eşleşen ifade: "{matched_phrase}"'
                     rows.append(row)
@@ -750,6 +782,8 @@ def _read_folder_search(request, *, index=None, index_cleared=False):
     if select_folder_preview(request.folder.path) != request.folder:
         raise FileObservationError("selected_folder_changed")
     hit_label = "aday dosya" if request.alternative_phrases else "eşleşen dosya"
+    if omitted_pdf_quotes and not request.alternative_phrases:
+        hit_label = "alıntısı gösterilen eşleşen dosya"
     summary = f"{exact_count} {hit_label}, {read} okunan dosya, {skipped} atlanan öğe."
     if request.alternative_phrases:
         summary += " Seçili ifadeler birlikte arandı. Adaylar kaynak alıntısıyla gösterilir; hiçbir dosya seçilmedi."
@@ -784,6 +818,8 @@ def _read_folder_search(request, *, index=None, index_cleared=False):
             summary += f" Yerel Word indeksi: {index.eliminated} indeks adayı elendi; eşleşmeler özgün belgeden yeniden doğrulandı."
     if pdf_limited:
         summary += " PDF sonuç sınırına ulaşıldı; daha dar bir ifadeyle tekrar arayabilirsiniz."
+    if omitted_pdf_quotes:
+        summary += f" {omitted_pdf_quotes} PDF eşleşmesi alıntı sınırı nedeniyle gösterilmedi."
     if unread_pages:
         summary += f" {unread_pages} okunamayan PDF sayfası."
     if skipped or unread_pages:

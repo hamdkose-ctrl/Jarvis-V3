@@ -36,6 +36,24 @@ class SandboxTargetTests(unittest.TestCase):
                 with self.assertRaises(FileObservationError):
                     request_target(suffix, target)
 
+    def test_bound_search_preview_reuses_one_page_transport_without_picker(self):
+        from unittest.mock import Mock
+        from jarvis.file_documents import SourceValue
+        from sandbox_preview_bridge import INPUT_LIMIT, fixture_preview
+
+        pick = Mock(side_effect=AssertionError("search result already selected the page"))
+        decode = Mock(return_value=(SourceValue("page:17", "Original paragraph."),))
+        reader = fixture_preview(pick, decode)
+        self.assertEqual(reader.pdf_page_read(b"fixture", 17), "Original paragraph.")
+        decode.assert_called_once_with(".pdf", b"fixture", {"page": 17}, "page:17")
+        self.assertIsNone(reader.pdf_page_read(b"fixture", 101))
+        self.assertIsNone(reader.pdf_page_read(b"x" * (INPUT_LIMIT + 1), 17))
+        self.assertEqual(decode.call_count, 1)
+        pick.assert_not_called()
+        decode.return_value = (SourceValue("page:16", "Not the selected page."),)
+        with self.assertRaisesRegex(FileObservationError, "sandbox_result_wrong_location"):
+            reader.pdf_page_read(b"fixture", 17)
+
     def test_guest_reads_exact_pdf_page_with_the_pinned_offline_reader(self):
         from json import dumps
         from sandbox_preview_bridge import guest, parse_receipt

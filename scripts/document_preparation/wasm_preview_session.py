@@ -3,6 +3,9 @@
 from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
+from shutil import copyfileobj
+from stat import S_ISREG
+from tempfile import TemporaryFile
 import json
 import re
 
@@ -53,7 +56,8 @@ def _verified_module(root, kind):
     return module
 
 
-READER_BUNDLE_SHA256 = "25837547711b47df647811505b516649291d1b201bf419cccfd868d1f48ac192"
+NODE_SHA256 = "f5109dc868ec38703ad8f305e0aceece717cb60d4889873f434017af4e96cccb"
+READER_BUNDLE_SHA256 = "2b9ee672bc8f3b36f9195a0e06e0e1d16a14ad774a1fa7b73c842c94408f5bd8"
 READER_BOOTSTRAP = r"""
 const fs = require('node:fs'), crypto = require('node:crypto'), vm = require('node:vm');
 if (!process.permission || process.permission.has('net')) process.exit(21);
@@ -183,6 +187,50 @@ def _preview_rows(node, assets, kind, data, selector, *, query=None, full=False,
         return read(selector, full=full, raster=raster)
 
 
+def stage_selected_preview_runtime(guest, destination, *, xlsx_module=None):
+    """Take an allowlisted snapshot for a private, empty staging directory."""
+    guest = approved_directory(guest)
+    destination = approved_directory(destination)
+    if any(destination.iterdir()):
+        raise FileObservationError("preview_runtime_destination_not_empty")
+    assets = approved_directory(guest / "assets")
+    modules = {kind + ".wasm": _verified_module(assets, kind) for kind in ("pdf", "docx")}
+    if xlsx_module is None:
+        modules["xlsx.wasm"] = _verified_module(assets, "xlsx")
+    else:
+        xlsx = read_selected_bytes(observe_read_candidate(xlsx_module), byte_budget=8 * 1024 * 1024)
+        if sha256(xlsx).hexdigest() != ASSETS["xlsx"].wasm_sha256:
+            raise FileObservationError("unverified_preview_module")
+        modules["xlsx.wasm"] = xlsx
+    modules["reader.bundle.cjs"] = _verified_reader_bundle()
+    node = approved_directory(guest / "bin") / "node.exe"
+    try:
+        info = node.lstat()
+        remaining = info.st_size
+        if (not S_ISREG(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400
+                or not 0 < remaining <= 112 * 1024 * 1024):
+            raise FileObservationError("unverified_preview_node")
+        check = sha256()
+        with node.open("rb") as source, TemporaryFile() as snapshot:
+            while remaining:
+                block = source.read(min(remaining, 1024 * 1024))
+                if not block:
+                    raise FileObservationError("unverified_preview_node")
+                remaining -= len(block)
+                check.update(block)
+                snapshot.write(block)
+            if source.read(1) or check.hexdigest() != NODE_SHA256:
+                raise FileObservationError("unverified_preview_node")
+            snapshot.seek(0)
+            with (destination / "node.exe").open("xb") as target:
+                copyfileobj(snapshot, target, 1024 * 1024)
+        for name, data in modules.items():
+            with (destination / name).open("xb") as output:
+                output.write(data)
+    except OSError as exc:
+        raise FileObservationError("preview_runtime_snapshot_failed") from exc
+
+
 def _fixture_runtime(node, assets):
     node = Path(node)
     if not node.is_absolute() or node.name.casefold() != "node.exe" or not node.is_file():
@@ -234,7 +282,7 @@ def pdf_ocr_rasters(lab, data, *, full=False):
 def pdf_export_geometry(lab, data, selected):
     """Collect source-bound glyphs and paths using the existing verified PDF reader."""
     if (type(data) is not bytes or not 8 <= len(data) <= PDF_SEARCH_INPUT_BUDGET
-            or not data.startswith(b"%PDF-") or type(selected) is not int or not 0 <= selected <= 100):
+            or not data.startswith(b"%PDF-") or type(selected) is not int or not 0 <= selected <= PDF_SEARCH_PAGE_LIMIT):
         raise FileObservationError("invalid_pdf_export_input")
     lab = Path(lab)
     node, assets = _fixture_runtime(lab / "bin/node.exe", lab / "assets")

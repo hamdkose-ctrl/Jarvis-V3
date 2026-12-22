@@ -1695,7 +1695,8 @@ class SelectedFileSessionTests(unittest.TestCase):
             calls = []
             replies = iter(('{"phrases":["su yalitimi","waterproof membrane",""]}',
                             '{"phrases":["su yalitimi","waterproof membrane"]}',
-                            '{"phrases":["su yalitimi","SU YALITIMI"]}'))
+                            '{"phrases":["su yalitimi","SU YALITIMI"]}',
+                            '{"phrases":["waterproofing membrane overlap","minimum membrane lap"]}'))
 
             class Adapter:
                 async def generate(self, route, call, *, credential):
@@ -1714,5 +1715,9 @@ class SelectedFileSessionTests(unittest.TestCase):
                 self.assertEqual(run(draft_document_search_phrases(hub, profile, gemini, request, query)),
                                  ("su yalitimi", "waterproof membrane"))
                 self.assertIsNone(run(draft_document_search_phrases(hub, profile, gemini, request, query)))
-            self.assertEqual([c.messages[1].text for c in calls], [query] * 3)
+                self.assertEqual(run(draft_document_search_phrases(
+                    hub, profile, gemini, request, query, english_passages=True)),
+                    ("waterproofing membrane overlap", "minimum membrane lap"))
+            self.assertEqual([c.messages[1].text for c in calls], [query] * 4)
+            self.assertIn("English construction", calls[-1].messages[0].text)
             self.assertTrue(all(len(c.messages) == 2 and c.request.text is None for c in calls))

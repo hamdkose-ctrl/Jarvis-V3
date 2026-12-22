@@ -54,7 +54,7 @@ Jarvis kuruluysa ve onaylı hazır paket klasörü elindeyse, `bridge.zip` ve `g
 
 Komut iki bileşeni doğrulamadan kurulumu tamamlamaz; ağdan indirmez, Windows ayarlarını değiştirmez, Sandbox başlatmaz ve önceki kurulumun üzerine yazmaz. Paket yoksa veya gerekli Windows Sandbox komutu kullanılamıyorsa yapılandırılmış belge okuma etkinleşmez; temel Jarvis işlevleri ayrı çalışır. Kurulumdan sonra Jarvis'i yeniden aç. İlk belge işinde ağsız Sandbox açılır. Bu adım hazır okuyucu paketini kurar; paket dağıtımı ve isteğe bağlı Office→PDF motoru ayrı kalır.
 
-Önceki pilot paketi yeni okuyucu özetiyle eşleşmez. Temiz adayın kabulü ayrı profilde yapılır; mevcut kurulumun üzerine yazılmaz. Paket üretiminde Sandbox kaynakları izinli listeyle sınırlıdır; laboratuvar okuyucuları ve ölçüm araçları dahil edilmez.
+Yeni belge paketi profil içindeki `documents-<paket-kimliği>` klasörüne kurulur. Eski `documents` klasörü olduğu gibi kalır; mevcut pilotun üzerine yazılmaz. Paket üretiminde Sandbox kaynakları izinli listeyle sınırlıdır; laboratuvar okuyucuları ve ölçüm araçları dahil edilmez.
 
 ## 05.1 tek Core yetki sınırı (tarihsel geliştirme notu)
 

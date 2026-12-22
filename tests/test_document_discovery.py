@@ -124,6 +124,33 @@ class DocumentDiscoveryTests(unittest.TestCase):
         with self.assertRaises(FileObservationError):
             partial.select_summary(src, whole_pdf=True).observe()
 
+    def test_summary_keeps_source_clause_across_a_long_pdf_page_boundary(self):
+        from jarvis.document_discovery import MAX_CHARACTERS, MAX_EXCERPT, MAX_EXCERPTS, literal_focus_excerpts
+        from jarvis.file_documents import LocalStructuredPreview
+
+        src = self.root / "long-spec.pdf"
+        src.write_bytes(b"synthetic PDF")
+        clause = "Do not exceed 15 cm unless the floor is dry."
+        # The exact clause crosses the first 1,000-character boundary.
+        page = "background " * 90 + clause + "\n" + "more " * 250
+        pages = ("First short page.", page, "Last short page.")
+        reader = LocalStructuredPreview(lambda *_: (), pdf_folder_index=lambda _: pages)
+        observed = reader.select_summary(src, whole_pdf=True).observe()
+        candidates = search_candidates(self.folder, (observed,), focus=clause)
+        result = literal_focus_excerpts(candidates, clause)
+        self.assertIsNotNone(result)
+        self.assertEqual([match.citation.value.location for match in result.matches], ["page:2"])
+        self.assertIn(clause, result.matches[0].quote)
+        self.assertIn(result.matches[0].quote, page)
+        rows = candidates.model_rows()
+        self.assertLessEqual(len(rows), MAX_EXCERPTS)
+        self.assertLessEqual(max(len(row["text"]) for row in rows), MAX_EXCERPT)
+        self.assertLessEqual(sum(len(row["text"]) for row in rows), MAX_CHARACTERS)
+        self.assertGreater(candidates.available_excerpts, len(pages))
+        src.write_bytes(b"replaced")
+        with self.assertRaises(FileObservationError):
+            literal_focus_excerpts(candidates, clause)
+
     def test_focused_scanned_pdf_summary_uses_bounded_page_evidence(self):
         from jarvis.document_discovery import literal_focus_excerpts
         from jarvis.file_documents import LocalStructuredPreview

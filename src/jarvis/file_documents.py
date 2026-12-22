@@ -187,6 +187,8 @@ class LocalStructuredPreview:
     pdf_folder_index: Callable[[bytes], tuple[str, ...]] | None = None
     pdf_summary_ocr: Callable[[bytes, str, Callable[[], bool], Callable[[int, int], None]], tuple[str, ...]] | None = None
 
+    pdf_page_read: Callable[[bytes, int], str | None] | None = None
+
     def supports(self, path):
         return Path(path).suffix.casefold() in (".pdf", ".xlsx")
 

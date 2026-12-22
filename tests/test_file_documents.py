@@ -654,6 +654,45 @@ class FileDocumentTests(unittest.TestCase):
         with self.assertRaises(FileObservationError):
             read_document_preview(request.entries[0])
 
+    def test_pdf_two_phrase_search_keeps_distinct_quotes_on_the_same_page(self):
+        from jarvis.file_changes import read_document_preview, read_folder_search, select_folder_search
+
+        self.make("spec.pdf", b"source")
+        first = "3.4.3 Remove masking tape within 10 minutes."
+        second = "3.5.1 Remove masking tape after 5 to 10 minutes; leave no marks."
+        other = "3.6 Remove tape from the outer surface."
+        request = select_folder_search(self.root, "masking tape", suffix=".pdf",
+            pdf_search=lambda *_: self.fail("no relaxed fallback"),
+            pdf_index_read=lambda raw: ("Contents.", "\n".join((first, other, second, second))),
+            required_phrase="minutes")
+        result = read_folder_search(request)
+        self.assertEqual([entry.match.page for entry in request.entries], [2, 2])
+        self.assertEqual([entry.match.quote for entry in request.entries], [first, second])
+        self.assertIn(first, result)
+        self.assertIn(second, result)
+        self.assertNotIn(other, result)
+        self.assertIn(second, read_document_preview(request.entries[1]))
+
+    def test_pdf_two_phrase_search_keeps_short_quotes_around_oversize_hits(self):
+        from jarvis.file_changes import read_document_preview, read_folder_search, select_folder_search
+
+        self.make("spec.pdf", b"source")
+        first = "Remove masking tape within 10 minutes."
+        last = "Remove masking tape after 5 minutes."
+        oversize = "Remove masking tape after 7 minutes; " + ("padding " * 40)
+        for lines, expected in (((first, oversize, last), [first, last]), ((oversize,), [])):
+            with self.subTest(expected=expected):
+                request = select_folder_search(self.root, "masking tape", suffix=".pdf",
+                    pdf_search=lambda *_: self.fail("no relaxed fallback"),
+                    pdf_index_read=lambda raw: ("\n".join(lines),),
+                    required_phrase="minutes")
+                result = read_folder_search(request)
+                self.assertEqual([entry.match.quote for entry in request.entries], expected)
+                self.assertIn("1 PDF e\u015fle\u015fmesi al\u0131nt\u0131 s\u0131n\u0131r\u0131 nedeniyle g\u00f6sterilmedi.", result)
+                self.assertNotIn(oversize.strip(), result)
+                for entry in request.entries:
+                    self.assertIn(entry.match.quote, read_document_preview(entry))
+
     def test_pdf_search_result_page_context_is_bound_to_original_match(self):
         from dataclasses import replace
         from jarvis.file_changes import ListedFile, PdfMatch, read_document_preview, select_folder_preview
@@ -695,6 +734,29 @@ class FileDocumentTests(unittest.TestCase):
 
         with self.assertRaises(DocumentIsolationUnavailable):
             read_document_preview(replace(entry, pdf_page_index=unavailable))
+
+    def test_pdf_search_preview_reads_only_selected_page_when_whole_pdf_is_unreadable(self):
+        from dataclasses import replace
+        from jarvis.file_changes import read_document_preview, read_folder_search, select_folder_search
+        from jarvis.file_documents import PdfTextMatches, SourceValue
+
+        target = self.make("spec.pdf", b"source")
+        request = select_folder_search(self.root, "masking tape", suffix=".pdf",
+            pdf_search=lambda raw, query: PdfTextMatches((SourceValue("page:17", "Remove masking tape"),),
+                                                      18, 1, False))
+        read_folder_search(request)
+        calls = []
+        def page(raw, number):
+            calls.append((raw, number))
+            return "Remove masking tape within 10 minutes."
+        selection = replace(request.entries[0], pdf_page_read=page,
+                            pdf_page_index=lambda raw: self.fail("whole PDF must not be read"))
+        self.assertIn("within 10 minutes", read_document_preview(selection))
+        self.assertEqual(calls, [(b"source", 17)])
+        target.write_bytes(b"changed")
+        with self.assertRaisesRegex(FileObservationError, "selection_changed"):
+            read_document_preview(selection)
+        self.assertEqual(len(calls), 1)
 
     def test_selected_folder_pdf_search_binds_quote_and_never_reads_nested_files(self):
         from jarvis.file_changes import read_document_preview, read_folder_search, select_folder_search

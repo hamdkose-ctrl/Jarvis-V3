@@ -1473,9 +1473,9 @@ def main(*, desktop_runner=None) -> int:
                     run_session = lambda desktop: session(desktop=desktop)
                     runner = desktop_runner
                     if runner is None:
-                        from .installed_documents import installed_document_runner
+                        from .installed_documents import profile_document_runner
 
-                        runner = installed_document_runner(profile.root / "documents")
+                        runner = profile_document_runner(profile.root)
                     if runner is not None:
                         return runner(root, run_session)
                     return DesktopSession(root).run(run_session)

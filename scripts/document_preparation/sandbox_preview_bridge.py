@@ -4,6 +4,7 @@ Only generated fixtures may use this lab adapter. No normal Jarvis startup
 integration, session provisioning, or unprotected fallback lives here.
 """
 from base64 import b64encode
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 import json
 from pathlib import Path
@@ -18,7 +19,7 @@ from uuid import UUID, uuid4
 from codec_protocol import ProbeProtocolError, decode_raster_response, decode_response, digest, encode_response
 from probe_staging import approved_directory
 from wasm_preview_session import (PDF_FULL_OCR_INPUT_BUDGET, PDF_SEARCH_INPUT_BUDGET, PDF_SEARCH_PAGE_LIMIT,
-                                  _column_label, parse_pdf_search_result,
+                                  NODE_SHA256 as NODE_SHA, _column_label, parse_pdf_search_result,
                                   pdf_search_query_bytes, render_pdf_search_result, parse_pdf_index_result)
 from jarvis.document_conversion import (EXPORT_MAX_BYTES, OFFICE_PDF_MAX_BYTES, OFFICE_PDF_SOURCE_MAX_BYTES,
                                         OFFICE_PDF_SUFFIXES, PDF_PNG_MAX_BYTES, PDF_PNG_MAX_PIXELS,
@@ -37,7 +38,7 @@ OUTPUT_LIMIT = 16 * 1024
 FULL_OCR_SECONDS = 480
 FORMATS = (".pdf", ".docx", ".xlsx")
 PROOF = "network_off_readonly_input"
-NODE_SHA = "f5109dc868ec38703ad8f305e0aceece717cb60d4889873f434017af4e96cccb"
+
 
 # Query the same Windows providers directly in each fresh guest process.
 # A failed query is not evidence of an offline guest.
@@ -213,7 +214,7 @@ def fixture_input_budget(suffix, coordinates):
     if "pdf_table" in coordinates:
         table = coordinates["pdf_table"]
         if (suffix != ".pdf" or set(coordinates) != {"pdf_table"} or type(table) is not list or len(table) != 2
-                or any(type(value) is not int or not 1 <= value <= limit for value, limit in zip(table, (100, 16)))):
+                or any(type(value) is not int or not 1 <= value <= limit for value, limit in zip(table, (PDF_SEARCH_PAGE_LIMIT, 16)))):
             raise FileObservationError("invalid_sandbox_pdf_table_operation")
         return PDF_PNG_SOURCE_MAX_BYTES
     if "pdf_docx" in coordinates:
@@ -425,7 +426,66 @@ def sandbox_fixture_transport(cli, sandbox_id, inbox, outbox):
     return decode
 
 
-def fixture_preview(choose_target, decode):
+@contextmanager
+def isolated_selected_reader(guest, *, xlsx_module=None):
+    from probe_staging import temporary_reader_scope
+    from wasm_preview_session import stage_selected_preview_runtime
+
+    try:
+        with temporary_reader_scope(lambda target: stage_selected_preview_runtime(guest, target, xlsx_module=xlsx_module)) as scope:
+            runtime, workspace, profile = scope
+            yield protected_selected_decode(runtime / "node.exe", runtime, profile=profile, staging=workspace)
+    except FileObservationError:
+        raise
+    except (OSError, ValueError) as exc:
+        raise DocumentIsolationUnavailable("selected_preview_isolation_unavailable") from exc
+
+
+def protected_selected_decode(node, assets, *, profile, staging):
+    """Adapt only one selected page, Word body or Excel cell to the pinned worker."""
+    from wasm_preview_session import DOCX_LOCATION, _preview_rows
+
+    if not profile or staging is None:
+        raise DocumentIsolationUnavailable("selected_preview_isolation_required")
+
+    def decode(suffix, data, coordinates, location):
+        if type(data) is not bytes or not 1 <= len(data) <= INPUT_LIMIT:
+            raise FileObservationError("invalid_preview_input")
+        if suffix == ".pdf":
+            target = coordinates.get("page")
+        elif suffix == ".xlsx":
+            target = location
+        elif suffix == ".docx":
+            target = None
+        else:
+            raise FileObservationError("unsupported_preview_format")
+        if request_target(suffix, target) != (coordinates, location):
+            raise FileObservationError("preview_source_mismatch")
+        if suffix == ".pdf":
+            selectors = (str(target),)
+        elif suffix == ".xlsx":
+            selectors = (coordinates["sheet"], *map(str, coordinates["range"]))
+        else:
+            selectors = ()
+        rows, flags = _preview_rows(node, assets, suffix[1:], data, selectors,
+                                    appcontainer_profile=profile, approved_root=staging)
+        if flags == ["pdf_selected_page_no_text"] and suffix == ".pdf":
+            raise FileObservationError("pdf_preview_text_unavailable")
+        expected_flags = ["docx_body_paragraphs_and_tables_only"] if suffix == ".docx" else []
+        if flags != expected_flags or not rows or (location is not None and len(rows) != 1):
+            raise FileObservationError("preview_source_mismatch")
+        kinds = {"text", "number", "boolean"} if suffix == ".xlsx" else {"text"}
+        if any(row["kind"] not in kinds or (row["location"] != location if location is not None
+                                            else not DOCX_LOCATION.fullmatch(row["location"])) for row in rows):
+            raise FileObservationError("preview_source_mismatch")
+        return tuple(SourceValue(**row) for row in rows)
+
+    return decode
+
+
+def fixture_preview(choose_target, decode, *, selected_decode=None):
+    """Keep the selected read distinct from OCR, indexing and conversion."""
+    read_selected = decode if selected_decode is None else selected_decode
     def bind_target(path):
         suffix = path.suffix.casefold()
         target = None if suffix == ".docx" else choose_target(path)
@@ -434,12 +494,15 @@ def fixture_preview(choose_target, decode):
         def bound_decode(actual_suffix, data):
             if actual_suffix != suffix:
                 raise FileObservationError("sandbox_target_format_changed")
-            return decode(actual_suffix, data, coordinates, location)
+            return read_selected(actual_suffix, data, coordinates, location)
 
         return bound_decode
 
     def unbound(suffix, data):
         raise FileObservationError("sandbox_document_target_required")
+
+    if decode is None:
+        return SandboxFixturePreview(unbound, bind_target=bind_target)
 
     def search(selection, query, *, full=False, cancelled=None, progress=None, index_path=None):
         budget = PDF_FULL_OCR_INPUT_BUDGET if full else PDF_SEARCH_INPUT_BUDGET
@@ -532,6 +595,18 @@ def fixture_preview(choose_target, decode):
     def folder_pdf_index(data):
         return decode(".pdf", data, {"pdf_index": True}, None)
 
+    def pdf_page_read(data, page):
+        if len(data) > INPUT_LIMIT:
+            return None
+        try:
+            coordinates, location = request_target(".pdf", page)
+        except FileObservationError:
+            return None
+        rows = decode(".pdf", data, coordinates, location)
+        if len(rows) != 1 or rows[0].location != location or rows[0].kind != "text":
+            raise FileObservationError("sandbox_result_wrong_location")
+        return rows[0].text
+
     def workbook_cells(data):
         return decode(".xlsx", data, {"workbook_cells": True}, None)
 
@@ -566,7 +641,7 @@ def fixture_preview(choose_target, decode):
                                  pdf_full_search=lambda selected, query, stop, progress, **options: search(
                                      selected, query, full=True, cancelled=stop, progress=progress, **options),
                                  pdf_folder_search=folder_pdf_search, pdf_folder_index=folder_pdf_index,
-                                 pdf_summary_ocr=pdf_summary_ocr, workbook_cells=workbook_cells,
+                                 pdf_summary_ocr=pdf_summary_ocr, pdf_page_read=pdf_page_read, workbook_cells=workbook_cells,
                                  pdf_raster=raster, image_pdf=image_pdf,
                                  pdf_docx=pdf_docx, pdf_table=pdf_table,
                                  office_pdf={suffix: office_converter(suffix) for suffix in OFFICE_PDF_SUFFIXES})

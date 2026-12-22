@@ -123,7 +123,8 @@ def present_document_draft(item, *, desktop, hub, route, profile):
     if action not in handlers or not desktop.local_effect_allowed():
         return
     draft, deliver = handlers[action]
-    result = run(draft(hub, profile, route, item.request, item.text))
+    options = {"english_passages": True} if (action == "document.text_query_draft" and getattr(item, "english_passages", False)) else {}
+    result = run(draft(hub, profile, route, item.request, item.text, **options))
     if desktop.local_effect_allowed():
         deliver(result)
 
