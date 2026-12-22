@@ -95,14 +95,43 @@ def search_candidates(folder, documents, *, focus=""):
                 raise FileObservationError("invalid_semantic_excerpt")
             if not value.text.strip():
                 continue
-            available += 1
             if len(value.text) <= MAX_EXCERPT:
+                available += 1
                 eligible.append(item)
+            elif doc.source.path.suffix.casefold() == ".pdf" and value.location.startswith("page:"):
+                for excerpt in _pdf_summary_excerpts(value.text):
+                    available += 1
+                    eligible.append(CitedValue(item.source, item.digest, SourceValue(value.location, excerpt, value.kind)))
+            else:
+                available += 1
     excerpts = _sample_excerpts(eligible, focus)
     if len(excerpts) < available:
         limitations.append("excerpt_budget_sample")
     _check_folder(folder)
     return SearchCandidates(folder, tuple(sources), excerpts, tuple(dict.fromkeys(limitations)), available)
+
+
+def _pdf_summary_excerpts(text):
+    # Overlap by more than the maximum accepted focus (500 characters).
+    # Excerpts stay verbatim and retain the original page coordinate.
+    start = 0
+    while start < len(text):
+        limit = min(start + MAX_EXCERPT, len(text))
+        end = limit
+        if limit < len(text):
+            breaks = list(re.finditer(r"\s+", text[limit - 32:limit]))
+            if breaks:
+                end = limit - 32 + breaks[-1].start()
+        excerpt = text[start:end].strip()
+        if excerpt:
+            yield excerpt
+        if limit == len(text):
+            return
+        start = end - 540
+        if not text[start - 1].isspace():
+            boundary = re.search(r"\s", text[start:start + 32])
+            if boundary:
+                start += boundary.end()
 
 
 def _spread(items, size):
@@ -146,8 +175,11 @@ def _verify_current_sources(candidates):
 def literal_focus_excerpts(candidates, focus):
     """Show original source text; never a generic summary or a model claim."""
     exact = _focus_pattern(focus)
-    matches = tuple(BoundSearchMatch(item, item.value.text) for item in candidates.excerpts
-                    if _focus_matches(exact, item.value.text))[:3]
+    by_location = {}
+    for item in candidates.excerpts:
+        if _focus_matches(exact, item.value.text):
+            by_location.setdefault((item.source.path, item.value.location), item)
+    matches = tuple(BoundSearchMatch(item, item.value.text) for item in tuple(by_location.values())[:3])
     if not matches:
         return None
     _verify_current_sources(candidates)

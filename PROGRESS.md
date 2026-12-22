@@ -12,6 +12,8 @@
 
 ## Aktif kart — 15 Dosya ve belge uzmanı (20 Aralık 2026, yerel aday)
 
+- 22 Aralik, 15.2 kaynakli PDF ozetine yerel iyilestirme: uzun sayfalar atilmaz; butce ayni kalir, parca kaynak sayfa ve alinti kimligini korur. Agsiz Sandbox gercek 166 sayfalik sartnamede daha once atlanan 165. sayfadan asil denetim kosulunu model olmadan gosterdi; 743 parcanin 8'i degerlendirildi, kaynak degismedi. Genel ozet kalitesi ve teknik ceviri kabulu acik; bu duzeltme yerel, #71 ve main degismedi.
+
 - 22 Aralik, 15.2 serbest Turkce soru (yerel aday, #71 disi): Gemini yalniz kullanicinin sorusunu alir, secili metinli PDF agsiz yerelde aranir; sayfa ve ozgun alinti en fazla uc aday olarak verilir. Acikca girilen zorunlu kod ayni alintida aranir. Ayri/birlesik yazim belgedeki kullanimla eslesir; uzun satir bitisikteki kisa maddeyi gizlemez. Canli masaustu: 166. sayfadaki egitim tablosu gorundu, olmayan kod sonucsuz. Uc sartnamede bes yeni soru ilk sirada, olmayan kod sonucsuz; kayitli terimlerin duzeltme sonrasi tekrarinda sonuclar korundu. Genel belge ozeti/ceviri, dusuk donanim ve urun kabulu acik; merge yok.
 
 - 22 Aralik, #71 son inceleme: uzun PDF eslesmesi artik ayni belgedeki gecerli kisa alintilari dusurmez; gosterilemeyen alinti ayrica sayilir. Degisen kaynak engeli ve 12 sonuc siniri korunur. 47 belge testi gecti; agsiz Windows Sandbox yapay PDF'de iki kisa alinti korunup bir uzun satir bildirildi, kaynak degismedi. Surumlu kurulum kilavuzu guncellendi. Dusuk donanim ve genel belge ozeti/cevirisi acik; merge yok.
