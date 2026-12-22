@@ -106,6 +106,73 @@ class PdfOcrSearchTests(unittest.TestCase):
         self.assertEqual(result.unsearched_pages, 0)
         self.assertEqual(progress, [(i, 200) for i in range(201)])
 
+    def test_full_ocr_index_collects_only_complete_source_bound_pages(self):
+        base = PdfFixtureSearchResult((), 3, 3, False)
+        def read(page):
+            return (word(page, 1, 1, "pressure"), word(page, 2, 1, str(page)))
+
+        captured = []
+        result = merge_ocr_search(base, (1, 2, 3), "pressure", read,
+                                  full=True, index_pages=captured)
+        self.assertEqual(result.unsearched_pages, 0)
+        self.assertEqual(captured, ["pressure\n1", "pressure\n2", "pressure\n3"])
+        for options, source in (
+            ({"full": False}, read),
+            ({"full": True, "cancelled": lambda: True}, read),
+            ({"full": True}, lambda page: read(1) if page == 2 else read(page)),
+        ):
+            captured = []
+            merge_ocr_search(base, (1, 2, 3), "pressure", source,
+                             index_pages=captured, **options)
+            self.assertEqual(captured, [])
+        captured = []
+        mixed = PdfFixtureSearchResult((), 3, 2, False)
+        merge_ocr_search(mixed, (2, 3), "pressure", read, full=True, index_pages=captured)
+        self.assertEqual(captured, [])
+
+    def test_ocr_index_mode_is_explicit_full_and_source_bound(self):
+        from sandbox_preview_bridge import fixture_input_budget
+        self.assertEqual(fixture_input_budget(".pdf", {"query":"test","full_ocr":True,"full_index":True}),
+                         16 * 1024**2)
+        for selector in ({"query":"test","full_index":True},
+                         {"query":"test","full_ocr":True,"full_index":1}):
+            with self.assertRaises(FileObservationError):
+                fixture_input_budget(".pdf", selector)
+
+    def test_selected_ocr_index_reuses_only_complete_unchanged_source(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from sandbox_preview_bridge import fixture_preview
+        from unittest.mock import Mock
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            folder = root / "docs"; folder.mkdir()
+            pdf = folder / "sample.pdf"; pdf.write_bytes(b"scanned pages")
+            index = root / "document-index.sqlite3"
+            calls = []
+            def decode(suffix, raw, coords, location, **opts):
+                calls.append(coords)
+                if raw == b"scanned pages":
+                    rows = (SourceValue("page:2:ocr", "pressure test"),) if coords["query"] == "pressure" else ()
+                    return PdfFixtureSearchResult(rows, 2, 0, False), ("intro", "pressure test")
+                return PdfFixtureSearchResult((), 2, 1, False), ()
+            def run(query):
+                reader = fixture_preview(Mock(), decode)
+                selected = reader.select_pdf_full(pdf, query, lambda: False, lambda *a: None, use_index=True)
+                from dataclasses import replace
+                return replace(selected, index_path=index).read()
+            self.assertIn("page:2", run("pressure"))
+            self.assertEqual(len(calls), 1)
+            self.assertIn("2/2", run("unrelated"))
+            self.assertEqual(len(calls), 1)
+            self.assertIn("page:2", run("pressure"))
+            self.assertEqual(len(calls), 2)
+            pdf.write_bytes(b"changed scan")
+            self.assertIn("1/2", run("unrelated"))
+            self.assertEqual(len(calls), 3)
+            self.assertIn("1/2", run("unrelated"))
+            self.assertEqual(len(calls), 4)
+
     def test_cancel_and_unreadable_pages_never_count_as_searched(self):
         base = PdfFixtureSearchResult((), 200, 200, False)
         visited = []

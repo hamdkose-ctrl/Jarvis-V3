@@ -371,7 +371,7 @@ class DesktopSession:
             return False
         return self._submit_document_read(path, READ_SELECTED_TEXT, lambda chosen: reader.select_pdf(chosen, query))
 
-    def _submit_pdf_full_search(self, path, query):
+    def _submit_pdf_full_search(self, path, query, *, use_index=False):
         reader = self._structured_preview
         if (self._pdf_scan_stop is not None or reader is None or reader.pdf_full_search is None
                 or not path or Path(path).suffix.casefold() != ".pdf"):
@@ -383,7 +383,7 @@ class DesktopSession:
 
         started = self._submit_document_read(
             path, READ_SELECTED_TEXT,
-            lambda chosen: reader.select_pdf_full(chosen, query, stop.is_set, progress))
+            lambda chosen: reader.select_pdf_full(chosen, query, stop.is_set, progress, use_index=use_index))
         if started:
             self._pdf_scan_stop = stop
             self._status = "Tam tarama hazırlanıyor."

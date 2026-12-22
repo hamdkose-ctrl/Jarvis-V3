@@ -47,7 +47,7 @@ def choose_folder_search_options(parent, *, pdf=False, phrases=(), word=False):
             self.index.current(0)
             ttk.Label(frame, text="İndeks (isteğe bağlı)").grid(row=6, column=0, sticky="w", padx=4, pady=3)
             self.index.grid(row=6, column=1, sticky="ew", padx=4, pady=3)
-            ttk.Label(frame, text= "Yalnız son seçilen Word, PDF veya Excel klasörünün arama terimleri yerel profilde saklanır. "
+            ttk.Label(frame, text= "Yalnız son seçilen Word, PDF (OCR dahil) veya Excel klasörünün arama terimleri yerel profilde saklanır. "
                                   "İndeks temizleme asıl dosyaları değiştirmez.", wraplength=360).grid(
                 row=7, columnspan=2, sticky="w", padx=4, pady=3)
             self.all_phrases = BooleanVar(master=frame, value=False)
@@ -476,21 +476,26 @@ class ConversationView:
         if search_selected_pdf is not None and read_selected_file is not None:
             from tkinter import simpledialog
 
-            def choose_pdf_search(submit=search_selected_pdf):
+            def choose_pdf_search(submit=search_selected_pdf, *, use_index=False):
                 path = filedialog.askopenfilename(parent=self.frame, title="Aranacak PDF'yi se\u00e7",
                                                  filetypes=[("PDF", "*.pdf")])
                 if path:
                     query = simpledialog.askstring("PDF'de metin ara", "Aranacak metin:", parent=self.frame)
                     if query and query.strip():
-                        submit(path, query)
+                        if use_index:
+                            submit(path, query, use_index=True)
+                        else:
+                            submit(path, query)
 
             self.pdf_search = ttk.Button(documents, text="PDF'de metin ara", command=choose_pdf_search)
             self.pdf_search.pack(side="left", padx=(0, 6))
             self.pdf_search.state(["disabled"])
             if full_search_selected_pdf is not None and stop_full_pdf_search is not None:
+                ocr_index = tk.BooleanVar(master=documents, value=False)
+                ttk.Checkbutton(documents, text="OCR indeksi (yerel)", variable=ocr_index).pack(side="left", padx=(0, 6))
                 self.pdf_full_search = ttk.Button(
                     documents, text="PDF tam tarama (OCR)",
-                    command=lambda: choose_pdf_search(full_search_selected_pdf))
+                    command=lambda: choose_pdf_search(full_search_selected_pdf, use_index=ocr_index.get()))
                 self.pdf_full_search.pack(side="left", padx=(0, 6))
                 self.pdf_full_search.state(["disabled"])
                 self.pdf_full_stop = ttk.Button(

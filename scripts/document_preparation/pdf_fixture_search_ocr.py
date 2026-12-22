@@ -3,10 +3,10 @@ from collections import defaultdict
 from dataclasses import asdict
 from pathlib import Path
 import re
-import unicodedata
 
 from codec_protocol import digest
-from jarvis.file_documents import FileObservationError, SourceValue
+from jarvis.file_documents import (FileObservationError, SourceValue, checked_pdf_index_pages,
+                                   PDF_INDEX_TEXT_BYTES, ocr_search_key as _search_key)
 from wasm_preview_session import (PdfFixtureSearchResult, parse_pdf_search_result,
                                   pdf_ocr_candidate_pages, pdf_ocr_rasters)
 
@@ -14,11 +14,7 @@ OCR_PAGE_LIMIT = 3
 _WORD = re.compile(r"page:([0-9]+):ocr:block:([0-9]+):paragraph:([0-9]+):line:([0-9]+):word:([0-9]+):box:[0-9,]+")
 
 
-def _search_key(text):
-    return unicodedata.normalize("NFC", text).lower().replace("i\u0307", "i").replace("\u0131", "i")
-
-
-def _ocr_excerpt(page, values, query):
+def _ocr_lines(page, values):
     if not values:
         raise FileObservationError("ocr_no_text")
     lines = defaultdict(list)
@@ -28,9 +24,12 @@ def _ocr_excerpt(page, values, query):
                 or not word.text.isprintable()):
             raise FileObservationError("ocr_wrong_page_evidence")
         lines[match[2], match[3], match[4]].append((int(match[5]), word.text))
+    return tuple(" ".join(text for _, text in sorted(words)) for words in lines.values())
+
+
+def _ocr_excerpt(lines, query):
     needle = _search_key(query)
-    for words in lines.values():
-        line = " ".join(text for _, text in sorted(words))
+    for line in lines:
         index = _search_key(line).find(needle)
         if index >= 0:
             start = max(0, index - 32)
@@ -41,7 +40,8 @@ def _ocr_excerpt(page, values, query):
     return None
 
 
-def merge_ocr_search(base, candidates, query, read_page, *, full=False, cancelled=None, progress=None):
+def merge_ocr_search(base, candidates, query, read_page, *, full=False, cancelled=None, progress=None,
+                     index_pages=None):
     matches = {int(item.location.split(":")[1]): item for item in base.matches}
     if (tuple(sorted(set(candidates))) != candidates or len(candidates) > base.unsearched_pages
             or any(type(p) is not int or not 1 <= p <= base.page_count or p in matches for p in candidates)):
@@ -50,24 +50,40 @@ def merge_ocr_search(base, candidates, query, read_page, *, full=False, cancelle
     if progress is not None:
         progress(base.page_count - unsearched, base.page_count)
     pages = candidates if full else candidates[:OCR_PAGE_LIMIT]
+    collecting = index_pages is not None and full and len(candidates) == base.page_count == base.unsearched_pages
+    captured, captured_bytes = [], 0
     for page in pages:
         if cancelled is not None and cancelled():
             break
         try:
-            excerpt = _ocr_excerpt(page, read_page(page), query)
+            lines = _ocr_lines(page, read_page(page))
+            excerpt = _ocr_excerpt(lines, query)
         except FileObservationError:
             continue
         unsearched -= 1
+        if collecting:
+            text = "\n".join(lines)
+            captured_bytes += len(text.encode("utf-8"))
+            if len(text) > 16384 or captured_bytes > PDF_INDEX_TEXT_BYTES:
+                collecting = False
+                captured.clear()
+            else:
+                captured.append(text)
         if progress is not None:
             progress(base.page_count - unsearched, base.page_count)
         if excerpt is not None:
             matches[page] = SourceValue(f"page:{page}:ocr", excerpt, "text")
+    if collecting and not unsearched and not (cancelled and cancelled()):
+        try:
+            index_pages.extend(checked_pdf_index_pages(tuple(captured)))
+        except FileObservationError:
+            pass
     ordered = tuple(matches[page] for page in sorted(matches))
     return PdfFixtureSearchResult(ordered[:12], base.page_count, unsearched,
                                   base.more_matches or len(ordered) > 12)
 
 
-def complete_pdf_ocr(lab, data, query, rows, flags, *, full=False, cancelled=None, progress=None):
+def complete_pdf_ocr(lab, data, query, rows, flags, *, full=False, cancelled=None, progress=None, index_pages=None):
     """Never called by the normal reader or with unapproved directories."""
     from codec_protocol import ProbeProtocolError
     from windows_job_probe import JobFailure
@@ -99,7 +115,7 @@ def complete_pdf_ocr(lab, data, query, rows, flags, *, full=False, cancelled=Non
             raise FileObservationError("ocr_fixture_failed") from error
     with pdf_ocr_rasters(root, data, full=full) as render:
         combined = merge_ocr_search(base, candidates, query, read_page,
-                                    full=full, cancelled=cancelled, progress=progress)
+                                    full=full, cancelled=cancelled, progress=progress, index_pages=index_pages)
     final = [flags[0], flags[1], f"unsearched:{combined.unsearched_pages}"]
     if combined.more_matches:
         final.append("more_matches")

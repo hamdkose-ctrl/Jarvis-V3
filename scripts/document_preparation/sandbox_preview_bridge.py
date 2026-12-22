@@ -15,7 +15,7 @@ from time import monotonic
 from typing import Callable
 from uuid import UUID, uuid4
 
-from codec_protocol import decode_raster_response, decode_response, digest, encode_response
+from codec_protocol import ProbeProtocolError, decode_raster_response, decode_response, digest, encode_response
 from probe_staging import approved_directory
 from wasm_preview_session import (PDF_FULL_OCR_INPUT_BUDGET, PDF_SEARCH_INPUT_BUDGET, PDF_SEARCH_PAGE_LIMIT,
                                   _column_label, parse_pdf_search_result,
@@ -24,7 +24,8 @@ from jarvis.document_conversion import (EXPORT_MAX_BYTES, OFFICE_PDF_MAX_BYTES, 
                                         OFFICE_PDF_SUFFIXES, PDF_PNG_MAX_BYTES, PDF_PNG_MAX_PIXELS,
                                         PDF_PNG_SOURCE_MAX_BYTES, PdfEditableDocx, PdfTableWorkbook)
 from jarvis.file_documents import (DocumentIsolationUnavailable, FileObservationError, LocalStructuredPreview,
-                                   PDF_INDEX_RECEIPT_BYTES, PDF_INDEX_TEXT_BYTES, SourceValue, read_selected_bytes)
+                                   PDF_INDEX_RECEIPT_BYTES, PDF_INDEX_TEXT_BYTES, SourceValue, read_selected_bytes,
+                                   checked_pdf_index_pages, ocr_search_key)
 from jarvis.image_pdf import IMAGE_INPUT_MAX_BYTES, IMAGE_PDF_MAX_BYTES, IMAGE_PDF_MAX_PIXELS, IMAGE_SUFFIXES
 from jarvis.windows_file_effects import observe_read_candidate
 
@@ -236,8 +237,9 @@ def fixture_input_budget(suffix, coordinates):
         return INPUT_LIMIT
     if "query" not in coordinates:
         return INPUT_LIMIT
-    if (suffix != ".pdf" or set(coordinates) not in ({"query"}, {"query", "full_ocr"}, {"query", "native_only"})
-            or any(coordinates[key] is not True for key in ("full_ocr", "native_only") if key in coordinates)):
+    if (suffix != ".pdf" or set(coordinates) not in ({"query"}, {"query", "full_ocr"}, {"query", "native_only"},
+                                                                 {"query", "full_ocr", "full_index"})
+            or any(coordinates[key] is not True for key in ("full_ocr", "native_only", "full_index") if key in coordinates)):
         raise FileObservationError("invalid_pdf_search_target")
     if isinstance(coordinates["query"], (tuple, list)):
         if coordinates.get("native_only") is not True:
@@ -274,6 +276,8 @@ def sandbox_fixture_transport(cli, sandbox_id, inbox, outbox):
         export_operation = next((key for key in ("pdf_docx", "pdf_table", "office_pdf") if key in coordinates), None)
         export = outbox / (nonce + ".office")
         full = coordinates.get("full_ocr") is True
+        full_index = coordinates.get("full_index") is True
+        ocr_index = outbox / (nonce + ".index")
         stop = inbox / (nonce + ".stop")
         progress_file = outbox / (nonce + ".progress")
         progress_tmp = outbox / (nonce + ".progress.tmp")
@@ -322,7 +326,7 @@ def sandbox_fixture_transport(cli, sandbox_id, inbox, outbox):
                 if export_operation is not None:
                     owned.append(export)
                 if full:
-                    scan_files = (stop, progress_file, progress_tmp)
+                    scan_files = (stop, progress_file, progress_tmp) + ((ocr_index,) if full_index else ())
                     if any(leaf.exists() for leaf in scan_files):
                         raise FileObservationError("sandbox_receipt_already_exists")
                     owned.extend(scan_files)
@@ -342,7 +346,20 @@ def sandbox_fixture_transport(cli, sandbox_id, inbox, outbox):
                 if indexing:
                     return parse_index_receipt(raw, data, nonce)
                 if "query" in coordinates:
-                    return parse_search_receipt(raw, data, nonce, coordinates["query"])
+                    result = parse_search_receipt(raw, data, nonce, coordinates["query"])
+                    if full_index:
+                        pages = ()
+                        if ocr_index.exists() and not result.unsearched_pages:
+                            try:
+                                read = read_selected_bytes(observe_read_candidate(ocr_index),
+                                                           byte_budget=PDF_INDEX_RECEIPT_BYTES)
+                                candidate = parse_index_receipt(read, data, nonce)
+                                if len(candidate) == result.page_count:
+                                    pages = candidate
+                            except (FileObservationError, ProbeProtocolError, OSError):
+                                pass
+                        return result, pages
+                    return result
                 if "image_pdf" in coordinates:
                     from jarvis.image_pdf import ImagePdf
 
@@ -416,9 +433,11 @@ def fixture_preview(choose_target, decode):
     def unbound(suffix, data):
         raise FileObservationError("sandbox_document_target_required")
 
-    def search(selection, query, *, full=False, cancelled=None, progress=None):
+    def search(selection, query, *, full=False, cancelled=None, progress=None, index_path=None):
         budget = PDF_FULL_OCR_INPUT_BUDGET if full else PDF_SEARCH_INPUT_BUDGET
         data = read_selected_bytes(selection, byte_budget=budget)
+        if index_path is not None and full:
+            return search_ocr_index(selection, query, data, index_path, cancelled, progress)
         if full:
             result = decode(".pdf", data, {"query": query, "full_ocr": True}, None,
                             cancelled=cancelled, progress=progress)
@@ -428,6 +447,46 @@ def fixture_preview(choose_target, decode):
             raise FileObservationError("selection_changed")
         label = "Tarama durduruldu.\n" if full and result.unsearched_pages and cancelled and cancelled() else ""
         return label + render_pdf_search_result(result)
+
+    def search_ocr_index(selection, query, data, index_path, cancelled, progress):
+        from jarvis.document_index import DocumentFolderIndex
+        from jarvis.file_changes import select_folder_preview
+        from wasm_preview_session import PdfFixtureSearchResult
+        import sqlite3
+
+        name = selection.path.name
+        folder = select_folder_preview(selection.path.parent)
+        identity = digest(data)
+        try:
+            with DocumentFolderIndex(index_path, folder, ".pdf:ocr") as index:
+                coverage = index.misses(name, identity, (ocr_search_key(query),))
+                if coverage is not None and not (cancelled and cancelled()):
+                    if read_selected_bytes(selection, byte_budget=PDF_FULL_OCR_INPUT_BUDGET) != data:
+                        raise FileObservationError("selection_changed")
+                    if progress:
+                        progress(coverage, coverage)
+                    return ("Yerel OCR indeksinde e\u015fle\u015fme yok; eski OCR tahmini, yeniden taranmad\u0131.\n"
+                            + render_pdf_search_result(PdfFixtureSearchResult((), coverage, 0, False)))
+                result, captured = decode(".pdf", data, {"query": query, "full_ocr": True, "full_index": True},
+                                          None, cancelled=cancelled, progress=progress)
+                if read_selected_bytes(selection, byte_budget=PDF_FULL_OCR_INPUT_BUDGET) != data:
+                    raise FileObservationError("selection_changed")
+                stopped = bool(cancelled and cancelled())
+                try:
+                    pages = checked_pdf_index_pages(captured)
+                except FileObservationError:
+                    pages = ()
+                complete = not stopped and not result.unsearched_pages and len(pages) == result.page_count
+                if complete:
+                    index.remember(name, identity, tuple(ocr_search_key(page) for page in pages),
+                                   coverage=len(pages))
+                else:
+                    index.forget(name)
+                label = "Tarama durduruldu.\n" if stopped and result.unsearched_pages else ""
+                label += "Yerel OCR indeksi haz\u0131r.\n" if complete else "Tam OCR indeksi olu\u015fturulmad\u0131.\n"
+                return label + render_pdf_search_result(result)
+        except sqlite3.Error as exc:
+            raise FileObservationError("document_index_unavailable") from exc
 
     def folder_pdf_search(data, query):
         return decode(".pdf", data, {"query": query, "native_only": True}, None)
@@ -466,8 +525,8 @@ def fixture_preview(choose_target, decode):
         return lambda data: decode(suffix, data, {"office_pdf": True}, None)
 
     return SandboxFixturePreview(unbound, pdf_search=search, bind_target=bind_target,
-                                 pdf_full_search=lambda selected, query, stop, progress: search(
-                                     selected, query, full=True, cancelled=stop, progress=progress),
+                                 pdf_full_search=lambda selected, query, stop, progress, **options: search(
+                                     selected, query, full=True, cancelled=stop, progress=progress, **options),
                                  pdf_folder_search=folder_pdf_search, pdf_folder_index=folder_pdf_index,
                                  workbook_cells=workbook_cells, pdf_raster=raster, image_pdf=image_pdf,
                                  pdf_docx=pdf_docx, pdf_table=pdf_table,
@@ -582,10 +641,23 @@ def guest(nonce):
                     except OSError:
                         pass
 
+                capture = [] if selector.get("full_index") is True else None
                 rows, flags = complete_pdf_ocr(
                     lab, data, selector["query"], rows, flags, full=True,
                     cancelled=lambda: stop.exists() or monotonic() >= deadline,
-                    progress=save_progress)
+                    progress=save_progress, index_pages=capture)
+                if capture:
+                    try:
+                        payload = encode_response(digest(data),
+                            [{"location": f"page:{i}", "kind": "text", "text": page}
+                             for i, page in enumerate(capture, 1)],
+                            [PROOF, nonce, "pdf_index_complete", f"pages:{len(capture)}"],
+                            output_budget=PDF_INDEX_RECEIPT_BYTES)
+                    except ProbeProtocolError:
+                        pass
+                    else:
+                        with (outbox / (nonce + ".index")).open("xb") as stream:
+                            stream.write(payload)
             else:
                 rows, flags = complete_pdf_ocr(lab, data, selector["query"], rows, flags)
     elif "image_pdf" in selector:

@@ -9,7 +9,7 @@ from .core import Instruction
 from .core_goals import GoalLifecycle
 from .decision import ActionProposal, Argument, DecisionKind, GoalRelation, TaskShape
 from .file_changes import ChangeKind, FolderPreviewRead, select_folder_preview
-from .file_documents import DOCUMENT_ISOLATION_UNAVAILABLE, FileObservationError, SelectedSummaryPreview, display_name
+from .file_documents import DOCUMENT_ISOLATION_UNAVAILABLE, FileObservationError, SelectedPdfSearch, SelectedSummaryPreview, display_name
 from .document_discovery import draft_document_search_phrases, draft_workbook_filter, search_candidates, summarize_local_document
 from .provider import ModelAccess, ModelClass, ModelRoute, ProviderError
 from .file_events import FolderWatchRead
@@ -120,7 +120,8 @@ def present_selected_document(item, *, desktop, worker, scope, report,
     elif mode == READ_SELECTED_TEXT:
         kind = CandidateKind.SELECTED_FILE
         selection = item.selection
-        if isinstance(selection, SelectedWorkbookSearch) and selection.index_mode is not None:
+        if ((isinstance(selection, SelectedWorkbookSearch) and selection.index_mode is not None)
+                or (isinstance(selection, SelectedPdfSearch) and selection.use_index)):
             if profile is None or request.profile_id != profile.root.name:
                 desktop.selected_file_result(None)
                 return

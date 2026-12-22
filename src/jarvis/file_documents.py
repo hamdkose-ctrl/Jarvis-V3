@@ -22,6 +22,10 @@ def local_search_key(value):
     return normalize("NFC", value).casefold().replace("i\u0307", "i").replace("\u0131", "i")
 
 
+def ocr_search_key(value):
+    return normalize("NFC", value).lower().replace("i\u0307", "i").replace("\u0131", "i")
+
+
 class FileObservationError(ValueError):
     """A selected file could not be observed reliably."""
 
@@ -196,12 +200,12 @@ class LocalStructuredPreview:
             raise FileObservationError("pdf_search_unavailable")
         return SelectedPdfSearch(self._select_source(path), query, self.pdf_search)
 
-    def select_pdf_full(self, path, query, cancelled, progress):
+    def select_pdf_full(self, path, query, cancelled, progress, *, use_index=False):
         if self.pdf_full_search is None:
             raise FileObservationError("pdf_full_search_unavailable")
-        def run(source, text):
-            return self.pdf_full_search(source, text, cancelled, progress)
-        return SelectedPdfSearch(self._select_source(path), query, run)
+        def run(source, text, **options):
+            return self.pdf_full_search(source, text, cancelled, progress, **options)
+        return SelectedPdfSearch(self._select_source(path), query, run, use_index=use_index)
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,6 +213,8 @@ class SelectedPdfSearch:
     source: SelectedFile = field(repr=False)
     query: str = field(repr=False)
     search: Callable[[SelectedFile, str], str] = field(repr=False)
+    use_index: bool = False
+    index_path: Path | None = field(default=None, repr=False)
 
     def __post_init__(self):
         if not isinstance(self.source, SelectedFile) or self.source.path.suffix.casefold() != ".pdf":
@@ -218,7 +224,10 @@ class SelectedPdfSearch:
             raise FileObservationError("invalid_pdf_search_query")
 
     def read(self):
-        result = self.search(self.source, self.query.strip())
+        if self.use_index and self.index_path is None:
+            raise FileObservationError("document_index_profile_unavailable")
+        options = {"index_path": self.index_path} if self.use_index else {}
+        result = self.search(self.source, self.query.strip(), **options)
         if type(result) is not str:
             raise FileObservationError("invalid_pdf_search_result")
         labeled = f"{display_name(self.source.path.name)}\n{result}"
