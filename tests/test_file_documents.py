@@ -539,6 +539,25 @@ class FileDocumentTests(unittest.TestCase):
         self.assertIn("0 e\u015fle\u015fen dosya, 8 okunan dosya, 1 atlanan \u00f6\u011fe", result)
         self.assertIn("Tarama eksik", result)
 
+    def test_pdf_search_requires_both_phrases_on_same_line(self):
+        from jarvis.file_changes import read_folder_search, read_document_preview, select_folder_search
+        for name in ("a", "b", "c", "d"):
+            (self.root / f"{name}.pdf").write_bytes(name.encode())
+        pages = {b"a": ("November electricity consumption: 137 kWh.",),
+                 b"b": ("November electricity price: 5 EUR.", "December electricity consumption: 719 kWh."),
+                 b"c": ("November electricity price: 1 EUR.\nElectricity consumption: 13 kWh.",),
+                 b"d": ("Novemberish electricity consumption: 12 kWh.",)}
+        request = select_folder_search(self.root, "November", suffix=".pdf",
+                                       pdf_search=lambda *_: self.fail("no relaxed fallback"),
+                                       pdf_index_read=pages.__getitem__, required_phrase="electricity consumption")
+        result = read_folder_search(request)
+        self.assertEqual([x.file.path.name for x in request.entries], ["a.pdf"])
+        self.assertIn("November electricity consumption: 137 kWh.", read_document_preview(request.entries[0]))
+        self.assertNotIn("b.pdf", result)
+        (self.root / "a.pdf").write_bytes(b"replaced")
+        with self.assertRaises(FileObservationError):
+            read_document_preview(request.entries[0])
+
     def test_selected_folder_pdf_search_binds_quote_and_never_reads_nested_files(self):
         from jarvis.file_changes import read_document_preview, read_folder_search, select_folder_search
         from jarvis.file_documents import PdfTextMatches, SourceValue

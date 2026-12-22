@@ -53,7 +53,7 @@ def _verified_module(root, kind):
     return module
 
 
-READER_BUNDLE_SHA256 = "0c2c0f35264ec2169de940e47c52be2a1f1b70fb57b63e1777397223bbb238ad"
+READER_BUNDLE_SHA256 = "25837547711b47df647811505b516649291d1b201bf419cccfd868d1f48ac192"
 READER_BOOTSTRAP = r"""
 const fs = require('node:fs'), crypto = require('node:crypto'), vm = require('node:vm');
 if (!process.permission || process.permission.has('net')) process.exit(21);

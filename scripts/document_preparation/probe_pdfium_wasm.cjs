@@ -250,12 +250,12 @@ function indexPdfText(moduleBytes, input) {
         for (let page = 1; page <= count; page++) {
             const text = readPage(e, doc, page, 16384);
             if (text === null || !text.trim()) throw Error('pdf_index_incomplete');
-            // Match the existing search's physical line and adjacent-wrap coverage.
-            const flat = text.split(/\r\n|[\r\n\u2028\u2029]/u).map(line => line.trim()).join(' ');
-            if (/[\p{C}]/u.test(flat.replace(/\t/g, ''))) throw Error('pdf_index_incomplete');
-            bytes += Buffer.byteLength(flat, 'utf8');
+            // Keep physical lines for evidence; the optional index can flatten them.
+            const kept = text.split(/\r\n|[\r\n\u2028\u2029]/u).map(line => line.trim()).join('\n');
+            if (/[\p{C}]/u.test(kept.replace(/[\t\n]/g, ''))) throw Error('pdf_index_incomplete');
+            bytes += Buffer.byteLength(kept, 'utf8');
             if (bytes > 512*1024) throw Error('pdf_index_text_budget');
-            rows.push({location:'page:' + page, kind:'text', text:flat});
+            rows.push({location:'page:' + page, kind:'text', text:kept});
         }
         return {rows, pageCount:count};
     });
