@@ -816,6 +816,21 @@ Kaynaklar:
 
 **Karar usulü:** Sırası gelen aşamada zaten mevcut çözümün karşıladığı iş için tekrar deney açma; somut eksik varsa ücretsiz ve izole karşılaştırma, gerçek fayda/güvenlik/uyumluluk kanıtı, seçildi/reddedildi/ertelendi gerekçesi. Hiçbir aday roadmap'i bloke etmez. Bu inceleme kaynak kodu ve hazırlık kayıtları düzeyindedir; gerçek model/cihaz/servis deneyi ve kurulum yapılmadı.
 
+### 22 Aralık 2026 — FounderOS karşılaştırmalı dış araştırma notu (koşullu)
+
+**Durum: ADAY.** [FounderOS](https://github.com/Bennettxai/FounderOS) ile JARVIS yol haritasının ön karşılaştırması; kaynak kodu, lisans, Windows uyumu ve gerçek performans henüz doğrulanmadı. Aşağıdaki başlıklar kanıtlanmış eksik veya yeni zorunlu iş değildir.
+
+| Aday | İlgili aşama | Koşullu değerlendirme |
+|---|---|---|
+| Kalıcı proje çalışma alanı, kart/pencere yerleşimi ve oturum geri yükleme | 21 | Mevcut tek masaüstü ve GoalState referanslarıyla; ikinci görev deposu yok. |
+| Kaynak ve hafıza ilişkilerinin görsel denetimi | 21 | Mevcut 12 Memory üzerinden salt okunur görünüm; tamamlanmış 12 yeniden açılmaz, ikinci indeks veya bilgi grafiği zorunlu değil. |
+| Canlı görev/uzman haritası ve kaynak görünümü | 19–21, 29 | Mevcut Core/Scheduler olaylarından; ayrı ajan yürütücüsü veya durum otoritesi yok. |
+| Medya üretim çalışma alanı (Content Lab yaklaşımı) | 25 | Yalnız mevcut kapsamda somut kullanıcı faydası varsa. |
+| Entegre terminal oturum görünümü | 28 | Mevcut Worker, yetki, iptal ve sonuç sözleşmeleri korunur. |
+| Servis sağlık ve bağlantı durumu | 21, 29 | Mevcut teşhis kayıtları üzerinden; ikinci izleme altyapısı yok. |
+
+**Karar usulü:** Önce ilgili aşamanın mevcut maddeleri ve koduyla mükerrerlik kontrolü; yalnız gerçek eksik için ücretsiz, izole karşılaştırma. Özgün kaynak/SHA, lisans, Windows 10/11 uyumu, düşük cihaz kaynak tüketimi ve gerçek davranış ölçülür. FounderOS'un tamamı, Electron/Go/PostgreSQL/Redis altyapısı, ikinci Brain, Scheduler veya hafıza motoru alınmaz. Mevcut çalışan kod yeniden yazılmaz; ayrı iş kuyruğu, zorunlu kabul maddesi veya kurulum emri oluşturulmaz. Fayda yoksa aday elenir. Bu not üretim kabulü değildir.
+
 ### Kaynak ve kapsam sınırları
 
 - Bu revizyon önceki birleşik ROADMAP ve gönderilen `Yapıştırılan metin(20261210-025020).txt` (8 Aralık araştırma defteri) ile V2'nin yukarıdaki sabit SHA kaynaklarındaki hedeflerin ayrıntılı denetimidir. BRAIN paketlerinin göç/legacy işleri bilinçli dışarıda bırakıldı; OTO-1–9 ve SER-1–4 ürün davranışları ilgili aşamalara yerleştirildi; tarihsel mod ve mod geçişi şartları bilinçli olarak kaldırıldı.
