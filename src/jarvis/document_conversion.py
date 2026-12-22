@@ -143,6 +143,9 @@ class PdfTableWorkbook:
     xlsx: bytes = field(repr=False)
 
 
+PDF_TABLE_MAX_PAGE = 200
+
+
 @dataclass(frozen=True, slots=True)
 class SelectedPdfTableXlsx:
     source: SelectedFile = field(repr=False)
@@ -153,7 +156,7 @@ class SelectedPdfTableXlsx:
     def __post_init__(self):
         if (not isinstance(self.source, SelectedFile) or self.source.path.suffix.casefold() != ".pdf"
                 or not 1 <= self.source.size <= PDF_PNG_SOURCE_MAX_BYTES
-                or type(self.page) is not int or not 1 <= self.page <= 100
+                or type(self.page) is not int or not 1 <= self.page <= PDF_TABLE_MAX_PAGE
                 or type(self.table) is not int or not 1 <= self.table <= 16 or not callable(self.convert)):
             raise FileObservationError("invalid_pdf_table_selection")
 

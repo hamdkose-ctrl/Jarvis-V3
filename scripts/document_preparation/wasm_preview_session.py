@@ -53,7 +53,7 @@ def _verified_module(root, kind):
     return module
 
 
-READER_BUNDLE_SHA256 = "4445d3608c9dcd5cfd92322f924b3692c68fb32b00d26da4ba9e4c05ec26ac5b"
+READER_BUNDLE_SHA256 = "b415123bfd263b5439fa1e519263f75a56134d8e6ce11b1e94cf6c37d4585ce9"
 READER_BOOTSTRAP = r"""
 const fs = require('node:fs'), crypto = require('node:crypto'), vm = require('node:vm');
 if (!process.permission || process.permission.has('net')) process.exit(21);
@@ -234,7 +234,7 @@ def pdf_ocr_rasters(lab, data, *, full=False):
 def pdf_export_geometry(lab, data, selected):
     """Collect source-bound glyphs and paths using the existing verified PDF reader."""
     if (type(data) is not bytes or not 8 <= len(data) <= PDF_SEARCH_INPUT_BUDGET
-            or not data.startswith(b"%PDF-") or type(selected) is not int or not 0 <= selected <= 100):
+            or not data.startswith(b"%PDF-") or type(selected) is not int or not 0 <= selected <= PDF_SEARCH_PAGE_LIMIT):
         raise FileObservationError("invalid_pdf_export_input")
     lab = Path(lab)
     node, assets = _fixture_runtime(lab / "bin/node.exe", lab / "assets")

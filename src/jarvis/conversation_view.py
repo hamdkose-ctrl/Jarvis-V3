@@ -736,7 +736,9 @@ class ConversationView:
                     if export_table is None:
                         return
                     if export_table:
-                        page = simpledialog.askinteger("PDF sayfas\u0131", "Sayfa (1-100):", minvalue=1, maxvalue=100,
+                        from .document_conversion import PDF_TABLE_MAX_PAGE
+                        page = simpledialog.askinteger("PDF sayfas\u0131", f"Sayfa (1-{PDF_TABLE_MAX_PAGE}):",
+                                                       minvalue=1, maxvalue=PDF_TABLE_MAX_PAGE,
                                                        parent=self.frame)
                         if page is None:
                             return
