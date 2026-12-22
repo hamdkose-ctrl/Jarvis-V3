@@ -12,6 +12,8 @@
 
 ## Aktif kart — 15 Dosya ve belge uzmanı (20 Aralık 2026, yerel aday)
 
+- 22 Aralik, D15-010/011/012: SQLite 3.55.0 eski contentless-delete ve secure-delete birlesimini reddetti. Mevcut govdesiz indeks korunarak cekirdek secure_delete ile silme sonrasi commit oncesi optimize, toplu temizlemede delete-all kullanildi. V1/V2 turetilmis indeks yeniden kurulur; kaynaklar degismez. 3.55.0'da 44 belge testi, 3.50.4'te 51 odakli Windows testi gecti; silinen trigram disk dosyasinda kalmadi. 21b47aa GitHub Windows testi 180 sn'de kesildi; indeksle bag kanitlanmadi. Gercek kontrollu Windows sure asiminda rapor yalniz son test kimligi/durumunu korudu, 124 ve 180 sn kapisi degismedi. Kullanilmayan import kaldirildi. Merge yok.
+
 - 22 Aralik, 15.2 Word kaynakli ozet: eslesen paragraftan hemen onceki/sonraki kisa ozgun paragraflar baglam olarak etiketlenir. Tablo ve atlanan bolumler asilmaz; baglam modele ek olarak gonderilmez. Ornek .docx gercek Jarvis ekraninda ag/pano kapali 2 GiB Sandbox: Montaj aramasi 21,36 sn soguk, bakim hizmetinin dahil olmadigi bitisik paragraf korundu. Tablo ciktiya girmedi; dosya ayni, model yok, Sandbox kapandi. Tam belge ozeti degil; merge yok.
 
 - 22 Aralik, 15.1 cok sayfali PDF sonucu: mevcut metin okuyucusunun dondugu dogrulanmis konumlar ayri secilir, dosya sayisi sismez ve okuyucu siniri acikca belirtilir. Resmi UFGS 03 30 53 gercek Jarvis ekraninda ag/pano kapali 2 GiB Sandbox: rubber waterstops aramasi 22,66 sn soguk; 8. ve 16. sayfalar ayri, 16. sayfada COE CRD-C 513 ozgun onizlemesi 3,82 sn. Kaynak ayni, model yok, Sandbox kapandi. 94 odakli test gecti, 1 beklenen atlama; merge yok.

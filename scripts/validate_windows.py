@@ -16,11 +16,15 @@ import tempfile
 import time
 import traceback
 import unittest
+from functools import partial
 from pathlib import Path
 
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
+    "test_file_documents.FileDocumentTests.test_document_index_purges_deleted_terms_without_losing_other_files",
+    "test_file_documents.FileDocumentTests.test_document_index_rebuilds_version_two_without_legacy_terms",
+    "test_validation_policy.AcceptancePolicyTests.test_timeout_reports_only_bounded_test_identity_and_state",
     "test_youtube_window.YouTubeWindowTests.test_control_never_accepts_a_different_video_ad_or_failed_admission",
     "test_youtube_window.YouTubeWindowTests.test_native_media_actions_verify_fresh_state_without_retry",
     "test_youtube_window.YouTubeWindowTests.test_youtube_search_only_opens_native_results_and_never_selects_a_video",
@@ -551,10 +555,11 @@ EXPECTED_SKIP = "test_application.UnsupportedPlatformTests.test_non_windows_fail
 
 
 class ValidationError(Exception):
-    def __init__(self, code, exit_code=1):
+    def __init__(self, code, exit_code=1, *, test_progress=None):
         super().__init__(code)
         self.code = code
         self.exit_code = exit_code
+        self.test_progress = test_progress
 
 
 def runtime():
@@ -577,14 +582,31 @@ def require_runtime(info):
         raise ValidationError("unsupported_acceptance_runtime")
 
 
+_TEST_PROGRESS = re.compile(rb"JARVIS_TEST_PROGRESS (started|finished) ([A-Za-z0-9_.]{1,240})")
+
+
+def _last_test_progress(stderr):
+    if isinstance(stderr, str):
+        stderr = stderr[-4096:].encode("utf-8", errors="replace")
+    if not isinstance(stderr, bytes):
+        return None
+    for line in reversed(stderr[-4096:].splitlines()):
+        match = _TEST_PROGRESS.fullmatch(line)
+        if match:
+            state, test = (part.decode("ascii") for part in match.groups())
+            return {"test": test, "state": state}
+    return None
+
+
 def command(args, repo, env, timeout, code):
     try:
         return subprocess.run(args, cwd=repo, env=env, stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               text=True, encoding="utf-8", errors="replace",
                               timeout=timeout, check=False)
-    except subprocess.TimeoutExpired:
-        raise ValidationError(code + "_timeout", 124) from None
+    except subprocess.TimeoutExpired as exc:
+        progress = _last_test_progress(exc.stderr) if code == "tests" else None
+        raise ValidationError(code + "_timeout", 124, test_progress=progress) from None
     except OSError:
         raise ValidationError(code + "_launch_failed") from None
 
@@ -645,9 +667,24 @@ def suite_policy(summary):
 class DiagnosticResult(unittest.TextTestResult):
     """Keep failing test identity and safe stack locations, never messages or source text."""
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, progress=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.diagnostics = []
+        self.progress = progress
+
+    def _progress(self, test, state):
+        if self.progress is not None:
+            name = test.id()
+            if re.fullmatch(r"[A-Za-z0-9_.]{1,240}", name):
+                print(f"JARVIS_TEST_PROGRESS {state} {name}", file=self.progress, flush=True)
+
+    def startTest(self, test):
+        super().startTest(test)
+        self._progress(test, "started")
+
+    def stopTest(self, test):
+        self._progress(test, "finished")
+        super().stopTest(test)
 
     def _diagnostic(self, test, err, kind):
         name = err[0].__name__
@@ -689,11 +726,12 @@ def run_suite(repo):
     if Path(jarvis.__file__).resolve() != (repo / "src/jarvis/__init__.py").resolve():
         raise ValidationError("wrong_package_source")
     # Test output may contain host paths or test inputs; only emit safe counts/IDs.
+    progress = sys.stderr
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         suite = unittest.defaultTestLoader.discover(str(repo / "tests"))
         discovered = list(test_ids(suite))
         result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0,
-                                         resultclass=DiagnosticResult).run(suite)
+                                         resultclass=partial(DiagnosticResult, progress=progress)).run(suite)
     summary = {
         "discovered": discovered,
         "ran": result.testsRun,
@@ -782,7 +820,10 @@ def validate(repo, sha, uv, offline, offline_cache=None):
         report["stages"].append({"name": stage, "status": "ok"})
         exit_code = 0
     except ValidationError as error:
-        report["stages"].append({"name": stage, "status": "error", "code": error.code})
+        failure = {"name": stage, "status": "error", "code": error.code}
+        if error.test_progress is not None:
+            failure["test_progress"] = error.test_progress
+        report["stages"].append(failure)
         exit_code = error.exit_code
     except KeyboardInterrupt:
         report["stages"].append({"name": stage, "status": "error", "code": "interrupted"})

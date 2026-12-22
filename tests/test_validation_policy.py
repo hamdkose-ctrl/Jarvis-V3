@@ -63,6 +63,24 @@ class AcceptancePolicyTests(unittest.TestCase):
         self.assertEqual(policy({}), "invalid_test_report")
 
 
+    def test_timeout_reports_only_bounded_test_identity_and_state(self):
+        import subprocess
+        from unittest.mock import patch
+
+        capture = (b"private path and source must not escape\n"
+                   b"JARVIS_TEST_PROGRESS finished test_file.Fixture.test_first\n"
+                   b"JARVIS_TEST_PROGRESS started test_file.Fixture.test_hung\n"
+                   b"JARVIS_TEST_PROGRESS started ignored private string\n")
+        for stream in (capture, capture.decode("ascii")):
+            with self.subTest(type=type(stream)), patch.object(
+                    subprocess, "run", side_effect=subprocess.TimeoutExpired(
+                        ["synthetic"], 180, stderr=stream)):
+                with self.assertRaises(runner["ValidationError"]) as error:
+                    runner["command"](["synthetic"], Path("."), {}, 180, "tests")
+                self.assertEqual(error.exception.exit_code, 124)
+                self.assertEqual(error.exception.test_progress,
+                                 {"test": "test_file.Fixture.test_hung", "state": "started"})
+
     def test_failure_diagnostics_are_actionable_without_private_text(self):
         class SyntheticTest(unittest.TestCase):
             def runTest(self):

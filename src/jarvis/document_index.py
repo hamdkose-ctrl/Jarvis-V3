@@ -19,6 +19,7 @@ class DocumentFolderIndex:
         self.visited = set()
         self.eliminated = 0
         self.incomplete = 0
+        self._purge_pending = False
 
     def __enter__(self):
         try:
@@ -41,17 +42,17 @@ class DocumentFolderIndex:
             self.db.execute("PRAGMA secure_delete=ON")
             self.db.execute("BEGIN IMMEDIATE")
             version = self.db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, 1, 2):
+            if version not in (0, 1, 2, 3):
                 raise FileObservationError("unsupported_document_index_version")
-            if version == 1:
-                # A derived cache is rebuilt when its source-coverage contract changes.
+            if version in (1, 2):
+                # Replace legacy coverage and discard any old FTS tombstones.
                 for table in ("lex", "files", "scope"):
                     self.db.execute("DROP TABLE " + table)
             self.db.execute("CREATE TABLE IF NOT EXISTS scope (path TEXT, device TEXT, inode TEXT, reader TEXT)")
             self.db.execute("CREATE TABLE IF NOT EXISTS files (id INTEGER PRIMARY KEY, name TEXT UNIQUE, digest TEXT, coverage INTEGER NOT NULL)")
             self.db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS lex USING fts5(body, content='', contentless_delete=1, tokenize='trigram case_sensitive 1')")
-            self.db.execute("INSERT INTO lex(lex, rank) VALUES('secure-delete', 1)")
-            self.db.execute("PRAGMA user_version=2")
+            self._purge_pending = False
+            self.db.execute("PRAGMA user_version=3")
             if self.db.execute("SELECT path,device,inode,reader FROM scope").fetchall() != [self.scope]:
                 self.clear()
                 self.db.execute("INSERT INTO scope VALUES(?,?,?,?)", self.scope)
@@ -71,6 +72,10 @@ class DocumentFolderIndex:
                 for rowid, name in self.db.execute("SELECT id,name FROM files").fetchall():
                     if name not in self.visited:
                         self._delete(rowid)
+                if self._purge_pending:
+                    # Contentless-delete uses tombstones, not FTS secure-delete.
+                    # Compact before commit; core secure_delete remains enabled.
+                    self.db.execute("INSERT INTO lex(lex) VALUES('optimize')")
                 self.db.commit()
             else:
                 self.db.rollback()
@@ -82,6 +87,7 @@ class DocumentFolderIndex:
     def _delete(self, rowid):
         self.db.execute("DELETE FROM lex WHERE rowid=?", (rowid,))
         self.db.execute("DELETE FROM files WHERE id=?", (rowid,))
+        self._purge_pending = True
 
     def forget(self, name):
         self.visited.discard(name)
@@ -90,7 +96,8 @@ class DocumentFolderIndex:
             self._delete(row[0])
 
     def clear(self):
-        self.db.execute("DELETE FROM lex")
+        self.db.execute("INSERT INTO lex(lex) VALUES('delete-all')")
+        self._purge_pending = False
         self.db.execute("DELETE FROM files")
         self.db.execute("DELETE FROM scope")
         self.visited.clear()

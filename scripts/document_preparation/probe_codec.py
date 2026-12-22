@@ -21,7 +21,6 @@ from codec_protocol import (digest, encode_response, decode_response,
 from windows_job_probe import run_job
 from probe_staging import staging_directory, isolation_root, read_staged_input
 from jarvis.file_documents import select_file, read_selected_bytes
-from jarvis.document_conversion import PDF_PNG_SOURCE_MAX_BYTES
 from jarvis.structured_documents import StructuredLimits, decode_structured
 from jarvis.pdf_raster import PageRaster, render_pdf_bytes
 

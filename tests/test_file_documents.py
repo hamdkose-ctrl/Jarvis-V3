@@ -62,6 +62,48 @@ class FileDocumentTests(unittest.TestCase):
             self.assertIsNone(view.misses("200.pdf", "sha", ("pressure",)))
             self.assertIsNone(view.misses("200.pdf", "changed", ("paint",)))
 
+    def test_document_index_purges_deleted_terms_without_losing_other_files(self):
+        import sqlite3
+        from contextlib import closing
+        from jarvis.document_index import DocumentFolderIndex
+        from jarvis.file_changes import select_folder_preview
+
+        index = self.root / "document-index.sqlite3"
+        with DocumentFolderIndex(index, select_folder_preview(self.root), ".pdf") as view:
+            view.remember("old.pdf", "old", ("xqz",))
+            view.remember("keep.pdf", "keep", ("abc",))
+        self.assertIn(b"xqz", index.read_bytes())
+        with DocumentFolderIndex(index, select_folder_preview(self.root), ".pdf") as view:
+            self.assertEqual(view.misses("keep.pdf", "keep", ("out",)), 1)
+            view.forget("old.pdf")
+        self.assertFalse(b"xqz" in index.read_bytes(), "deleted trigram remained in the database")
+        self.assertFalse(index.with_name(index.name + "-journal").exists())
+        with closing(sqlite3.connect(index)) as db:
+            self.assertEqual(db.execute("SELECT body FROM lex").fetchall(), [(None,)])
+        with DocumentFolderIndex(index, select_folder_preview(self.root), ".pdf") as view:
+            self.assertIsNotNone(view.current("keep.pdf", "keep"))
+            self.assertIsNone(view.current("old.pdf", "old"))
+            view.clear()
+        self.assertFalse(b"abc" in index.read_bytes(), "cleared trigram remained in the database")
+
+    def test_document_index_rebuilds_version_two_without_legacy_terms(self):
+        import sqlite3
+        from contextlib import closing
+        from jarvis.document_index import DocumentFolderIndex
+        from jarvis.file_changes import select_folder_preview
+
+        index = self.root / "document-index.sqlite3"
+        scope = select_folder_preview(self.root)
+        with DocumentFolderIndex(index, scope, ".pdf") as view:
+            view.remember("old.pdf", "old", ("xqz",))
+        with closing(sqlite3.connect(index)) as db:
+            db.execute("PRAGMA user_version=2")
+        self.assertIn(b"xqz", index.read_bytes())
+        with DocumentFolderIndex(index, scope, ".pdf") as view:
+            self.assertIsNone(view.current("old.pdf", "old"))
+            self.assertEqual(view.db.execute("PRAGMA user_version").fetchone()[0], 3)
+        self.assertFalse(b"xqz" in index.read_bytes(), "legacy trigram survived migration")
+
     def test_pdf_index_reuses_only_complete_source_bound_text_and_keeps_page_evidence(self):
         from jarvis.file_changes import read_folder_search, select_folder_search
         from jarvis.file_documents import PdfTextMatches, SourceValue, FileObservationError
