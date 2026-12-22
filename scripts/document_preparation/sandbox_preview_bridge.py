@@ -18,7 +18,7 @@ from uuid import UUID, uuid4
 from codec_protocol import ProbeProtocolError, decode_raster_response, decode_response, digest, encode_response
 from probe_staging import approved_directory
 from wasm_preview_session import (PDF_FULL_OCR_INPUT_BUDGET, PDF_SEARCH_INPUT_BUDGET, PDF_SEARCH_PAGE_LIMIT,
-                                  _column_label, parse_pdf_search_result,
+                                  NODE_SHA256 as NODE_SHA, _column_label, parse_pdf_search_result,
                                   pdf_search_query_bytes, render_pdf_search_result, parse_pdf_index_result)
 from jarvis.document_conversion import (EXPORT_MAX_BYTES, OFFICE_PDF_MAX_BYTES, OFFICE_PDF_SOURCE_MAX_BYTES,
                                         OFFICE_PDF_SUFFIXES, PDF_PNG_MAX_BYTES, PDF_PNG_MAX_PIXELS,
@@ -37,7 +37,7 @@ OUTPUT_LIMIT = 16 * 1024
 FULL_OCR_SECONDS = 480
 FORMATS = (".pdf", ".docx", ".xlsx")
 PROOF = "network_off_readonly_input"
-NODE_SHA = "f5109dc868ec38703ad8f305e0aceece717cb60d4889873f434017af4e96cccb"
+
 
 # Query the same Windows providers directly in each fresh guest process.
 # A failed query is not evidence of an offline guest.
