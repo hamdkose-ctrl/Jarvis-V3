@@ -355,7 +355,7 @@ class ConversationView:
                  select_move_destination=None, move_selected_file=None, undo_move=None, quarantine_selected_file=None,
                  watch_selected_folder=None, csv_compare=None, search_folder_content=None, folder_pdf_search=False, folder_word_search=False,
                  draft_text_query=None,
-                 csv_combine=None, workbook_compare=None, compare_revisions=None,
+                 csv_combine=None, workbook_compare=None, compare_revisions=None, pdf_revision_overview=False,
                  select_document_export=None, save_document_export=None, search_workbooks=None, draft_workbook_search=None):
         import tkinter as tk
         from tkinter import ttk
@@ -654,11 +654,17 @@ class ConversationView:
                 new = filedialog.askopenfilename(parent=self.frame, title="Yeni belgeyi se\u00e7", filetypes=formats)
                 if not new:
                     return
-                word_pair = Path(old).suffix.casefold() == Path(new).suffix.casefold() == ".docx"
-                prompt = ("Maddeyi yaz veya Word önizlemesindeki farklar için boş bırak." if word_pair
-                          else "Her iki belgede aranan maddeyi veya başlığı yaz.")
-                focus = simpledialog.askstring("Belge sürümlerini karşılaştır", prompt, parent=self.frame)
-                if focus is not None and (word_pair or focus.strip()):
+                suffixes = (Path(old).suffix.casefold(), Path(new).suffix.casefold())
+                word_pair = suffixes == (".docx", ".docx")
+                pdf_pair = pdf_revision_overview and suffixes == (".pdf", ".pdf")
+                if word_pair:
+                    prompt = "Maddeyi yaz veya Word \u00f6nizlemesindeki farklar i\u00e7in bo\u015f b\u0131rak."
+                elif pdf_pair:
+                    prompt = "Maddeyi yaz veya PDF metin farklar\u0131 i\u00e7in bo\u015f b\u0131rak."
+                else:
+                    prompt = "Her iki belgede aranan maddeyi veya ba\u015fl\u0131\u011f\u0131 yaz."
+                focus = simpledialog.askstring("Belge s\u00fcr\u00fcmlerini kar\u015f\u0131la\u015ft\u0131r", prompt, parent=self.frame)
+                if focus is not None and (word_pair or pdf_pair or focus.strip()):
                     compare_revisions(old, new, focus)
 
             self.revision_compare = ttk.Button(documents, text="Belge s\u00fcr\u00fcmlerini kar\u015f\u0131la\u015ft\u0131r",

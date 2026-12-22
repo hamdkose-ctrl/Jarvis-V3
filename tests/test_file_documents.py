@@ -779,6 +779,55 @@ class FileDocumentTests(unittest.TestCase):
         self.assertIn("kısaltıldı", limited)
         self.assertNotIn("metin aynı", limited)
 
+    def test_pdf_revision_overview_reports_only_text_differences_with_page_sources(self):
+        from jarvis.document_report import select_revision_comparison
+        from jarvis.file_documents import LocalStructuredPreview
+
+        old = self.make("old.pdf", b"old")
+        new = self.make("new.pdf", b"new")
+        shared = tuple(f"Unchanged section {page}" for page in range(1, 200))
+        old_line = "Overlap 15 cm, only on a dry surface."
+        new_line = "Do not allow overlap on a wet surface."
+        pages = {b"old": (*shared, old_line), b"new": (shared[-1], *shared[:-1], new_line)}
+        reader = LocalStructuredPreview(lambda *_: self.fail("not a preview read"),
+                                        pdf_folder_index=pages.__getitem__)
+        result = select_revision_comparison((old, new), "", reader=reader).read()
+        self.assertIn("200/200", result)
+        self.assertIn("old.pdf (sayfa 200)\n" + old_line, result)
+        self.assertIn("new.pdf (sayfa 200)\n" + new_line, result)
+        self.assertNotIn("Unchanged section", result)
+        self.assertIn("OCR", result)
+        self.assertIn("s\u0131ra", result)
+
+    def test_pdf_revision_overview_never_calls_an_incomplete_comparison_equal(self):
+        from jarvis.document_report import select_revision_comparison
+        from jarvis.file_documents import LocalStructuredPreview
+
+        old = self.make("old.pdf", b"old")
+        new = self.make("new.pdf", b"new")
+        pages = {b"old": ("Section 1.",), b"new": ("Section 1.", "")}
+        reader = LocalStructuredPreview(lambda *_: self.fail("not a preview read"),
+                                        pdf_folder_index=pages.__getitem__)
+        result = select_revision_comparison((old, new), "", reader=reader).read()
+        self.assertIn("sonucu bilinmiyor", result)
+        self.assertNotIn("fark bulunmad", result)
+
+    def test_pdf_revision_overview_rechecks_the_first_source_after_reading_the_second(self):
+        from jarvis.document_report import select_revision_comparison
+        from jarvis.file_documents import LocalStructuredPreview
+
+        old = self.make("old.pdf", b"old")
+        new = self.make("new.pdf", b"new")
+
+        def index(raw):
+            if raw == b"new":
+                old.write_bytes(b"changed while reading the other file")
+            return ("Section 1.",)
+
+        reader = LocalStructuredPreview(lambda *_: self.fail("not a preview read"), pdf_folder_index=index)
+        with self.assertRaisesRegex(FileObservationError, "selection_changed"):
+            select_revision_comparison((old, new), "", reader=reader).read()
+
     def test_pdf_revision_comparison_does_not_infer_full_clause_equality(self):
         from jarvis.document_report import select_revision_comparison
         from jarvis.file_documents import LocalStructuredPreview, PdfTextMatches, SourceValue

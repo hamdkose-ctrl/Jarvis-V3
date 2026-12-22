@@ -155,6 +155,62 @@ def _word_revision_overview(old, new):
     return "\n".join(lines)
 
 
+def _pdf_revision_overview(sources, reader):
+    documents = []
+    lines = ["PDF s\u00fcr\u00fcm fark\u0131: yaln\u0131z okunabilir metin sat\u0131rlar\u0131.",
+             "Sayfa d\u00fczeni, sat\u0131r s\u0131ras\u0131, g\u00f6rseller ve OCR kar\u015f\u0131la\u015ft\u0131r\u0131lmad\u0131."]
+    for label, source in zip(("Eski", "Yeni"), sources, strict=True):
+        name = display_name(source.path.name)
+        try:
+            doc = SelectedStructuredPreview(source, reader, whole_pdf=True).observe()
+        except DocumentIsolationUnavailable:
+            raise
+        except FileObservationError as exc:
+            if str(exc) == "selection_changed":
+                raise
+            lines.append(f"{label}: {name} metni tam okunamad\u0131.")
+            break
+        pages = len(doc.values)
+        lines.append(f"{label}: {name} ({pages}/{pages} sayfa okundu).")
+        documents.append(doc)
+
+    _verify_revision_sources((doc.source, FOLDER_PDF_MAX_BYTES, doc.digest) for doc in documents)
+    if len(documents) != 2:
+        return "\n".join((*lines, "Kar\u015f\u0131la\u015ft\u0131rma sonucu bilinmiyor; iki PDF de tam okunmal\u0131."))
+
+    def index(doc):
+        rows = {}
+        for page, value in enumerate(doc.values, 1):
+            for text in value.text.splitlines():
+                key = normalize("NFC", " ".join(text.split()))
+                if key:
+                    count, example_page, example_text = rows.get(key, (0, page, text))
+                    rows[key] = (count + 1, example_page, example_text)
+        return rows
+
+    old, new = map(index, documents)
+    changes = []
+    for label, doc, side, other in (("Eski", documents[0], old, new), ("Yeni", documents[1], new, old)):
+        for key, (count, page, text) in side.items():
+            other_count = other[key][0] if key in other else 0
+            if count > other_count:
+                name = display_name(doc.source.path.name)
+                detail = f"{label}: {name} (sayfa {page})\n{text}"
+                if count > 1 or other_count:
+                    detail = f"Sat\u0131r adedi: {old.get(key, (0,))[0]} \u2192 {new.get(key, (0,))[0]}. Kaynak \u00f6rne\u011fi:\n{detail}"
+                changes.append(detail)
+    if not changes:
+        return "\n".join((*lines, "Sat\u0131r metinlerinde ve adetlerinde fark bulunmad\u0131."))
+    lines.append(f"{len(changes)} farkl\u0131 sat\u0131r metni bulundu.")
+    for i, detail in enumerate(changes):
+        tail = f"{len(changes) - i - 1} fark g\u00f6sterilmedi."
+        if i >= 6 or not valid_text_preview("\n".join((*lines, detail, tail))):
+            lines.append(f"{len(changes) - i} fark \u00e7\u0131kt\u0131 s\u0131n\u0131r\u0131 nedeniyle g\u00f6sterilmedi.")
+            break
+        lines.append(detail)
+    return "\n".join(lines)
+
+
 @dataclass(frozen=True, slots=True)
 class SelectedRevisionComparison:
     sources: tuple[SelectedFile, SelectedFile] = field(repr=False)
@@ -165,6 +221,8 @@ class SelectedRevisionComparison:
 
     def read(self):
         if not self.query:
+            if all(source.path.suffix.casefold() == ".pdf" for source in self.sources):
+                return _pdf_revision_overview(self.sources, self.reader)
             old, new = self.word
             if old is None or new is None:
                 raise FileObservationError("invalid_revision_selection")
@@ -238,8 +296,10 @@ def select_revision_comparison(paths, focus, *, reader):
             or not isinstance(reader, LocalStructuredPreview)):
         raise FileObservationError("invalid_revision_selection")
     formats = tuple(Path(path).suffix.casefold() for path in paths)
+    pdf_overview = formats == (".pdf", ".pdf") and not focus.strip() and callable(reader.pdf_folder_index)
     if (any(kind not in (".pdf", ".docx") for kind in formats)
-            or (".pdf" in formats and (not focus.strip() or not callable(reader.pdf_folder_search)))
+            or (".pdf" in formats and not pdf_overview
+                and (not focus.strip() or not callable(reader.pdf_folder_search)))
             or any(kind == ".docx" and not reader.supports(path)
                    for path, kind in zip(paths, formats, strict=True))):
         raise FileObservationError("invalid_revision_selection")

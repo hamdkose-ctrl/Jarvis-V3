@@ -903,7 +903,9 @@ class DesktopSession:
                 pdf_table_export=self._pdf_table_converter is not None,
                 pdf_docx_export=self._pdf_docx_converter is not None,
                 compare_revisions=(self._submit_revision_comparison if
-                                   ".docx" in suffixes or callable(getattr(reader, "pdf_folder_search", None)) else None),
+                                   ".docx" in suffixes or callable(getattr(reader, "pdf_folder_search", None))
+                                   or callable(getattr(reader, "pdf_folder_index", None)) else None),
+                pdf_revision_overview=callable(getattr(reader, "pdf_folder_index", None)),
                 summarize_document=(self._submit_document_summary if
                                     any(suffix in (".pdf", ".docx") for suffix in suffixes) else None),
                 read_pdf_text_range=(self._submit_pdf_text_range if callable(getattr(reader, "pdf_folder_index", None))
