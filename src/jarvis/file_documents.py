@@ -195,6 +195,13 @@ class LocalStructuredPreview:
     def select(self, path):
         return SelectedStructuredPreview(self._select_source(path), self)
 
+    def select_summary(self, path, *, whole_pdf=False):
+        if not whole_pdf:
+            return self.select(path)
+        if Path(path).suffix.casefold() != ".pdf" or self.pdf_folder_index is None:
+            raise FileObservationError("pdf_text_summary_unavailable")
+        return SelectedStructuredPreview(self._select_source(path), self, whole_pdf=True)
+
     def select_pdf(self, path, query):
         if self.pdf_search is None:
             raise FileObservationError("pdf_search_unavailable")
@@ -254,11 +261,22 @@ STRUCTURED_PREVIEW_MAX_BYTES = 64 * 1024
 class SelectedStructuredPreview:
     source: SelectedFile
     reader: LocalStructuredPreview
+    whole_pdf: bool = False
 
     def observe(self):
         path = self.source.path
         if not self.reader.supports(path):
             raise FileObservationError("unsupported_preview_format")
+        if self.whole_pdf:
+            if path.suffix.casefold() != ".pdf" or self.reader.pdf_folder_index is None:
+                raise FileObservationError("pdf_text_summary_unavailable")
+            budget = 2 * 1024 * 1024
+            raw = read_selected_bytes(self.source, byte_budget=budget)
+            pages = checked_pdf_index_pages(self.reader.pdf_folder_index(raw))
+            if read_selected_bytes(self.source, byte_budget=budget) != raw:
+                raise FileObservationError("selection_changed")
+            values = tuple(SourceValue(f"page:{i}", page) for i, page in enumerate(pages, 1))
+            return DocumentRead(self.source, sha256(raw).hexdigest(), values, ("selected_pdf_text_layer",))
         raw = read_selected_bytes(self.source, byte_budget=STRUCTURED_PREVIEW_MAX_BYTES)
         values = self.reader.decode(path.suffix.casefold(), raw)
         if type(values) is not tuple or not 1 <= len(values) <= 32:

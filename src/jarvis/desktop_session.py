@@ -349,7 +349,7 @@ class DesktopSession:
         observe = reader.select if path and reader is not None and reader.supports(path) else select_text_preview
         return self._submit_document_read(path, READ_SELECTED_TEXT, observe)
 
-    def _submit_document_summary(self, path, *, focus=""):
+    def _submit_document_summary(self, path, *, focus="", whole_pdf=False):
         reader = self._structured_preview
         if type(focus) is not str or len(focus) > 500 or (focus and not focus.isprintable()):
             self.notice("Özet konusunu en fazla 500 karakter ve tek satır olarak yaz.")
@@ -358,7 +358,8 @@ class DesktopSession:
                 or Path(path).suffix.casefold() not in (".pdf", ".docx")):
             return False
         return self._submit_document_read(path, READ_SELECTED_TEXT,
-                                          lambda chosen: SelectedSummaryPreview(reader.select(chosen), focus.strip()))
+                                          lambda chosen: SelectedSummaryPreview(
+                                              reader.select_summary(chosen, whole_pdf=whole_pdf), focus.strip()))
 
     def _submit_revision_comparison(self, old, new, focus):
         reader = self._structured_preview

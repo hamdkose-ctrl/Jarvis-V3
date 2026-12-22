@@ -430,7 +430,28 @@ class ConversationView:
                                     if suffix in (".pdf", ".docx"))
                 path = filedialog.askopenfilename(parent=self.frame, title="Özetlenecek belgeyi seç",
                                                   filetypes=[("PDF ve Word", patterns)])
-                if path:
+                if path and Path(path).suffix.casefold() == ".pdf":
+                    class PdfSummaryOptions(simpledialog.Dialog):
+                        def body(dialog, frame):
+                            dialog.whole = tk.BooleanVar(master=frame, value=True)
+                            ttk.Checkbutton(frame, text="PDF metin katman\u0131n\u0131 ba\u015ftan sona tara",
+                                            variable=dialog.whole).pack(anchor="w")
+                            ttk.Label(frame, wraplength=360,
+                                      text="En fazla 200 sayfa ve 2 MiB. OCR yap\u0131lmaz. "
+                                           "Tek sayfa se\u00e7mek i\u00e7in i\u015fareti kald\u0131r.").pack(anchor="w")
+                            ttk.Label(frame, text="Odak ifadesi (iste\u011fe ba\u011fl\u0131)").pack(anchor="w")
+                            dialog.focus_entry = ttk.Entry(frame, width=40)
+                            dialog.focus_entry.pack(fill="x")
+                            return dialog.focus_entry
+
+                        def apply(dialog):
+                            dialog.result = (dialog.focus_entry.get(), dialog.whole.get())
+
+                    options = PdfSummaryOptions(self.frame, "Kaynakl\u0131 PDF \u00f6zeti").result
+                    if options is not None:
+                        focus, whole_pdf = options
+                        summarize_document(path, focus=focus, whole_pdf=whole_pdf)
+                elif path:
                     focus = simpledialog.askstring(
                         "Kaynaklı özet", "Belgenin önizlemesi özetlenir. Odak konusu yoksa boş bırak.", parent=self.frame,
                     )

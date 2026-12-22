@@ -47,6 +47,9 @@ def _document_summary(desktop, selection, request, hub, route, profile):
         return None
     lines = ["Kaynaklı özet: " + display_name(observed.source.path.name),
              "Yalnızca okunan bölümden özgün alıntılar; belgenin tamamı özetlenmedi."]
+    if "selected_pdf_text_layer" in observed.limitations:
+        lines[1] = (f"PDF metin katman\u0131 okundu: {len(observed.values)} sayfa. "
+                    "OCR yap\u0131lmad\u0131; \u00f6zet al\u0131nt\u0131lara dayan\u0131r.")
     if len(candidates.excerpts) < candidates.available_excerpts:
         lines.append(f"Okunan {candidates.available_excerpts} parçanın {len(candidates.excerpts)} tanesi "
                      "özet için değerlendirildi.")
@@ -139,6 +142,8 @@ def present_selected_document(item, *, desktop, worker, scope, report,
             if receipt is not None and selection.observed is not None and desktop.local_effect_allowed():
                 text = _document_summary(desktop, selection, request, hub, route, profile)
             desktop.document_summary_result(text)
+            if receipt is None and selection.selection.whole_pdf and problem != DOCUMENT_ISOLATION_UNAVAILABLE:
+                desktop.notice("T\u00fcm PDF metni okunamad\u0131. Taranm\u0131\u015f veya s\u0131n\u0131r\u0131 a\u015fan PDF'lerde tek sayfa se\u00e7.")
         else:
             desktop.selected_file_result(None if receipt is None else receipt.observed)
         if receipt is None and problem == DOCUMENT_ISOLATION_UNAVAILABLE:

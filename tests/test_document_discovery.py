@@ -99,6 +99,31 @@ class DocumentDiscoveryTests(unittest.TestCase):
         self.assertEqual(search_candidates(self.folder, (doc,), focus="pressure").available_excerpts, 32)
         self.assertEqual(search_candidates(self.folder, (doc,), focus="press").model_rows(), baseline.model_rows())
 
+    def test_full_pdf_summary_candidates_are_source_bound_and_sample_all_pages(self):
+        from jarvis.file_documents import LocalStructuredPreview
+
+        src = self.root / "spec.pdf"
+        src.write_bytes(b"synthetic PDF")
+        pages = tuple(f"Clause {n}" for n in range(1, 200)) + ("Do not use 15 cm unless dry.",)
+        reader = LocalStructuredPreview(lambda *_: self.fail("preview should not be called"),
+                                        pdf_folder_index=lambda raw: pages)
+        selection = reader.select_summary(src, whole_pdf=True)
+        observed = selection.observe()
+        self.assertEqual(len(observed.values), 200)
+        self.assertIn("selected_pdf_text_layer", observed.limitations)
+        rank = search_candidates(self.folder, (observed,), focus="15 cm")
+        rows = rank.model_rows()
+        self.assertEqual((rows[0]["text"], rows[-1]["text"]), (pages[0], pages[-1]))
+        self.assertEqual(len(rows), 24)
+        bound = _bind_quotes(rank, (SemanticSearchMatch(24, pages[-1]),))
+        self.assertEqual(bound.matches[0].citation.value.location, "page:200")
+        src.write_bytes(b"changed after observation")
+        with self.assertRaises(FileObservationError):
+            _bind_quotes(rank, (SemanticSearchMatch(24, pages[-1]),))
+        partial = LocalStructuredPreview(lambda *_: (), pdf_folder_index=lambda raw: ("text", ""))
+        with self.assertRaises(FileObservationError):
+            partial.select_summary(src, whole_pdf=True).observe()
+
     def test_no_match_does_not_claim_search_is_complete(self):
         result=_bind_quotes(search_candidates(self.folder,(self.first,)),())
         self.assertEqual(result.status,"no_verified_excerpt")
