@@ -362,6 +362,41 @@ _PDF_ENGLISH_STOP = frozenset(
 )
 
 
+def _normalize_pdf_compounds(phrases, pages):
+    # Prefer a document's dominant spelling, not an external synonym list.
+    pairs = {
+        (first, second)
+        for phrase in phrases
+        for first, second in re.findall(
+            r"(?<![\w./-])(?=([a-z]{3,}) +([a-z]{3,})(?![\w./-]))", phrase)
+        if first not in _PDF_ENGLISH_STOP and second not in _PDF_ENGLISH_STOP
+    }
+    if not pairs:
+        return phrases
+    joined = {a + b: 0 for a, b in pairs}
+    spaced = dict.fromkeys(pairs, 0)
+    for page in pages:
+        page = page.lower()
+        prior, end = "", 0
+        for word in re.finditer(r"\b[a-z]+\b", page):
+            token = word.group()
+            if token in joined:
+                joined[token] += 1
+            pair = prior, token
+            if pair in spaced and re.fullmatch(r"[ \t]+", page[end:word.start()]):
+                spaced[pair] += 1
+            prior, end = token, word.end()
+    # Leave mixed spellings alone unless the joined form clearly dominates.
+    dominant = [
+        a + r" +" + b for a, b in sorted(pairs)
+        if joined[a + b] >= max(2, 4 * spaced[a, b])
+    ]
+    if not dominant:
+        return phrases
+    pattern = re.compile(r"(?<![\w./-])(?:" + "|".join(dominant) + r")(?![\w./-])")
+    return tuple(pattern.sub(lambda match: match.group().replace(" ", ""), phrase) for phrase in phrases)
+
+
 def find_pdf_passages(source, phrases, *, read_pages, required=()):
     """Find up to three local, source-bound candidates, never a verified answer.
 
@@ -375,7 +410,12 @@ def find_pdf_passages(source, phrases, *, read_pages, required=()):
             or any(type(x) is not str or not re.fullmatch(r"[A-Za-z0-9]+(?:[-./][A-Za-z0-9]+)*", x)
                    or not 3 <= len(x) <= 40 or not any(c.isdigit() for c in x) for x in required)):
         raise FileObservationError("invalid_pdf_passage_search")
-    tokens = sorted(set(re.findall(r"[a-zA-Z]{3,}", " ".join(phrases).lower())) - _PDF_ENGLISH_STOP)
+    phrases = tuple(phrase.lower() for phrase in phrases)
+
+    def query_tokens(parts):
+        return set(re.findall(r"[a-z]{3,}", " ".join(parts))) - _PDF_ENGLISH_STOP
+
+    tokens = query_tokens(phrases)
     if not tokens:
         return ()
     identities = tuple(re.compile(r"(?<![\w/-])(?<!\w\.)" + re.escape(x) + r"(?![\w/-]|\.\w)",
@@ -383,6 +423,9 @@ def find_pdf_passages(source, phrases, *, read_pages, required=()):
     folder = observe_folder(source.path.parent)
     raw = read_selected_bytes(source, byte_budget=MAX_SOURCE_BYTES)
     pages = checked_pdf_index_pages(read_pages(raw))
+    normalized = _normalize_pdf_compounds(phrases, pages)
+    if normalized != phrases:
+        tokens = query_tokens(normalized)
     # The blocks are short overlapping slices of original text, not model output.
     def blocks():
         for page, text in enumerate(pages, 1):
@@ -395,7 +438,7 @@ def find_pdf_passages(source, phrases, *, read_pages, required=()):
         with closing(sqlite3.connect(":memory:")) as db:
             db.execute("CREATE VIRTUAL TABLE passages USING fts5(page UNINDEXED, quote, tokenize='porter unicode61')")
             db.executemany("INSERT INTO passages VALUES (?, ?)", blocks())
-            expression = " OR ".join(f'"{word}"' for word in tokens)
+            expression = " OR ".join(f'"{word}"' for word in sorted(tokens))
             rows = tuple(db.execute("SELECT page, quote FROM passages WHERE passages MATCH ? "
                                     "ORDER BY bm25(passages), rowid LIMIT 30", (expression,)))
     except sqlite3.Error as exc:

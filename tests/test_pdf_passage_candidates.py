@@ -49,6 +49,29 @@ class PdfPassageCandidatesTests(TestCase):
             self.assertIn("Do not remove", item.match.quote)
 
 
+    def test_spaced_query_uses_dominant_compound_in_selected_pdf(self):
+        pages = (
+            "Feed water pump maintenance training at building A.",
+            "Water pump maintenance training at building B.",
+            "Feed pump maintenance training at building C.",
+            "Pump maintenance training at building D.",
+            "Feedwater pumps maintenance training.\nFeedwater feedwater feedwater.",
+            "Feedwater routing. Feedwater line. Feedwater supply.",
+        )
+        found = find_pdf_passages(self.selected, ("feed water pump maintenance training",),
+                                  read_pages=lambda _: pages)
+        self.assertEqual(found[0].match.page, 5)
+        self.assertIn("Feedwater pumps maintenance training.", found[0].match.quote)
+
+    def test_spaced_query_keeps_words_when_document_uses_both_forms(self):
+        pages = (
+            "Feed water quality and maintenance training.",
+            "Feedwater routing is different.",
+        )
+        found = find_pdf_passages(self.selected, ("feed water quality maintenance",),
+                                  read_pages=lambda _: pages)
+        self.assertEqual(found[0].match.page, 1)
+
     def test_desktop_applies_local_passages_via_existing_selected_read(self):
         from unittest.mock import Mock, patch
         from jarvis.desktop_session import DesktopSession
