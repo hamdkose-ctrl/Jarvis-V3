@@ -124,6 +124,22 @@ class DocumentDiscoveryTests(unittest.TestCase):
         with self.assertRaises(FileObservationError):
             partial.select_summary(src, whole_pdf=True).observe()
 
+    def test_literal_focus_returns_only_full_current_original_passages(self):
+        from jarvis.document_discovery import literal_focus_excerpts
+
+        source = self.doc(self.root / "rules.txt",
+                          "Do not use 15 cm unless the surface is dry.\nOther work uses 150 cm.")
+        rank = search_candidates(self.folder, (source,), focus="15 cm")
+        result = literal_focus_excerpts(rank, "15 cm")
+        self.assertEqual(result.status, "literal_excerpts")
+        self.assertEqual([(x.citation.value.location, x.quote) for x in result.matches],
+                         [("line:1", "Do not use 15 cm unless the surface is dry.")])
+        self.assertEqual(literal_focus_excerpts(rank, "15").matches[0].citation.value.location, "line:1")
+        self.assertIsNone(literal_focus_excerpts(rank, "not present"))
+        source.source.path.write_text("replacement", encoding="utf-8")
+        with self.assertRaises(FileObservationError):
+            literal_focus_excerpts(rank, "15 cm")
+
     def test_no_match_does_not_claim_search_is_complete(self):
         result=_bind_quotes(search_candidates(self.folder,(self.first,)),())
         self.assertEqual(result.status,"no_verified_excerpt")

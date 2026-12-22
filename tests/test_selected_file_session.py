@@ -421,8 +421,9 @@ class SelectedFileSessionTests(unittest.TestCase):
         from jarvis.file_documents import LocalStructuredPreview, SourceValue
         from jarvis.provider import ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding, ProviderHub
 
-        for access in (ModelAccess.LOCAL, ModelAccess.FREE_REMOTE):
-            with self.subTest(access=access), tempfile.TemporaryDirectory() as directory:
+        for access, literal in ((ModelAccess.LOCAL, False), (ModelAccess.FREE_REMOTE, False),
+                                (ModelAccess.LOCAL, True), (ModelAccess.FREE_REMOTE, True)):
+            with self.subTest(access=access, literal=literal), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory).resolve()
                 path = root / "test.pdf"
                 path.write_bytes(b"GENERATED")
@@ -440,7 +441,7 @@ class SelectedFileSessionTests(unittest.TestCase):
 
                 def configure(origin, *_):
                     session._text_origin = origin
-                    self.assertTrue(session._submit_document_summary(path, focus='Yalıtım ölçüsünü göster.'))
+                    self.assertTrue(session._submit_document_summary(path, focus='15 cm overlap' if literal else 'Yalıtım ölçüsünü göster.'))
                     session._requests.put(None)
 
                 session.configure = configure
@@ -449,7 +450,12 @@ class SelectedFileSessionTests(unittest.TestCase):
                                                   hub=hub, route=route, desktop=session), 0)
                 brain.assert_not_called()
                 result.assert_called_once()
-                if access is ModelAccess.LOCAL:
+                if literal:
+                    decode.assert_called_once()
+                    self.assertFalse(calls)
+                    self.assertIn(f"Sayfa 2: {source_text}", result.call_args.args[0])
+                    self.assertIn("Model kullan\u0131lmad\u0131", result.call_args.args[0])
+                elif access is ModelAccess.LOCAL:
                     decode.assert_called_once()
                     self.assertEqual(len(calls), 1)
                     self.assertIn('Yalıtım ölçüsünü göster.', calls[0].messages[1].text)
@@ -457,7 +463,7 @@ class SelectedFileSessionTests(unittest.TestCase):
                     self.assertIn(f"Sayfa 2: {source_text}", result.call_args.args[0])
                     self.assertNotIn("Sayfa 2: use a 15 cm overlap", result.call_args.args[0])
                 else:
-                    decode.assert_not_called()
+                    decode.assert_called_once()
                     self.assertFalse(calls)
                     self.assertIsNone(result.call_args.args[0])
 

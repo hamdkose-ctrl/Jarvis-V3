@@ -105,13 +105,19 @@ def _spread(items, size):
     return tuple(items[i * (len(items) - 1) // (size - 1)] for i in range(size))
 
 
-def _sample_excerpts(eligible, focus):
-    # Reserve a few literal focus matches without reducing the existing
-    # coverage to only those passages or changing the local model budget.
+def _focus_pattern(focus):
     needle = " ".join(local_search_key(focus).split())
-    exact = re.compile(r"(?<!\w)" + re.escape(needle) + r"(?!\w)") if needle else None
-    matches = tuple(i for i, item in enumerate(eligible)
-                    if exact is not None and exact.search(" ".join(local_search_key(item.value.text).split())))
+    return re.compile(r"(?<!\w)" + re.escape(needle) + r"(?!\w)") if len(needle) >= 2 else None
+
+
+def _focus_matches(exact, text):
+    return exact is not None and exact.search(" ".join(local_search_key(text).split())) is not None
+
+
+def _sample_excerpts(eligible, focus):
+    # Reserve a few literal focus matches while preserving the original budget.
+    exact = _focus_pattern(focus)
+    matches = tuple(i for i, item in enumerate(eligible) if _focus_matches(exact, item.value.text))
     priority = _spread(matches, min(4, len(matches)))
     rest = tuple(i for i in range(len(eligible)) if i not in priority)
     for size in range(min(len(rest), MAX_EXCERPTS - len(priority)), -1, -1):
@@ -129,6 +135,17 @@ def _verify_current_sources(candidates):
         if sha256(data).hexdigest() != digest:
             raise FileObservationError("semantic_source_changed")
     _check_folder(candidates.folder)
+
+
+def literal_focus_excerpts(candidates, focus):
+    """Show original source text; never a generic summary or a model claim."""
+    exact = _focus_pattern(focus)
+    matches = tuple(BoundSearchMatch(item, item.value.text) for item in candidates.excerpts
+                    if _focus_matches(exact, item.value.text))[:3]
+    if not matches:
+        return None
+    _verify_current_sources(candidates)
+    return BoundSearchResult("literal_excerpts", matches, candidates.limitations)
 
 
 def _bind_quotes(candidates, proposals):
