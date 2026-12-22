@@ -22,7 +22,7 @@ from windows_job_probe import run_job
 from probe_staging import staging_directory, isolation_root, read_staged_input
 from jarvis.file_documents import select_file, read_selected_bytes
 from jarvis.structured_documents import StructuredLimits, decode_structured
-from jarvis.pdf_raster import PageRaster, render_pdf_bytes
+from jarvis.pdf_raster import PageRaster
 
 _SUFFIXES = (".pdf", ".docx", ".xlsx")
 
@@ -30,6 +30,8 @@ _SUFFIXES = (".pdf", ".docx", ".xlsx")
 def child(root):
     request = json.loads((root / "request.json").read_text(encoding="utf-8"))
     if request.get("operation") == "raster":
+        from legacy_document_codecs import render_pdf_bytes
+
         if request["suffix"] != ".pdf":
             raise ProbeProtocolError("invalid_document_format")
         raw = read_staged_input(root, "input.pdf", expected_bytes=request["input_bytes"])
@@ -59,7 +61,12 @@ def child(root):
         # The bundled numerical library may also be loaded indirectly by OpenPyXL.
         os.environ["OPENBLAS_NUM_THREADS"] = "1"
         sys.path.insert(0, str(bundled_site))
-    values, limitations = decode_structured(raw, request["suffix"], limits)
+    if request["suffix"] == ".xlsx":
+        values, limitations = decode_structured(raw, ".xlsx", limits)
+    else:
+        from legacy_document_codecs import decode_legacy_document
+
+        values, limitations = decode_legacy_document(raw, request["suffix"], limits)
     response = encode_response(request["source_sha256"], [asdict(v) for v in values],
                                list(limitations), output_budget=request["output_budget"])
     with (root / "result.json").open("xb") as stream:

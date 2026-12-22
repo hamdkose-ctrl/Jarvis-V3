@@ -4,7 +4,7 @@ from zipfile import ZipFile
 import unittest
 
 from jarvis.file_documents import FileObservationError
-from jarvis.structured_documents import StructuredLimits, decode_structured
+from jarvis.structured_documents import StructuredLimits, _office_preflight, decode_structured
 
 
 class StructuredPreflightTests(unittest.TestCase):
@@ -20,7 +20,7 @@ class StructuredPreflightTests(unittest.TestCase):
 
     def test_rejects_bad_zip_before_engine(self):
         with self.assertRaisesRegex(FileObservationError, "invalid_office_package"):
-            decode_structured(b"not zip", ".docx", self.limits)
+            _office_preflight(b"not zip", self.limits)
 
     def test_rejects_expansion_and_unsafe_xml(self):
         for data, reason in (

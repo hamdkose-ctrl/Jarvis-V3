@@ -24,7 +24,8 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parents[1] / "src")]
 from jarvis.file_documents import FileObservationError, SourceValue, read_selected_bytes, select_file
 from jarvis.ocr_evidence import parse_tsv, image_document
-from jarvis.pdf_raster import raster_pdf_page, bind_page_ocr
+from jarvis.pdf_raster import bind_page_ocr
+from legacy_document_codecs import raster_pdf_page
 from probe_codec import probe_raster
 from windows_job_probe import run_job
 from probe_staging import staging_directory, isolation_root

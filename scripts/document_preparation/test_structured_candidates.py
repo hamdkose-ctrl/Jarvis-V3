@@ -14,12 +14,12 @@ from openpyxl import Workbook, load_workbook
 from pypdf import PdfWriter
 from pypdf.generic import DictionaryObject, NameObject, DecodedStreamObject
 
-from jarvis.file_documents import read_document, select_file
+from jarvis.file_documents import DocumentRead, read_document, read_selected_bytes, select_file
 from jarvis.structured_documents import StructuredLimits
 from jarvis.file_changes import observe_folder, observe_after_change
 from jarvis.file_documents import FileObservationError
 from jarvis.workbook_conversion import prepare_csv_workbook
-from jarvis.pdf_raster import raster_pdf_page
+from legacy_document_codecs import decode_legacy_document, raster_pdf_page
 
 
 class RealDocumentCandidates(unittest.TestCase):
@@ -31,6 +31,10 @@ class RealDocumentCandidates(unittest.TestCase):
 
     def read(self, path):
         selection = select_file(path)
+        if path.suffix in (".pdf", ".docx"):
+            raw = read_selected_bytes(selection, byte_budget=selection.size)
+            values, limitations = decode_legacy_document(raw, path.suffix, self.limits)
+            return DocumentRead(selection, sha256(raw).hexdigest(), values, limitations)
         return read_document(selection, byte_budget=selection.size, structured_limits=self.limits)
 
     def test_docx_body_and_table(self):

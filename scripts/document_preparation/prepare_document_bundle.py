@@ -11,24 +11,35 @@ import subprocess
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
+from jarvis.installed_documents import BRIDGE_FILES as HOST_BRIDGE_FILES
 from probe_staging import approved_directory
 from sandbox_fixture_lifecycle import _stage_verified_package
 from wasm_preview_session import DOCX_WASM_SHA256
 
 HERE = Path(__file__).resolve().parent
 PACKAGE_LIMIT = 256 * 1024 * 1024
-HOST_BRIDGE_FILES = (
-    "codec_protocol.py",
-    "office_pdf_component.py",
-    "prepare_wasm_readers.py",
-    "probe_staging.py",
-    "run_document_desktop.py",
-    "sandbox_fixture_boot.ps1",
-    "sandbox_fixture_lifecycle.py",
-    "sandbox_preview_bridge.py",
-    "wasm_preview_session.py",
-    "windows_job_probe.py",
+GUEST_SOURCE_FILES = (
+    *(f"src/jarvis/{name}.py" for name in (
+        "__init__", "document_analysis", "document_conversion", "document_report",
+        "file_changes", "file_documents", "image_pdf", "ocr_evidence", "pdf_raster",
+        "structured_documents", "windows_file_effects", "windows_file_notification", "workbook_conversion",
+    )),
+    *(f"scripts/document_preparation/{name}" for name in (
+        "codec_protocol.py", "image_pdf_component.py", "office_pdf_component.py",
+        "pdf_editable_docx_codec.py", "pdf_fixture_search_ocr.py", "prepare_wasm_readers.py",
+        "probe_codec.py", "probe_staging.py", "sandbox_ocr_package.py",
+        "sandbox_preview_bridge.py", "wasm_preview_session.py", "windows_job_probe.py",
+        "probe_docx_wasm.cjs", "probe_pdfium_wasm.cjs", "probe_xlsx_wasm.cjs", "wasm_preview_child.cjs",
+    )),
 )
+
+
+def _guest_source_archive_entries(entries):
+    try:
+        return {name: entries[name] for name in GUEST_SOURCE_FILES}
+    except KeyError as exc:
+        raise ValueError("guest_runtime_source_missing") from exc
+
 
 
 def _checked_file(path, digest):
@@ -127,7 +138,7 @@ def prepare_bundle(base, wheelhouse, ocr, word, repo, revision, destination):
     approved_directory(destination.parent)
     if destination.exists() or destination.is_symlink() or isreserved(destination.name):
         raise ValueError("bundle_destination_unavailable")
-    entries = _source_files(repo, revision)
+    entries = _guest_source_archive_entries(_source_files(repo, revision))
     claimed = {name.casefold() for name in entries}
     with TemporaryDirectory(prefix="jarvis-doc-build-", dir=destination.parent) as scratch:
         stage = Path(scratch) / "package"

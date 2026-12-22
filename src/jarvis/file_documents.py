@@ -467,7 +467,7 @@ def read_document(selection, *, byte_budget, structured_limits=None):
     if selection.size > byte_budget:
         raise FileObservationError("budget_exceeded")
     suffix = selection.path.suffix.casefold()
-    structured = suffix in (".pdf", ".docx", ".xlsx") and structured_limits is not None
+    structured = suffix == ".xlsx" and structured_limits is not None
     if suffix not in (".txt", ".csv", ".md") and not structured:
         raise FileObservationError("unsupported_format")
     raw = read_selected_bytes(selection, byte_budget=byte_budget)

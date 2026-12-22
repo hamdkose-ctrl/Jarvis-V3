@@ -105,36 +105,7 @@ def decode_structured(raw, suffix, limits):
         values.append(SourceValue(location, text, kind))
 
     try:
-        if suffix == ".pdf":
-            from pypdf import PdfReader
-            reader = PdfReader(BytesIO(raw), strict=True)
-            if reader.is_encrypted:
-                raise FileObservationError("encrypted_document")
-            if len(reader.pages) > limits.pages:
-                raise FileObservationError("page_budget_exceeded")
-            for number, page in enumerate(reader.pages, 1):
-                text = page.extract_text() or ""
-                if text.strip():
-                    emit(f"page:{number}", text)
-                else:
-                    limitations.append(f"page:{number}:no_extracted_text_ocr_or_blank")
-            if not values:
-                raise FileObservationError("no_extracted_text_ocr_or_blank")
-            limitations.append("pdf_text_layer_only_visual_content_not_verified")
-        elif suffix == ".docx":
-            _office_preflight(raw, limits)
-            from docx import Document
-            from docx.text.paragraph import Paragraph
-            doc = Document(BytesIO(raw))
-            for number, block in enumerate(doc.iter_inner_content(), 1):
-                if isinstance(block, Paragraph):
-                    emit(f"body:block:{number}:paragraph", block.text)
-                else:
-                    for row_no, row in enumerate(block.rows, 1):
-                        for col_no, cell in enumerate(row.cells, 1):
-                            emit(f"body:block:{number}:row:{row_no}:column:{col_no}", cell.text)
-            limitations.append("docx_body_only_layout_nested_tables_headers_not_verified")
-        elif suffix == ".xlsx":
+        if suffix == ".xlsx":
             _office_preflight(raw, limits)
             from openpyxl import load_workbook
             from openpyxl.xml import DEFUSEDXML

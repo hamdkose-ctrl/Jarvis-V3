@@ -35,6 +35,24 @@ class ReadyBundleTests(TestCase):
         _write_source(second, {"a": b"1", "b": b"2"})
         self.assertEqual(first.getvalue(), second.getvalue())
 
+    def test_guest_source_excludes_labs_and_requires_declared_runtime_files(self):
+        from prepare_document_bundle import GUEST_SOURCE_FILES, _guest_source_archive_entries
+
+        entries = {name: name.encode("ascii") for name in GUEST_SOURCE_FILES}
+        prefix = "scripts/document_preparation/"
+        for leaf in ("probe_appcontainer.py", "probe_wfp_evidence.py", "measure_ocr_fixtures.py",
+                     "probe_ocr.py", "docling_word_fixture.py", "legacy_document_codecs.py"):
+            entries[prefix + leaf] = b"not distributed"
+        entries["src/jarvis/brain.py"] = b"host only"
+        selected = _guest_source_archive_entries(entries)
+        self.assertEqual(set(selected), set(GUEST_SOURCE_FILES))
+        self.assertIn(prefix + "probe_codec.py", selected)
+        self.assertIn(prefix + "sandbox_ocr_package.py", selected)
+        self.assertIn("src/jarvis/structured_documents.py", selected)
+        del entries[prefix + "wasm_preview_child.cjs"]
+        with self.assertRaisesRegex(ValueError, "guest_runtime_source_missing"):
+            _guest_source_archive_entries(entries)
+
     def test_host_bridge_contains_only_exact_runtime_files(self):
         from prepare_document_bundle import HOST_BRIDGE_FILES, _host_bridge_archive
         prefix = "scripts/document_preparation/"

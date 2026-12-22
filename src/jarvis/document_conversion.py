@@ -228,6 +228,14 @@ def bind_export_destination(source, destination):
     return DocumentExportSelection(source, folder, target.name)
 
 
+def _export_folder(target, folder):
+    if folder is None:
+        return select_folder_preview(target.parent)
+    if not isinstance(folder, FolderIdentity) or folder.path != target.parent:
+        raise FileObservationError("document_export_destination_required")
+    return folder
+
+
 def prepare_selected_export(selection, destination, *, folder=None):
     """Prepare one explicit conversion without writing or granting authority."""
     target = Path(destination)
@@ -235,10 +243,7 @@ def prepare_selected_export(selection, destination, *, folder=None):
         raise FileObservationError("absolute_export_destination_required")
     suffix = target.suffix.casefold()
     if isinstance(selection, SelectedPdfDocx) and suffix == ".docx":
-        if folder is None:
-            folder = select_folder_preview(target.parent)
-        elif not isinstance(folder, FolderIdentity) or folder.path != target.parent:
-            raise FileObservationError("document_export_destination_required")
+        folder = _export_folder(target, folder)
         prepare_create(folder, target.name, b"", byte_budget=0)
         raw = read_selected_bytes(selection.source, byte_budget=PDF_PNG_SOURCE_MAX_BYTES)
         if not raw.startswith(b"%PDF-"):
@@ -252,10 +257,7 @@ def prepare_selected_export(selection, destination, *, folder=None):
         change = prepare_create(folder, target.name, result.docx, byte_budget=EXPORT_MAX_BYTES)
         return PreparedDocumentExport(ContentIdentity(selection.source, digest), change, result.docx)
     if isinstance(selection, SelectedPdfTableXlsx) and suffix == ".xlsx":
-        if folder is None:
-            folder = select_folder_preview(target.parent)
-        elif not isinstance(folder, FolderIdentity) or folder.path != target.parent:
-            raise FileObservationError("document_export_destination_required")
+        folder = _export_folder(target, folder)
         prepare_create(folder, target.name, b"", byte_budget=0)
         raw = read_selected_bytes(selection.source, byte_budget=PDF_PNG_SOURCE_MAX_BYTES)
         if not raw.startswith(b"%PDF-"):
@@ -271,10 +273,7 @@ def prepare_selected_export(selection, destination, *, folder=None):
         change = prepare_create(folder, target.name, result.xlsx, byte_budget=EXPORT_MAX_BYTES)
         return PreparedDocumentExport(ContentIdentity(selection.source, digest), change, result.xlsx)
     if isinstance(selection, SelectedOfficePdf) and suffix == ".pdf":
-        if folder is None:
-            folder = select_folder_preview(target.parent)
-        elif not isinstance(folder, FolderIdentity) or folder.path != target.parent:
-            raise FileObservationError("document_export_destination_required")
+        folder = _export_folder(target, folder)
         prepare_create(folder, target.name, b"", byte_budget=OFFICE_PDF_MAX_BYTES)
         raw = read_selected_bytes(selection.source, byte_budget=OFFICE_PDF_SOURCE_MAX_BYTES)
         if not raw.startswith(b"PK\x03\x04"):
@@ -325,10 +324,7 @@ def prepare_selected_export(selection, destination, *, folder=None):
                    "limits": StructuredLimits(4_000_000, 256, 8192, 65536, 1)}
     else:
         raise FileObservationError("unsupported_document_export")
-    if folder is None:
-        folder = select_folder_preview(target.parent)
-    elif not isinstance(folder, FolderIdentity) or folder.path != target.parent:
-        raise FileObservationError("document_export_destination_required")
+    folder = _export_folder(target, folder)
     change, payload = writer(document, folder, target.name, **options)
     return PreparedDocumentExport(ContentIdentity(document.source, document.digest), change, payload.data)
 
@@ -352,10 +348,7 @@ def prepare_pdf_png_export(raster, destination, *, page, folder=None):
             or int.from_bytes(raster.png[16:20], "big") != raster.width
             or int.from_bytes(raster.png[20:24], "big") != raster.height):
         raise FileObservationError("invalid_pdf_export_raster")
-    if folder is None:
-        folder = select_folder_preview(target.parent)
-    elif not isinstance(folder, FolderIdentity) or folder.path != target.parent:
-        raise FileObservationError("document_export_destination_required")
+    folder = _export_folder(target, folder)
     change = prepare_create(folder, target.name, raster.png, byte_budget=PDF_PNG_MAX_BYTES)
     return PreparedDocumentExport(ContentIdentity(raster.source, raster.source_digest), change, raster.png)
 
@@ -380,10 +373,7 @@ def prepare_image_pdf_export(observation, destination, *, folder=None):
             or type(artifact.pdf) is not bytes or not artifact.pdf.startswith(b"%PDF-1.4")
             or not artifact.pdf.endswith(b"%%EOF\n")):
         raise FileObservationError("invalid_image_pdf_export")
-    if folder is None:
-        folder = select_folder_preview(target.parent)
-    elif not isinstance(folder, FolderIdentity) or folder.path != target.parent:
-        raise FileObservationError("document_export_destination_required")
+    folder = _export_folder(target, folder)
     change = prepare_create(folder, target.name, artifact.pdf, byte_budget=IMAGE_PDF_MAX_BYTES)
     return PreparedDocumentExport(ContentIdentity(observation.source, artifact.source_digest), change, artifact.pdf)
 
