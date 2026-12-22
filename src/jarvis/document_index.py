@@ -11,13 +11,14 @@ class DocumentFolderIndex:
     """One bounded folder per profile; no document bodies or quotes stored."""
 
     def __init__(self, path, folder, kind):
-        if kind not in (".docx", ".xlsx"):
+        if kind not in (".docx", ".xlsx", ".pdf"):
             raise FileObservationError("invalid_document_index_kind")
         self.path = Path(path)
         self.scope = (str(folder.path), str(folder.device), str(folder.inode), GUEST_SHA256 + ":" + kind)
         self.db = None
         self.visited = set()
         self.eliminated = 0
+        self.incomplete = 0
 
     def __enter__(self):
         try:
@@ -40,13 +41,17 @@ class DocumentFolderIndex:
             self.db.execute("PRAGMA secure_delete=ON")
             self.db.execute("BEGIN IMMEDIATE")
             version = self.db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, 1):
+            if version not in (0, 1, 2):
                 raise FileObservationError("unsupported_document_index_version")
+            if version == 1:
+                # A derived cache is rebuilt when its source-coverage contract changes.
+                for table in ("lex", "files", "scope"):
+                    self.db.execute("DROP TABLE " + table)
             self.db.execute("CREATE TABLE IF NOT EXISTS scope (path TEXT, device TEXT, inode TEXT, reader TEXT)")
-            self.db.execute("CREATE TABLE IF NOT EXISTS files (id INTEGER PRIMARY KEY, name TEXT UNIQUE, digest TEXT)")
+            self.db.execute("CREATE TABLE IF NOT EXISTS files (id INTEGER PRIMARY KEY, name TEXT UNIQUE, digest TEXT, coverage INTEGER NOT NULL)")
             self.db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS lex USING fts5(body, content='', contentless_delete=1, tokenize='trigram case_sensitive 1')")
             self.db.execute("INSERT INTO lex(lex, rank) VALUES('secure-delete', 1)")
-            self.db.execute("PRAGMA user_version=1")
+            self.db.execute("PRAGMA user_version=2")
             if self.db.execute("SELECT path,device,inode,reader FROM scope").fetchall() != [self.scope]:
                 self.clear()
                 self.db.execute("INSERT INTO scope VALUES(?,?,?,?)", self.scope)
@@ -90,24 +95,28 @@ class DocumentFolderIndex:
         self.db.execute("DELETE FROM scope")
         self.visited.clear()
 
+    def current(self, name, digest):
+        row = self.db.execute("SELECT id,digest,coverage FROM files WHERE name=?", (name,)).fetchone()
+        if (row is None or row[1] != digest or type(row[2]) is not int or not 1 <= row[2] <= 200
+                or self.db.execute("SELECT rowid FROM lex WHERE rowid=?", (row[0],)).fetchone() is None):
+            return None
+        return row
+
     def misses(self, name, digest, phrases):
         self.visited.add(name)
-        row = self.db.execute("SELECT id,digest FROM files WHERE name=?", (name,)).fetchone()
-        if row is None or row[1] != digest or any(len(term) < 3 for term in phrases):
-            return False
-        # The index cannot authorize a selection. Treat an absent row as uncertain.
-        if self.db.execute("SELECT rowid FROM lex WHERE rowid=?", (row[0],)).fetchone() is None:
-            return False
+        row = self.current(name, digest)
+        if row is None or any(len(term) < 3 for term in phrases):
+            return None
         match = " OR ".join('"' + term.replace('"', '""') + '"' for term in phrases)
         missing = self.db.execute("SELECT rowid FROM lex WHERE lex MATCH ? AND rowid=?",
                                   (match, row[0])).fetchone() is None
         self.eliminated += int(missing)
-        return missing
+        return row[2] if missing else None
 
-    def remember(self, name, digest, chunks):
+    def remember(self, name, digest, chunks, *, coverage=1):
         self.visited.add(name)
         row = self.db.execute("SELECT id,digest FROM files WHERE name=?", (name,)).fetchone()
         if row is not None:
             self._delete(row[0])
-        rowid = self.db.execute("INSERT INTO files(name,digest) VALUES(?,?)", (name,digest)).lastrowid
+        rowid = self.db.execute("INSERT INTO files(name,digest,coverage) VALUES(?,?,?)", (name,digest,coverage)).lastrowid
         self.db.execute("INSERT INTO lex(rowid,body) VALUES(?,?)", (rowid, "\n".join(chunks)))

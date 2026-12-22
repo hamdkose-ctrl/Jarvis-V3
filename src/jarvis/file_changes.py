@@ -18,7 +18,7 @@ import sys
 from .file_documents import (DocumentIsolationUnavailable, FileObservationError, LocalStructuredPreview, PdfTextMatches,
                              SelectedFile, SourceValue, STRUCTURED_PREVIEW_MAX_BYTES,
                              TEXT_PREVIEW_MAX_BYTES, TEXT_PREVIEW_SUFFIXES, _checked_stat,
-                             display_name, inventory, local_search_key, read_selected_bytes, read_text_preview,
+                             checked_pdf_index_pages, display_name, inventory, local_search_key, read_selected_bytes, read_text_preview,
                              select_file, valid_text_preview)
 
 
@@ -278,6 +278,7 @@ class FolderContentSearch:
     pdf_search: Callable[[bytes, str | tuple[str, ...]], PdfTextMatches | tuple[int, PdfTextMatches]] | None = field(default=None, repr=False)
     alternative_phrases: tuple[str, ...] = field(default=(), repr=False)
     word_reader: LocalStructuredPreview | None = field(default=None, repr=False)
+    pdf_index_read: Callable[[bytes], tuple[str, ...]] | None = field(default=None, repr=False)
     index_mode: str | None = None
     index_path: Path | None = field(default=None, init=False, repr=False)
     entries: tuple[ListedFile, ...] = field(default=(), init=False, repr=False)
@@ -305,11 +306,11 @@ def folder_search_filters(suffix=None, modified_from=None, modified_to=None):
 
 
 def select_folder_search(path, query, *, suffix=None, modified_from=None, modified_to=None,
-                         pdf_search=None, alternative_phrases=(), word_reader=None, index_mode=None):
+                         pdf_search=None, alternative_phrases=(), word_reader=None, index_mode=None, pdf_index_read=None):
     if (not isinstance(query, str) or not 1 <= len(query.strip()) <= 160
             or not query.isprintable()):
         raise FileObservationError("invalid_content_search")
-    if index_mode not in (None, "use", "clear") or (index_mode == "use" and suffix != ".docx"):
+    if index_mode not in (None, "use", "clear") or (index_mode == "use" and suffix not in (".docx", ".pdf")):
         raise FileObservationError("invalid_document_index_mode")
     filters = folder_search_filters(suffix, modified_from, modified_to)
     formats = _folder_formats(suffix)
@@ -324,12 +325,15 @@ def select_folder_search(path, query, *, suffix=None, modified_from=None, modifi
         raise FileObservationError("invalid_search_alternatives")
     if ".pdf" in formats and not callable(pdf_search):
         raise DocumentIsolationUnavailable("folder_pdf_search_unavailable")
+    if index_mode == "use" and suffix == ".pdf" and not callable(pdf_index_read):
+        raise DocumentIsolationUnavailable("folder_pdf_index_unavailable")
     if ".docx" in formats and not isinstance(word_reader, LocalStructuredPreview):
         raise DocumentIsolationUnavailable("folder_word_search_unavailable")
     return FolderContentSearch(select_folder_preview(path), key, *filters,
                                pdf_search=pdf_search if ".pdf" in formats else None,
                                alternative_phrases=alternatives,
-                               word_reader=word_reader if ".docx" in formats else None, index_mode=index_mode)
+                               word_reader=word_reader if ".docx" in formats else None, index_mode=index_mode,
+                               pdf_index_read=pdf_index_read if suffix == ".pdf" else None)
 
 
 def _folder_formats(suffix):
@@ -401,12 +405,35 @@ def checked_pdf_text_matches(result, query):
     return result
 
 
-def _find_listed_pdf(selection, query, search, *, expected_digest=None, alternatives=()):
+def _find_listed_pdf(selection, query, search, *, expected_digest=None, alternatives=(),
+                     document_index=None, index_read=None):
     raw = _read_listed_pdf(selection)
     digest = sha256(raw).hexdigest()
     if expected_digest is not None and digest != expected_digest:
         raise FileObservationError("selection_changed")
     phrase = query
+    if document_index is not None:
+        name = selection.file.path.name
+        phrases = (query, *alternatives)
+        coverage = document_index.misses(name, digest, phrases)
+        if coverage is None and index_read is not None and document_index.current(name, digest) is None:
+            try:
+                pages = checked_pdf_index_pages(index_read(raw))
+            except DocumentIsolationUnavailable:
+                raise
+            except FileObservationError:
+                document_index.forget(name)
+                document_index.incomplete += 1
+            else:
+                if _read_listed_pdf(selection) != raw:
+                    raise FileObservationError("selection_changed")
+                document_index.remember(name, digest, tuple(local_search_key(page) for page in pages),
+                                        coverage=len(pages))
+                coverage = document_index.misses(name, digest, phrases)
+        if coverage is not None:
+            if _read_listed_pdf(selection) != raw:
+                raise FileObservationError("selection_changed")
+            return None, 0, coverage, digest, phrase
     if alternatives:
         phrases = (query, *alternatives)
         response = search(raw, phrases)
@@ -480,7 +507,8 @@ def read_folder_search(request):
         if request.index_path is None:
             raise FileObservationError("document_index_profile_unavailable")
         try:
-            with DocumentFolderIndex(request.index_path, request.folder, ".docx") as index:
+            with DocumentFolderIndex(request.index_path, request.folder,
+                                     ".pdf" if request.suffix == ".pdf" else ".docx") as index:
                 if request.index_mode == "clear":
                     index.clear()
                     return _read_folder_search(request, index_cleared=True)
@@ -537,12 +565,15 @@ def _read_folder_search(request, *, index=None, index_cleared=False):
             pdf_attempted += 1
             try:
                 match, unsearched, pages, digest, matched_phrase = _find_listed_pdf(
-                    selection, request.query, request.pdf_search, alternatives=request.alternative_phrases)
+                    selection, request.query, request.pdf_search, alternatives=request.alternative_phrases,
+                    document_index=index, index_read=request.pdf_index_read)
             except DocumentIsolationUnavailable:
                 raise
             except FileObservationError as exc:
                 if str(exc) == "selected_folder_changed":
                     raise
+                if index is not None:
+                    index.forget(file.path.name)
                 skipped += 1
                 continue
             read += 1
@@ -604,7 +635,7 @@ def _read_folder_search(request, *, index=None, index_cleared=False):
         for selection, digest in candidate_files:
             try:
                 match, _, _, _, _ = _find_listed_pdf(selection, candidate_term, request.pdf_search,
-                                                  expected_digest=digest)
+                                                  expected_digest=digest, document_index=index)
             except DocumentIsolationUnavailable:
                 raise
             except FileObservationError as exc:
@@ -638,7 +669,12 @@ def _read_folder_search(request, *, index=None, index_cleared=False):
     if index_cleared:
         summary += " İndeks temizlendi."
     if index is not None:
-        summary += f" Yerel Word indeksi: {index.eliminated} indeks adayı elendi; eşleşmeler özgün belgeden yeniden doğrulandı."
+        if pdf_mode:
+            summary += f" Yerel PDF indeksi: {index.eliminated} arama geçişi gereksiz kaldı; eşleşmeler özgün sayfadan yeniden doğrulandı."
+            if index.incomplete:
+                summary += f" {index.incomplete} PDF tam indekslenemedi; normal arama uygulandı."
+        else:
+            summary += f" Yerel Word indeksi: {index.eliminated} indeks adayı elendi; eşleşmeler özgün belgeden yeniden doğrulandı."
     if unread_pages:
         summary += f" {unread_pages} okunamayan PDF sayfası."
     if skipped or unread_pages:

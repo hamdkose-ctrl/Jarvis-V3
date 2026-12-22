@@ -409,7 +409,8 @@ class DesktopSession:
                                         modified_from=modified_from, modified_to=modified_to,
                                         pdf_search=getattr(self._structured_preview, "pdf_folder_search", None),
                                         alternative_phrases=alternative_phrases,
-                                        word_reader=self._structured_preview, index_mode=index_mode)
+                                        word_reader=self._structured_preview, index_mode=index_mode,
+                                        pdf_index_read=getattr(self._structured_preview, "pdf_folder_index", None))
 
         if not self._submit_document_read(path, SEARCH_FOLDER_CONTENT, select):
             return False

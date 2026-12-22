@@ -19,11 +19,12 @@ from codec_protocol import decode_raster_response, decode_response, digest, enco
 from probe_staging import approved_directory
 from wasm_preview_session import (PDF_FULL_OCR_INPUT_BUDGET, PDF_SEARCH_INPUT_BUDGET, PDF_SEARCH_PAGE_LIMIT,
                                   _column_label, parse_pdf_search_result,
-                                  pdf_search_query_bytes, render_pdf_search_result)
+                                  pdf_search_query_bytes, render_pdf_search_result, parse_pdf_index_result)
 from jarvis.document_conversion import (EXPORT_MAX_BYTES, OFFICE_PDF_MAX_BYTES, OFFICE_PDF_SOURCE_MAX_BYTES,
                                         OFFICE_PDF_SUFFIXES, PDF_PNG_MAX_BYTES, PDF_PNG_MAX_PIXELS,
                                         PDF_PNG_SOURCE_MAX_BYTES, PdfEditableDocx, PdfTableWorkbook)
-from jarvis.file_documents import DocumentIsolationUnavailable, FileObservationError, LocalStructuredPreview, SourceValue, read_selected_bytes
+from jarvis.file_documents import (DocumentIsolationUnavailable, FileObservationError, LocalStructuredPreview,
+                                   PDF_INDEX_RECEIPT_BYTES, PDF_INDEX_TEXT_BYTES, SourceValue, read_selected_bytes)
 from jarvis.image_pdf import IMAGE_INPUT_MAX_BYTES, IMAGE_PDF_MAX_BYTES, IMAGE_PDF_MAX_PIXELS, IMAGE_SUFFIXES
 from jarvis.windows_file_effects import observe_read_candidate
 
@@ -124,6 +125,14 @@ def parse_workbook_receipt(raw, data, nonce):
     return tuple(SourceValue(**row) for row in rows)
 
 
+def parse_index_receipt(raw, data, nonce):
+    rows, flags = decode_response(raw, source_digest=digest(data), output_budget=PDF_INDEX_RECEIPT_BYTES,
+                                  value_budget=200, character_budget=PDF_INDEX_TEXT_BYTES)
+    if flags[:2] != [PROOF, nonce]:
+        raise FileObservationError("sandbox_receipt_unbound")
+    return parse_pdf_index_result(rows, flags[2:])
+
+
 def parse_search_receipt(raw, data, nonce, query):
     rows, flags = decode_response(raw, source_digest=digest(data), output_budget=OUTPUT_LIMIT,
                                   value_budget=12, character_budget=8192, allow_empty=True)
@@ -192,6 +201,10 @@ def sandbox_fixture_preview(cli, sandbox_id, inbox, outbox, *, choose_target):
 
 
 def fixture_input_budget(suffix, coordinates):
+    if "pdf_index" in coordinates:
+        if suffix != ".pdf" or set(coordinates) != {"pdf_index"} or coordinates["pdf_index"] is not True:
+            raise FileObservationError("invalid_sandbox_pdf_index_operation")
+        return PDF_SEARCH_INPUT_BUDGET
     if "office_pdf" in coordinates:
         if suffix not in OFFICE_PDF_SUFFIXES or set(coordinates) != {"office_pdf"} or coordinates["office_pdf"] is not True:
             raise FileObservationError("invalid_sandbox_office_pdf_operation")
@@ -316,14 +329,18 @@ def sandbox_fixture_transport(cli, sandbox_id, inbox, outbox):
                 outcome = _invoke(cli, ["exec", "--id", sandbox_id, "--run-as", "ExistingLogin",
                                         "--command", _guarded_guest_command(nonce)],
                                   timeout=(FULL_OCR_SECONDS + 25 if full else 103 if export_operation == "office_pdf"
-                                           else 32 if "query" in coordinates or export_operation else 15),
+                                           else 32 if "query" in coordinates or "pdf_index" in coordinates or export_operation else 15),
                                   **({"tick": tick} if full else {}))
                 code = outcome.get("ExitCode")
                 if type(code) is int and code == 82:
                     raise SandboxNetworkIsolationLost("sandbox_network_not_isolated")
                 if type(code) is not int or code != 0:
                     raise FileObservationError("sandbox_fixture_failed")
-                raw = read_selected_bytes(observe_read_candidate(receipt), byte_budget=OUTPUT_LIMIT)
+                indexing = coordinates.get("pdf_index") is True
+                raw = read_selected_bytes(observe_read_candidate(receipt),
+                                          byte_budget=PDF_INDEX_RECEIPT_BYTES if indexing else OUTPUT_LIMIT)
+                if indexing:
+                    return parse_index_receipt(raw, data, nonce)
                 if "query" in coordinates:
                     return parse_search_receipt(raw, data, nonce, coordinates["query"])
                 if "image_pdf" in coordinates:
@@ -415,6 +432,9 @@ def fixture_preview(choose_target, decode):
     def folder_pdf_search(data, query):
         return decode(".pdf", data, {"query": query, "native_only": True}, None)
 
+    def folder_pdf_index(data):
+        return decode(".pdf", data, {"pdf_index": True}, None)
+
     def workbook_cells(data):
         return decode(".xlsx", data, {"workbook_cells": True}, None)
 
@@ -448,7 +468,7 @@ def fixture_preview(choose_target, decode):
     return SandboxFixturePreview(unbound, pdf_search=search, bind_target=bind_target,
                                  pdf_full_search=lambda selected, query, stop, progress: search(
                                      selected, query, full=True, cancelled=stop, progress=progress),
-                                 pdf_folder_search=folder_pdf_search,
+                                 pdf_folder_search=folder_pdf_search, pdf_folder_index=folder_pdf_index,
                                  workbook_cells=workbook_cells, pdf_raster=raster, image_pdf=image_pdf,
                                  pdf_docx=pdf_docx, pdf_table=pdf_table,
                                  office_pdf={suffix: office_converter(suffix) for suffix in OFFICE_PDF_SUFFIXES})
@@ -532,6 +552,10 @@ def guest(nonce):
     if use_openpyxl:
         values, _ = _workbook_cells(lab, data)
         rows, flags = _selected_workbook_cell(values, selector), []
+    elif selector.get("pdf_index") is True:
+        from wasm_preview_session import pdf_index_rows
+        rows, flags = pdf_index_rows(node, lab / "assets", data,
+                                     appcontainer_profile="Jarvis.Readers.Fixture", approved_root=lab / "approved")
     elif isinstance(selector.get("query"), list):
         from wasm_preview_session import pdf_search_alternatives_rows
         rows, flags = pdf_search_alternatives_rows(
@@ -617,7 +641,8 @@ def guest(nonce):
                                    approved_root=lab / "approved")
         values = reader.decode(meta["suffix"], data)
         rows, flags = [asdict(v) for v in values], []
-    payload = encode_response(digest(data), rows, [PROOF, nonce, *flags], output_budget=OUTPUT_LIMIT)
+    payload = encode_response(digest(data), rows, [PROOF, nonce, *flags],
+                              output_budget=PDF_INDEX_RECEIPT_BYTES if selector.get("pdf_index") is True else OUTPUT_LIMIT)
     with (outbox / (nonce + ".json")).open("xb") as f:
         f.write(payload)
 

@@ -40,11 +40,12 @@ function main([kind, ...selector]) {
   const full = kind === 'pdf-full-ocr';
   const alternatives = kind === 'pdf-alternatives';
   const searching = full || alternatives || kind === 'pdf-search';
+  const indexing = kind === 'pdf-index' && selector.length === 0;
   const raster = kind === 'pdf-render' || kind === 'pdf-render-full';
   const counting = kind === 'pdf' && selector.length === 1 && selector[0] === 'pages';
   const geometry = kind === 'pdf-geometry' && selector.length === 1;
-  const pdf = (kind === 'pdf' || searching || raster || geometry) ? require('./probe_pdfium_wasm.cjs') : null;
-  const document = boundedRead('input.bin', searching || raster || counting || geometry
+  const pdf = (kind === 'pdf' || searching || indexing || raster || geometry) ? require('./probe_pdfium_wasm.cjs') : null;
+  const document = boundedRead('input.bin', searching || indexing || raster || counting || geometry
     ? ((full || kind === 'pdf-render-full') ? pdf.PDF_FULL_OCR_INPUT_BUDGET : pdf.PDF_SEARCH_INPUT_BUDGET) : 65536);
   if (geometry) {
     const layout=pdf.geometry(boundedRead('pdf.wasm', 8 * 1024 * 1024),document,Number(selector[0]));
@@ -66,7 +67,11 @@ function main([kind, ...selector]) {
   }
   let rows;
   const limitations = [];
-  if (searching && selector.length === 0) {
+  if (indexing) {
+    const result = pdf.indexPdfText(boundedRead('pdf.wasm', 8 * 1024 * 1024), document);
+    rows = result.rows;
+    limitations.push('pdf_index_complete', 'pages:' + result.pageCount);
+  } else if (searching && selector.length === 0) {
     const query = boundedRead('query.txt', alternatives ? 2000 : 640);
     const decoded = new TextDecoder('utf-8', {fatal: true}).decode(query);
     const phrases = alternatives ? JSON.parse(decoded) : decoded;
@@ -116,7 +121,7 @@ function main([kind, ...selector]) {
   }
   const receipt = JSON.stringify({schema: 1, source_sha256: createHash('sha256').update(document).digest('hex'),
     values: rows, limitations});
-  if (Buffer.byteLength(receipt, 'utf8') > 16384) throw Error('document_receipt_too_large');
+  if (Buffer.byteLength(receipt, 'utf8') > (indexing ? 2*1024*1024 : 16384)) throw Error('document_receipt_too_large');
   fs.writeFileSync('preview.json', receipt, {encoding: 'utf8', flag: 'wx'});
 }
 

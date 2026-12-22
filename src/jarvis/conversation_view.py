@@ -42,12 +42,12 @@ def choose_folder_search_options(parent, *, pdf=False, phrases=(), word=False):
             for row, (label, control) in enumerate(zip(labels, self.controls, strict=True)):
                 ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", padx=4, pady=3)
                 control.grid(row=row, column=1, sticky="ew", padx=4, pady=3)
-            self.index = ttk.Combobox(frame, values=("Normal arama", "Yerel Word indeksi kullan", "İndeksi temizle"),
+            self.index = ttk.Combobox(frame, values=("Normal arama", "Yerel Word/PDF indeksi kullan", "İndeksi temizle"),
                                       state="readonly", width=33)
             self.index.current(0)
             ttk.Label(frame, text="İndeks (isteğe bağlı)").grid(row=6, column=0, sticky="w", padx=4, pady=3)
             self.index.grid(row=6, column=1, sticky="ew", padx=4, pady=3)
-            ttk.Label(frame, text="Yalnız son seçilen Word veya Excel klasörünün arama terimleri yerel profilde saklanır. "
+            ttk.Label(frame, text= "Yalnız son seçilen Word, PDF veya Excel klasörünün arama terimleri yerel profilde saklanır. "
                                   "İndeks temizleme asıl dosyaları değiştirmez.", wraplength=360).grid(
                 row=7, columnspan=2, sticky="w", padx=4, pady=3)
             self.all_phrases = BooleanVar(master=frame, value=False)
@@ -75,8 +75,8 @@ def choose_folder_search_options(parent, *, pdf=False, phrases=(), word=False):
             options = dict(suffix=suffix, modified_from=start or None, modified_to=end or None)
             mode = self.index.current()
             if mode == 1:
-                if suffix != ".docx":
-                    messagebox.showwarning("Yerel indeks", "İlk indeksli arama için DOCX dosya türünü seç.", parent=self)
+                if suffix not in (".docx", ".pdf"):
+                    messagebox.showwarning("Yerel indeks", "İndeksli arama için PDF veya DOCX dosya türünü seç.", parent=self)
                     return False
                 options["index_mode"] = "use"
             elif mode == 2:
@@ -130,7 +130,7 @@ def choose_workbook_folder_options(parent, draft=None):
             ttk.Label(frame, text="İndeks (isteğe bağlı)").grid(row=9, column=0, sticky="w", padx=4, pady=3)
             self.index.grid(row=9, column=1, sticky="ew", padx=4, pady=3)
             ttk.Label(frame, text="İndeks yalnız hücre metni adayları içindir; satır filtresi özgün veriyi okur. "
-                                  "Son seçilen Word veya Excel klasörünün terimleri yerel profilde kalır.",
+                                  "Son seçilen Word, PDF veya Excel klasörünün terimleri yerel profilde kalır.",
                       wraplength=360).grid(row=10, columnspan=2, sticky="w", padx=4)
             return self.query
 

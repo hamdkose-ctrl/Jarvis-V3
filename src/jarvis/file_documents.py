@@ -148,6 +148,21 @@ class PdfTextMatches:
     more_matches: bool
 
 
+PDF_INDEX_TEXT_BYTES = 512 * 1024
+PDF_INDEX_RECEIPT_BYTES = 2 * 1024 * 1024
+
+
+def checked_pdf_index_pages(pages):
+    """Only a complete bounded text layer can exclude a candidate document."""
+    if (type(pages) is not tuple or not 1 <= len(pages) <= 200
+            or any(type(page) is not str or not page.strip() or len(page) > 16384
+                   or any(not char.isprintable() and char not in "\n\t" for char in page)
+                   for page in pages)
+            or sum(len(page.encode("utf-8")) for page in pages) > PDF_INDEX_TEXT_BYTES):
+        raise FileObservationError("pdf_index_incomplete")
+    return pages
+
+
 @dataclass(frozen=True, slots=True)
 class LocalStructuredPreview:
     """Explicitly provisioned bounded decoder; no default runtime backend."""
@@ -156,6 +171,7 @@ class LocalStructuredPreview:
     pdf_search: Callable[[SelectedFile, str], str] | None = None
     pdf_full_search: Callable[[SelectedFile, str, Callable[[], bool], Callable[[int, int], None]], str] | None = None
     pdf_folder_search: Callable[[bytes, str | tuple[str, ...]], PdfTextMatches | tuple[int, PdfTextMatches]] | None = None
+    pdf_folder_index: Callable[[bytes], tuple[str, ...]] | None = None
 
     def supports(self, path):
         return Path(path).suffix.casefold() in (".pdf", ".xlsx")

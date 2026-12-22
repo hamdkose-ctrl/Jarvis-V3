@@ -14,7 +14,8 @@ from windows_job_probe import JobFailure, run_job
 from jarvis.document_conversion import OFFICE_PDF_MAX_BYTES, PDF_PNG_MAX_BYTES, PDF_PNG_MAX_PIXELS
 from jarvis.pdf_raster import PageRaster
 from jarvis.file_documents import (FileObservationError, LocalStructuredPreview, PdfTextMatches as PdfFixtureSearchResult,
-                                   SelectedFile, SourceValue, read_selected_bytes)
+                                   SelectedFile, SourceValue, PDF_INDEX_RECEIPT_BYTES, PDF_INDEX_TEXT_BYTES,
+                                   checked_pdf_index_pages, read_selected_bytes)
 from jarvis.structured_documents import StructuredLimits, _office_preflight
 from jarvis.windows_file_effects import observe_read_candidate
 
@@ -52,7 +53,7 @@ def _verified_module(root, kind):
     return module
 
 
-READER_BUNDLE_SHA256 = "87993ccb66d2d8e2bd82e39b269669d600ce6a727504e0fdf9c63c90689b80c2"
+READER_BUNDLE_SHA256 = "0c2c0f35264ec2169de940e47c52be2a1f1b70fb57b63e1777397223bbb238ad"
 READER_BOOTSTRAP = r"""
 const fs = require('node:fs'), crypto = require('node:crypto'), vm = require('node:vm');
 if (!process.permission || process.permission.has('net')) process.exit(21);
@@ -123,12 +124,14 @@ def _preview_reader(node, assets, kind, data, *, query=None, appcontainer_profil
                 readable += (query_file,)
             identity = digest(data)
 
-            def read(selector, *, full=False, raster=False, alternatives=False, geometry=False):
+            def read(selector, *, full=False, raster=False, alternatives=False, geometry=False, indexing=False):
                 mode = ("pdf-full-ocr" if full else "pdf-search") if query is not None else kind
                 if alternatives:
                     mode = "pdf-alternatives"
                 if geometry:
                     mode = "pdf-geometry"
+                if indexing:
+                    mode = "pdf-index"
                 receipt = root / "preview.json"
                 outputs = (receipt,)
                 if raster:
@@ -139,7 +142,7 @@ def _preview_reader(node, assets, kind, data, *, query=None, appcontainer_profil
                         READER_BUNDLE_SHA256, mode, *selector)
                 try:
                     if run_job(node, args, cwd=root, memory_bytes=192 * 1024 * 1024,
-                               timeout_ms=7500 if geometry else 3000, fresh_environment=True,
+                               timeout_ms=10000 if indexing else 7500 if geometry else 3000, fresh_environment=True,
                                appcontainer_profile=appcontainer_profile) != 0:
                         raise FileObservationError("preview_child_failed")
                     output = observe_read_candidate(receipt)
@@ -156,10 +159,12 @@ def _preview_reader(node, assets, kind, data, *, query=None, appcontainer_profil
                                                               page=int(selector[0]), pixel_budget=PDF_PNG_MAX_PIXELS,
                                                               png_budget=PDF_PNG_MAX_BYTES)
                         return width, height, png
-                    evidence = read_selected_bytes(output, byte_budget=OUTPUT_BUDGET)
+                    budget = PDF_INDEX_RECEIPT_BYTES if indexing else OUTPUT_BUDGET
+                    evidence = read_selected_bytes(output, byte_budget=budget)
                     return decode_response(evidence, source_digest=identity,
-                                           output_budget=OUTPUT_BUDGET, value_budget=32,
-                                           character_budget=8192, allow_empty=query is not None)
+                                           output_budget=budget, value_budget=200 if indexing else 32,
+                                           character_budget=PDF_INDEX_TEXT_BYTES if indexing else 8192,
+                                           allow_empty=query is not None)
                 except (OSError, ProbeProtocolError, JobFailure) as error:
                     raise FileObservationError("preview_child_failed") from error
                 finally:
@@ -252,6 +257,24 @@ def office_pdf_page_count(lab, data):
             or int(rows[0]["text"]) > PDF_SEARCH_PAGE_LIMIT):
         raise FileObservationError("office_pdf_pages_invalid")
     return int(rows[0]["text"])
+
+
+def parse_pdf_index_result(rows, flags):
+    if (type(flags) is not list or len(flags) != 2 or flags[0] != "pdf_index_complete"
+            or not re.fullmatch(r"pages:[1-9][0-9]{0,2}", flags[1])
+            or type(rows) is not list or len(rows) != int(flags[1].split(":")[1])
+            or any(row["location"] != f"page:{i}" or row["kind"] != "text"
+                   for i, row in enumerate(rows, 1))):
+        raise FileObservationError("pdf_index_incomplete")
+    return checked_pdf_index_pages(tuple(row["text"] for row in rows))
+
+
+def pdf_index_rows(node, assets, data, *, appcontainer_profile, approved_root):
+    with _preview_reader(node, assets, "pdf", data, appcontainer_profile=appcontainer_profile,
+                         approved_root=approved_root) as (read, _, _):
+        rows, flags = read((), indexing=True)
+    parse_pdf_index_result(rows, flags)
+    return rows, flags
 
 
 def pdf_search_query_bytes(query):

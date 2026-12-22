@@ -36,6 +36,55 @@ class FileDocumentTests(unittest.TestCase):
         self.assertNotIn("nested.txt", result)
         self.assertNotIn("plain.md", result)
 
+    def test_pdf_index_reuses_only_complete_source_bound_text_and_keeps_page_evidence(self):
+        from jarvis.file_changes import read_folder_search, select_folder_search
+        from jarvis.file_documents import PdfTextMatches, SourceValue, FileObservationError
+
+        folder = self.root / "pdf"
+        folder.mkdir()
+        first, second, scan = (folder / name for name in ("a.pdf", "b.pdf", "scan.pdf"))
+        first.write_bytes(b"electricity consumption")
+        second.write_bytes(b"paint")
+        scan.write_bytes(b"scan")
+        index = self.root / "document-index.sqlite3"
+        indexed, searched = [], []
+
+        def index_read(raw):
+            indexed.append(raw)
+            if raw == b"scan":
+                raise FileObservationError("pdf_index_incomplete")
+            return ("intro", raw.decode())
+
+        def search(raw, phrase):
+            searched.append(raw)
+            if raw == b"scan":
+                return PdfTextMatches((), 2, 1, False)
+            match = (SourceValue("page:2", raw.decode()),) if phrase in raw.decode() else ()
+            return PdfTextMatches(match, 2, 0, False)
+
+        def run(query):
+            request = select_folder_search(folder, query, suffix=".pdf", pdf_search=search,
+                                           pdf_index_read=index_read, index_mode="use")
+            request.index_path = index
+            return read_folder_search(request), request.entries
+
+        output, rows = run("electricity consumption")
+        self.assertEqual([r.file.path for r in rows], [first])
+        self.assertEqual(rows[0].match.page, 2)
+        self.assertEqual(set(indexed), {b"electricity consumption", b"paint", b"scan"})
+        self.assertEqual(set(searched), {b"electricity consumption", b"scan"})
+        self.assertIn("1 okunamayan PDF", output)
+        indexed.clear(); searched.clear()
+        output, rows = run("paint")
+        self.assertEqual([r.file.path for r in rows], [second])
+        self.assertEqual(indexed, [b"scan"])
+        self.assertEqual(set(searched), {b"paint", b"scan"})
+        first.write_bytes(b"paint changed")
+        indexed.clear(); searched.clear()
+        output, rows = run("paint")
+        self.assertEqual({r.file.path for r in rows}, {first, second})
+        self.assertEqual(set(indexed), {b"paint changed", b"scan"})
+
     def test_explicit_word_index_reuses_verified_digest_and_refreshes_changed_sources(self):
         from jarvis.file_changes import select_folder_search, read_folder_search
         from jarvis.file_documents import LocalStructuredPreview, SourceValue

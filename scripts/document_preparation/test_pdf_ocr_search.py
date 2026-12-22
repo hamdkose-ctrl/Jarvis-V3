@@ -48,6 +48,29 @@ class PdfOcrSearchTests(unittest.TestCase):
         with self.assertRaises(FileObservationError):
             parse_pdf_search_result([{"location":"page:2","kind":"text","text":"Gri"}, *rows], flags, "Gri")
 
+    def test_pdf_index_receipt_requires_complete_contiguous_pages_and_bound_source(self):
+        from sandbox_preview_bridge import PROOF, fixture_input_budget, parse_index_receipt
+        from codec_protocol import encode_response
+        from jarvis.file_documents import PDF_INDEX_RECEIPT_BYTES
+        from wasm_preview_session import parse_pdf_index_result
+
+        flags = ["pdf_index_complete", "pages:2"]
+        rows = [{"location": "page:1", "kind": "text", "text": "Intro"},
+                {"location": "page:2", "kind": "text", "text": "Pressure test"}]
+        self.assertEqual(parse_pdf_index_result(rows, flags), ("Intro", "Pressure test"))
+        raw = encode_response(digest(b"sample"), rows, [PROOF,"nonce",*flags],
+                              output_budget=PDF_INDEX_RECEIPT_BYTES)
+        self.assertEqual(parse_index_receipt(raw, b"sample", "nonce"), ("Intro", "Pressure test"))
+        for bad in (rows[:1], [rows[0], {**rows[1], "location":"page:3"}],
+                    [rows[0], {**rows[1], "text":""}]):
+            with self.assertRaises(FileObservationError):
+                parse_pdf_index_result(bad, flags)
+        self.assertEqual(fixture_input_budget(".pdf", {"pdf_index":True}), 2 * 1024**2)
+        for kind, controls in ((".docx", {"pdf_index":True}), (".pdf", {"pdf_index":False}),
+                               (".pdf", {"pdf_index":True,"query":"test"})):
+            with self.assertRaises(FileObservationError):
+                fixture_input_budget(kind, controls)
+
     def test_same_page_extra_matches_survive_receipt_with_one_row(self):
         flags = ["query:" + digest(b"Gri"), "pages:1", "unsearched:0", "more_matches"]
         rows = [{"location": "page:1", "kind": "text", "text": "Gri"}]
