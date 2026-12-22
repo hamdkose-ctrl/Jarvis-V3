@@ -12,6 +12,8 @@
 
 ## Aktif kart — 15 Dosya ve belge uzmanı (20 Aralık 2026, yerel aday)
 
+- 22 Aralik, 15.2 Word kaynakli ozet: eslesen paragraftan hemen onceki/sonraki kisa ozgun paragraflar baglam olarak etiketlenir. Tablo ve atlanan bolumler asilmaz; baglam modele ek olarak gonderilmez. Ornek .docx gercek Jarvis ekraninda ag/pano kapali 2 GiB Sandbox: Montaj aramasi 21,36 sn soguk, bakim hizmetinin dahil olmadigi bitisik paragraf korundu. Tablo ciktiya girmedi; dosya ayni, model yok, Sandbox kapandi. Tam belge ozeti degil; merge yok.
+
 - 22 Aralik, 15.1 cok sayfali PDF sonucu: mevcut metin okuyucusunun dondugu dogrulanmis konumlar ayri secilir, dosya sayisi sismez ve okuyucu siniri acikca belirtilir. Resmi UFGS 03 30 53 gercek Jarvis ekraninda ag/pano kapali 2 GiB Sandbox: rubber waterstops aramasi 22,66 sn soguk; 8. ve 16. sayfalar ayri, 16. sayfada COE CRD-C 513 ozgun onizlemesi 3,82 sn. Kaynak ayni, model yok, Sandbox kapandi. 94 odakli test gecti, 1 beklenen atlama; merge yok.
 
 - 22 Aralik, 15.1 kaynak PDF sayfasi: mevcut klasor sonucu Onizle dugmesi, bagli dosya ve sayfayi ayni agsiz metin okuyucusuyla gosterir. Degismis kaynak ve kaybolan yalitim reddedilir; tam metin yoksa yalniz daha once dogrulanan alinti ve sinir gorunur. Kamuya acik UFGS 03 30 53, ag ve pano kapali 2 GiB Sandbox, gercek Jarvis: test slump aramasi 23,14 sn soguk; sayfa 22 secildiginde 3,91 sn icinde bitisik ASTM C143/C143M satiri gorundu, diger sayfalar ciktiya girmedi. Kaynak degismedi, model yok, Sandbox kapandi. 41 belge testi ve 37 oturum testi gecti, 1 beklenen atlama. Bu otomatik Turkce terim secimi degil; merge yok.

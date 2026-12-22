@@ -473,6 +473,44 @@ class SelectedFileSessionTests(unittest.TestCase):
                     self.assertIsNone(result.call_args.args[0])
 
     @unittest.skipUnless(sys.platform == "win32", "real Windows selected-file identity")
+    def test_word_summary_shows_adjacent_original_condition_without_crossing_table(self):
+        from jarvis.file_documents import LocalStructuredPreview, SourceValue
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            path = root / "terms.docx"
+            path.write_bytes(b"GENERATED")
+            rows = (
+                SourceValue("body:block:1:paragraph", "The contract price applies as follows."),
+                SourceValue("body:block:2:paragraph", "Installation is included in the contract price."),
+                SourceValue("body:block:3:paragraph", "Maintenance is not included."),
+                SourceValue("body:block:4:row:1:column:1", "UNRELATED TABLE"),
+                SourceValue("body:block:5:paragraph", "UNRELATED CLAUSE"),
+            )
+            class WordReader(LocalStructuredPreview):
+                def supports(self, file):
+                    return Path(file).suffix == ".docx"
+
+            session = DesktopSession(Mock(), structured_preview=WordReader(lambda *_: rows))
+            result = session.document_summary_result = Mock(wraps=session.document_summary_result)
+
+            def configure(origin, *_):
+                session._text_origin = origin
+                self.assertTrue(session._submit_document_summary(path, focus="installation"))
+                session._requests.put(None)
+
+            session.configure = configure
+            with redirect_stdout(StringIO()):
+                self.assertEqual(text_session(ProfilePaths(root / "profile"), perf_counter(),
+                                              hub=None, route=None, desktop=session), 0)
+            result.assert_called_once()
+            preview = result.call_args.args[0]
+            self.assertIn("Belge b\u00f6l\u00fcm\u00fc 2: Installation is included", preview)
+            self.assertIn("Belge b\u00f6l\u00fcm\u00fc 3 (ba\u011flam): Maintenance is not included.", preview)
+            self.assertNotIn("UNRELATED", preview)
+            self.assertEqual(path.read_bytes(), b"GENERATED")
+
+    @unittest.skipUnless(sys.platform == "win32", "real Windows selected-file identity")
     def test_structured_isolation_refusal_is_reported_without_source_or_success(self):
         from jarvis.file_documents import DocumentIsolationUnavailable, FileObservationError, LocalStructuredPreview
 

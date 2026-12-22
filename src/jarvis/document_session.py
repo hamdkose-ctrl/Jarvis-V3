@@ -2,6 +2,7 @@
 
 from asyncio import run
 from dataclasses import replace
+import re
 
 from .candidates import Candidate, CandidateKind, CandidateSnapshot
 from .context import ConversationContext
@@ -35,6 +36,35 @@ def _read_preview(request, selection, ref, scope, worker, report, decision, cata
         return report(decision, catalog, selection_scope, instruction=instruction)
 
 
+_WORD_PARAGRAPH = re.compile(r"body:block:([1-9][0-9]{0,5}):(?:paragraph|text)")
+
+
+def _summary_display_values(observed, matches):
+    selected = tuple(match.citation.value for match in matches)
+    if observed.source.path.suffix.casefold() != ".docx":
+        return tuple((value, False) for value in selected)
+
+    # Add only the immediately adjacent original Word paragraphs, explicitly
+    # labeled as context. A table, blank paragraph or skipped block is a boundary.
+    primary = {value.location for value in selected}
+    blocks = set()
+    for value in selected:
+        coordinate = _WORD_PARAGRAPH.fullmatch(value.location)
+        if coordinate is not None:
+            number = int(coordinate[1])
+            blocks.update((number - 1, number + 1))
+    result = []
+    for value in observed.values:
+        if value.location in primary:
+            result.append((value, False))
+            continue
+        coordinate = _WORD_PARAGRAPH.fullmatch(value.location)
+        if (coordinate is not None and int(coordinate[1]) in blocks
+                and value.kind == "text" and value.text.strip() and len(value.text) <= 500):
+            result.append((value, True))
+    return tuple(result)
+
+
 def _document_summary(desktop, selection, request, hub, route, profile, *, local_model):
     cancelled = selection.selection.cancelled or (lambda: False)
     if cancelled():
@@ -66,8 +96,7 @@ def _document_summary(desktop, selection, request, hub, route, profile, *, local
                      f"{purpose} i\u00e7in de\u011ferlendirildi.")
     if literal:
         lines.append("Tam ifadeyi i\u00e7eren en fazla 3 par\u00e7a. Model kullan\u0131lmad\u0131.")
-    for match in result.matches:
-        value = match.citation.value
+    for value, context in _summary_display_values(observed, result.matches):
         parts = value.location.split(":")
         if len(parts) == 2 and parts[0] == "page" and parts[1].isdigit():
             label = "Sayfa " + parts[1]
@@ -75,6 +104,8 @@ def _document_summary(desktop, selection, request, hub, route, profile, *, local
             label = "Belge bölümü " + parts[2]
         else:
             label = display_name(value.location)
+        if context:
+            label += " (ba\u011flam)"
         if value.kind == "ocr":
             label += " (OCR)"
         # The verified match selects a source excerpt. Showing only the
