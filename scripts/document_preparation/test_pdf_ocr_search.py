@@ -48,6 +48,15 @@ class PdfOcrSearchTests(unittest.TestCase):
         with self.assertRaises(FileObservationError):
             parse_pdf_search_result([{"location":"page:2","kind":"text","text":"Gri"}, *rows], flags, "Gri")
 
+    def test_same_page_extra_matches_survive_receipt_with_one_row(self):
+        flags = ["query:" + digest(b"Gri"), "pages:1", "unsearched:0", "more_matches"]
+        rows = [{"location": "page:1", "kind": "text", "text": "Gri"}]
+        result = parse_pdf_search_result(rows, flags, "Gri")
+        self.assertTrue(result.more_matches)
+        self.assertEqual(len(result.matches), 1)
+        with self.assertRaises(FileObservationError):
+            parse_pdf_search_result([], flags, "Gri")
+
     def test_search_receipt_binds_native_match_on_page_200(self):
         flags = ["query:" + digest(b"Gri"), "pages:200", "unsearched:1",
                  "ocr_candidates:199"]

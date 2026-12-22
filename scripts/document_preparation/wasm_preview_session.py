@@ -324,7 +324,7 @@ def parse_pdf_search_result(rows, flags, query):
     if (len(flags) not in (3, 4) or flags[0] != f"query:{digest(encoded_query)}"
             or not re.fullmatch(r"pages:[1-9][0-9]{0,2}", flags[1])
             or not re.fullmatch(r"unsearched:(?:0|[1-9][0-9]{0,2})", flags[2])
-            or (len(flags) == 4 and (flags[3] != "more_matches" or len(rows) != 12))):
+            or (len(flags) == 4 and (flags[3] != "more_matches" or not rows))):
         raise FileObservationError("preview_source_mismatch")
     count, unsearched = int(flags[1].split(":")[1]), int(flags[2].split(":")[1])
     if not 1 <= count <= PDF_SEARCH_PAGE_LIMIT or unsearched + len(rows) > count or len(rows) > 12:
