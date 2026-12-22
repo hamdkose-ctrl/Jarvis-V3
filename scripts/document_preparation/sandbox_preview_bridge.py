@@ -4,6 +4,7 @@ Only generated fixtures may use this lab adapter. No normal Jarvis startup
 integration, session provisioning, or unprotected fallback lives here.
 """
 from base64 import b64encode
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 import json
 from pathlib import Path
@@ -423,6 +424,21 @@ def sandbox_fixture_transport(cli, sandbox_id, inbox, outbox):
                     leaf.unlink(missing_ok=True)
 
     return decode
+
+
+@contextmanager
+def isolated_selected_reader(guest):
+    from probe_staging import temporary_reader_scope
+    from wasm_preview_session import stage_selected_preview_runtime
+
+    try:
+        with temporary_reader_scope(lambda target: stage_selected_preview_runtime(guest, target)) as scope:
+            runtime, workspace, profile = scope
+            yield protected_selected_decode(runtime / "node.exe", runtime, profile=profile, staging=workspace)
+    except FileObservationError:
+        raise
+    except (OSError, ValueError) as exc:
+        raise DocumentIsolationUnavailable("selected_preview_isolation_unavailable") from exc
 
 
 def protected_selected_decode(node, assets, *, profile, staging):
