@@ -160,6 +160,7 @@ class ListedFile:
     folder: FolderIdentity = field(repr=False)
     file: SelectedFile = field(repr=False)
     match: TextMatch | PdfMatch | WordMatch | None = field(default=None, repr=False)
+    pdf_page_index: Callable[[bytes], tuple[str, ...]] | None = field(default=None, repr=False, compare=False)
 
     @property
     def label(self):
@@ -186,6 +187,29 @@ class FolderPreviewRead:
     entries: tuple[ListedFile, ...] = field(default=(), init=False, repr=False)
 
 
+def _listed_pdf_page_context(selection, raw, header):
+    match = selection.match
+    try:
+        pages = checked_pdf_index_pages(selection.pdf_page_index(raw))
+        if not 1 <= match.page <= len(pages):
+            raise FileObservationError("selected_pdf_page_unavailable")
+        page = pages[match.page - 1]
+        if local_search_key(match.quote) not in local_search_key(" ".join(page.split())):
+            raise FileObservationError("selected_pdf_quote_unavailable")
+        result = f"{header}\n\u00d6zg\u00fcn PDF sayfa metni (yaln\u0131z metin katman\u0131):\n{page}"
+        if not valid_text_preview(result):
+            raise FileObservationError("selected_match_preview_limit")
+    except DocumentIsolationUnavailable:
+        raise
+    except FileObservationError as exc:
+        if str(exc) == "selection_changed":
+            raise
+        result = f"{header}\n{match.quote}\nSayfa metni tam okunamad\u0131; yaln\u0131z arama al\u0131nt\u0131s\u0131 g\u00f6steriliyor."
+    if _read_listed_pdf(selection) != raw:
+        raise FileObservationError("selection_changed")
+    return result
+
+
 def read_document_preview(selection):
     if not isinstance(selection, ListedFile):
         return read_text_preview(selection)
@@ -202,7 +226,10 @@ def read_document_preview(selection):
             location = f"sayfa {match.page}"
         if sha256(raw).hexdigest() != match.digest:
             raise FileObservationError("selection_changed")
-        result = f"{selection.label} ({location})\n{match.quote}"
+        header = f"{selection.label} ({location})"
+        if isinstance(match, PdfMatch) and callable(selection.pdf_page_index):
+            return _listed_pdf_page_context(selection, raw, header)
+        result = f"{header}\n{match.quote}"
         if not valid_text_preview(result):
             raise FileObservationError("selected_match_preview_limit")
         return result

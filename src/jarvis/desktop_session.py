@@ -10,7 +10,7 @@ from threading import Event, Lock, RLock, Thread
 from uuid import uuid4
 
 from .conversation_view import Activity, Control, ConversationView, Message, Snapshot, Speaker, choose_new_text_path
-from .file_changes import (FOLDER_PREVIEW_MAX_ENTRIES, FolderContentSearch, FolderIdentity, ListedFile, SelectedFileMove,
+from .file_changes import (FOLDER_PREVIEW_MAX_ENTRIES, FolderContentSearch, FolderIdentity, ListedFile, PdfMatch, SelectedFileMove,
                            select_folder_preview, select_folder_search,
                            select_relocation_source)
 from .file_documents import (FileObservationError, LocalStructuredPreview, SelectedFile, SelectedPdfSearch, SelectedSummaryPreview,
@@ -467,6 +467,9 @@ class DesktopSession:
         selection = self._folder_entries[index]
         if not selection.preview_available:
             return False
+        page_index = getattr(self._structured_preview, "pdf_folder_index", None)
+        if isinstance(selection.match, PdfMatch) and callable(page_index):
+            selection = replace(selection, pdf_page_index=page_index)
         return self._submit_control(READ_SELECTED_TEXT, lambda request: DesktopDocumentRead(request, selection))
 
     def _submit_document_read(self, path, operation, observe):

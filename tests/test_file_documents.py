@@ -612,6 +612,48 @@ class FileDocumentTests(unittest.TestCase):
         with self.assertRaises(FileObservationError):
             read_document_preview(request.entries[0])
 
+    def test_pdf_search_result_page_context_is_bound_to_original_match(self):
+        from dataclasses import replace
+        from jarvis.file_changes import ListedFile, PdfMatch, read_document_preview, select_folder_preview
+        from jarvis.file_documents import select_file
+        from hashlib import sha256
+
+        path = self.make("spec.pdf", b"selected")
+        quote = "Test slump for each design mix in"
+        digest = sha256(b"selected").hexdigest()
+        entry = ListedFile(select_folder_preview(path.parent), select_file(path), PdfMatch(2, quote, digest))
+        selected = replace(entry, pdf_page_index=lambda raw: (
+            "Do not show the first page.", quote + "\naccordance with ASTM C143/C143M.", "Do not show the third page."))
+        text = read_document_preview(selected)
+        self.assertIn("spec.pdf (sayfa 2)", text)
+        self.assertIn(quote + "\naccordance", text)
+        self.assertIn("C143/C143M", text)
+        self.assertNotIn("Do not show", text)
+        path.write_bytes(b"changed")
+        with self.assertRaisesRegex(FileObservationError, "selection_changed"):
+            read_document_preview(selected)
+
+    def test_pdf_search_result_partial_page_and_isolation_failures_are_distinct(self):
+        from dataclasses import replace
+        from jarvis.file_changes import ListedFile, PdfMatch, read_document_preview, select_folder_preview
+        from jarvis.file_documents import DocumentIsolationUnavailable, select_file
+        from hashlib import sha256
+
+        path = self.make("spec.pdf", b"selected")
+        quote = "Test slump for each design mix in"
+        digest = sha256(b"selected").hexdigest()
+        entry = ListedFile(select_folder_preview(path.parent), select_file(path), PdfMatch(2, quote, digest))
+        partial = replace(entry, pdf_page_index=lambda raw: ("", quote))
+        text = read_document_preview(partial)
+        self.assertIn(quote, text)
+        self.assertIn("tam okunamad", text)
+
+        def unavailable(raw):
+            raise DocumentIsolationUnavailable()
+
+        with self.assertRaises(DocumentIsolationUnavailable):
+            read_document_preview(replace(entry, pdf_page_index=unavailable))
+
     def test_selected_folder_pdf_search_binds_quote_and_never_reads_nested_files(self):
         from jarvis.file_changes import read_document_preview, read_folder_search, select_folder_search
         from jarvis.file_documents import PdfTextMatches, SourceValue
