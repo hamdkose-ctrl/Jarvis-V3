@@ -456,7 +456,7 @@ class DesktopSession:
         self._folder_ticket = ticket = object() if entries else None
         self._folder_entries = entries
         if self.view is not None:
-            self.view.offer_inventory_files(tuple(entry.label for entry in entries),
+            self.view.offer_inventory_files(tuple(entry.inventory_label for entry in entries),
                                             tuple(entry.preview_available for entry in entries),
                                             lambda index: self._submit_inventory_row(ticket, index))
 

@@ -681,6 +681,29 @@ class FileDocumentTests(unittest.TestCase):
         with self.assertRaises(FileObservationError):
             read_document_preview(request.entries[0])
 
+    def test_pdf_folder_search_keeps_each_source_page_without_inflating_file_count(self):
+        from jarvis.file_changes import read_document_preview, read_folder_search, select_folder_search
+        from jarvis.file_documents import PdfTextMatches, SourceValue
+
+        self.make("spec.pdf", b"generated")
+        def search(raw, query):
+            self.assertEqual((raw, query), (b"generated", "rubber waterstops"))
+            return PdfTextMatches((
+                SourceValue("page:8", "Rubber waterstops (contents)"),
+                SourceValue("page:16", "Rubber waterstops must conform to COE CRD-C 513."),
+            ), 22, 0, True)
+
+        request = select_folder_search(self.root, "rubber waterstops", suffix=".pdf", pdf_search=search)
+        report = read_folder_search(request)
+        self.assertIn("1 eşleşen dosya", report)
+        self.assertIn("spec.pdf (sayfa 8)", report)
+        self.assertIn("spec.pdf (sayfa 16)", report)
+        self.assertIn("PDF sonuç sınırına", report)
+        self.assertEqual(tuple(entry.inventory_label for entry in request.entries),
+                         ("spec.pdf (sayfa 8)", "spec.pdf (sayfa 16)"))
+        self.assertIn("COE CRD-C 513", read_document_preview(request.entries[1]))
+        self.assertNotIn("COE CRD-C 513", read_document_preview(request.entries[0]))
+
     def test_pdf_folder_search_shows_shorter_term_as_candidate_only_after_exact_miss(self):
         from jarvis.file_changes import read_document_preview, read_folder_search, select_folder_search
         from jarvis.file_documents import PdfTextMatches, SourceValue

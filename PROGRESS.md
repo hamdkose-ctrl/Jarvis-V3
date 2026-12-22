@@ -12,6 +12,8 @@
 
 ## Aktif kart — 15 Dosya ve belge uzmanı (20 Aralık 2026, yerel aday)
 
+- 22 Aralik, 15.1 cok sayfali PDF sonucu: mevcut metin okuyucusunun dondugu dogrulanmis konumlar ayri secilir, dosya sayisi sismez ve okuyucu siniri acikca belirtilir. Resmi UFGS 03 30 53 gercek Jarvis ekraninda ag/pano kapali 2 GiB Sandbox: rubber waterstops aramasi 22,66 sn soguk; 8. ve 16. sayfalar ayri, 16. sayfada COE CRD-C 513 ozgun onizlemesi 3,82 sn. Kaynak ayni, model yok, Sandbox kapandi. 94 odakli test gecti, 1 beklenen atlama; merge yok.
+
 - 22 Aralik, 15.1 kaynak PDF sayfasi: mevcut klasor sonucu Onizle dugmesi, bagli dosya ve sayfayi ayni agsiz metin okuyucusuyla gosterir. Degismis kaynak ve kaybolan yalitim reddedilir; tam metin yoksa yalniz daha once dogrulanan alinti ve sinir gorunur. Kamuya acik UFGS 03 30 53, ag ve pano kapali 2 GiB Sandbox, gercek Jarvis: test slump aramasi 23,14 sn soguk; sayfa 22 secildiginde 3,91 sn icinde bitisik ASTM C143/C143M satiri gorundu, diger sayfalar ciktiya girmedi. Kaynak degismedi, model yok, Sandbox kapandi. 41 belge testi ve 37 oturum testi gecti, 1 beklenen atlama. Bu otomatik Turkce terim secimi degil; merge yok.
 
 - 22 Aralik, 15.3 PDF metin revizyonu: mevcut karsilastirma ekraninda iki PDF secilir ve madde bos birakilir. Iki metin katmani ayni agsiz okuyucuyla tam okunur (dosya basina 200 sayfa, 2 MiB, 512 KiB metin); satir metni/adedi, orijinal alinti ve sayfa verilir. Siralamayi, bicimi ve OCR'i karsilastirmaz. Eksik veya degisen kaynak tam sonuc sayilmaz. Gercek Jarvis ekraninda tek ag/pano kapali 2 GiB Sandbox: iki 200 sayfalik yapay PDF 24,37 sn, 200. sayfada eski/yeni ifade gorundu, yeri degisen satir fark sayilmadi. Kaynaklar ayni, model yok, Sandbox kapandi. Windows odakli revizyon testleri 10/10, merge yok.

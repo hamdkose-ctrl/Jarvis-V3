@@ -167,6 +167,12 @@ class ListedFile:
         return display_name(self.file.path.name)
 
     @property
+    def inventory_label(self):
+        if isinstance(self.match, PdfMatch):
+            return f"{self.label} (sayfa {self.match.page})"
+        return self.label
+
+    @property
     def preview_supported(self):
         return self.file.path.suffix.lower() in TEXT_PREVIEW_SUFFIXES
 
@@ -499,7 +505,7 @@ def _find_listed_pdf(selection, query, search, *, expected_digest=None, alternat
         if coverage is not None:
             if _read_listed_pdf(selection) != raw:
                 raise FileObservationError("selection_changed")
-            return None, 0, coverage, digest, phrase
+            return (), 0, coverage, digest, phrase, False
     if alternatives:
         phrases = (query, *alternatives)
         response = search(raw, phrases)
@@ -525,9 +531,8 @@ def _find_listed_pdf(selection, query, search, *, expected_digest=None, alternat
     if expected_digest is not None:
         term = re.compile(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)")
         rows = tuple(row for row in rows if term.search(local_search_key(row.text)))
-    first = rows[0] if rows else None
-    match = PdfMatch(int(first.location[5:]), first.text, digest) if first else None
-    return match, result.unsearched_pages, result.page_count, digest, phrase
+    matches = tuple(PdfMatch(int(row.location[5:]), row.text, digest) for row in rows)
+    return matches, result.unsearched_pages, result.page_count, digest, phrase, result.more_matches
 
 
 def _find_listed_word(selection, phrases, reader, *, index=None, required_patterns=()):
@@ -619,6 +624,7 @@ def _read_folder_search(request, *, index=None, index_cleared=False):
     candidate_term = (_pdf_candidate_term(request.query) if request.suffix == ".pdf"
                       and not request.alternative_phrases and not request.required_phrase else None)
     candidate_files = []
+    pdf_limited = False
     for file in files:
         suffix = file.path.suffix.casefold()
         if formats and suffix not in formats:
@@ -650,9 +656,10 @@ def _read_folder_search(request, *, index=None, index_cleared=False):
                 if required_patterns:
                     match = _find_pdf_line_with_conditions(selection, required_patterns,
                                                            request.pdf_index_read)
-                    unsearched = 0
+                    matches = (match,) if match is not None else ()
+                    unsearched, more_matches = 0, False
                 else:
-                    match, unsearched, pages, digest, matched_phrase = _find_listed_pdf(
+                    matches, unsearched, pages, digest, matched_phrase, more_matches = _find_listed_pdf(
                         selection, request.query, request.pdf_search, alternatives=request.alternative_phrases,
                         document_index=index, index_read=request.pdf_index_read)
             except DocumentIsolationUnavailable:
@@ -666,12 +673,15 @@ def _read_folder_search(request, *, index=None, index_cleared=False):
                 continue
             read += 1
             unread_pages += unsearched
-            if match is not None:
-                entries.append(ListedFile(request.folder, file, match))
-                row = f"{selection.label} (sayfa {match.page})"
-                if request.alternative_phrases:
-                    row = f'Aday: {row} | Eşleşen ifade: "{matched_phrase}"'
-                rows.append(row)
+            pdf_limited |= more_matches
+            if matches:
+                for match in matches:
+                    entry = ListedFile(request.folder, file, match)
+                    entries.append(entry)
+                    row = entry.inventory_label
+                    if request.alternative_phrases:
+                        row = f'Aday: {row} | Eşleşen ifade: "{matched_phrase}"'
+                    rows.append(row)
             elif candidate_term is not None and unsearched < pages:
                 candidate_files.append((selection, digest))
             continue
@@ -719,12 +729,12 @@ def _read_folder_search(request, *, index=None, index_cleared=False):
             selection = ListedFile(request.folder, file, match)
             entries.append(selection)
             rows.append(f"{selection.label} (satır {span[0]})")
-    exact_count, candidate_skipped = len(rows), 0
+    exact_count, candidate_skipped = len({entry.file.path for entry in entries}), 0
     if not exact_count and candidate_term and candidate_files:
         for selection, digest in candidate_files:
             try:
-                match, _, _, _, _ = _find_listed_pdf(selection, candidate_term, request.pdf_search,
-                                                  expected_digest=digest, document_index=index)
+                matches, _, _, _, _, more_matches = _find_listed_pdf(
+                    selection, candidate_term, request.pdf_search, expected_digest=digest, document_index=index)
             except DocumentIsolationUnavailable:
                 raise
             except FileObservationError as exc:
@@ -732,9 +742,11 @@ def _read_folder_search(request, *, index=None, index_cleared=False):
                     raise
                 candidate_skipped += 1
                 continue
-            if match is not None:
-                entries.append(ListedFile(request.folder, selection.file, match))
-                rows.append(f"Aday: {selection.label} (sayfa {match.page})")
+            pdf_limited |= more_matches
+            for match in matches:
+                entry = ListedFile(request.folder, selection.file, match)
+                entries.append(entry)
+                rows.append(f"Aday: {entry.inventory_label}")
     if select_folder_preview(request.folder.path) != request.folder:
         raise FileObservationError("selected_folder_changed")
     hit_label = "aday dosya" if request.alternative_phrases else "eşleşen dosya"
@@ -770,6 +782,8 @@ def _read_folder_search(request, *, index=None, index_cleared=False):
                 summary += f" {index.incomplete} PDF tam indekslenemedi; normal arama uygulandı."
         else:
             summary += f" Yerel Word indeksi: {index.eliminated} indeks adayı elendi; eşleşmeler özgün belgeden yeniden doğrulandı."
+    if pdf_limited:
+        summary += " PDF sonuç sınırına ulaşıldı; daha dar bir ifadeyle tekrar arayabilirsiniz."
     if unread_pages:
         summary += f" {unread_pages} okunamayan PDF sayfası."
     if skipped or unread_pages:
