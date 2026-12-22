@@ -187,14 +187,21 @@ def _preview_rows(node, assets, kind, data, selector, *, query=None, full=False,
         return read(selector, full=full, raster=raster)
 
 
-def stage_selected_preview_runtime(guest, destination):
+def stage_selected_preview_runtime(guest, destination, *, xlsx_module=None):
     """Take an allowlisted snapshot for a private, empty staging directory."""
     guest = approved_directory(guest)
     destination = approved_directory(destination)
     if any(destination.iterdir()):
         raise FileObservationError("preview_runtime_destination_not_empty")
     assets = approved_directory(guest / "assets")
-    modules = {kind + ".wasm": _verified_module(assets, kind) for kind in ("pdf", "docx", "xlsx")}
+    modules = {kind + ".wasm": _verified_module(assets, kind) for kind in ("pdf", "docx")}
+    if xlsx_module is None:
+        modules["xlsx.wasm"] = _verified_module(assets, "xlsx")
+    else:
+        xlsx = read_selected_bytes(observe_read_candidate(xlsx_module), byte_budget=8 * 1024 * 1024)
+        if sha256(xlsx).hexdigest() != ASSETS["xlsx"].wasm_sha256:
+            raise FileObservationError("unverified_preview_module")
+        modules["xlsx.wasm"] = xlsx
     modules["reader.bundle.cjs"] = _verified_reader_bundle()
     node = approved_directory(guest / "bin") / "node.exe"
     try:

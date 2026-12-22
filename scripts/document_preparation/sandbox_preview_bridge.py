@@ -427,12 +427,12 @@ def sandbox_fixture_transport(cli, sandbox_id, inbox, outbox):
 
 
 @contextmanager
-def isolated_selected_reader(guest):
+def isolated_selected_reader(guest, *, xlsx_module=None):
     from probe_staging import temporary_reader_scope
     from wasm_preview_session import stage_selected_preview_runtime
 
     try:
-        with temporary_reader_scope(lambda target: stage_selected_preview_runtime(guest, target)) as scope:
+        with temporary_reader_scope(lambda target: stage_selected_preview_runtime(guest, target, xlsx_module=xlsx_module)) as scope:
             runtime, workspace, profile = scope
             yield protected_selected_decode(runtime / "node.exe", runtime, profile=profile, staging=workspace)
     except FileObservationError:
@@ -500,6 +500,9 @@ def fixture_preview(choose_target, decode, *, selected_decode=None):
 
     def unbound(suffix, data):
         raise FileObservationError("sandbox_document_target_required")
+
+    if decode is None:
+        return SandboxFixturePreview(unbound, bind_target=bind_target)
 
     def search(selection, query, *, full=False, cancelled=None, progress=None, index_path=None):
         budget = PDF_FULL_OCR_INPUT_BUDGET if full else PDF_SEARCH_INPUT_BUDGET

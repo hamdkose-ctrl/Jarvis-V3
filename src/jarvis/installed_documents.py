@@ -11,14 +11,20 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 # The profile cannot substitute the pinned offline bridge or guest.
-BRIDGE_SHA256 = "e6f6b50e67fb90efe671ea6e2ae17a9fe10254f6331ebe3082fb6d3b4f793b72"
+BRIDGE_SHA256 = "7be84431f6d5ee836c4b2855586441139f6d3103b0ba7c55aea74d7483f13937"
 GUEST_SHA256 = "65c2a05b66b44ae7bbceb762ae8834049ea6476417ba7dca350ebb681f542ea3"
-BRIDGE_FILES = (
+PREVIOUS_BRIDGE_SHA256 = "e6f6b50e67fb90efe671ea6e2ae17a9fe10254f6331ebe3082fb6d3b4f793b72"
+SELECTED_XLSX_SHA256 = "e0ba69748ce97ff694ef6053ecdc26b8e9bae20a944176a15526dc6f5c3558dc"
+LEGACY_BRIDGE_FILES = (
     "codec_protocol.py", "office_pdf_component.py", "prepare_wasm_readers.py",
     "probe_staging.py", "run_document_desktop.py", "sandbox_fixture_boot.ps1",
     "sandbox_fixture_lifecycle.py", "sandbox_preview_bridge.py", "wasm_preview_session.py",
     "windows_job_probe.py",
 )
+
+
+BRIDGE_FILES = (*LEGACY_BRIDGE_FILES, "wasm_preview_child.cjs", "probe_pdfium_wasm.cjs",
+                "probe_docx_wasm.cjs", "probe_xlsx_wasm.cjs")
 
 
 def _sandbox_cli():
@@ -99,13 +105,15 @@ def _verified_bridge(slot):
             data = stream.read(128 * 1024 + 1)
     except OSError:
         return None
-    if len(data) > 128 * 1024 or sha256(data).hexdigest() != BRIDGE_SHA256:
+    pin = sha256(data).hexdigest()
+    if len(data) > 128 * 1024 or pin not in (BRIDGE_SHA256, PREVIOUS_BRIDGE_SHA256):
         return None
+    expected = BRIDGE_FILES if pin == BRIDGE_SHA256 else LEGACY_BRIDGE_FILES
     with ZipFile(BytesIO(data)) as archive:
         members = archive.namelist()
-        if len(members) != len(BRIDGE_FILES) or set(members) != set(BRIDGE_FILES):
+        if len(members) != len(expected) or set(members) != set(expected):
             return None
-        return data, {name: archive.read(name) for name in BRIDGE_FILES}
+        return data, {name: archive.read(name) for name in expected}
 
 
 @contextmanager
@@ -125,6 +133,22 @@ def _loaded_bridge(files, directory):
             sys.modules.pop(name, None)
 
 
+def _selected_preview_asset(slot, files):
+    if "wasm_preview_child.cjs" not in files:
+        return None
+    path = slot / "preview-xlsx.wasm"
+    try:
+        if not _plain(path, S_ISREG):
+            raise ValueError("document_preview_asset_mismatch")
+        with path.open("rb") as stream:
+            data = stream.read(8 * 1024 * 1024 + 1)
+    except FileNotFoundError:
+        return None
+    if len(data) > 8 * 1024 * 1024 or sha256(data).hexdigest() != SELECTED_XLSX_SHA256:
+        raise ValueError("document_preview_asset_mismatch")
+    return data
+
+
 def installed_document_runner(slot, *, office_fallback=None):
     """Return the installed bridge only when its exact trusted archive is present."""
     bridge = _verified_bridge(slot)
@@ -132,7 +156,11 @@ def installed_document_runner(slot, *, office_fallback=None):
         return None
     _, files = bridge
     cli = _sandbox_cli()
-    if cli is None or any(Path(name).stem in sys.modules for name in files if name.endswith(".py")):
+    try:
+        selected = _selected_preview_asset(slot, files)
+    except (OSError, ValueError):
+        return None
+    if (cli is None and selected is None) or any(Path(name).stem in sys.modules for name in files if name.endswith(".py")):
         return None
 
     def run(root, session):
@@ -140,6 +168,7 @@ def installed_document_runner(slot, *, office_fallback=None):
             with _loaded_bridge(files, directory) as module_names:
                 runner = import_module("run_document_desktop").document_desktop(
                     cli, slot / "guest", expected_digest=GUEST_SHA256, editable_pdf=True,
+                    **({"selected_xlsx": slot / "preview-xlsx.wasm"} if selected is not None else {}),
                     **(_optional_office(slot, office_fallback) if "office_pdf_component" in module_names else {}),
                 )
                 return runner(root, session)
@@ -159,7 +188,11 @@ def profile_document_runner(profile_root):
     try:
         current.lstat()
     except FileNotFoundError:
-        # A legacy package is used only if its pins match this application.
+        # Retain only the exact preceding, trusted versioned installation.
+        previous = sha256(bytes.fromhex(PREVIOUS_BRIDGE_SHA256 + GUEST_SHA256)).hexdigest()
+        old = profile_root / f"documents-{previous[:24]}"
+        if old != current and old.exists():
+            return installed_document_runner(old, office_fallback=legacy)
         return installed_document_runner(legacy)
     except OSError:
         return None
@@ -169,8 +202,6 @@ def profile_document_runner(profile_root):
 
 def install_document_package(source, destination):
     """Offline opt-in from a prepared package; publish only the verified snapshot."""
-    if _sandbox_cli() is None:
-        raise ValueError("sandbox_unavailable")
     try:
         destination.lstat()
     except FileNotFoundError:
@@ -181,6 +212,9 @@ def install_document_package(source, destination):
     if bridge is None:
         raise ValueError("document_package_bridge_mismatch")
     data, files = bridge
+    selected = _selected_preview_asset(source, files)
+    if _sandbox_cli() is None and selected is None:
+        raise ValueError("sandbox_unavailable")
     destination.parent.mkdir(parents=True, exist_ok=True)
     if not _plain(destination.parent, S_ISDIR):
         raise ValueError("unsafe_document_profile")
@@ -192,6 +226,8 @@ def install_document_package(source, destination):
             # Use the exact same verifier as the first protected document read.
             import_module("sandbox_fixture_lifecycle")._stage_verified_package(
                 source / "guest", staged / "guest", GUEST_SHA256)
+        if selected is not None:
+            (staged / "preview-xlsx.wasm").write_bytes(selected)
         (staged / "bridge.zip").write_bytes(data)
         # On Windows rename does not replace an existing destination.
         staged.rename(destination)
