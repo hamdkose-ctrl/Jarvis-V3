@@ -12,7 +12,7 @@
 
 ## Aktif kart — 15 Dosya ve belge uzmanı (20 Aralık 2026, yerel aday)
 
-- 22 Aralik, 15.2 odakli taranmis PDF ozeti: mevcut agsiz OCR taramasinin eksiksiz, kaynak bagli gecici sayfa kanitini kullanir. OCR acik secim ve odak gerektirir; 200 sayfa/16 MiB, eksik/karisik/iptal sonuc vermez. Kaynak alintisi OCR tahmini olarak etiketlenir, sayfa ve tam kosul korunur. Yeni motor veya kalici belge metni yok. Odakli regresyonlar gecti; kurulu paket/gercek ekran dogrulamasi sirada. Merge yok.
+- 22 Aralik, 15.2 odakli taranmis PDF ozeti: mevcut agsiz OCR taramasinin eksiksiz, kaynak bagli gecici sayfa kanitini kullanir. OCR acik secim ve odak gerektirir; 200 sayfa/16 MiB, eksik/karisik/iptal sonuc vermez. Kaynak alintisi OCR tahmini olarak etiketlenir, sayfa ve tam kosul korunur. Yeni motor veya kalici belge metni yok. Odakli Windows: 92 basarili, 1 beklenen atlama. Gercek Jarvis ekraninda ve tek agsiz 2 GiB Sandbox'ta 11,45 MB yapay taramanin 3/3 sayfasi, sayfa 3 tam kaynak alintisi, 24,63 sn ilk acilis dahil; model yok, kaynak ayni, Sandbox kapandi. Bu yeni ozet yolunda 200 sayfa ve canli model olculmedi. Merge yok.
 
 - 22 Aralik, 15.2 arama taslagi ozete baglandi: kullanicinin acikca istedigi en fazla uc Gemini terimi (yalniz sentetik soru gonderildi) yerel Word/PDF ozet penceresinde secilip duzenlenebilir. Varsayilan secim yok; dosya ve terim onaylanmadan okunmaz; basarili gonderimde taslak temizlenir. Canli yapay Turkce sorgu 'overlap of cladding parts' verdi, kullanici davranisi olarak 'overlap' secilip duzenlendi. Gercek agsiz 200 sayfalik PDF ekrani 21,58 sn, kaynak sayfa 200 ve tam kosul, ozet esnasinda model yok. Bu belge cevirisi veya otomatik capraz dil ozeti degildir; merge yok.
 
