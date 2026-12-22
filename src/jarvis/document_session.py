@@ -35,6 +35,9 @@ def _read_preview(request, selection, ref, scope, worker, report, decision, cata
 
 
 def _document_summary(desktop, selection, request, hub, route, profile, *, local_model):
+    cancelled = selection.selection.cancelled or (lambda: False)
+    if cancelled():
+        return None
     try:
         observed = selection.observed
         candidates = search_candidates(select_folder_preview(observed.source.path.parent), (observed,),
@@ -45,13 +48,15 @@ def _document_summary(desktop, selection, request, hub, route, profile, *, local
                                                   focus=selection.focus))
     except FileObservationError:
         result = None
-    if result is None or not result.matches or not desktop.local_effect_allowed():
+    if result is None or not result.matches or cancelled() or not desktop.local_effect_allowed():
         return None
     literal = result.status == "literal_excerpts"
     title = "Kaynakl\u0131 al\u0131nt\u0131lar" if literal else "Kaynakl\u0131 \u00f6zet"
     lines = [f"{title}: {display_name(observed.source.path.name)}"]
     if "selected_pdf_text_layer" in observed.limitations:
         lines.append(f"PDF metin katman\u0131 okundu: {len(observed.values)} sayfa. OCR yap\u0131lmad\u0131.")
+    elif "selected_pdf_full_ocr" in observed.limitations:
+        lines.append(f"{len(observed.values)} sayfa OCR ile okundu. Metin tahminidir; kritik de\u011feri sayfadan kontrol et.")
     else:
         lines.append("Yaln\u0131zca okunan b\u00f6l\u00fcmden \u00f6zg\u00fcn al\u0131nt\u0131lar; belgenin tamam\u0131 \u00f6zetlenmedi.")
     if len(candidates.excerpts) < candidates.available_excerpts:
@@ -149,6 +154,8 @@ def present_selected_document(item, *, desktop, worker, scope, report,
             if receipt is not None and selection.observed is not None and desktop.local_effect_allowed():
                 text = _document_summary(desktop, selection, request, hub, route, profile, local_model=eligible)
             desktop.document_summary_result(text)
+            if receipt is None and selection.selection.ocr_focus and problem != DOCUMENT_ISOLATION_UNAVAILABLE:
+                desktop.notice("OCR tamamlanmad\u0131 veya t\u00fcm sayfalar taranm\u0131\u015f de\u011fil; \u00f6zet g\u00f6sterilmedi.")
             if receipt is None and selection.selection.whole_pdf and problem != DOCUMENT_ISOLATION_UNAVAILABLE:
                 desktop.notice("T\u00fcm PDF metni okunamad\u0131. Taranm\u0131\u015f veya s\u0131n\u0131r\u0131 a\u015fan PDF'lerde tek sayfa se\u00e7.")
         else:

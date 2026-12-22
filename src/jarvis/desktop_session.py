@@ -349,7 +349,7 @@ class DesktopSession:
         observe = reader.select if path and reader is not None and reader.supports(path) else select_text_preview
         return self._submit_document_read(path, READ_SELECTED_TEXT, observe)
 
-    def _submit_document_summary(self, path, *, focus="", whole_pdf=False):
+    def _submit_document_summary(self, path, *, focus="", whole_pdf=False, scan_pdf=False):
         reader = self._structured_preview
         if type(focus) is not str or len(focus) > 500 or (focus and not focus.isprintable()):
             self.notice("Özet konusunu en fazla 500 karakter ve tek satır olarak yaz.")
@@ -357,6 +357,12 @@ class DesktopSession:
         if (not path or reader is None or not reader.supports(path)
                 or Path(path).suffix.casefold() not in (".pdf", ".docx")):
             return False
+        if scan_pdf:
+            if not focus.strip() or len(focus.strip()) > 160 or reader.pdf_summary_ocr is None:
+                self.notice("OCR i\u00e7in en fazla 160 karakterlik bir odak ve OCR okuyucusu gerekli.")
+                return False
+            return self._submit_pdf_scan(path, lambda chosen, stop, progress: SelectedSummaryPreview(
+                reader.select_summary(chosen, ocr_focus=focus, cancelled=stop, progress=progress), focus.strip()))
         return self._submit_document_read(path, READ_SELECTED_TEXT,
                                           lambda chosen: SelectedSummaryPreview(
                                               reader.select_summary(chosen, whole_pdf=whole_pdf), focus.strip()))
@@ -377,6 +383,12 @@ class DesktopSession:
         if (self._pdf_scan_stop is not None or reader is None or reader.pdf_full_search is None
                 or not path or Path(path).suffix.casefold() != ".pdf"):
             return False
+        return self._submit_pdf_scan(path, lambda chosen, stop, progress:
+                                     reader.select_pdf_full(chosen, query, stop, progress, use_index=use_index))
+
+    def _submit_pdf_scan(self, path, select):
+        if self._pdf_scan_stop is not None:
+            return False
         stop = Event()
 
         def progress(done, total):
@@ -384,12 +396,18 @@ class DesktopSession:
 
         started = self._submit_document_read(
             path, READ_SELECTED_TEXT,
-            lambda chosen: reader.select_pdf_full(chosen, query, stop.is_set, progress, use_index=use_index))
+            lambda chosen: select(chosen, stop.is_set, progress))
         if started:
             self._pdf_scan_stop = stop
             self._status = "Tam tarama hazırlanıyor."
             self.view.pdf_full_stop.state(["!disabled"])
         return started
+
+    def _finish_pdf_scan(self):
+        if self._pdf_scan_stop is not None:
+            self._pdf_scan_stop = None
+            if self.view is not None and self.view.pdf_full_stop is not None:
+                self.view.pdf_full_stop.state(["disabled"])
 
     def _stop_pdf_full_search(self):
         if self._pdf_scan_stop is not None:
@@ -981,6 +999,7 @@ class DesktopSession:
                 self._status = ("Filtre taslağı hazır. Klasörde Excel ara ile kontrol edip uygulayabilirsin."
                                 if value is not None else "Taslak çıkmadı. İsteği netleştir veya sütunları elle gir.")
         elif code == "document_summary_result":
+            self._finish_pdf_scan()
             self._busy = False
             if not self._closed.is_set():
                 self._status = ("Kaynaklı özet alınamadı. Yerel model veya doğrulanmış alıntı bulunamadı."
@@ -993,10 +1012,8 @@ class DesktopSession:
                 self._status = f"Tam tarama: {done}/{total} sayfa okundu."
         elif code in ("selected_file_result", "selected_folder_result"):
             folder = code == "selected_folder_result"
-            if not folder and self._pdf_scan_stop is not None:
-                self._pdf_scan_stop = None
-                if self.view is not None and self.view.pdf_full_stop is not None:
-                    self.view.pdf_full_stop.state(["disabled"])
+            if not folder:
+                self._finish_pdf_scan()
             self._busy = False
             if not self._closed.is_set():
                 if folder:

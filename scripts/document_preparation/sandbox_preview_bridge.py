@@ -524,6 +524,11 @@ def fixture_preview(choose_target, decode):
     def folder_pdf_search(data, query):
         return decode(".pdf", data, {"query": query, "native_only": True}, None)
 
+    def pdf_summary_ocr(data, query, cancelled, progress):
+        _, pages = decode(".pdf", data, {"query": query, "full_ocr": True, "full_index": True}, None,
+                          cancelled=cancelled, progress=progress)
+        return pages
+
     def folder_pdf_index(data):
         return decode(".pdf", data, {"pdf_index": True}, None)
 
@@ -561,7 +566,8 @@ def fixture_preview(choose_target, decode):
                                  pdf_full_search=lambda selected, query, stop, progress, **options: search(
                                      selected, query, full=True, cancelled=stop, progress=progress, **options),
                                  pdf_folder_search=folder_pdf_search, pdf_folder_index=folder_pdf_index,
-                                 workbook_cells=workbook_cells, pdf_raster=raster, image_pdf=image_pdf,
+                                 pdf_summary_ocr=pdf_summary_ocr, workbook_cells=workbook_cells,
+                                 pdf_raster=raster, image_pdf=image_pdf,
                                  pdf_docx=pdf_docx, pdf_table=pdf_table,
                                  office_pdf={suffix: office_converter(suffix) for suffix in OFFICE_PDF_SUFFIXES})
 

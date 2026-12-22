@@ -124,6 +124,44 @@ class DocumentDiscoveryTests(unittest.TestCase):
         with self.assertRaises(FileObservationError):
             partial.select_summary(src, whole_pdf=True).observe()
 
+    def test_focused_scanned_pdf_summary_uses_bounded_page_evidence(self):
+        from jarvis.document_discovery import literal_focus_excerpts
+        from jarvis.file_documents import LocalStructuredPreview
+
+        src = self.root / "scan.pdf"
+        src.write_bytes(b"x" * (2 * 1024 * 1024 + 1))
+        pages = ("Other material.", "Do not use 15 cm unless the surface is dry.")
+        def scan(raw, focus, cancelled, progress):
+            self.assertEqual(len(raw), src.stat().st_size)
+            self.assertEqual(focus, "15 cm")
+            self.assertFalse(cancelled())
+            progress(2, 2)
+            return pages
+        reader = LocalStructuredPreview(lambda *_: self.fail("not a single-page preview"),
+                                        pdf_summary_ocr=scan)
+        events = []
+        selected = reader.select_summary(src, ocr_focus="15 cm", cancelled=lambda: False,
+                                         progress=lambda *state: events.append(state))
+        observed = selected.observe()
+        self.assertEqual(events, [(2, 2)])
+        self.assertEqual([(v.location, v.kind) for v in observed.values],
+                         [("page:1", "ocr"), ("page:2", "ocr")])
+        rank = search_candidates(self.folder, (observed,), focus="15 cm")
+        result = literal_focus_excerpts(rank, "15 cm")
+        self.assertEqual(result.matches[0].quote, pages[1])
+        self.assertIn("ocr_estimate_not_verified_transcription", result.limitations)
+        for replacement in (lambda *_: (), lambda *_: ("text", "")):
+            incomplete = LocalStructuredPreview(lambda *_: (), pdf_summary_ocr=replacement)
+            with self.assertRaises(FileObservationError):
+                incomplete.select_summary(src, ocr_focus="15 cm").observe()
+        stopped = []
+        def cancelled_during_scan(*_):
+            stopped.append(True)
+            return pages
+        interrupted = LocalStructuredPreview(lambda *_: (), pdf_summary_ocr=cancelled_during_scan)
+        with self.assertRaisesRegex(FileObservationError, "pdf_ocr_summary_cancelled"):
+            interrupted.select_summary(src, ocr_focus="15 cm", cancelled=lambda: bool(stopped)).observe()
+
     def test_literal_focus_returns_only_full_current_original_passages(self):
         from jarvis.document_discovery import literal_focus_excerpts
 

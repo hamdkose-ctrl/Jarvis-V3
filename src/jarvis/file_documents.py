@@ -154,6 +154,7 @@ class PdfTextMatches:
 
 PDF_INDEX_TEXT_BYTES = 512 * 1024
 PDF_INDEX_RECEIPT_BYTES = 2 * 1024 * 1024
+PDF_OCR_SUMMARY_BYTES = 16 * 1024 * 1024
 
 
 def checked_pdf_index_pages(pages):
@@ -176,6 +177,7 @@ class LocalStructuredPreview:
     pdf_full_search: Callable[[SelectedFile, str, Callable[[], bool], Callable[[int, int], None]], str] | None = None
     pdf_folder_search: Callable[[bytes, str | tuple[str, ...]], PdfTextMatches | tuple[int, PdfTextMatches]] | None = None
     pdf_folder_index: Callable[[bytes], tuple[str, ...]] | None = None
+    pdf_summary_ocr: Callable[[bytes, str, Callable[[], bool], Callable[[int, int], None]], tuple[str, ...]] | None = None
 
     def supports(self, path):
         return Path(path).suffix.casefold() in (".pdf", ".xlsx")
@@ -195,7 +197,14 @@ class LocalStructuredPreview:
     def select(self, path):
         return SelectedStructuredPreview(self._select_source(path), self)
 
-    def select_summary(self, path, *, whole_pdf=False):
+    def select_summary(self, path, *, whole_pdf=False, ocr_focus="", cancelled=None, progress=None):
+        if ocr_focus:
+            if (whole_pdf or Path(path).suffix.casefold() != ".pdf" or self.pdf_summary_ocr is None
+                    or not isinstance(ocr_focus, str) or not 1 <= len(ocr_focus.strip()) <= 160
+                    or not ocr_focus.isprintable()):
+                raise FileObservationError("pdf_ocr_summary_unavailable")
+            return SelectedStructuredPreview(self._select_source(path), self, ocr_focus=ocr_focus.strip(),
+                                             cancelled=cancelled, progress=progress)
         if not whole_pdf:
             return self.select(path)
         if Path(path).suffix.casefold() != ".pdf" or self.pdf_folder_index is None:
@@ -262,11 +271,30 @@ class SelectedStructuredPreview:
     source: SelectedFile
     reader: LocalStructuredPreview
     whole_pdf: bool = False
+    ocr_focus: str = field(default="", repr=False)
+    cancelled: Callable[[], bool] | None = field(default=None, repr=False)
+    progress: Callable[[int, int], None] | None = field(default=None, repr=False)
 
     def observe(self):
         path = self.source.path
         if not self.reader.supports(path):
             raise FileObservationError("unsupported_preview_format")
+        if self.ocr_focus:
+            if path.suffix.casefold() != ".pdf" or self.reader.pdf_summary_ocr is None or self.whole_pdf:
+                raise FileObservationError("pdf_ocr_summary_unavailable")
+            cancelled = self.cancelled or (lambda: False)
+            if cancelled():
+                raise FileObservationError("pdf_ocr_summary_cancelled")
+            raw = read_selected_bytes(self.source, byte_budget=PDF_OCR_SUMMARY_BYTES)
+            pages = self.reader.pdf_summary_ocr(raw, self.ocr_focus, cancelled, self.progress)
+            if cancelled():
+                raise FileObservationError("pdf_ocr_summary_cancelled")
+            pages = checked_pdf_index_pages(pages)
+            if read_selected_bytes(self.source, byte_budget=PDF_OCR_SUMMARY_BYTES) != raw:
+                raise FileObservationError("selection_changed")
+            values = tuple(SourceValue(f"page:{i}", page, "ocr") for i, page in enumerate(pages, 1))
+            return DocumentRead(self.source, sha256(raw).hexdigest(), values,
+                                ("selected_pdf_full_ocr", "ocr_estimate_not_verified_transcription"))
         if self.whole_pdf:
             if path.suffix.casefold() != ".pdf" or self.reader.pdf_folder_index is None:
                 raise FileObservationError("pdf_text_summary_unavailable")

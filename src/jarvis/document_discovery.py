@@ -9,7 +9,8 @@ from .datapolicy import DataSource, Payload, evaluate
 from .document_analysis import CitedValue
 from .document_versions import coordinate_index
 from .file_changes import FolderIdentity, observe_folder
-from .file_documents import DocumentRead, FileObservationError, SelectedFile, SourceValue, local_search_key, read_selected_bytes
+from .file_documents import (DocumentRead, FileObservationError, PDF_OCR_SUMMARY_BYTES, SelectedFile,
+                             SourceValue, local_search_key, read_selected_bytes)
 from .provider import (MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage,
                        ModelRoute, OutputMode, ProviderError)
 from .request import RequestSource
@@ -75,7 +76,10 @@ def search_candidates(folder, documents, *, focus=""):
     for doc in documents:
         if (type(doc) is not DocumentRead or not isinstance(doc.source, SelectedFile)
                 or doc.source.path.parent != folder.path or doc.source.path.suffix.casefold() not in ALLOWED
-                or not 0 < doc.source.size <= MAX_SOURCE_BYTES or doc.source.path in names
+                or not 0 < doc.source.size <= (PDF_OCR_SUMMARY_BYTES
+                    if "selected_pdf_full_ocr" in doc.limitations and doc.source.path.suffix.casefold() == ".pdf"
+                    else MAX_SOURCE_BYTES)
+                or doc.source.path in names
                 or type(doc.digest) is not str or len(doc.digest) != 64
                 or any(ch not in "0123456789abcdef" for ch in doc.digest)
                 or type(doc.values) is not tuple or not all(type(v) is SourceValue for v in doc.values)):
@@ -131,7 +135,7 @@ def _sample_excerpts(eligible, focus):
 def _verify_current_sources(candidates):
     _check_folder(candidates.folder)
     for source, digest in candidates.sources:
-        data = read_selected_bytes(source, byte_budget=MAX_SOURCE_BYTES)
+        data = read_selected_bytes(source, byte_budget=max(MAX_SOURCE_BYTES, source.size))
         if sha256(data).hexdigest() != digest:
             raise FileObservationError("semantic_source_changed")
     _check_folder(candidates.folder)

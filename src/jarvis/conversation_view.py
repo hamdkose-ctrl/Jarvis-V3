@@ -436,12 +436,20 @@ class ConversationView:
                     class SummaryOptions(simpledialog.Dialog):
                         def body(dialog, frame):
                             dialog.whole = tk.BooleanVar(master=frame, value=pdf)
+                            dialog.scan = tk.BooleanVar(master=frame, value=False)
                             if pdf:
                                 ttk.Checkbutton(frame, text="PDF metin katman\u0131n\u0131 ba\u015ftan sona tara",
-                                                variable=dialog.whole).pack(anchor="w")
+                                                variable=dialog.whole,
+                                                command=lambda: dialog.scan.set(False) if dialog.whole.get() else None).pack(anchor="w")
                                 ttk.Label(frame, wraplength=360,
                                           text="En fazla 200 sayfa ve 2 MiB. OCR yap\u0131lmaz. "
                                                "Tek sayfa se\u00e7mek i\u00e7in i\u015fareti kald\u0131r.").pack(anchor="w")
+                                ttk.Checkbutton(frame, text="Taranm\u0131\u015f PDF: yerel OCR ile odakl\u0131 \u00f6zet",
+                                                variable=dialog.scan,
+                                                command=lambda: dialog.whole.set(False) if dialog.scan.get() else None).pack(anchor="w")
+                                ttk.Label(frame, wraplength=360,
+                                          text="OCR i\u00e7in odak gerekli. En fazla 200 sayfa ve 16 MiB. "
+                                               "Tarama birka\u00e7 dakika s\u00fcrebilir.").pack(anchor="w")
                             ttk.Label(frame, text="Odak ifadesi (iste\u011fe ba\u011fl\u0131)").pack(anchor="w")
                             if draft:
                                 ttk.Label(frame, wraplength=360,
@@ -454,12 +462,13 @@ class ConversationView:
                             return dialog.focus_entry
 
                         def apply(dialog):
-                            dialog.result = (dialog.focus_entry.get(), dialog.whole.get())
+                            dialog.result = (dialog.focus_entry.get(), dialog.whole.get(), dialog.scan.get())
 
                     options = SummaryOptions(self.frame, "Kaynakl\u0131 \u00f6zet").result
                     if options is not None:
-                        focus, whole_pdf = options
-                        if summarize_document(path, focus=focus, whole_pdf=whole_pdf) and draft:
+                        focus, whole_pdf, scan_pdf = options
+                        extra = {"scan_pdf": True} if scan_pdf else {}
+                        if summarize_document(path, focus=focus, whole_pdf=whole_pdf, **extra) and draft:
                             self.offer_text_query_draft(None)
                 elif path:
                     focus = simpledialog.askstring(
