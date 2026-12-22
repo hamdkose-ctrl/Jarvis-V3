@@ -37,7 +37,8 @@ def _read_preview(request, selection, ref, scope, worker, report, decision, cata
 def _document_summary(desktop, selection, request, hub, route, profile):
     try:
         observed = selection.observed
-        candidates = search_candidates(select_folder_preview(observed.source.path.parent), (observed,))
+        candidates = search_candidates(select_folder_preview(observed.source.path.parent), (observed,),
+                                       focus=selection.focus)
         result = run(summarize_local_document(hub, profile, request, route=route, candidates=candidates,
                                               focus=selection.focus))
     except FileObservationError:

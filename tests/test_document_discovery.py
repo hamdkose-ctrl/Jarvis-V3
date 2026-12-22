@@ -75,6 +75,30 @@ class DocumentDiscoveryTests(unittest.TestCase):
         result = _bind_quotes(rank, (SemanticSearchMatch(len(rows), "Madde 32:"),))
         self.assertEqual(result.matches[0].citation.value.location, "page:32")
 
+    def test_exact_summary_focus_keeps_a_clause_between_sampled_positions(self):
+        from dataclasses import replace
+        from jarvis.document_discovery import MAX_CHARACTERS, MAX_EXCERPTS
+        from jarvis.file_documents import SourceValue
+
+        full = "Do not run the PRESSURE TEST unless the surface is dry."
+        texts = [f"Clause {n:02}" for n in range(1, 33)]
+        texts[3] = full
+        doc = replace(self.first, values=tuple(SourceValue(f"page:{n}", text)
+                                                for n, text in enumerate(texts, 1)))
+        baseline = search_candidates(self.folder, (doc,))
+        self.assertNotIn(full, [row["text"] for row in baseline.model_rows()])
+        result = search_candidates(self.folder, (doc,), focus="pressure test")
+        rows = result.model_rows()
+        self.assertIn(full, [row["text"] for row in rows])
+        self.assertEqual((rows[0]["text"], rows[-1]["text"]), (texts[0], texts[-1]))
+        item = next(row for row in rows if row["text"] == full)
+        self.assertEqual(_bind_quotes(result,(SemanticSearchMatch(item["id"], full),))
+                         .matches[0].citation.value.location,"page:4")
+        self.assertLessEqual(len(rows), MAX_EXCERPTS)
+        self.assertLessEqual(sum(len(row["text"]) for row in rows), MAX_CHARACTERS)
+        self.assertEqual(search_candidates(self.folder, (doc,), focus="pressure").available_excerpts, 32)
+        self.assertEqual(search_candidates(self.folder, (doc,), focus="press").model_rows(), baseline.model_rows())
+
     def test_no_match_does_not_claim_search_is_complete(self):
         result=_bind_quotes(search_candidates(self.folder,(self.first,)),())
         self.assertEqual(result.status,"no_verified_excerpt")

@@ -1,5 +1,6 @@
 """Bind a source-backed summary to explicitly observed document excerpts."""
 import json
+import re
 from dataclasses import dataclass, field
 from datetime import timedelta
 from hashlib import sha256
@@ -62,7 +63,7 @@ def _check_folder(folder):
         raise FileObservationError("selected_folder_changed")
 
 
-def search_candidates(folder, documents):
+def search_candidates(folder, documents, *, focus=""):
     _check_folder(folder)
     if type(documents) is not tuple or not 1 <= len(documents) <= MAX_DOCUMENTS:
         raise FileObservationError("semantic_document_budget")
@@ -91,21 +92,34 @@ def search_candidates(folder, documents):
             available += 1
             if len(value.text) <= MAX_EXCERPT:
                 eligible.append(item)
-    excerpts = _sample_excerpts(eligible)
+    excerpts = _sample_excerpts(eligible, focus)
     if len(excerpts) < available:
         limitations.append("excerpt_budget_sample")
     _check_folder(folder)
     return SearchCandidates(folder, tuple(sources), excerpts, tuple(dict.fromkeys(limitations)), available)
 
 
-def _sample_excerpts(eligible):
-    # Keep complete excerpts and spread the sample through the observed order.
-    # Never enlarge the existing per-call character or excerpt limits.
-    for size in range(min(len(eligible), MAX_EXCERPTS), 1, -1):
-        sample = tuple(eligible[i * (len(eligible) - 1) // (size - 1)] for i in range(size))
+def _spread(items, size):
+    if size < 2:
+        return tuple(items[:size])
+    return tuple(items[i * (len(items) - 1) // (size - 1)] for i in range(size))
+
+
+def _sample_excerpts(eligible, focus):
+    # Reserve a few literal focus matches without reducing the existing
+    # coverage to only those passages or changing the local model budget.
+    needle = " ".join(local_search_key(focus).split())
+    exact = re.compile(r"(?<!\w)" + re.escape(needle) + r"(?!\w)") if needle else None
+    matches = tuple(i for i, item in enumerate(eligible)
+                    if exact is not None and exact.search(" ".join(local_search_key(item.value.text).split())))
+    priority = _spread(matches, min(4, len(matches)))
+    rest = tuple(i for i in range(len(eligible)) if i not in priority)
+    for size in range(min(len(rest), MAX_EXCERPTS - len(priority)), -1, -1):
+        indexes = sorted((*priority, *_spread(rest, size)))
+        sample = tuple(eligible[i] for i in indexes)
         if sum(len(item.value.text) for item in sample) <= MAX_CHARACTERS:
             return sample
-    return tuple(eligible[:1])
+    return ()
 
 
 def _verify_current_sources(candidates):
