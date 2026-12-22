@@ -11,8 +11,8 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 # The profile cannot substitute the pinned offline bridge or guest.
-BRIDGE_SHA256 = "b3b4554beea5c979393e3347276225aaadcaa7b35e8138f3b4fdf075ce02a113"
-GUEST_SHA256 = "4f2bc242bf1101d186b3b930434bd29e27b312551186a318e935ecf73cff8152"
+BRIDGE_SHA256 = "f35915c55d5280d94854a551426864e46bd4168a3a3f2cbe07752265dafc8909"
+GUEST_SHA256 = "44a64760bd712d7daae923f66f99be189392099e03f085a20d4d741e4a96ad96"
 BRIDGE_FILES = (
     "codec_protocol.py", "office_pdf_component.py", "prepare_wasm_readers.py",
     "probe_staging.py", "run_document_desktop.py", "sandbox_fixture_boot.ps1",
