@@ -69,7 +69,7 @@ class ReadyBundleTests(TestCase):
             self.assertEqual(saved.namelist(), sorted(HOST_BRIDGE_FILES))
             for leaf in saved.namelist():
                 self.assertEqual(saved.read(leaf), files[prefix + leaf])
-        del files[prefix + "sandbox_fixture_boot.ps1"]
+        del files[prefix + "run_document_desktop.py"]
         with self.assertRaisesRegex(ValueError, "host_bridge_source_missing"):
             _host_bridge_archive(files)
 

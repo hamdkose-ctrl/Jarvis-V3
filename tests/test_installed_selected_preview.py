@@ -17,8 +17,8 @@ class InstalledSelectedPreviewTests(TestCase):
         stream = BytesIO()
         with ZipFile(stream, "w") as archive:
             archive.writestr("run_document_desktop.py", """
-def document_desktop(cli, guest, **options):
-    return lambda root, session: (cli, guest, options)
+def document_desktop(guest, **options):
+    return lambda root, session: (guest, options)
 """)
             archive.writestr("wasm_preview_child.cjs", "verified reader")
             archive.writestr("sandbox_fixture_lifecycle.py", """
@@ -30,15 +30,13 @@ def _stage_verified_package(source, guest, expected):
         self.enterContext(patch.object(product, "BRIDGE_FILES", ("run_document_desktop.py", "wasm_preview_child.cjs",
                                                                 "sandbox_fixture_lifecycle.py")))
         self.enterContext(patch.object(product, "SELECTED_XLSX_SHA256", sha256(b"reader xlsx").hexdigest(), create=True))
-        self.enterContext(patch.object(product, "_sandbox_cli", return_value=None))
         self.asset = self.source / "preview-xlsx.wasm"
         self.asset.write_bytes(b"reader xlsx")
 
     def test_installs_and_selects_verified_preview_without_windows_sandbox(self):
         installed = self.root / "installed"
         product.install_document_package(self.source, installed)
-        cli, guest, options = product.installed_document_runner(installed)(None, None)
-        self.assertIsNone(cli)
+        guest, options = product.installed_document_runner(installed)(None, None)
         self.assertEqual(guest, installed / "guest")
         self.assertEqual(options["selected_xlsx"], installed / self.asset.name)
 

@@ -33,12 +33,10 @@ class PdfEditableGuardTests(unittest.TestCase):
 
     def test_selected_table_budget_is_still_bounded(self):
         from jarvis.file_documents import FileObservationError
-        from sandbox_preview_bridge import fixture_input_budget
-
-        self.assertGreater(fixture_input_budget(".pdf", {"pdf_table": [200, 1]}), 0)
+        from sandbox_preview_bridge import isolated_pdf_table
         for target in ([201, 1], [200, 17], [True, 1]):
             with self.assertRaises(FileObservationError):
-                fixture_input_budget(".pdf", {"pdf_table": target})
+                isolated_pdf_table(None, "", None, b"fixture", *target)
 
     def test_selected_table_accepts_visible_fill_but_rejects_covering_text(self):
         page = fixture()

@@ -344,7 +344,7 @@ class ConversationView:
                  image_pdf_export: bool = False, office_pdf_suffixes: tuple[str, ...] = (), pdf_table_export: bool = False,
                  pdf_docx_export: bool = False, search_selected_pdf=None, search_pdf_passages=None, summarize_document=None,
                  read_pdf_text_range=None,
-                 full_search_selected_pdf=None, stop_full_pdf_search=None, ocr_index_available=True,
+                 full_search_selected_pdf=None, stop_full_pdf_search=None,
                  list_selected_folder: Callable[[str], bool] | None = None,
                  open_saved_notepad: Callable[[], bool] | None = None,
                  preview_last_output: Callable[[], bool] | None = None,
@@ -361,7 +361,6 @@ class ConversationView:
                  folder_pdf_index=True,
                  draft_text_query=None,
                  csv_combine=None, workbook_compare=None, compare_revisions=None, pdf_revision_overview=False,
-                 pdf_summary_ocr=True,
                  select_document_export=None, save_document_export=None, search_workbooks=None, draft_workbook_search=None):
         import tkinter as tk
         from tkinter import ttk
@@ -491,21 +490,12 @@ class ConversationView:
                     class SummaryOptions(simpledialog.Dialog):
                         def body(dialog, frame):
                             dialog.whole = tk.BooleanVar(master=frame, value=pdf)
-                            dialog.scan = tk.BooleanVar(master=frame, value=False)
                             if pdf:
                                 ttk.Checkbutton(frame, text="PDF metin katman\u0131n\u0131 ba\u015ftan sona tara",
-                                                variable=dialog.whole,
-                                                command=lambda: dialog.scan.set(False) if dialog.whole.get() else None).pack(anchor="w")
+                                                variable=dialog.whole).pack(anchor="w")
                                 ttk.Label(frame, wraplength=360,
                                           text="En fazla 200 sayfa ve 2 MiB. OCR yap\u0131lmaz. "
                                                "Tek sayfa se\u00e7mek i\u00e7in i\u015fareti kald\u0131r.").pack(anchor="w")
-                                if pdf_summary_ocr:
-                                    ttk.Checkbutton(frame, text="Taranm\u0131\u015f PDF: yerel OCR ile odakl\u0131 \u00f6zet",
-                                                    variable=dialog.scan,
-                                                    command=lambda: dialog.whole.set(False) if dialog.scan.get() else None).pack(anchor="w")
-                                    ttk.Label(frame, wraplength=360,
-                                              text="OCR i\u00e7in odak gerekli. En fazla 200 sayfa ve 16 MiB. "
-                                                   "Tarama birka\u00e7 dakika s\u00fcrebilir.").pack(anchor="w")
                             ttk.Label(frame, text="Odak ifadesi (iste\u011fe ba\u011fl\u0131)").pack(anchor="w")
                             if draft:
                                 ttk.Label(frame, wraplength=360,
@@ -518,13 +508,12 @@ class ConversationView:
                             return dialog.focus_entry
 
                         def apply(dialog):
-                            dialog.result = (dialog.focus_entry.get(), dialog.whole.get(), dialog.scan.get())
+                            dialog.result = (dialog.focus_entry.get(), dialog.whole.get())
 
                     options = SummaryOptions(self.frame, "Kaynakl\u0131 \u00f6zet").result
                     if options is not None:
-                        focus, whole_pdf, scan_pdf = options
-                        extra = {"scan_pdf": True} if scan_pdf else {}
-                        if summarize_document(path, focus=focus, whole_pdf=whole_pdf, **extra) and draft:
+                        focus, whole_pdf = options
+                        if summarize_document(path, focus=focus, whole_pdf=whole_pdf) and draft:
                             self.offer_text_query_draft(None)
                 elif path:
                     focus = simpledialog.askstring(
@@ -634,27 +623,21 @@ class ConversationView:
         if search_selected_pdf is not None and read_selected_file is not None:
             from tkinter import simpledialog
 
-            def choose_pdf_search(submit=search_selected_pdf, *, use_index=False):
+            def choose_pdf_search(submit=search_selected_pdf):
                 path = filedialog.askopenfilename(parent=self.frame, title="Aranacak PDF'yi se\u00e7",
                                                  filetypes=[("PDF", "*.pdf")])
                 if path:
                     query = simpledialog.askstring("PDF'de metin ara", "Aranacak metin:", parent=self.frame)
                     if query and query.strip():
-                        if use_index:
-                            submit(path, query, use_index=True)
-                        else:
-                            submit(path, query)
+                        submit(path, query)
 
             self.pdf_search = ttk.Button(documents, text="PDF'de metin ara", command=choose_pdf_search)
             self.pdf_search.pack(side="left", padx=(0, 6))
             self.pdf_search.state(["disabled"])
             if full_search_selected_pdf is not None and stop_full_pdf_search is not None:
-                ocr_index = tk.BooleanVar(master=documents, value=False)
-                if ocr_index_available:
-                    ttk.Checkbutton(documents, text="OCR indeksi (yerel)", variable=ocr_index).pack(side="left", padx=(0, 6))
                 self.pdf_full_search = ttk.Button(
                     documents, text="PDF tam tarama (OCR)",
-                    command=lambda: choose_pdf_search(full_search_selected_pdf, use_index=ocr_index.get()))
+                    command=lambda: choose_pdf_search(full_search_selected_pdf))
                 self.pdf_full_search.pack(side="left", padx=(0, 6))
                 self.pdf_full_search.state(["disabled"])
                 self.pdf_full_stop = ttk.Button(

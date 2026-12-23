@@ -11,7 +11,7 @@ from .datapolicy import DataSource, Payload, evaluate
 from .document_analysis import CitedValue
 from .document_versions import coordinate_index
 from .file_changes import FolderIdentity, ListedFile, PdfMatch, observe_folder
-from .file_documents import (DocumentRead, FileObservationError, PDF_OCR_SUMMARY_BYTES, SelectedFile,
+from .file_documents import (DocumentRead, FileObservationError, SelectedFile,
                              SelectedPdfSearch, SourceValue, checked_pdf_index_pages, local_search_key, read_selected_bytes, select_file)
 from .provider import (MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage,
                        ModelRoute, OutputMode, ProviderError)
@@ -78,9 +78,7 @@ def search_candidates(folder, documents, *, focus=""):
     for doc in documents:
         if (type(doc) is not DocumentRead or not isinstance(doc.source, SelectedFile)
                 or doc.source.path.parent != folder.path or doc.source.path.suffix.casefold() not in ALLOWED
-                or not 0 < doc.source.size <= (PDF_OCR_SUMMARY_BYTES
-                    if "selected_pdf_full_ocr" in doc.limitations and doc.source.path.suffix.casefold() == ".pdf"
-                    else MAX_SOURCE_BYTES)
+                or not 0 < doc.source.size <= MAX_SOURCE_BYTES
                 or doc.source.path in names
                 or type(doc.digest) is not str or len(doc.digest) != 64
                 or any(ch not in "0123456789abcdef" for ch in doc.digest)

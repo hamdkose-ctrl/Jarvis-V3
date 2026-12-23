@@ -119,12 +119,9 @@ class DesktopTargetControl:
 class DesktopSession:
     def __init__(self, root, *, structured_preview: LocalStructuredPreview | None = None,
                  workbook_report_decoder=None, experimental_exports=False, experimental_pdf_png=False,
-                 experimental_image_pdf=False, office_pdf_converters=None, pdf_table_converter=None, pdf_docx_converter=None,
-                 folder_pdf_search=None, folder_pdf_lines=None):
+                 experimental_image_pdf=False, office_pdf_converters=None, pdf_table_converter=None, pdf_docx_converter=None):
         self.root = root
         self._structured_preview = structured_preview
-        self._folder_pdf_search = folder_pdf_search
-        self._folder_pdf_lines = folder_pdf_lines
         self._experimental_exports = experimental_exports is True
         self._document_export_enabled = self._experimental_exports or csv_workbook_available()
         self._workbook_report_decoder = workbook_report_decoder
@@ -366,9 +363,9 @@ class DesktopSession:
                                           lambda chosen: reader.select_pdf_range(chosen, first, last))
 
     def _complete_pdf_lines(self):
-        return self._folder_pdf_lines or getattr(self._structured_preview, "pdf_folder_index", None)
+        return getattr(self._structured_preview, "pdf_folder_index", None)
 
-    def _submit_document_summary(self, path, *, focus="", whole_pdf=False, scan_pdf=False):
+    def _submit_document_summary(self, path, *, focus="", whole_pdf=False):
         reader = self._structured_preview
         if type(focus) is not str or len(focus) > 500 or (focus and not focus.isprintable()):
             self.notice("Özet konusunu en fazla 500 karakter ve tek satır olarak yaz.")
@@ -376,23 +373,12 @@ class DesktopSession:
         if (not path or reader is None or not reader.supports(path)
                 or Path(path).suffix.casefold() not in (".pdf", ".docx")):
             return False
-        if scan_pdf:
-            if not focus.strip() or len(focus.strip()) > 160 or reader.pdf_summary_ocr is None:
-                self.notice("OCR i\u00e7in en fazla 160 karakterlik bir odak ve OCR okuyucusu gerekli.")
-                return False
-            return self._submit_pdf_scan(path, lambda chosen, stop, progress: SelectedSummaryPreview(
-                reader.select_summary(chosen, ocr_focus=focus, cancelled=stop, progress=progress), focus.strip()))
-        if whole_pdf and self._folder_pdf_lines is not None:
-            reader = replace(reader, pdf_folder_index=self._complete_pdf_lines())
         return self._submit_document_read(path, READ_SELECTED_TEXT,
                                           lambda chosen: SelectedSummaryPreview(
                                               reader.select_summary(chosen, whole_pdf=whole_pdf), focus.strip()))
 
     def _submit_revision_comparison(self, old, new, focus):
         reader = self._structured_preview
-        if reader is not None and self._folder_pdf_search is not None:
-            reader = replace(reader, pdf_folder_search=self._folder_pdf_search,
-                             pdf_folder_index=self._complete_pdf_lines())
         return self._submit_document_read((old, new), READ_SELECTED_TEXT,
                                           lambda paths: select_revision_comparison(paths, focus, reader=reader))
 
@@ -409,13 +395,13 @@ class DesktopSession:
         return self._submit_document_read(path, READ_SELECTED_TEXT, lambda chosen: select_pdf_passage_search(
             chosen, phrases, required=required, read_pages=read_pages))
 
-    def _submit_pdf_full_search(self, path, query, *, use_index=False):
+    def _submit_pdf_full_search(self, path, query):
         reader = self._structured_preview
         if (self._pdf_scan_stop is not None or reader is None or reader.pdf_full_search is None
                 or not path or Path(path).suffix.casefold() != ".pdf"):
             return False
         return self._submit_pdf_scan(path, lambda chosen, stop, progress:
-                                     reader.select_pdf_full(chosen, query, stop, progress, use_index=use_index))
+                                     reader.select_pdf_full(chosen, query, stop, progress))
 
     def _submit_pdf_scan(self, path, select):
         if self._pdf_scan_stop is not None:
@@ -455,17 +441,15 @@ class DesktopSession:
     def _submit_folder_search(self, path, query, *, suffix=None, modified_from=None, modified_to=None,
                               alternative_phrases=(), index_mode=None, required_phrase=""):
         def select(chosen):
-            if (self._folder_pdf_search is not None and index_mode == "use"
+            if (index_mode == "use"
                     and (suffix == ".pdf" or isinstance(suffix, tuple) and ".pdf" in suffix)):
                 raise FileObservationError("folder_pdf_index_unavailable")
             return select_folder_search(chosen, query, suffix=suffix,
                                         modified_from=modified_from, modified_to=modified_to,
-                                        pdf_search=self._folder_pdf_search or
-                                        getattr(self._structured_preview, "pdf_folder_search", None),
+                                        pdf_search=getattr(self._structured_preview, "pdf_folder_search", None),
                                         alternative_phrases=alternative_phrases, required_phrase=required_phrase,
                                         word_reader=self._structured_preview, index_mode=index_mode,
-                                        pdf_index_read=self._folder_pdf_lines or
-                                        getattr(self._structured_preview, "pdf_folder_index", None))
+                                        pdf_index_read=getattr(self._structured_preview, "pdf_folder_index", None))
 
         if not self._submit_document_read(path, SEARCH_FOLDER_CONTENT, select):
             return False
@@ -499,9 +483,6 @@ class DesktopSession:
         if isinstance(selection.match, PdfMatch):
             reader = self._structured_preview
             page_read = getattr(reader, "pdf_page_read", None)
-            if self._folder_pdf_search is not None:
-                def page_read(data, page):
-                    return reader.pdf_range_read(data, page, page)[0]
             selection = replace(selection,
                                 pdf_page_read=page_read,
                                 pdf_page_index=getattr(self._structured_preview, "pdf_folder_index", None))
@@ -943,13 +924,12 @@ class DesktopSession:
                 pdf_docx_export=self._pdf_docx_converter is not None,
                 compare_revisions=(self._submit_revision_comparison if
                                    ".docx" in suffixes or complete_pdf or
-                                   callable(self._folder_pdf_search or getattr(reader, "pdf_folder_search", None)) else None),
+                                   callable(getattr(reader, "pdf_folder_search", None)) else None),
                 pdf_revision_overview=complete_pdf,
                 summarize_document=(self._submit_document_summary if
                                     any(suffix in (".pdf", ".docx") for suffix in suffixes) else None),
                 read_pdf_text_range=(self._submit_pdf_text_range if self._pdf_text_range_available(reader)
                                      and ".pdf" in suffixes else None),
-                pdf_summary_ocr=callable(getattr(reader, "pdf_summary_ocr", None)),
                 search_pdf_passages=(self._submit_pdf_passages if complete_pdf
                                      and ".pdf" in suffixes else None),
                 search_selected_pdf=(self._submit_pdf_search if reader is not None and reader.pdf_search is not None
@@ -957,7 +937,6 @@ class DesktopSession:
                 full_search_selected_pdf=(self._submit_pdf_full_search if reader is not None and
                                           reader.pdf_full_search is not None and '.pdf' in suffixes else None),
                 stop_full_pdf_search=self._stop_pdf_full_search,
-                ocr_index_available=getattr(reader, "ocr_index_available", True),
                 open_saved_notepad=self._open_saved_notepad, preview_last_output=self._preview_last_output,
                 attach_text_file=self._attach_text_file, clear_text_attachment=self._clear_text_attachment,
                 inspect_target=self._inspect_target, confirm_target=self._confirm_target,
@@ -976,8 +955,8 @@ class DesktopSession:
                 undo_move=self._undo_selected_move, quarantine_selected_file=self._submit_selected_quarantine,
                 watch_selected_folder=self._submit_folder_watch,
                 search_folder_content=self._submit_folder_search,
-                folder_pdf_search=callable(self._folder_pdf_search or getattr(reader, "pdf_folder_search", None)),
-                **({"folder_pdf_index": False} if self._folder_pdf_search is not None else {}),
+                folder_pdf_search=callable(getattr(reader, "pdf_folder_search", None)),
+                folder_pdf_index=False,
                 folder_word_search=".docx" in suffixes,
                 draft_text_query=(self._submit_text_query_draft
                                  if (".docx" in suffixes or callable(getattr(reader, "pdf_folder_search", None)))
