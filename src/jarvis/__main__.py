@@ -50,8 +50,9 @@ from .plan_model import propose_plan
 from .planning import PlanProposal, PlanStep, StepInput
 from .device_resources import WindowsResourceProbe
 from .scheduler import SchedulerSession
+from .conversation_view import FIND_VISIBLE_TEXT
 from .desktop_session import (DesktopAttachedText, DesktopCalculatorRead, DesktopCsvSave, DesktopDocumentExport, DesktopNewText, DesktopSavedNotepad, DesktopDocumentRead,
-                              DesktopFileMove, DesktopTargetControl, DesktopWindowReturn, DesktopDocumentDraft, FIND_VISIBLE_TEXT)
+                              DesktopFileMove, DesktopTargetControl, DesktopWindowReturn, DesktopDocumentDraft)
 from .windows_device import WindowsDevice
 from .windows_worker import (CALCULATOR_DOCUMENT_SCOPE, FOREGROUND_FORM, FOREGROUND_INVOKE, FOREGROUND_SELECT, FOREGROUND_WRITE,
                              FORM_PREVIEW, MENU_EXPAND, MENU_PREVIEW,

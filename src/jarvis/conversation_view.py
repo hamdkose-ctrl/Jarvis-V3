@@ -225,6 +225,9 @@ class Speaker(Enum):
     JARVIS = 'JARVIS'
 
 
+FIND_VISIBLE_TEXT = "pc.find_visible_text"
+
+
 class Control(Enum):
     BEGIN_CAPTURE = 'begin_capture'
     END_CAPTURE = 'end_capture'
@@ -1170,8 +1173,6 @@ class ConversationView:
         self._target_name(MENU_EXPAND, "Menüyü aç", "Açılacak menünün görünen adını tam olarak gir:")
 
     def _visible_text(self):
-        from .desktop_session import FIND_VISIBLE_TEXT
-
         self._target_name(FIND_VISIBLE_TEXT, "Ekranda metin bul",
                           "Aranacak görünür satırı tam gir. Yalnızca seçtiğin pencere yerelde okunur.")
 

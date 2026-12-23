@@ -9,7 +9,9 @@ from queue import Queue, SimpleQueue
 from threading import Event, Lock, RLock, Thread
 from uuid import uuid4
 
-from .conversation_view import Activity, Control, ConversationView, Message, Snapshot, Speaker, choose_new_text_path
+from .conversation_view import (
+    FIND_VISIBLE_TEXT, Activity, Control, ConversationView, Message, Snapshot, Speaker, choose_new_text_path,
+)
 from .file_changes import (FOLDER_PREVIEW_MAX_ENTRIES, FolderContentSearch, FolderIdentity, ListedFile, PdfMatch, SelectedFileMove,
                            select_folder_preview, select_folder_search,
                            select_relocation_source)
@@ -33,9 +35,6 @@ from .windows_worker import (FOREGROUND_FORM, FOREGROUND_SELECT, MENU_EXPAND, OP
                              SEARCH_FOLDER_CONTENT, WATCH_SELECTED_FOLDER, WINDOW_ACTIVATE, SavedTextPreview)
 from .voice_input import VoiceInputError, capture, open_microphone
 from .workbook_conversion import csv_workbook_available
-
-
-FIND_VISIBLE_TEXT = "pc.find_visible_text"
 
 
 @dataclass(frozen=True)
