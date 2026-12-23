@@ -85,7 +85,7 @@ class DesktopExportTests(unittest.TestCase):
             raw = b"a,b;c\nd,e;f\n"
             source.write_bytes(raw)
             target = root / "output.xlsx"
-            session = DesktopSession(Mock(), experimental_exports=True)
+            session = DesktopSession(Mock())
             profile = ProfilePaths(root / "profile")
             conversation = Memory(profile).create_conversation(datetime.now(timezone.utc))
 
@@ -118,9 +118,9 @@ class DesktopExportTests(unittest.TestCase):
             occupied.write_bytes(b"keep")
             pdf = b"%PDF-1.7\nsynthetic adapter output\n%%EOF\n"
             engine = Mock(return_value=pdf)
-            normal = DesktopSession(Mock(), office_pdf_converters={".docx":engine})
+            normal = DesktopSession(Mock())
             self.assertIsNone(normal._observe_document_export(src, office_pdf=True))
-            test = DesktopSession(Mock(), experimental_exports=True, office_pdf_converters={".docx":engine})
+            test = DesktopSession(Mock(), office_pdf_converters={".docx":engine})
             self.assertIsNone(test._observe_document_export(src))
             choice, suffix = test._observe_document_export(src, office_pdf=True)
             self.assertEqual(suffix, ".pdf")
@@ -157,7 +157,7 @@ class DesktopExportTests(unittest.TestCase):
             src.write_bytes(b"PK\x03\x04fixture")
             out = root / "out.pdf"
             engine = Mock(return_value=b"%PDF-1.7\ntruncated")
-            test = DesktopSession(Mock(), experimental_exports=True, office_pdf_converters={".docx":engine})
+            test = DesktopSession(Mock(), office_pdf_converters={".docx":engine})
             choice, _ = test._observe_document_export(src, office_pdf=True)
             with self.assertRaisesRegex(FileObservationError, "invalid_office_pdf_output"):
                 prepare_selected_export(choice, out)
@@ -177,7 +177,7 @@ class DesktopExportTests(unittest.TestCase):
             src.write_bytes(raw)
             word=Mock()
             excel=Mock(return_value=b"%PDF-1.7\nsynthetic spreadsheet receipt\n%%EOF\n")
-            test=DesktopSession(Mock(), experimental_exports=True, office_pdf_converters={".docx":word, ".xlsx":excel})
+            test=DesktopSession(Mock(), office_pdf_converters={".docx":word, ".xlsx":excel})
             selection, suffix=test._observe_document_export(src, office_pdf=True)
             self.assertEqual(suffix,".pdf")
             self.assertIsNone(test._observe_document_export(src, office_pdf=True, sheet="Energy"))
@@ -230,9 +230,9 @@ class DesktopExportTests(unittest.TestCase):
             target=root/"output.docx"
             taken=root/"taken.docx"; taken.write_bytes(b"keep")
             convert=Mock(return_value=PdfEditableDocx("0"*64, b"PK\x03\x04test artifact"))
-            standard=DesktopSession(Mock(),pdf_docx_converter=convert)
+            standard=DesktopSession(Mock())
             self.assertIsNone(standard._observe_document_export(src,pdf_docx=True))
-            test=DesktopSession(Mock(),experimental_exports=True,pdf_docx_converter=convert)
+            test=DesktopSession(Mock(),pdf_docx_converter=convert)
             choice, suffix=test._observe_document_export(src,pdf_docx=True)
             self.assertEqual(suffix,".docx")
             self.assertFalse(test._submit_document_export(choice,taken))

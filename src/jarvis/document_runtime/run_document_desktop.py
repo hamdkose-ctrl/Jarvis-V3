@@ -71,9 +71,8 @@ def document_desktop(package, *, expected_digest, selected_xlsx, editable_pdf=Fa
             office = ({suffix: partial(render_wasm_office, package, selected_xlsx,
                                         office_wasm_assets, suffix) for suffix in FILTERS}
                       if office_wasm_assets is not None else None)
-            return DesktopSession(root, structured_preview=reader, experimental_exports=True,
+            return DesktopSession(root, structured_preview=reader, select_structured_export=reader.select,
                                   **({"office_pdf_converters": office} if office is not None else {}),
-                                  experimental_pdf_png=True, experimental_image_pdf=True,
                                   workbook_report_decoder=partial(isolated_workbook_cells, package, expected_digest),
                                   **({"pdf_docx_converter": word,
                                       "pdf_table_converter": partial(isolated_pdf_table, package, expected_digest,

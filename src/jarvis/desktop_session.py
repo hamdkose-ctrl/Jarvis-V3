@@ -13,7 +13,7 @@ from .conversation_view import Activity, Control, ConversationView, Message, Sna
 from .file_changes import (FOLDER_PREVIEW_MAX_ENTRIES, FolderContentSearch, FolderIdentity, ListedFile, PdfMatch, SelectedFileMove,
                            select_folder_preview, select_folder_search,
                            select_relocation_source)
-from .file_documents import (FileObservationError, LocalStructuredPreview, SelectedFile, SelectedPdfSearch, SelectedSummaryPreview,
+from .file_documents import (FileObservationError, LocalStructuredPreview, SelectedFile, SelectedPdfSearch, SelectedStructuredPreview, SelectedSummaryPreview,
                              select_text_preview)
 from .file_changes import ContentIdentity
 from .document_discovery import select_pdf_passage_search
@@ -118,23 +118,25 @@ class DesktopTargetControl:
 
 class DesktopSession:
     def __init__(self, root, *, structured_preview: LocalStructuredPreview | None = None,
-                 workbook_report_decoder=None, experimental_exports=False, experimental_pdf_png=False,
-                 experimental_image_pdf=False, office_pdf_converters=None, pdf_table_converter=None, pdf_docx_converter=None):
+                 workbook_report_decoder=None, select_structured_export=None, office_pdf_converters=None,
+                 pdf_table_converter=None, pdf_docx_converter=None):
         self.root = root
         self._structured_preview = structured_preview
-        self._experimental_exports = experimental_exports is True
-        self._document_export_enabled = self._experimental_exports or csv_workbook_available()
-        self._workbook_report_decoder = workbook_report_decoder
-        self._experimental_pdf_png = experimental_pdf_png and experimental_exports
-        self._experimental_image_pdf = experimental_image_pdf and experimental_exports
-        self._pdf_docx_converter = (pdf_docx_converter if self._experimental_exports
-                                    and callable(pdf_docx_converter) else None)
-        self._pdf_table_converter = (pdf_table_converter if self._experimental_exports
-                                     and callable(pdf_table_converter) else None)
+        self._select_structured_export = select_structured_export if callable(select_structured_export) else None
+        self._csv_export_enabled = csv_workbook_available()
+        self._workbook_report_decoder = workbook_report_decoder if callable(workbook_report_decoder) else None
+        self._pdf_raster = getattr(structured_preview, "pdf_raster", None)
+        self._image_pdf = getattr(structured_preview, "image_pdf", None)
+        self._pdf_docx_converter = pdf_docx_converter if callable(pdf_docx_converter) else None
+        self._pdf_table_converter = pdf_table_converter if callable(pdf_table_converter) else None
         self._office_pdf_converters = {}
-        if self._experimental_exports and isinstance(office_pdf_converters, dict):
+        if isinstance(office_pdf_converters, dict):
             self._office_pdf_converters = {suffix: office_pdf_converters[suffix] for suffix in OFFICE_PDF_SUFFIXES
                                            if callable(office_pdf_converters.get(suffix))}
+        self._document_export_enabled = bool(self._csv_export_enabled or self._office_pdf_converters or any(
+            callable(adapter) for adapter in (self._select_structured_export, self._workbook_report_decoder,
+                                              self._pdf_raster, self._image_pdf, self._pdf_docx_converter,
+                                              self._pdf_table_converter)))
         self._requests = Queue()
         self._events = SimpleQueue()
         self._after_render = deque()
@@ -581,23 +583,19 @@ class DesktopSession:
                     return None
                 source = select_office_pdf(path, convert=convert)
             elif png_page is not None:
-                render = getattr(reader, "pdf_raster", None)
-                if sheet is not None or not self._experimental_pdf_png or not callable(render):
+                if sheet is not None or not callable(self._pdf_raster):
                     return None
-                source = select_pdf_png(path, png_page, render=render)
+                source = select_pdf_png(path, png_page, render=self._pdf_raster)
             elif sheet is not None:
-                if not self._experimental_exports or self._workbook_report_decoder is None:
+                if self._workbook_report_decoder is None:
                     return None
                 source = select_workbook_csv(path, sheet, decode=self._workbook_report_decoder)
-            elif self._experimental_image_pdf and Path(path).suffix.casefold() in (".png", ".jpg", ".jpeg"):
-                convert = getattr(reader, "image_pdf", None)
-                if not callable(convert):
-                    return None
-                source = select_image_pdf(path, convert=convert)
-            elif Path(path).suffix.casefold() == ".csv":
+            elif callable(self._image_pdf) and Path(path).suffix.casefold() in (".png", ".jpg", ".jpeg"):
+                source = select_image_pdf(path, convert=self._image_pdf)
+            elif Path(path).suffix.casefold() == ".csv" and self._csv_export_enabled:
                 source = select_text_preview(path)
-            elif self._experimental_exports and reader is not None and reader.supports(path):
-                source = reader.select(path)
+            elif self._select_structured_export is not None and reader is not None and reader.supports(path):
+                source = self._select_structured_export(path)
             else:
                 raise FileObservationError("unsupported_document_export")
             return source, export_suffix(source)
@@ -613,13 +611,15 @@ class DesktopSession:
             if selection is None:
                 return False
             source, _ = selection
-        if not self._experimental_exports and (not isinstance(source, SelectedFile)
-                                               or source.path.suffix.casefold() != ".csv"):
+        if isinstance(source, SelectedFile) and (not self._csv_export_enabled
+                                                or source.path.suffix.casefold() != ".csv"):
+            return False
+        if isinstance(source, SelectedStructuredPreview) and self._select_structured_export is None:
             return False
         if isinstance(source, SelectedWorkbookCsv) and source.decode is not self._workbook_report_decoder:
             return False
-        if isinstance(source, SelectedImagePdf) and (not self._experimental_image_pdf
-                or source.convert is not getattr(self._structured_preview, "image_pdf", None)):
+        if isinstance(source, SelectedImagePdf) and (not callable(self._image_pdf)
+                or source.convert is not self._image_pdf):
             return False
         if (isinstance(source, SelectedOfficePdf) and source.convert is not
                 self._office_pdf_converters.get(source.source.path.suffix.casefold())):
@@ -628,8 +628,8 @@ class DesktopSession:
             return False
         if isinstance(source, SelectedPdfTableXlsx) and source.convert is not self._pdf_table_converter:
             return False
-        if isinstance(source, SelectedPdfPng) and (not self._experimental_pdf_png
-                or source.render is not getattr(self._structured_preview, "pdf_raster", None)):
+        if isinstance(source, SelectedPdfPng) and (not callable(self._pdf_raster)
+                or source.render is not self._pdf_raster):
             return False
         try:
             binding = bind_export_destination(source, path)
@@ -915,10 +915,10 @@ class DesktopSession:
                 submit=self._submit, control=self._control, return_to_notepad=self._return_to_notepad,
                 save_new_text=self._save_new_text, read_calculator_result=self._read_calculator_result,
                 read_selected_file=self._submit_selected_file, list_selected_folder=self._submit_selected_folder,
-                structured_file_suffixes=suffixes, structured_export=self._experimental_exports,
-                worksheet_csv_export=self._experimental_exports and self._workbook_report_decoder is not None,
-                pdf_png_export=self._experimental_pdf_png and callable(getattr(self._structured_preview, "pdf_raster", None)),
-                image_pdf_export=self._experimental_image_pdf and callable(getattr(self._structured_preview, "image_pdf", None)),
+                structured_file_suffixes=suffixes, structured_export=self._select_structured_export is not None,
+                worksheet_csv_export=self._workbook_report_decoder is not None,
+                pdf_png_export=callable(self._pdf_raster),
+                image_pdf_export=callable(self._image_pdf),
                 office_pdf_suffixes=tuple(self._office_pdf_converters),
                 pdf_table_export=self._pdf_table_converter is not None,
                 pdf_docx_export=self._pdf_docx_converter is not None,

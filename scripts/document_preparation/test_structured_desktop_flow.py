@@ -68,7 +68,7 @@ class StructuredDesktopFlowTests(unittest.TestCase):
         conversation = Memory(profile).create_conversation(datetime.now(timezone.utc))
         root = Tk()
         root.withdraw()
-        session = DesktopSession(root, structured_preview=reader, experimental_exports=True)
+        session = DesktopSession(root, structured_preview=reader, select_structured_export=reader.select)
         states, errors = ["waiting"], []
         search_pdf = source.suffix == ".pdf"
         deadline = perf_counter() + 12

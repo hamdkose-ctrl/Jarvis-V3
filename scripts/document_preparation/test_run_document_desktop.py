@@ -73,7 +73,7 @@ class DocumentDesktopEntryTests(TestCase):
                 )
                 def run(_session):
                     options = desktop.call_args.kwargs
-                    self.assertTrue(options.get("experimental_pdf_png"))
+                    self.assertTrue(callable(options["structured_preview"].pdf_raster))
                     self.assertIsNone(options.get("office_pdf_converters"))
                     return options["structured_preview"].pdf_raster(observe_read_candidate(path), 2)
 
@@ -101,7 +101,7 @@ class DocumentDesktopEntryTests(TestCase):
 
                 def run(_session):
                     options = desktop.call_args.kwargs
-                    self.assertTrue(options.get("experimental_image_pdf"))
+                    self.assertTrue(callable(options["structured_preview"].image_pdf))
                     return options["structured_preview"].image_pdf(observe_read_candidate(path))
 
                 desktop.return_value.run.side_effect = run

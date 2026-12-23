@@ -609,11 +609,11 @@ class SelectedFileSessionTests(unittest.TestCase):
                 limits = StructuredLimits(4_000_000, 256, 8192, 65536, 5)
                 return decode_structured(raw, ".xlsx", limits)[0]
 
-            normal = DesktopSession(Mock(), workbook_report_decoder=decode)
+            normal = DesktopSession(Mock())
             self.assertIsNone(normal._observe_document_export(source, sheet="Energy"))
             window = Tk()
             window.withdraw()
-            session = DesktopSession(window, workbook_report_decoder=decode, experimental_exports=True)
+            session = DesktopSession(window, workbook_report_decoder=decode)
             profile = ProfilePaths(root / "profile")
             conversation = Memory(profile).create_conversation(datetime.now(timezone.utc))
             expected = [["Code", "Amount"], ["0012", "-2.5"]]
