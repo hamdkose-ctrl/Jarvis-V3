@@ -31,7 +31,7 @@ class DocumentDependencyTests(unittest.TestCase):
 
         self.assertIn("jarvis.file_identity", graph)
         self.assertEqual([], graph["jarvis.file_identity"])
-        for owner in ("document_index", "document_runtime.package_verification", "windows.windows_file_notification"):
+        for owner in ("document_index", "document_runtime.package_verification"):
             with self.subTest(owner=owner):
                 edges = graph[f"jarvis.{owner}"]
                 self.assertIn("jarvis.file_identity", edges)

@@ -5,8 +5,15 @@ from contextlib import ExitStack, contextmanager
 import sys
 
 from .file_identity import FileObservationError, _validate_name, observe_folder, select_file
-from jarvis.windows.windows_file_notification import _FileId, _Attributes
 
+
+
+class _FileId(C.Structure):
+    _fields_ = [("volume", C.c_ulonglong), ("identifier", C.c_ubyte * 16)]
+
+
+class _Attributes(C.Structure):
+    _fields_ = [("attributes", W.DWORD), ("tag", W.DWORD)]
 
 
 class _UnicodeString(C.Structure):
