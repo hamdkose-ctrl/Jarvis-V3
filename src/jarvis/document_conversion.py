@@ -6,7 +6,8 @@ import json
 from pathlib import Path
 
 from .file_documents import (DocumentRead, FileObservationError, SelectedFile,
-                             SelectedStructuredPreview, TEXT_PREVIEW_MAX_BYTES, read_document, read_selected_bytes)
+                             SelectedStructuredPreview, TEXT_PREVIEW_MAX_BYTES, read_selected_bytes)
+from .structured_documents import read_document
 from .document_report import observe_workbook_cells
 from .image_pdf import IMAGE_INPUT_MAX_BYTES, IMAGE_PDF_MAX_BYTES, IMAGE_SUFFIXES
 from .file_changes import ChangeInput, ContentIdentity, FolderIdentity, prepare_create, select_folder_preview

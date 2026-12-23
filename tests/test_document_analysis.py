@@ -5,7 +5,8 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from jarvis.document_analysis import group_csv, literal_matches
-from jarvis.file_documents import read_documents, select_file
+from jarvis.file_documents import select_file
+from jarvis.structured_documents import read_documents
 from jarvis.document_report import CsvOperation, CsvReportRead, read_csv_report_preview, select_csv_report
 
 

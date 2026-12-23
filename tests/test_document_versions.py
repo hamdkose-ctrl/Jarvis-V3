@@ -5,7 +5,8 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from jarvis.document_versions import coordinate_index
-from jarvis.file_documents import FileObservationError, read_document, select_file
+from jarvis.file_documents import FileObservationError, select_file
+from jarvis.structured_documents import read_document
 
 
 class DocumentCoordinateTests(unittest.TestCase):

@@ -6,7 +6,8 @@ import sys
 import unittest
 
 from jarvis.file_documents import (FileObservationError, ReadFailure, inventory,
-                                   read_document, read_documents, select_file)
+                                   select_file)
+from jarvis.structured_documents import read_document, read_documents
 
 
 class FileDocumentTests(unittest.TestCase):

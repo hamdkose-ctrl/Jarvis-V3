@@ -117,7 +117,7 @@ class ExportDeliveryTests(unittest.TestCase):
     def test_regular_comma_csv_keeps_literal_semicolon_in_header(self):
         source = self.root / "comma.csv"
         source.write_bytes(b"Name;internal,Value\nA,12\nB,13\n")
-        from jarvis.file_documents import read_document
+        from jarvis.structured_documents import read_document
         values = read_document(select_text_preview(source), byte_budget=1024).values
         self.assertEqual([value.text for value in values],
                          ["Name;internal", "Value", "A", "12", "B", "13"])

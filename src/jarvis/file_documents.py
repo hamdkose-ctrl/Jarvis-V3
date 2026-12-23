@@ -11,8 +11,6 @@ from hashlib import sha256
 from itertools import islice
 from pathlib import Path
 from unicodedata import normalize
-import csv
-import io
 import os
 import stat
 import sys
@@ -415,89 +413,3 @@ def read_selected_bytes(selection, *, byte_budget):
     except OSError as exc:
         raise FileObservationError("read_unavailable") from exc
     return raw
-
-
-def _read_csv_rows(text):
-    def records(delimiter):
-        return list(csv.reader(io.StringIO(text, newline=""), delimiter=delimiter, strict=True))
-
-    if ";" not in text:
-        return records(",")
-
-    try:
-        comma = records(",")
-    except csv.Error:
-        comma = None
-    try:
-        semicolon = records(";")
-    except csv.Error:
-        semicolon = None
-
-    semi_nonempty = [row for row in (semicolon or ()) if row]
-    if semi_nonempty and len(semi_nonempty[0]) > 1:
-        width = len(semi_nonempty[0])
-        comma_nonempty = [row for row in (comma or ()) if row]
-        comma_header = comma_nonempty[0] if comma_nonempty else ()
-        if len(semi_nonempty) > 1 and all(len(row) == width for row in semi_nonempty):
-            if len(comma_header) > 1:
-                raise FileObservationError("ambiguous_csv_delimiter")
-            return semicolon
-        if len(comma_header) < 2 or any(len(row) != len(comma_header) for row in comma_nonempty):
-            raise FileObservationError("ambiguous_csv_delimiter")
-
-    if comma is None:
-        raise FileObservationError("unreadable_text")
-    return comma
-
-
-def read_document(selection, *, byte_budget, structured_limits=None):
-    """Read exactly the selected version within a caller-supplied byte budget."""
-    if not isinstance(selection, SelectedFile):
-        raise FileObservationError("selection_required")
-    if type(byte_budget) is not int or byte_budget < 0:
-        raise FileObservationError("invalid_budget")
-    if selection.size > byte_budget:
-        raise FileObservationError("budget_exceeded")
-    suffix = selection.path.suffix.casefold()
-    structured = suffix == ".xlsx" and structured_limits is not None
-    if suffix not in (".txt", ".csv", ".md") and not structured:
-        raise FileObservationError("unsupported_format")
-    raw = read_selected_bytes(selection, byte_budget=byte_budget)
-    if structured:
-        from .structured_documents import decode_structured
-        values, limitations = decode_structured(raw, suffix, structured_limits)
-        return DocumentRead(selection, sha256(raw).hexdigest(), values, limitations)
-    try:
-        text = raw.decode("utf-8-sig", errors="strict")
-        if suffix == ".csv":
-            rows = _read_csv_rows(text)
-            values = tuple(SourceValue(f"record:{row_no}:column:{col_no}", value)
-                           for row_no, row in enumerate(rows, 1)
-                           for col_no, value in enumerate(row or [""], 1))
-        else:
-            values = tuple(SourceValue(f"line:{number}", line)
-                           for number, line in enumerate(text.splitlines(), 1))
-    except (UnicodeError, csv.Error) as exc:
-        raise FileObservationError("unreadable_text") from exc
-    return DocumentRead(selection, sha256(raw).hexdigest(), values)
-
-
-def read_documents(selections, *, byte_budget, structured_limits=None):
-    """Keep source identities and per-file failures; no writes or silent skips."""
-    if type(byte_budget) is not int or byte_budget < 0:
-        raise FileObservationError("invalid_budget")
-    remaining = byte_budget
-    results = []
-    for selection in selections:
-        if not isinstance(selection, SelectedFile):
-            raise FileObservationError("selection_required")
-        if selection.size > remaining:
-            results.append(ReadFailure(selection, "budget_exceeded"))
-            continue
-        # Charge attempted input too, even when a decoder rejects it.
-        remaining -= selection.size
-        try:
-            results.append(read_document(selection, byte_budget=selection.size, structured_limits=structured_limits))
-        except FileObservationError as exc:
-            results.append(ReadFailure(selection, str(exc)))
-    return tuple(results)

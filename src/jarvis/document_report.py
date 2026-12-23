@@ -18,8 +18,9 @@ from .file_changes import (ChangeKind, ChangeObservation, ContentIdentity, FOLDE
                            _selected_folder_inventory, prepare_create, select_folder_preview, word_preview_location)
 from .file_documents import (DocumentIsolationUnavailable, DocumentRead, FileObservationError, LocalStructuredPreview, ReadFailure,
                              SelectedFile, SelectedStructuredPreview, SourceValue, STRUCTURED_PREVIEW_MAX_BYTES,
-                             display_name, local_search_key, read_documents, read_selected_bytes, select_file,
+                             display_name, local_search_key, read_selected_bytes, select_file,
                              select_text_preview, valid_text_preview)
+from .structured_documents import read_documents
 
 
 class CsvOperation(StrEnum):

@@ -4,7 +4,8 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from jarvis.document_analysis import compare_keyed_tables
-from jarvis.file_documents import read_documents, select_file
+from jarvis.file_documents import select_file
+from jarvis.structured_documents import read_documents
 
 
 class KeyedTableTests(unittest.TestCase):

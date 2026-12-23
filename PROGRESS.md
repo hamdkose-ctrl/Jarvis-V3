@@ -10,6 +10,17 @@
 | Kabulü tamamlanan son aşama | 14 — Web, YouTube, araştırma ve analiz (14.1–14.4) |
 | Aktif kabul | 15: Belge pilotu ve temizlik tamamlandı; genel dağıtım ve aşağıdaki işlevler açık. |
 
+## Aktif iş: 15.2 / 15.4 / 15.5 belge ve dosya bağımlılık döngüsü
+
+- Taban: ana dal `6af2f2e`. Amaç: taşınabilir dosya kimliği, Windows tutamaçları, belge çözümleme ve indeks tek mevcut yoldan akacak; dosya yetkileri ve eski sonuçların iptali değişmeyecek.
+- Sıra: içe aktarma döngüsünü testle göster; mevcut kimlik/tutamaç kodunu tek sahipte topla; klasör okuma bağlarını ayır; Windows gerçek dosya/indeks ve tam yerel paketi çalıştır. Ağ, paket doğrulama ve onay kuralları aynı.
+- İlk kanıt: yeni import testi ana tabanda belge indeksi → belge okuma → Windows dosya işlemleri → klasör işlemleri → belge indeksi yolunu göstererek beklenen şekilde başarısız oldu. Otomatik güvenlik denetimi tek seferlik geniş refaktörü durdurdu; üretim değişmedi. Kullanıcı onayı sonrası ilk dar adım, Windows izinleri ve dosya kimliği koduna dokunmadan belge çözümleyicisinin okuyucuya geri bağımlılığını ayırmak; her parça ayrı doğrulanacak.
+- 23 Aralık, kullanıcı onaylı dar adım: CSV/metin/XLSX yorumlama girişleri mevcut `structured_documents` sahibine taşındı. `file_documents` artık çözümleyiciyi çağırmıyor. Dosya kimliği, native erişim, indeks ve paket doğrulama kodu yerinde ve değişmeden kaldı. Yeni katman, kopya uygulama veya geçiş takma adı yok.
+- Statik ölçüm: 378 → 378 bağlantı. `file_documents → structured_documents` kalktı; rapor aynı çözümleyiciyi doğrudan kullanıyor. `structured_documents` döngü grubundan çıktı ve yeni döngü oluşmadı. Önce kırmızı olan hedefli test yeşil. Mevcut okuyucu ve çözümleyicide yerinde kalan tanımlar AST düzeyinde aynı.
+- Kalan Aşama 15 döngüsü: `document_index`, `document_runtime.package_verification`, `file_changes`, `file_documents`, `windows_file_effects`, `windows_file_notification`. Örnek yol: indeks → dosya okuma → Windows dosya işlemi → klasör işlemi → indeks. Tamamlanmadı. Core/zamanlayıcı ve ekran OCR grupları değişmedi.
+- Ev PC, Windows: 115/115 referans; ana paket 867 koştu, 866 geçti, 1 atlandı; belge alt paketi 96 koştu, 93 geçti, 3 atlandı; ses testleri 62/62. Ses yardımcı yolları ilk çağrıda eksikti; mevcut yardımcı yolu eklenince iki import hatası kayboldu, kod değişmedi. Gerçek geçici dosyalarla Windows CSV raporu ve metin dışa aktarmada 3/3 yeniden açma, çakışan hedefi ve kaynakları koruma; elle menü denemesi değil. İş PC, dağıtım paketindeki gerçek yalıtılmış işçi ve canlı OCR kabulü doğrulanmadı.
+- Core, Scheduler, ekran OCR ve klasörleme kapsam dışı. PR, Actions ve ana dala alım yok; kullanıcı onayı beklenir.
+
 ## Mimari düzen: Yazılı oturum
 
 - Ana dalda `b07904d`: `text_session` 822 satırdan 640 satıra indi. Bağlam, yanıt teslimi, model çağrısı ve hedef hazırlığı mevcut ayrı modüllere alındı.
