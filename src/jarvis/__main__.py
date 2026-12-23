@@ -33,11 +33,11 @@ from .datapolicy import contains_secret
 from jarvis.sessions.text_session_context import (
     background_history, pending_deliveries, prepare_turn_context, resolve_turn_reference,
 )
-from jarvis.sessions.text_session_output import announce_session, close_session, publish_reply
+from jarvis.sessions.text_session_output import announce_session, close_session, offer_calculator_recheck, publish_reply
 from jarvis.sessions.text_session_request import decide_session_turn, handle_reflex
 from jarvis.sessions.text_session_goals import prepare_resolved_goal, resolve_turn_goal
 from jarvis.documents.document_session import (
-    present_csv_save, present_document_export, present_document_transfer, present_selected_document,
+    present_csv_save, present_document_export, present_selected_document,
     present_file_move, present_document_draft,
 )
 from .capability import EffectKind, ValueKind
@@ -431,7 +431,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 ticket = desktop.track_document_transfer()
 
                 offer_recheck = partial(
-                    present_document_transfer, desktop=desktop, path=path, text=receipt.observed,
+                    offer_calculator_recheck, desktop=desktop, path=path, text=receipt.observed,
                     save_id=save.step_id, open_id=opening.step_id, ticket=ticket)
 
                 if plans.submit_document(state, request, conversation_id, origin=goal_origin,

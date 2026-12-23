@@ -6,7 +6,6 @@ import re
 
 from jarvis.candidates import CandidateKind
 from jarvis.core import Instruction
-from jarvis.core_goals import GoalLifecycle
 from jarvis.decision import ActionProposal, Argument
 from jarvis.file_changes import ChangeKind, FolderPreviewRead, select_folder_preview
 from jarvis.file_documents import (DOCUMENT_ISOLATION_UNAVAILABLE,
@@ -251,12 +250,3 @@ def present_csv_save(item, *, desktop, worker, publish):
                           success=f"{title} yeni dosyaya kaydedildi ve yeniden açılarak doğrulandı.")
     if receipt is not None and binding.observed is not None:
         desktop.verified_report_output(binding.observed, ticket=item.ticket)
-
-
-def present_document_transfer(final, *, desktop, path, text, save_id, open_id, ticket):
-    """Keep the verified save and existing read-only recheck tied to the same transfer."""
-    saved, opened = final.steps
-    if saved.step_id == save_id and saved.lifecycle is GoalLifecycle.SUCCEEDED:
-        desktop.verified_output(path, text, saved.observed, ticket=ticket)
-        if opened.step_id == open_id and opened.lifecycle is GoalLifecycle.UNKNOWN:
-            desktop.saved_text(path, text, saved.observed, verify_only=True, ticket=ticket)
