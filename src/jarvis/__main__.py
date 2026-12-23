@@ -37,7 +37,7 @@ from jarvis.sessions.text_session_output import announce_session, close_session,
 from jarvis.sessions.text_session_request import decide_session_turn, handle_reflex
 from jarvis.sessions.text_session_goals import prepare_resolved_goal, resolve_turn_goal
 from jarvis.documents.document_session import (
-    present_csv_save, present_document_export, present_selected_document,
+    present_csv_save, present_selected_document,
     present_document_draft,
 )
 from .capability import EffectKind, ValueKind
@@ -51,7 +51,7 @@ from .planning import PlanProposal, PlanStep, StepInput
 from .device_resources import WindowsResourceProbe
 from .scheduler import SchedulerSession
 from .conversation_view import FIND_VISIBLE_TEXT
-from .desktop_session import (DesktopCalculatorRead, DesktopCsvSave, DesktopDocumentExport, DesktopNewText, DesktopSavedNotepad, DesktopDocumentRead,
+from .desktop_session import (DesktopCalculatorRead, DesktopCsvSave, DesktopNewText, DesktopSavedNotepad, DesktopDocumentRead,
                               DesktopTargetControl, DesktopWindowReturn, DesktopDocumentDraft)
 from .windows_device import WindowsDevice
 from .windows_worker import (CALCULATOR_DOCUMENT_SCOPE, FOREGROUND_FORM, FOREGROUND_INVOKE, FOREGROUND_SELECT, FOREGROUND_WRITE,
@@ -503,7 +503,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 captured = type(item) is FinalSpeech and voice_model_dir is not None
                 desktop_control = desktop is not None and type(item) in (
                     DesktopCalculatorRead, DesktopNewText, DesktopSavedNotepad,
-                    DesktopDocumentRead, DesktopCsvSave, DesktopDocumentExport, DesktopTargetControl,
+                    DesktopDocumentRead, DesktopCsvSave, DesktopTargetControl,
                     DesktopWindowReturn, DesktopDocumentDraft)
                 if desktop_control and type(item) is DesktopTargetControl and item.target is None:
                     try:
@@ -578,9 +578,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     continue
                 if desktop_control:
                     record(log, session_id, "request.received", "ok", received, request=request)
-                    if type(item) in (DesktopCsvSave, DesktopDocumentExport):
-                        handler = {DesktopCsvSave: present_csv_save, DesktopDocumentExport: present_document_export}[type(item)]
-                        handler(item, desktop=desktop, worker=worker,
+                    if type(item) is DesktopCsvSave:
+                        present_csv_save(item, desktop=desktop, worker=worker,
                                          publish=lambda request, proposal, catalog, **options:
                                          publish_direct(log, request, proposal, catalog, ui_origin, received, **options))
                         continue

@@ -16,7 +16,7 @@ from jarvis.providers.provider import ModelAccess, ModelClass, ModelRoute, Provi
 from jarvis.document_report import CsvReportRead, SelectedWorkbookSearch, WorkbookReportInput
 from jarvis.request import ContextReference
 from jarvis.windows_worker import (READ_CSV_REPORT, READ_FOLDER_INVENTORY, READ_SELECTED_TEXT,
-                             SAVE_CSV_REPORT, SAVE_DOCUMENT_EXPORT,
+                             SAVE_CSV_REPORT,
                              SEARCH_FOLDER_CONTENT)
 
 
@@ -195,15 +195,6 @@ def present_selected_document(item, *, desktop, worker, scope, report,
 
 
 
-def present_document_export(item, *, desktop, worker, publish):
-    request, binding = item.request, item.binding
-    proposal = ActionProposal(SAVE_DOCUMENT_EXPORT, (Argument("path", str(binding.path)),))
-    with worker.bind_document_input(request, None, None, request.request_id, binding):
-        receipt = publish(request, proposal, worker.typed_catalog, speak=False,
-                          can_apply=desktop.local_effect_allowed,
-                          success="Yeni dosya kaydedildi ve yeniden okunarak doğrulandı.")
-    if receipt is not None and binding.observed is not None:
-        desktop.verified_document_export(binding.observed, ticket=item.ticket)
 
 
 def present_csv_save(item, *, desktop, worker, publish):
