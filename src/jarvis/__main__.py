@@ -70,7 +70,7 @@ from .request import ContextReference, RequestOrigin, RequestSource, UIInput
 from .voice_input import (
     FinalSpeech, VoiceInputError, microphone_finals, request_from_final,
 )
-from .voice_output import VoiceOutput
+from jarvis.voice.voice_output import VoiceOutput
 from .runtime import Correlation, EventStatus, GoalLifecycle, RuntimeEvent, RuntimeProblem
 
 

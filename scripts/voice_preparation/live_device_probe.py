@@ -12,7 +12,7 @@ from importlib.metadata import version
 from pathlib import Path
 from threading import Event, Thread
 from jarvis.voice_input import RATE, capture
-from jarvis.voice_output import chunks_pcm, play
+from jarvis.voice.voice_output import chunks_pcm, play
 from voice_probe import words, edits, percentile, model_fingerprint
 
 def summarize_live(rows):

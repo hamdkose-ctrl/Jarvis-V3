@@ -29,7 +29,13 @@
 - Bağımlılık denetimi (gecikmeli importlar dahil): belge döngüsü 3 → 0, bağlantılar 401 → 404. Regresyon testi üç modülde değişiklik öncesi kırmızı, sonrası yeşil. Taşınan tanımlar ve kalan native etki kodu AST düzeyinde aynı; taşınan tanımlarda sahipsiz tanım veya kopya gövde bulunmadı. Core/Scheduler ve ekran OCR döngüleri olduğu gibi kaldı.
 - Ev PC, Windows, gerçek geçici dosyalar (otomatik): yetki kapısı ve hedef çakışması kaynağı/çıktıyı korudu; Windows paylaşım kilidi varken seçili okuma reddedildi, kilit kalkınca aynı seçim okundu. Aynı adla değiştirilen dosya ve klasör eski seçimle reddedildi. Gerçek XLSX + mevcut SQLite indeksinde hücre B4 bulundu; aynı adla yenilenen dosyanın eski sonucu elendi, yeni hücre değeri bulundu.
 - Bu adayda genel testler: ana 866/867, belge 95/96, ses 62/62; toplam 1.023 geçti, 2 beklenen atlama, hata yok. İmzalı OpenJS Node 26.13.1 ile güvenlik 5/5, bağımlılık testi geçti. Windows dışı iki atlamanın gerekçesi yukarıda. İş PC, dağıtılmış okuyucu ve canlı OCR bu adayda doğrulanmadı. Ana dal ve klasörleme için onay bekleniyor.
-- Core, Scheduler, ekran OCR ve klasörleme kapsam dışı. PR, Actions ve ana dala alım yok; kullanıcı onayı beklenir.
+- 23 Aralık 20:12 TSİ: d666b5c kullanıcı onayıyla ana dala ileri sarıldı. PR açılmadı, Actions koşusu yok.
+
+## Klasörleme (yerel inceleme dalı)
+- DAYANAK: ARCHITECTURE tek sorumluluk ve tek yetki akışı; ROADMAP ilgili aşamaları ve araştırma notları, yeni yürütücü/indeks/ara katman gerektirmiyor.
+- SIRA: ses çıkışı → model bağlantıları → web/araştırma → hafıza/bağlam → belge → oturum yardımcıları → Windows dosya işlemleri → salt okunur hesap/analiz. Her grubun dosya yolu, çağıran importları ve gerekiyorsa mevcut paket listesi aynı commit'te; iş mantığı ve Brain istemi değişmez.
+- SINIR: dört büyük dosya, kayıtlı Core/zamanlayıcı ve ekran OCR döngüleri ile bu dosyaların doğrudan import ettiği kök modüller yerinde kalacak. document_runtime, giriş, ortak kimlik/izin/ağ ve profil sözleşmeleri korunacak. Uyumluluk alias'ı yok.
+- KANIT: her grupta import/AST ve döngü karşılaştırması, odak testleri ve ayrı commit. Sonunda imzalı Node ile tam Windows testleri, gerçek geçici dosya ve temiz yerel paket denemesi. Yeni dal ana dala alınmayacak; PR ve Actions yok.
 
 ## Mimari düzen: Yazılı oturum
 

@@ -5,7 +5,7 @@ from threading import Event, Thread
 from types import SimpleNamespace
 from jarvis.voice_input import BLOCK, capture, pcm_to_float
 from live_device_probe import play, model_fingerprint, summarize_live
-from jarvis.voice_output import PlaybackBuffer
+from jarvis.voice.voice_output import PlaybackBuffer
 
 
 class FakeRecognizer:
@@ -136,7 +136,7 @@ class DeviceTests(unittest.TestCase):
         self.assertTrue(report['producer_stopped'])
 
     def test_muted_output_skips_device_and_unmute_plays_a_new_response(self):
-        from jarvis.voice_output import SEDA_VOICE_ID
+        from jarvis.voice.voice_output import SEDA_VOICE_ID
         sd = FakeSD()
         buf = PlaybackBuffer(SEDA_VOICE_ID, 8000)
         buf.set_muted(True)
@@ -156,7 +156,7 @@ class DeviceTests(unittest.TestCase):
 
     def test_session_mute_stops_current_voice_and_only_new_output_resumes(self):
         from unittest.mock import patch
-        from jarvis.voice_output import VoiceOutput
+        from jarvis.voice.voice_output import VoiceOutput
         started = Event()
         stopped = Event()
         errors = []
@@ -174,8 +174,8 @@ class DeviceTests(unittest.TestCase):
 
         session = VoiceOutput(None, SimpleNamespace(sample_rate=8000), 0,
                               on_error=lambda: errors.append(True))
-        with patch("jarvis.voice_output.play", side_effect=played), \
-                patch("jarvis.voice_output.chunks_pcm", side_effect=lambda voice, text: iter([text])):
+        with patch("jarvis.voice.voice_output.play", side_effect=played), \
+                patch("jarvis.voice.voice_output.chunks_pcm", side_effect=lambda voice, text: iter([text])):
             try:
                 session.speak("first")
                 self.assertTrue(started.wait(1))
@@ -206,7 +206,7 @@ class DeviceTests(unittest.TestCase):
 
     def test_session_distinguishes_preparation_and_driver_drain(self):
         from unittest.mock import patch
-        from jarvis.voice_output import VoiceOutput
+        from jarvis.voice.voice_output import VoiceOutput
 
         preparing, start_device, draining = Event(), Event(), Event()
 
@@ -223,7 +223,7 @@ class DeviceTests(unittest.TestCase):
 
         session = VoiceOutput(None, SimpleNamespace(sample_rate=8000), 0,
                               on_error=lambda: self.fail("unexpected voice error"))
-        with patch("jarvis.voice_output.play", side_effect=playback):
+        with patch("jarvis.voice.voice_output.play", side_effect=playback):
             session.speak("test")
             try:
                 self.assertTrue(preparing.wait(1))
@@ -240,7 +240,7 @@ class DeviceTests(unittest.TestCase):
 
     def test_session_stop_aborts_active_speech(self):
         from unittest.mock import patch
-        from jarvis.voice_output import VoiceOutput
+        from jarvis.voice.voice_output import VoiceOutput
         delivering = Event()
         sd = FakeSD(on_buffer=lambda _: delivering.set())
         completed = Event()
@@ -254,8 +254,8 @@ class DeviceTests(unittest.TestCase):
 
         session = VoiceOutput(sd, SimpleNamespace(sample_rate=8000), 1,
                               on_error=lambda: self.fail("unexpected voice error"))
-        with patch("jarvis.voice_output.play", side_effect=tracked), \
-                patch("jarvis.voice_output.chunks_pcm", return_value=iter([bytes(320)]*300)):
+        with patch("jarvis.voice.voice_output.play", side_effect=tracked), \
+                patch("jarvis.voice.voice_output.chunks_pcm", return_value=iter([bytes(320)]*300)):
             session.speak("test")
             try:
                 self.assertTrue(delivering.wait(2))
