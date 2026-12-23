@@ -1,16 +1,25 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
 
-**Güncelleme:** 23 Aralık 2026 · Aşama 15 belge pilotu ana dalda: #73 OCR, #74 dönüşüm ve standart paket hazırlığı. 14.5, Aşama 17’ye devredildi.
+**Güncelleme:** 23 Aralık 2026. Aşama 15 belge pilotu ve temizlik ana dalda. Tam ürün kabulü açık.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
 | Alan | Değer |
 |---|---|
 | Kabulü tamamlanan son aşama | 14 — Web, YouTube, araştırma ve analiz (14.1–14.4) |
-| Aktif kabul | 15 — Dosya ve belge pilotu ana dalda; genel dağıtım ve açık özellik kabulü ayrı. |
+| Aktif kabul | 15: Belge pilotu ve temizlik tamamlandı; genel dağıtım ve aşağıdaki işlevler açık. |
 
-## Aktif kart — 15 Dosya ve belge uzmanı (23 Aralık 2026, ana dal pilotu)
+## Aşama 15: Dosya ve belge işleri (23 Aralık 2026)
+
+**Bitti:** Ev ve iş PC’de Windows Sandbox açmadan tek korumalı belge yolu çalışıyor. PDF’de sayfa aralığı dökümü, klasör ve bölüm araması, seçilen konunun sayfa kaynaklı özeti, sürüm karşılaştırması, OCR ve denenen dönüşümler geçti. Belge kodu artık ZIP’ten yüklenmiyor. Eski okuyucu ve deneme aracı kaldırıldı; Excel işçisi uygulama kaynağına taşındı, üç deneysel ayar kaldırıldı. Dosya doğrulaması, ağ yalıtımı ve işlem sınırları korundu. Prototipler, profiller ve kullanıcı verileri silinmedi.
+
+**Kanıt:** Altı temizlik kaydı 7205517 ile ana dalda. Son adayda iki PC’de 17/17 otomatik menü işlemi, ev PC’de 861 yerel ürün testi geçti (1 atlama). 200 sayfalık OCR ve Durdur testi iki PC’de e0c8897 sürümünde geçti; son temizlikte uzun test tekrarlanmadı. PR ve Actions kullanılmadı.
+
+**Açık:** Konu girmeden güvenilir genel PDF özeti, serbest Türkçe soruda İngilizce teknik maddeyi ilk sırada bulma, teknik çeviri ve genel paket dağıtımı/kabulü. Dar pencerede sağdaki düğmelerin kesilmesi ayrı arayüz işi. Taranmış PDF’den OCR ile özet ve kalıcı OCR arama kaydı kapsam dışı; normal OCR duruyor.
+
+### Aşama 15 geçmiş kayıtları (güncel durum yukarıda)
+
 
 - **23 Aralık, ZIP'ten kod yüklemeyi bırakma (ana dal `e0c8897`):** Her iki PC'nin normal menüsünde 17/17 otomatik test; iki cihazda 200/200 taranmış sayfa, 200. sayfada eşleşme ve ayrı Durdur testi. Dosya doğrulaması, ağ yalıtımı ve işlem sınırları korunuyor. Python'un kendi standart kütüphane ZIP'i bu değişikliğin kapsamı dışında.
 - **Kalan temizlik (inceleme dalı):** Eski PDF/Word deneme okuyucusu ve yalnız ona özel deney testleri ayrıldı ve kaldırıldı; gerçek Excel işçisi uygulama kaynağına taşındı. Üç deneysel bayrak yerine kurulu yetenekler kullanılıyor. Ürün dosya adları sorumluluklarına göre düzenlendi; korumalar değişmedi.
