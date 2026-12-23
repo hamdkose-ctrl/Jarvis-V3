@@ -1,16 +1,22 @@
 # JARVIS — Canlı ilerleme ve ajan devir kaydı
 
 
-**Güncelleme:** 18 Aralık 2026 · Aşama 13 (#52) ve Aşama 14’ün 14.1–14.4 kapsamı (#53) ana dalda. 14.5, Aşama 17’ye devredildi.
+**Güncelleme:** 23 Aralık 2026 · Aşama 15 belge pilotu ana dalda: #73 OCR, #74 dönüşüm ve standart paket hazırlığı. 14.5, Aşama 17’ye devredildi.
 **Depo:** `hamdkose-ctrl/Jarvis-V3` — gizli, ID 1490690572.
 **Yetki:** AGENTS.md çalışma usulü; ARCHITECTURE.md mimari; ROADMAP.md tek sıra. Bu belge canlı kayıt, runtime hafızası değildir.
 
 | Alan | Değer |
 |---|---|
 | Kabulü tamamlanan son aşama | 14 — Web, YouTube, araştırma ve analiz (14.1–14.4) |
-| Sıradaki entegrasyon | 15 — Dosya ve belge uzmanı; üretim kabulü henüz yok. |
+| Aktif kabul | 15 — Dosya ve belge pilotu ana dalda; genel dağıtım ve açık özellik kabulü ayrı. |
 
-## Aktif kart — 15 Dosya ve belge uzmanı (20 Aralık 2026, yerel aday)
+## Aktif kart — 15 Dosya ve belge uzmanı (23 Aralık 2026, ana dal pilotu)
+
+- **Birleşti:** Windows 10 OCR #73 (`0d6932f`), sekiz dönüşüm ve standart paket #74 (`189048c`). #74 kesin aday `564e356` doğrulaması: [Windows CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/51266407282) 860 ana test ve 22 paket/menü testi başarılı, 1 beklenen atlama, hata yok. İş PC’deki korumalı menü testinde aynı temiz profille sekiz dönüşüm; 200 Word sayfası ve 3.200 Excel satırı gerçek PDF çıktısında tekrar doğrulandı. #73 ile 200 sayfalık taramada son sayfadaki eşleşme bulundu ve ayrı iptal denemesi geçti.
+- **Günlük kullanım kabulü (Windows 10 iş PC, Chrome; temiz profil, Sandbox yok):** [UFGS Joint Sealants](https://www.wbdg.org/FFC/DOD/UFGS/UFGS%2007%2092%2000.pdf) içinde `adhesion test` özgün sayfa 14’te bulundu ve bağımsız PDF okuyucuyla eşleşti. [USGS CSV](https://earthquake.usgs.gov/earthquakes/feed/v1.0/csv.php) gerçek verisinden ayrılan iki dosyada 20 kayıt: rapor sonucu ve iki kaynak SHA özeti bağımsız hesapla aynı; kayıt ve Son çıktıyı oku geçti. Salt test kopyası taşındı; çakışan hedef değişmedi, boş hedefte taşıma ve geri alma geçti. Asıl dosyalar değişmedi, model çağrısı yok. Dosya ve raporlar yalnız geçici kabul verisidir.
+- **Paket ve açık sınırlar:** Standart, çevrimdışı seçmeli kurulum gerçek bileşenlerle temiz profile kuruldu. Office motorunun altı dosyası kullanıcı tarafından sağlanan sabit eşleşen yerel paketten alınır; motor olmadan o iki dönüşüm açılmaz, diğer işler sürer. Motorun tam kaynak eşlemesi ve üçüncü taraf bildirimleri doğrulanmadığı için ikili dosyalar yeniden dağıtılmadı. Windows 10 cihaz kanıtı Chrome içindir; diğer cihaz/Edge ve genel dağıtım gösterilmedi. Serbest Türkçe soruda doğru teknik maddenin ilk sıraya gelmesi, tam belge özeti, teknik çeviri ve Sandbox’sız kalıcı OCR indeksi için kabul verilmedi. Otomatik klasör işi 17’de kalır.
+
+### Yapım ve deneme geçmişi
 
 - 23 Aralik: Resmi motor baytlariyla standart paket denemesi Windows Git CRLF ayarinda kopru pinini tutturamadi. Paketleyici yalniz archive komutunda sabit LF politikasi kullaniyor; kullanici Git ayarlari ve koruma degismedi. Gercek alti motor dosyasi ve sabit xlsx/guest girdileriyle standart paket uretildi ve temiz gecici profile kuruldu. Kopru 7b5f4655 ve tum motor dosyalari is PC kabulundeki kimliklerle ayni. CRLF regresyonu dahil 22 hedefli test gecti; genel dagitim ve merge yok.
 - 23 Aralik: #74 denetimi sonrasi standart hazir paket komutuna istege bagli --office-wasm eklendi. Saglam motor alti sabit dosya olarak eklenir, eksik/degisik motor kurulum kaynagi yayinlanmadan reddedilir; motorsuz paket diger araclari korur. Windows CI birlesik rapora ek olarak paket, motor ve menu yasalari icin 21 testi acik adimda calistirir. 21 yerel test gecti; calisan kopru baytlari degismedi. Bu aday genel motor dagitimi degil; merge yok.

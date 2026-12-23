@@ -431,7 +431,7 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. 21.6 deney hedefleri: konuşma bit
 
 ### 15 — Dosya ve belge uzmanı
 
-**Durum:** YEREL ADAY — üretim kabulü tamamlanmadı
+**Durum:** PİLOT ANA DALDA — gerçek cihaz ve günlük dosya akışı doğrulandı; genel dağıtım ve açık özellik kabulü tamamlanmadı
 **Bağımlılık:** 11,13–14  
 **Kazanım:** Gerçek belge ve dosya çalışanı.
 
@@ -445,7 +445,7 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. 21.6 deney hedefleri: konuşma bit
 
 **Gerçek kabul:** PDF sayfası/Excel hücresi kaynaklı sonuç; birden çok dosyadan doğru rapor, gerçek dosya tekrar açılır. Değişen seçim/çakışma/geri alma; izinsiz kaynak ezme yok.
 
-**Kanıt / SHA:** Yerel Windows doğrulayıcısı, açık çevrimdışı paket önbelleğiyle `13390b3` üzerinde 8/8 aşama, 801 başarılı test, 1 beklenen atlama ve 0 hata verdi. GitHub CI ve günlük cihaz kabulü yok. Alt özellikler ve engeller PROGRESS.md’de.
+**Kanıt / SHA:** [#73](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/73) OCR ve [#74](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/74) Windows 10 dönüşümleri ana dalda (`189048c`). [Son CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/51266407282): 860 ana test, 22 paket/menü testi, 1 beklenen atlama. İş PC’sinde aynı temiz profilde sekiz dönüşüm; ayrı günlük kullanım oturumunda gerçek PDF sayfa kanıtı, iki CSV’den rapor ve yeniden açma, çakışmada hedefi koruma ve taşıma/geri alma doğrulandı. Açık kapsam ve ayrıntılar PROGRESS.md’de.
 
 ### 16 — İletişim ve günlük uzmanı
 
