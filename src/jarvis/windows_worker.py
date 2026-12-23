@@ -314,7 +314,6 @@ class WindowsWorker:
         c for c in _CAPABILITIES if c.capability_id not in _TYPED_ONLY
         or c.capability_id in (SAVE_NEW_TEXT, OPEN_SAVED_NOTEPAD)))
     typed_catalog = _catalog(_CAPABILITIES)
-    attached_text_catalog = _catalog(tuple(c for c in _CAPABILITIES if c.capability_id == READ_SELECTED_TEXT))
 
     def __init__(self, device: WindowsDevice):
         self.device = device

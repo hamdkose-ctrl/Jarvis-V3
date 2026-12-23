@@ -352,8 +352,6 @@ class ConversationView:
                  list_selected_folder: Callable[[str], bool] | None = None,
                  open_saved_notepad: Callable[[], bool] | None = None,
                  preview_last_output: Callable[[], bool] | None = None,
-                 attach_text_file: Callable[[str], bool] | None = None,
-                 clear_text_attachment: Callable[[], None] | None = None,
                  inspect_target: Callable[[str], bool] | None = None,
                  confirm_target: Callable[[], bool] | None = None,
                  cancel_target: Callable[[], None] | None = None,
@@ -373,7 +371,7 @@ class ConversationView:
         controls = self._build_conversation(parent, return_to_notepad, open_saved_notepad, save_new_text)
         documents = None
         if (read_selected_file is not None or read_pdf_text_range is not None or list_selected_folder is not None
-                or preview_last_output is not None or attach_text_file is not None or csv_report is not None
+                or preview_last_output is not None or csv_report is not None
                 or csv_save is not None or select_rename_file is not None
                 or csv_compare is not None or csv_combine is not None or workbook_compare is not None
                 or compare_revisions is not None or search_pdf_passages is not None
@@ -395,8 +393,7 @@ class ConversationView:
         self._build_report_save(documents, csv_save)
         self._build_relocation(documents, select_rename_file, rename_selected_file, select_move_file,
                                select_move_destination, move_selected_file, undo_move, quarantine_selected_file)
-        self._build_local_sources(documents, preview_last_output, attach_text_file, clear_text_attachment,
-                                  watch_selected_folder)
+        self._build_local_sources(documents, preview_last_output, watch_selected_folder)
         search_inventory = self._build_folder_inventory(documents, list_selected_folder)
         self._build_folder_search(search_inventory, search_folder_content, folder_pdf_search, folder_word_search,
                                   folder_pdf_index, draft_text_query, search_pdf_passages)
@@ -1028,8 +1025,7 @@ class ConversationView:
             self.undo_move = ttk.Button(relocation, text="Son dosya işlemini geri al", command=undo_move, state="disabled")
             self.undo_move.pack(side="left")
 
-    def _build_local_sources(self, documents, preview_last_output, attach_text_file, clear_text_attachment,
-                             watch_selected_folder):
+    def _build_local_sources(self, documents, preview_last_output, watch_selected_folder):
         from tkinter import ttk
 
         self.last_output = None
@@ -1038,25 +1034,6 @@ class ConversationView:
             self.last_output = ttk.Button(documents, text="Son çıktıyı oku", command=preview_last_output)
             self.last_output.pack(side="left", padx=(0, 6))
             self.last_output.state(["disabled"])
-        self.attachment = None
-        self._has_text_attachment = False
-        if attach_text_file is not None and clear_text_attachment is not None:
-            from tkinter import filedialog
-
-            def toggle_attachment():
-                if self._has_text_attachment:
-                    clear_text_attachment()
-                    return
-                path = filedialog.askopenfilename(
-                    parent=self.frame, title="Sonraki yazılı isteğe yerel metin ekle",
-                    filetypes=[("Metin dosyaları", "*.txt *.md *.csv")],
-                )
-                if path:
-                    attach_text_file(path)
-
-            self.attachment = ttk.Button(documents, text="İsteğe metin ekle", command=toggle_attachment,
-                                         state="disabled")
-            self.attachment.pack(side="left", padx=(0, 6))
         self.watch_folder = None
         if watch_selected_folder is not None:
             from tkinter import filedialog
@@ -1242,11 +1219,6 @@ class ConversationView:
             enabled = available and snap is not None and request_available(snap)
             self.saved_notepad.state(['!disabled'] if enabled else ['disabled'])
 
-    def offer_text_attachment(self, attached):
-        self._has_text_attachment = attached
-        if self.attachment is not None:
-            self.attachment.configure(text="Eki kaldır" if attached else "İsteğe metin ekle")
-
     def offer_csv_save(self, available):
         self._csv_save_available = bool(available)
         if self.csv_save is not None:
@@ -1402,8 +1374,6 @@ class ConversationView:
             self.workbook_compare.state(availability)
         if self.csv_save is not None:
             self.csv_save.state(availability if self._csv_save_available else ["disabled"])
-        if self.attachment is not None:
-            self.attachment.state(availability)
         if self.last_output is not None:
             self.last_output.state(availability if self._last_output_available else ["disabled"])
         if self.watch_folder is not None:

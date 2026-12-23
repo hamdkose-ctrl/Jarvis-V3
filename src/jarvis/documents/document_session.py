@@ -4,11 +4,10 @@ from asyncio import run
 from dataclasses import replace
 import re
 
-from jarvis.candidates import Candidate, CandidateKind, CandidateSnapshot
-from jarvis.recall.context import ConversationContext
+from jarvis.candidates import CandidateKind
 from jarvis.core import Instruction
 from jarvis.core_goals import GoalLifecycle
-from jarvis.decision import ActionProposal, Argument, DecisionKind, GoalRelation, TaskShape
+from jarvis.decision import ActionProposal, Argument
 from jarvis.file_changes import ChangeKind, FolderPreviewRead, select_folder_preview
 from jarvis.file_documents import (DOCUMENT_ISOLATION_UNAVAILABLE,
                              SelectedStructuredPreview, SelectedSummaryPreview, display_name)
@@ -21,14 +20,6 @@ from jarvis.request import ContextReference
 from jarvis.windows_worker import (READ_CSV_REPORT, READ_FOLDER_INVENTORY, READ_SELECTED_TEXT,
                              MOVE_SELECTED_FILE, QUARANTINE_SELECTED_FILE, RESTORE_SELECTED_MOVE, RENAME_SELECTED_FILE, SAVE_CSV_REPORT, SAVE_DOCUMENT_EXPORT,
                              SEARCH_FOLDER_CONTENT, WATCH_SELECTED_FOLDER)
-
-
-def attached_text_context(conversation_id, request):
-    """Expose one opaque selection, without file details, history, or goal cards."""
-    attachment = Candidate(CandidateKind.SELECTED_FILE, request.request_id, "selected document",
-                           "explicit_local_attachment")
-    observed = CandidateSnapshot(request.owner_id, request.profile_id, request.created_at, (attachment,))
-    return ConversationContext(conversation_id, request, (), (), candidates=observed)
 
 
 def _read_preview(request, selection, ref, scope, worker, report, decision, catalog, *, instruction=None):
@@ -260,24 +251,6 @@ def present_csv_save(item, *, desktop, worker, publish):
                           success=f"{title} yeni dosyaya kaydedildi ve yeniden açılarak doğrulandı.")
     if receipt is not None and binding.observed is not None:
         desktop.verified_report_output(binding.observed, ticket=item.ticket)
-
-
-def present_attached_text(item, decision, context, *, desktop, worker, scope, report, status):
-    """Accept only the exact read of the user-selected text; Core still authorizes it."""
-    ref, = context.candidates.references()
-    request = item.request
-    proposal = ActionProposal(READ_SELECTED_TEXT, (Argument("selection", ref),))
-    if (decision.kind is not DecisionKind.TASK or decision.relation is not GoalRelation.NEW
-            or decision.task_shape is not TaskShape.DIRECT or decision.action != proposal
-            or decision.references != (ref,) or decision.missing_fields
-            or decision.plan_seed is not None or decision.local_effect is not None):
-        status("Ekli dosya a\u00e7\u0131lmad\u0131. Yerel \u00f6nizleme istiyorsan dosyay\u0131 tekrar ekleyip belirt.")
-        return
-    if not desktop.local_effect_allowed():
-        return
-    receipt, _ = _read_preview(request, item.selection, ref, scope, worker, report,
-                            decision, worker.attached_text_catalog, instruction=Instruction(request, proposal))
-    desktop.selected_file_result(None if receipt is None else receipt.observed)
 
 
 def present_document_transfer(final, *, desktop, path, text, save_id, open_id, ticket):

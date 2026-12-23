@@ -100,12 +100,6 @@ class DesktopDocumentExport:
 
 
 @dataclass(frozen=True)
-class DesktopAttachedText:
-    request: Request
-    selection: SelectedFile = field(repr=False)
-
-
-@dataclass(frozen=True)
 class DesktopTargetControl:
     request: Request
     source_window: int
@@ -165,7 +159,6 @@ class DesktopSession:
         self._document_ticket = None
         self._folder_ticket = None
         self._folder_entries = ()
-        self._pending_file_attachment = None
         self._target_stop = self._target_choice = None
         self._chat_target_request = None
         self._voice_origin = self._text_origin = None
@@ -227,30 +220,8 @@ class DesktopSession:
         self._chat_target_request = request.request_id
         self._status = ""
         self._busy = True
-        attached = self._pending_file_attachment
-        self._clear_text_attachment()
-        self._requests.put(request if attached is None else DesktopAttachedText(request, attached))
+        self._requests.put(request)
         return True
-
-    def _attach_text_file(self, path):
-        if not path or self._closed.is_set() or self._busy or self._capture_stop is not None:
-            return False
-        self._clear_text_attachment()
-        try:
-            selected = select_text_preview(path)
-        except FileObservationError:
-            self.notice("Eklenecek metin dosyası doğrulanamadı.")
-            return False
-        self._pending_file_attachment = selected
-        if self.view is not None:
-            self.view.offer_text_attachment(True)
-        return True
-
-    def _clear_text_attachment(self):
-        if self._pending_file_attachment is not None:
-            self._pending_file_attachment = None
-            if self.view is not None:
-                self.view.offer_text_attachment(False)
 
     def _submit_control(self, capability, build_input):
         if self._closed.is_set() or self._busy or self._capture_stop is not None:
@@ -938,7 +909,6 @@ class DesktopSession:
                                           reader.pdf_full_search is not None and '.pdf' in suffixes else None),
                 stop_full_pdf_search=self._stop_pdf_full_search,
                 open_saved_notepad=self._open_saved_notepad, preview_last_output=self._preview_last_output,
-                attach_text_file=self._attach_text_file, clear_text_attachment=self._clear_text_attachment,
                 inspect_target=self._inspect_target, confirm_target=self._confirm_target,
                 cancel_target=self._cancel_target, csv_report=self._submit_csv_report,
                 csv_save=self._submit_csv_save, csv_compare=self._submit_csv_comparison,

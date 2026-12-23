@@ -37,7 +37,7 @@ from jarvis.sessions.text_session_output import announce_session, close_session,
 from jarvis.sessions.text_session_request import decide_session_turn, handle_reflex
 from jarvis.sessions.text_session_goals import prepare_resolved_goal, resolve_turn_goal
 from jarvis.documents.document_session import (
-    present_attached_text, present_csv_save, present_document_export, present_document_transfer, present_selected_document,
+    present_csv_save, present_document_export, present_document_transfer, present_selected_document,
     present_file_move, present_document_draft,
 )
 from .capability import EffectKind, ValueKind
@@ -51,7 +51,7 @@ from .planning import PlanProposal, PlanStep, StepInput
 from .device_resources import WindowsResourceProbe
 from .scheduler import SchedulerSession
 from .conversation_view import FIND_VISIBLE_TEXT
-from .desktop_session import (DesktopAttachedText, DesktopCalculatorRead, DesktopCsvSave, DesktopDocumentExport, DesktopNewText, DesktopSavedNotepad, DesktopDocumentRead,
+from .desktop_session import (DesktopCalculatorRead, DesktopCsvSave, DesktopDocumentExport, DesktopNewText, DesktopSavedNotepad, DesktopDocumentRead,
                               DesktopFileMove, DesktopTargetControl, DesktopWindowReturn, DesktopDocumentDraft)
 from .windows_device import WindowsDevice
 from .windows_worker import (CALCULATOR_DOCUMENT_SCOPE, FOREGROUND_FORM, FOREGROUND_INVOKE, FOREGROUND_SELECT, FOREGROUND_WRITE,
@@ -500,7 +500,6 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
             del pending_results
             for item in requests:
                 received = perf_counter()
-                attached = desktop is not None and type(item) is DesktopAttachedText
                 captured = type(item) is FinalSpeech and voice_model_dir is not None
                 desktop_control = desktop is not None and type(item) in (
                     DesktopCalculatorRead, DesktopNewText, DesktopSavedNotepad,
@@ -566,7 +565,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     if not item.verify_stop.is_set():
                         desktop.request_status(status)
                     continue
-                request = (item.request if desktop_control or attached else
+                request = (item.request if desktop_control else
                            request_from_final(item, voice_origin) if captured else item)
                 request_origin = (ui_origin if desktop_control else
                                   voice_origin if request.source is RequestSource.VOICE else text_origin)
@@ -648,14 +647,14 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         desktop.saved_text(item.path, item.text, verified.observed)
                     continue
                 if handle_reflex(
-                        request, attached=attached, log=log, session_id=session_id, received=received,
+                        request, log=log, session_id=session_id, received=received,
                         catalog=catalog, request_origin=request_origin, output=output, desktop=desktop,
                         match=propose_reflex, now=perf_counter, record=record, publish=publish,
                         publish_direct=publish_direct):
                     continue
                 recorded = None
                 context, goal_origin, goal_store_failed, goal_observation = prepare_turn_context(
-                    memory, goal_core, conversation_id, request, request_origin, route=route, attached=attached,
+                    memory, goal_core, conversation_id, request, request_origin, route=route,
                     allow_remote_recall=allow_remote_recall, allow_alternative=allow_alternative)
                 request = context.request
                 # Windows writes remain on the local text surface for this release.
@@ -666,23 +665,18 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 if route is None:
                     request_status(f"İstek alındı ({request.request_id}); henüz işlenemiyor.")
                     continue
-                brain_catalog = (worker.attached_text_catalog if attached else
-                                 desktop_brain_catalog if desktop_brain_catalog is not None
+                brain_catalog = (desktop_brain_catalog if desktop_brain_catalog is not None
                                  and request.source is RequestSource.TEXT else catalog)
                 level_experiment = (ingress is not None and allow_direct_model
                                     and (route.provider_id, route.model_id) == _WINDOWS_DIRECT_ENGINE)
                 decided, turn = decide_session_turn(
-                    brain_decide, hub, profile, context, brain_catalog, route=route, attached=attached,
+                    brain_decide, hub, profile, context, brain_catalog, route=route,
                     allow_alternative=allow_alternative, allow_remote_recall=allow_remote_recall,
                     level_experiment=level_experiment, memory=memory, conversation_id=conversation_id,
                     request=request, local_only=local_only, on_event=lambda event: write_event(log, event),
                     record=record, log=log, session_id=session_id, received=received, request_status=request_status)
                 if decided:
                     decision = turn.decision
-                    if attached:
-                        present_attached_text(item, decision, context, desktop=desktop, worker=worker, scope=scope,
-                                              report=partial(report_selected_read, received), status=request_status)
-                        continue
                     document_seed = ActionProposal(
                         READ_CALCULATOR_RESULT, (Argument("scope", CALCULATOR_DOCUMENT_SCOPE),))
                     calculator_document = decision.plan_seed is not None
