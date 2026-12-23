@@ -382,200 +382,12 @@ class ConversationView:
         self._build_workbook_search(documents, search_workbooks, draft_workbook_search)
         self._build_pdf_search(documents, read_selected_file, search_pdf_passages, search_selected_pdf,
                                full_search_selected_pdf, stop_full_pdf_search)
-        self.csv_report = self.csv_compare = self.csv_combine = self.workbook_compare = None
-        if any(handler is not None for handler in (csv_report, csv_compare, csv_combine, workbook_compare)):
-            from tkinter import filedialog, simpledialog
-
-            def report_button(title, submit, prompts=(), *, extension="csv"):
-                def choose():
-                    label = extension.upper()
-                    paths = filedialog.askopenfilenames(parent=self.frame, title=f"2-8 {label} dosyası seç",
-                                                        filetypes=[(label, "*." + extension)])
-                    if not paths:
-                        return
-                    values = []
-                    for prompt in prompts:
-                        value = simpledialog.askstring(title, prompt, parent=self.frame)
-                        if value is None:
-                            return
-                        values.append(value)
-                    submit(tuple(paths), *values)
-
-                button = ttk.Button(documents, text=title, command=choose, state="disabled")
-                button.pack(side="left", padx=(0, 6))
-                return button
-
-            if csv_report is not None:
-                self.csv_report = report_button("CSV raporu", csv_report, ("Grup sütununun tam adı:",
-                                                                           "Toplanacak sütunun tam adı:"))
-            comparison_prompts = ("Eşleştirme sütununun tam adı:", "Karşılaştırılacak sütunun tam adı:")
-            if csv_compare is not None:
-                self.csv_compare = report_button("CSV karşılaştır", csv_compare, comparison_prompts)
-            if csv_combine is not None:
-                self.csv_combine = report_button("CSV birleştir", csv_combine)
-            if workbook_compare is not None:
-                self.workbook_compare = report_button("Excel karşılaştır", workbook_compare,
-                    ("Çalışma sayfasının tam adı:", *comparison_prompts), extension="xlsx")
-        self.revision_compare = None
-        if compare_revisions is not None:
-            from tkinter import filedialog, simpledialog
-
-            def choose_revisions():
-                formats = [("PDF", "*.pdf"), ("Word", "*.docx")]
-                old = filedialog.askopenfilename(parent=self.frame, title="Eski belgeyi se\u00e7", filetypes=formats)
-                if not old:
-                    return
-                new = filedialog.askopenfilename(parent=self.frame, title="Yeni belgeyi se\u00e7", filetypes=formats)
-                if not new:
-                    return
-                suffixes = (Path(old).suffix.casefold(), Path(new).suffix.casefold())
-                word_pair = suffixes == (".docx", ".docx")
-                pdf_pair = pdf_revision_overview and suffixes == (".pdf", ".pdf")
-                if word_pair:
-                    prompt = "Maddeyi yaz veya Word \u00f6nizlemesindeki farklar i\u00e7in bo\u015f b\u0131rak."
-                elif pdf_pair:
-                    prompt = "Maddeyi yaz veya PDF metin farklar\u0131 i\u00e7in bo\u015f b\u0131rak."
-                else:
-                    prompt = "Her iki belgede aranan maddeyi veya ba\u015fl\u0131\u011f\u0131 yaz."
-                focus = simpledialog.askstring("Belge s\u00fcr\u00fcmlerini kar\u015f\u0131la\u015ft\u0131r", prompt, parent=self.frame)
-                if focus is not None and (word_pair or pdf_pair or focus.strip()):
-                    compare_revisions(old, new, focus)
-
-            self.revision_compare = ttk.Button(documents, text="Belge s\u00fcr\u00fcmlerini kar\u015f\u0131la\u015ft\u0131r",
-                                               command=choose_revisions, state="disabled")
-            self.revision_compare.pack(side="left", padx=(0, 6))
-        self.document_export = None
-        if select_document_export is not None and save_document_export is not None:
-            from tkinter import filedialog, messagebox, simpledialog
-
-            def choose_export():
-                pattern = ('*.csv ' + structured_patterns).rstrip() if structured_export else '*.csv'
-                if image_pdf_export:
-                    pattern += ' *.png *.jpg *.jpeg'
-                for suffix in office_pdf_suffixes:
-                    if '*' + suffix not in pattern.split():
-                        pattern += ' *' + suffix
-                if (pdf_table_export or pdf_docx_export) and '*.pdf' not in pattern.split():
-                    pattern += ' *.pdf'
-                if worksheet_csv_export and '*.xlsx' not in pattern.split():
-                    pattern += ' *.xlsx'
-                source_path = filedialog.askopenfilename(parent=self.frame, title="Dönüştürülecek belgeyi seç",
-                                                         filetypes=[("Belgeler", pattern)])
-                if not source_path:
-                    return
-                source_suffix = Path(source_path).suffix.casefold()
-                office_pdf = False
-                if source_suffix in office_pdf_suffixes:
-                    has_other = ('*' + source_suffix in structured_patterns.split()
-                                 or (worksheet_csv_export and source_suffix == ".xlsx"))
-                    if has_other:
-                        office_pdf = messagebox.askyesnocancel(
-                            "Belgeyi d\u00f6n\u00fc\u015ft\u00fcr", "PDF i\u00e7in Evet, di\u011fer bi\u00e7imler i\u00e7in Hay\u0131r.",
-                            parent=self.frame,
-                        )
-                        if office_pdf is None:
-                            return
-                    else:
-                        office_pdf = True
-                sheet = None
-                if not office_pdf and worksheet_csv_export and source_suffix == ".xlsx":
-                    sheet = simpledialog.askstring(
-                        "Excel dönüştür", "CSV için sayfanın tam adı; TXT için boş bırak:", parent=self.frame,
-                    )
-                    if sheet is None:
-                        return
-                pdf_docx = False
-                if pdf_docx_export and source_suffix == ".pdf":
-                    choices = ("DOCX",) + (("XLSX",) if pdf_table_export else ()) + (
-                        ("PNG",) if pdf_png_export else ()) + (("TXT",) if '*.pdf' in structured_patterns.split() else ())
-                    if len(choices) == 1:
-                        output_format = "DOCX"
-                    else:
-                        output_format = simpledialog.askstring(
-                            "PDF d\u00f6n\u00fc\u015ft\u00fcr", "Bi\u00e7imi se\u00e7: " + " / ".join(choices),
-                            parent=self.frame,
-                        )
-                        if output_format is None or output_format.strip().upper() not in choices:
-                            return
-                        output_format = output_format.strip().upper()
-                    pdf_docx = output_format == "DOCX"
-                else:
-                    output_format = None
-                pdf_table = None
-                if not pdf_docx and pdf_table_export and source_suffix == ".pdf":
-                    export_table = (output_format == "XLSX" if output_format is not None else
-                                    True if '*.pdf' not in structured_patterns.split() and not pdf_png_export else
-                                    messagebox.askyesnocancel("PDF tablosu", "Excel i\u00e7in Evet, di\u011fer bi\u00e7imler i\u00e7in Hay\u0131r.",
-                                                              parent=self.frame))
-                    if export_table is None:
-                        return
-                    if export_table:
-                        from .document_conversion import PDF_TABLE_MAX_PAGE
-                        page = simpledialog.askinteger("PDF sayfas\u0131", f"Sayfa (1-{PDF_TABLE_MAX_PAGE}):",
-                                                       minvalue=1, maxvalue=PDF_TABLE_MAX_PAGE,
-                                                       parent=self.frame)
-                        if page is None:
-                            return
-                        table = simpledialog.askinteger("PDF tablosu", "Tablo s\u0131ras\u0131 (yukar\u0131dan a\u015fa\u011f\u0131ya, 1-16):",
-                                                        minvalue=1, maxvalue=16, parent=self.frame)
-                        if table is None:
-                            return
-                        pdf_table = (page, table)
-                png_page = None
-                if not pdf_docx and pdf_table is None and pdf_png_export and source_suffix == ".pdf":
-                    png = output_format == "PNG" if output_format is not None else messagebox.askyesnocancel(
-                        "PDF d\u00f6n\u00fc\u015ft\u00fcr", "PNG g\u00f6rsel i\u00e7in Evet, TXT metin i\u00e7in Hay\u0131r.",
-                        parent=self.frame,
-                    )
-                    if png is None:
-                        return
-                    if png:
-                        png_page = simpledialog.askinteger(
-                            "PNG sayfas\u0131", "Hangi sayfa? (1-100)", minvalue=1, maxvalue=100, parent=self.frame,
-                        )
-                        if png_page is None:
-                            return
-                if pdf_docx:
-                    choice = select_document_export(source_path, pdf_docx=True)
-                elif pdf_table is not None:
-                    choice = select_document_export(source_path, pdf_table=pdf_table)
-                elif office_pdf:
-                    choice = select_document_export(source_path, office_pdf=True)
-                elif png_page is not None:
-                    choice = select_document_export(source_path, png_page=png_page)
-                elif sheet:
-                    choice = select_document_export(source_path, sheet=sheet)
-                else:
-                    choice = select_document_export(source_path)
-                if choice is None:
-                    return
-                source, suffix = choice
-                target = filedialog.asksaveasfilename(
-                    parent=self.frame, title=f"Yeni {suffix.upper()[1:]} dosyasına dönüştür",
-                    defaultextension=suffix, filetypes=[(suffix.upper()[1:], "*" + suffix)],
-                    confirmoverwrite=False,
-                )
-                if target:
-                    save_document_export(source, target)
-
-            self.document_export = ttk.Button(documents, text="Belgeyi dönüştür", command=choose_export)
-            self.document_export.pack(side="left", padx=(0, 6))
-            self.document_export.state(["disabled"])
-        self.csv_save = None
-        self._csv_save_available = False
-        if csv_save is not None:
-            from tkinter import filedialog
-
-            def choose_csv_output():
-                path = filedialog.asksaveasfilename(parent=self.frame, title="Raporu yeni dosyaya kaydet",
-                                                     defaultextension=".json", filetypes=[("JSON", "*.json")],
-                                                     confirmoverwrite=False)
-                if path:
-                    csv_save(path)
-
-            self.csv_save = ttk.Button(documents, text="Raporu kaydet", command=choose_csv_output)
-            self.csv_save.pack(side="left", padx=(0, 6))
-            self.csv_save.state(["disabled"])
+        self._build_reports(documents, csv_report, csv_compare, csv_combine, workbook_compare)
+        self._build_revision_comparison(documents, compare_revisions, pdf_revision_overview)
+        self._build_document_export(documents, structured_patterns, structured_export, worksheet_csv_export,
+                                    pdf_png_export, image_pdf_export, office_pdf_suffixes, pdf_table_export,
+                                    pdf_docx_export, select_document_export, save_document_export)
+        self._build_report_save(documents, csv_save)
         relocation_patterns = " ".join("*" + suffix for suffix in sorted(RELOCATION_SUFFIXES))
         self.rename_file = None
         if select_rename_file is not None and rename_selected_file is not None:
@@ -1085,6 +897,229 @@ class ConversationView:
                     documents, text="Taramayı durdur", command=stop_full_pdf_search)
                 self.pdf_full_stop.pack(side="left", padx=(0, 6))
                 self.pdf_full_stop.state(["disabled"])
+
+    def _build_reports(self, documents, csv_report, csv_compare, csv_combine, workbook_compare):
+        from tkinter import ttk
+
+        self.csv_report = self.csv_compare = self.csv_combine = self.workbook_compare = None
+        if any(handler is not None for handler in (csv_report, csv_compare, csv_combine, workbook_compare)):
+            from tkinter import filedialog, simpledialog
+
+            def report_button(title, submit, prompts=(), *, extension="csv"):
+                def choose():
+                    label = extension.upper()
+                    paths = filedialog.askopenfilenames(parent=self.frame, title=f"2-8 {label} dosyası seç",
+                                                        filetypes=[(label, "*." + extension)])
+                    if not paths:
+                        return
+                    values = []
+                    for prompt in prompts:
+                        value = simpledialog.askstring(title, prompt, parent=self.frame)
+                        if value is None:
+                            return
+                        values.append(value)
+                    submit(tuple(paths), *values)
+
+                button = ttk.Button(documents, text=title, command=choose, state="disabled")
+                button.pack(side="left", padx=(0, 6))
+                return button
+
+            if csv_report is not None:
+                self.csv_report = report_button("CSV raporu", csv_report, ("Grup sütununun tam adı:",
+                                                                           "Toplanacak sütunun tam adı:"))
+            comparison_prompts = ("Eşleştirme sütununun tam adı:", "Karşılaştırılacak sütunun tam adı:")
+            if csv_compare is not None:
+                self.csv_compare = report_button("CSV karşılaştır", csv_compare, comparison_prompts)
+            if csv_combine is not None:
+                self.csv_combine = report_button("CSV birleştir", csv_combine)
+            if workbook_compare is not None:
+                self.workbook_compare = report_button("Excel karşılaştır", workbook_compare,
+                    ("Çalışma sayfasının tam adı:", *comparison_prompts), extension="xlsx")
+
+    def _build_revision_comparison(self, documents, compare_revisions, pdf_revision_overview):
+        from tkinter import ttk
+
+        self.revision_compare = None
+        if compare_revisions is not None:
+            from tkinter import filedialog, simpledialog
+
+            def choose_revisions():
+                formats = [("PDF", "*.pdf"), ("Word", "*.docx")]
+                old = filedialog.askopenfilename(parent=self.frame, title="Eski belgeyi se\u00e7", filetypes=formats)
+                if not old:
+                    return
+                new = filedialog.askopenfilename(parent=self.frame, title="Yeni belgeyi se\u00e7", filetypes=formats)
+                if not new:
+                    return
+                suffixes = (Path(old).suffix.casefold(), Path(new).suffix.casefold())
+                word_pair = suffixes == (".docx", ".docx")
+                pdf_pair = pdf_revision_overview and suffixes == (".pdf", ".pdf")
+                if word_pair:
+                    prompt = "Maddeyi yaz veya Word \u00f6nizlemesindeki farklar i\u00e7in bo\u015f b\u0131rak."
+                elif pdf_pair:
+                    prompt = "Maddeyi yaz veya PDF metin farklar\u0131 i\u00e7in bo\u015f b\u0131rak."
+                else:
+                    prompt = "Her iki belgede aranan maddeyi veya ba\u015fl\u0131\u011f\u0131 yaz."
+                focus = simpledialog.askstring("Belge s\u00fcr\u00fcmlerini kar\u015f\u0131la\u015ft\u0131r", prompt, parent=self.frame)
+                if focus is not None and (word_pair or pdf_pair or focus.strip()):
+                    compare_revisions(old, new, focus)
+
+            self.revision_compare = ttk.Button(documents, text="Belge s\u00fcr\u00fcmlerini kar\u015f\u0131la\u015ft\u0131r",
+                                               command=choose_revisions, state="disabled")
+            self.revision_compare.pack(side="left", padx=(0, 6))
+
+    def _choose_pdf_export_options(self, source_suffix, structured_patterns, pdf_docx_export,
+                                   pdf_table_export, pdf_png_export):
+        from tkinter import messagebox, simpledialog
+
+        pdf_docx = False
+        if pdf_docx_export and source_suffix == ".pdf":
+            choices = ("DOCX",) + (("XLSX",) if pdf_table_export else ()) + (
+                ("PNG",) if pdf_png_export else ()) + (("TXT",) if '*.pdf' in structured_patterns.split() else ())
+            if len(choices) == 1:
+                output_format = "DOCX"
+            else:
+                output_format = simpledialog.askstring(
+                    "PDF d\u00f6n\u00fc\u015ft\u00fcr", "Bi\u00e7imi se\u00e7: " + " / ".join(choices),
+                    parent=self.frame,
+                )
+                if output_format is None or output_format.strip().upper() not in choices:
+                    return
+                output_format = output_format.strip().upper()
+            pdf_docx = output_format == "DOCX"
+        else:
+            output_format = None
+        pdf_table = None
+        if not pdf_docx and pdf_table_export and source_suffix == ".pdf":
+            export_table = (output_format == "XLSX" if output_format is not None else
+                            True if '*.pdf' not in structured_patterns.split() and not pdf_png_export else
+                            messagebox.askyesnocancel("PDF tablosu", "Excel i\u00e7in Evet, di\u011fer bi\u00e7imler i\u00e7in Hay\u0131r.",
+                                                      parent=self.frame))
+            if export_table is None:
+                return
+            if export_table:
+                from .document_conversion import PDF_TABLE_MAX_PAGE
+                page = simpledialog.askinteger("PDF sayfas\u0131", f"Sayfa (1-{PDF_TABLE_MAX_PAGE}):",
+                                               minvalue=1, maxvalue=PDF_TABLE_MAX_PAGE,
+                                               parent=self.frame)
+                if page is None:
+                    return
+                table = simpledialog.askinteger("PDF tablosu", "Tablo s\u0131ras\u0131 (yukar\u0131dan a\u015fa\u011f\u0131ya, 1-16):",
+                                                minvalue=1, maxvalue=16, parent=self.frame)
+                if table is None:
+                    return
+                pdf_table = (page, table)
+        png_page = None
+        if not pdf_docx and pdf_table is None and pdf_png_export and source_suffix == ".pdf":
+            png = output_format == "PNG" if output_format is not None else messagebox.askyesnocancel(
+                "PDF d\u00f6n\u00fc\u015ft\u00fcr", "PNG g\u00f6rsel i\u00e7in Evet, TXT metin i\u00e7in Hay\u0131r.",
+                parent=self.frame,
+            )
+            if png is None:
+                return
+            if png:
+                png_page = simpledialog.askinteger(
+                    "PNG sayfas\u0131", "Hangi sayfa? (1-100)", minvalue=1, maxvalue=100, parent=self.frame,
+                )
+                if png_page is None:
+                    return
+        return pdf_docx, pdf_table, png_page
+
+    def _build_document_export(self, documents, structured_patterns, structured_export, worksheet_csv_export,
+                               pdf_png_export, image_pdf_export, office_pdf_suffixes, pdf_table_export,
+                               pdf_docx_export, select_document_export, save_document_export):
+        from tkinter import ttk
+
+        self.document_export = None
+        if select_document_export is not None and save_document_export is not None:
+            from tkinter import filedialog, messagebox, simpledialog
+
+            def choose_export():
+                pattern = ('*.csv ' + structured_patterns).rstrip() if structured_export else '*.csv'
+                if image_pdf_export:
+                    pattern += ' *.png *.jpg *.jpeg'
+                for suffix in office_pdf_suffixes:
+                    if '*' + suffix not in pattern.split():
+                        pattern += ' *' + suffix
+                if (pdf_table_export or pdf_docx_export) and '*.pdf' not in pattern.split():
+                    pattern += ' *.pdf'
+                if worksheet_csv_export and '*.xlsx' not in pattern.split():
+                    pattern += ' *.xlsx'
+                source_path = filedialog.askopenfilename(parent=self.frame, title="Dönüştürülecek belgeyi seç",
+                                                         filetypes=[("Belgeler", pattern)])
+                if not source_path:
+                    return
+                source_suffix = Path(source_path).suffix.casefold()
+                office_pdf = False
+                if source_suffix in office_pdf_suffixes:
+                    has_other = ('*' + source_suffix in structured_patterns.split()
+                                 or (worksheet_csv_export and source_suffix == ".xlsx"))
+                    if has_other:
+                        office_pdf = messagebox.askyesnocancel(
+                            "Belgeyi d\u00f6n\u00fc\u015ft\u00fcr", "PDF i\u00e7in Evet, di\u011fer bi\u00e7imler i\u00e7in Hay\u0131r.",
+                            parent=self.frame,
+                        )
+                        if office_pdf is None:
+                            return
+                    else:
+                        office_pdf = True
+                sheet = None
+                if not office_pdf and worksheet_csv_export and source_suffix == ".xlsx":
+                    sheet = simpledialog.askstring(
+                        "Excel dönüştür", "CSV için sayfanın tam adı; TXT için boş bırak:", parent=self.frame,
+                    )
+                    if sheet is None:
+                        return
+                pdf_options = self._choose_pdf_export_options(
+                    source_suffix, structured_patterns, pdf_docx_export, pdf_table_export, pdf_png_export)
+                if pdf_options is None:
+                    return
+                pdf_docx, pdf_table, png_page = pdf_options
+                if pdf_docx:
+                    choice = select_document_export(source_path, pdf_docx=True)
+                elif pdf_table is not None:
+                    choice = select_document_export(source_path, pdf_table=pdf_table)
+                elif office_pdf:
+                    choice = select_document_export(source_path, office_pdf=True)
+                elif png_page is not None:
+                    choice = select_document_export(source_path, png_page=png_page)
+                elif sheet:
+                    choice = select_document_export(source_path, sheet=sheet)
+                else:
+                    choice = select_document_export(source_path)
+                if choice is None:
+                    return
+                source, suffix = choice
+                target = filedialog.asksaveasfilename(
+                    parent=self.frame, title=f"Yeni {suffix.upper()[1:]} dosyasına dönüştür",
+                    defaultextension=suffix, filetypes=[(suffix.upper()[1:], "*" + suffix)],
+                    confirmoverwrite=False,
+                )
+                if target:
+                    save_document_export(source, target)
+
+            self.document_export = ttk.Button(documents, text="Belgeyi dönüştür", command=choose_export)
+            self.document_export.pack(side="left", padx=(0, 6))
+            self.document_export.state(["disabled"])
+
+    def _build_report_save(self, documents, csv_save):
+        from tkinter import ttk
+
+        self.csv_save = None
+        self._csv_save_available = False
+        if csv_save is not None:
+            from tkinter import filedialog
+
+            def choose_csv_output():
+                path = filedialog.asksaveasfilename(parent=self.frame, title="Raporu yeni dosyaya kaydet",
+                                                     defaultextension=".json", filetypes=[("JSON", "*.json")],
+                                                     confirmoverwrite=False)
+                if path:
+                    csv_save(path)
+
+            self.csv_save = ttk.Button(documents, text="Raporu kaydet", command=choose_csv_output)
+            self.csv_save.pack(side="left", padx=(0, 6))
+            self.csv_save.state(["disabled"])
 
     def _send(self, event=None):
         if self.binding.snapshot is None:
