@@ -1,7 +1,11 @@
 """Tests for offline developer document package assembly."""
+from functools import partial
 from hashlib import sha256
 from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 from zipfile import ZipFile
 
 from prepare_document_bundle import _wheel_files, _write_source
@@ -68,3 +72,65 @@ class ReadyBundleTests(TestCase):
         del files[prefix + "sandbox_fixture_boot.ps1"]
         with self.assertRaisesRegex(ValueError, "host_bridge_source_missing"):
             _host_bridge_archive(files)
+
+
+    def test_installed_bundle_includes_only_the_explicit_verified_office_engine(self):
+        from prepare_document_bundle import prepare_installed_bundle
+        from office_pdf_component import FileObservationError
+
+        raw = b"verified host bridge"
+        payload = b"small deterministic engine fixture"
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            guest, engine = root / "guest", root / "office"
+            guest.mkdir()
+            engine.mkdir()
+            (engine / "soffice.wasm").write_bytes(payload)
+            (engine / "unlisted.js").write_bytes(b"not distributed")
+            xlsx = root / "xlsx.zip"
+            xlsx.write_bytes(b"fixture")
+
+            def stage_guest(_source, target, _digest):
+                target.mkdir(parents=True)
+
+            build = partial(prepare_installed_bundle, guest, xlsx, root, "a" * 40)
+            with (patch("jarvis.installed_documents.BRIDGE_SHA256", sha256(raw).hexdigest()),
+                  patch("prepare_document_bundle._source_files"),
+                  patch("prepare_document_bundle._host_bridge_archive", return_value=raw),
+                  patch("prepare_document_bundle._stage_verified_package", side_effect=stage_guest),
+                  patch("prepare_wasm_readers._verified_members", return_value=(b"xlsx", b"license", b"notice")),
+                  patch("office_pdf_component.WASM_OFFICE_ASSETS",
+                        {"soffice.wasm": (len(payload), sha256(payload).hexdigest())})):
+                build(root / "without-office")
+                self.assertFalse((root / "without-office" / "office-wasm").exists())
+                build(root / "with-office", office_wasm=engine)
+                staged = root / "with-office" / "office-wasm"
+                self.assertEqual({f.name for f in staged.iterdir()}, {"soffice.wasm"})
+                self.assertEqual((staged / "soffice.wasm").read_bytes(), payload)
+                (engine / "soffice.wasm").write_bytes(b"?" * len(payload))
+                rejected = root / "must-not-exist"
+                with self.assertRaises(FileObservationError):
+                    build(rejected, office_wasm=engine)
+                self.assertFalse(rejected.exists())
+
+
+    def test_source_archive_is_byte_identical_with_windows_autocrlf_enabled(self):
+        from subprocess import check_output, run
+        from prepare_document_bundle import _source_files
+
+        with TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve()
+            run(["git", "init", "-q"], cwd=repo, check=True)
+            run(["git", "config", "core.autocrlf", "true"], cwd=repo, check=True)
+            name = "scripts/document_preparation/engine.py"
+            (repo / name).parent.mkdir(parents=True)
+            (repo / "src").mkdir()
+            (repo / "src/placeholder.py").write_bytes(b"x = 1\n")
+            (repo / name).write_bytes(b"line = 1\n")
+            run(["git", "add", "--", "src", "scripts"], cwd=repo, check=True, capture_output=True)
+            run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                 "-c", "commit.gpgSign=false", "commit", "-qm", "Test source"],
+                cwd=repo, check=True, capture_output=True)
+            rev = check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+            blob = check_output(["git", "show", rev + ":" + name], cwd=repo)
+            self.assertEqual(_source_files(repo, rev)[name], blob)

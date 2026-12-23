@@ -208,13 +208,17 @@ def _api():
 
 
 def run_job(executable, arguments, *, cwd, memory_bytes, timeout_ms, appcontainer_profile=None,
-            fresh_environment=False):
+            fresh_environment=False, process_limit=1):
     """Synchronous developer probe; returns only after observed process exit.
 
     Failure to assign the job never resumes the process. A driver that
     cannot drain termination may block; no success or early release then.
     """
     limits = _limits(memory_bytes, timeout_ms)
+    if (type(process_limit) is not int or not 1 <= process_limit <= 24
+            or (appcontainer_profile is not None and process_limit != 1)):
+        raise ValueError("invalid_job_process_limit")
+    limits.BasicLimitInformation.ActiveProcessLimit = process_limit
     exe, root = Path(executable), Path(cwd)
     if (not exe.is_absolute() or not exe.is_file() or not root.is_absolute()
             or not root.is_dir() or exe.suffix.casefold() != ".exe"):

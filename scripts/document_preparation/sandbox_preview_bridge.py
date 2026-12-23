@@ -6,6 +6,7 @@ integration, session provisioning, or unprotected fallback lives here.
 from base64 import b64encode
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
+from functools import partial
 import json
 from pathlib import Path
 import re
@@ -435,21 +436,162 @@ def isolated_selected_reader(guest, *, xlsx_module=None):
     try:
         with temporary_reader_scope(lambda target: stage_selected_preview_runtime(guest, target, xlsx_module=xlsx_module)) as scope:
             runtime, workspace, profile = scope
-            yield protected_selected_decode(runtime / "node.exe", runtime, profile=profile, staging=workspace)
+            yield protected_selected_decode(runtime / "node.exe", runtime, profile=profile, staging=workspace,
+                                           guest_assets=Path(guest) / "assets")
     except FileObservationError:
         raise
     except (OSError, ValueError) as exc:
         raise DocumentIsolationUnavailable("selected_preview_isolation_unavailable") from exc
 
 
-def protected_selected_decode(node, assets, *, profile, staging):
-    """Adapt only one selected page, Word body or Excel cell to the pinned worker."""
+_WRITE_PDF_TABLE = """
+import json
+from pathlib import Path
+import sys
+
+source = Path(sys.argv[1])
+sys.path[:0] = [str(source / "src"), str(source / "scripts/document_preparation")]
+from pdf_editable_docx_codec import _write_workbook
+
+with open("table.json", encoding="utf-8") as stream:
+    grid, page, table = json.load(stream)
+with open("result.xlsx", "xb") as stream:
+    stream.write(_write_workbook(grid, page, table))
+"""
+
+
+def _stage_verified_workbook_runtime(guest, expected_digest, target):
+    from sandbox_fixture_lifecycle import _stage_verified_package
+    from zipfile import ZipFile
+
+    snapshot = target / "verified"
+    _stage_verified_package(guest, snapshot, expected_digest)
+    # This archive belongs to the pinned runtime, not to the user document.
+    with ZipFile(snapshot / "source.zip") as archive:
+        archive.extractall(target / "source")
+    return snapshot
+
+
+def isolated_workbook_cells(guest, expected_digest, data):
+    from probe_staging import temporary_reader_scope
+    from windows_job_probe import JobFailure, run_job
+
+    if type(data) is not bytes or not 1 <= len(data) <= INPUT_LIMIT:
+        raise FileObservationError("invalid_workbook_input")
+    identity = digest(data)
+    request = {"operation": "decode", "suffix": ".xlsx", "source_sha256": identity,
+               "input_bytes": len(data), "output_budget": OUTPUT_LIMIT,
+               "limits": {"expanded_bytes": 4000000, "entries": 512,
+                          "values": 8192, "characters": 65536, "pages": 8}}
+
+    def stage(target):
+        _stage_verified_workbook_runtime(guest, expected_digest, target)
+
+    try:
+        with temporary_reader_scope(stage) as (runtime, workspace, profile):
+            with (workspace / "input.bin").open("xb") as out:
+                out.write(data)
+            with (workspace / "request.json").open("x", encoding="utf-8") as out:
+                json.dump(request, out)
+            script = runtime / "source/scripts/document_preparation/probe_codec.py"
+            args = ("-I", "-B", str(script), "--child", str(workspace))
+            if run_job(runtime / "verified/py/python.exe", args, cwd=workspace,
+                       memory_bytes=512 * 1024 * 1024, timeout_ms=5000,
+                       appcontainer_profile=profile, fresh_environment=True) != 0:
+                raise FileObservationError("workbook_codec_failed")
+            response = read_selected_bytes(observe_read_candidate(workspace / "result.json"),
+                                           byte_budget=OUTPUT_LIMIT)
+            rows, _ = decode_response(response, source_digest=identity, output_budget=OUTPUT_LIMIT,
+                                      value_budget=512, character_budget=8192)
+            return tuple(SourceValue(**row) for row in rows)
+    except (OSError, ValueError, JobFailure, ProbeProtocolError) as exc:
+        raise FileObservationError("workbook_codec_failed") from exc
+
+
+def isolated_pdf_table(guest, expected_digest, xlsx_module, data, page, table):
+    """Feed only checked cell text to the verified bundled writer in a second bounded job."""
+    from pdf_editable_docx_codec import _checked_pages, _table_grid
+    from probe_staging import staging_directory, temporary_reader_scope
+    from wasm_preview_session import stage_selected_preview_runtime, verified_pdf_geometry
+    from windows_job_probe import JobFailure, run_job
+
+    if (type(page) is not int or not 1 <= page <= PDF_SEARCH_PAGE_LIMIT
+            or type(table) is not int or not 1 <= table <= 16):
+        raise FileObservationError("invalid_pdf_table_request")
+
+    def stage(target):
+        snapshot = _stage_verified_workbook_runtime(guest, expected_digest, target)
+        preview = target / "preview"
+        preview.mkdir()
+        stage_selected_preview_runtime(snapshot, preview, xlsx_module=xlsx_module)
+
+    try:
+        with temporary_reader_scope(stage) as (runtime, workspace, profile):
+            preview = runtime / "preview"
+            layout = verified_pdf_geometry(preview / "node.exe", preview, data, page,
+                                           profile=profile, approved=workspace)
+            grid = _table_grid(_checked_pages(layout, page)[0], table)
+            with staging_directory(profile, workspace) as writable:
+                with (writable / "table.json").open("x", encoding="utf-8") as stream:
+                    json.dump((grid, page, table), stream, ensure_ascii=False)
+                args = ("-I", "-B", "-c", _WRITE_PDF_TABLE, str(runtime / "source"))
+                if run_job(runtime / "verified/py/python.exe", args, cwd=writable,
+                           memory_bytes=192 * 1024 * 1024, timeout_ms=10000, fresh_environment=True,
+                           appcontainer_profile=profile) != 0:
+                    raise FileObservationError("pdf_table_writer_failed")
+                payload = read_selected_bytes(observe_read_candidate(writable / "result.xlsx"),
+                                              byte_budget=EXPORT_MAX_BYTES)
+            if not payload.startswith(b"PK\x03\x04"):
+                raise FileObservationError("invalid_pdf_table_workbook")
+            return PdfTableWorkbook(page, table, digest(data), payload)
+    except (OSError, ValueError, JobFailure, ProbeProtocolError) as exc:
+        raise FileObservationError("pdf_table_conversion_failed") from exc
+
+
+def protected_selected_decode(node, assets, *, profile, staging, guest_assets=None):
+    """Send only selected reads or a single PDF raster to the pinned worker."""
     from wasm_preview_session import DOCX_LOCATION, _preview_rows
 
     if not profile or staging is None:
         raise DocumentIsolationUnavailable("selected_preview_isolation_required")
 
     def decode(suffix, data, coordinates, location):
+        if suffix in IMAGE_SUFFIXES and "image_pdf" in coordinates:
+            from image_pdf_component import convert_verified_image
+            from windows_job_probe import JobFailure
+
+            if (set(coordinates) != {"image_pdf"} or coordinates["image_pdf"] is not True
+                    or location is not None or guest_assets is None):
+                raise FileObservationError("invalid_image_pdf_request")
+            try:
+                return convert_verified_image(node, assets, guest_assets / "jimp-browser.mjs", data, suffix,
+                                              profile=profile, approved=staging)
+            except (OSError, ValueError, JobFailure, ProbeProtocolError) as exc:
+                raise FileObservationError("image_pdf_conversion_failed") from exc
+        if suffix == ".pdf" and "pdf_docx" in coordinates:
+            from pdf_editable_docx_codec import convert_verified_pdf_docx
+            from windows_job_probe import JobFailure
+
+            if (set(coordinates) != {"pdf_docx"} or coordinates["pdf_docx"] is not True
+                    or location is not None or guest_assets is None):
+                raise FileObservationError("invalid_pdf_docx_request")
+            try:
+                payload = convert_verified_pdf_docx(node, assets, guest_assets, data,
+                                                     profile=profile, approved=staging)
+                return PdfEditableDocx(digest(data), payload)
+            except (OSError, ValueError, JobFailure, ProbeProtocolError) as exc:
+                raise FileObservationError("pdf_docx_conversion_failed") from exc
+        if suffix == ".pdf" and "raster_page" in coordinates:
+            page = coordinates["raster_page"]
+            if (set(coordinates) != {"raster_page"} or location is not None
+                    or type(page) is not int or not 1 <= page <= 100
+                    or type(data) is not bytes or not 1 <= len(data) <= PDF_PNG_SOURCE_MAX_BYTES):
+                raise FileObservationError("invalid_pdf_raster_request")
+            try:
+                return _preview_rows(node, assets, "pdf", data, (str(page), "page"), raster=True,
+                                     appcontainer_profile=profile, approved_root=staging)
+            except ProbeProtocolError as exc:
+                raise FileObservationError("pdf_raster_failed") from exc
         if type(data) is not bytes or not 1 <= len(data) <= INPUT_LIMIT:
             raise FileObservationError("invalid_preview_input")
         if suffix == ".pdf":
@@ -483,6 +625,25 @@ def protected_selected_decode(node, assets, *, profile, staging):
 
     return decode
 
+
+def selected_pdf_raster(decode, selection, page):
+    from jarvis.pdf_raster import PageRaster
+
+    data = read_selected_bytes(selection, byte_budget=PDF_PNG_SOURCE_MAX_BYTES)
+    width, height, png = decode(".pdf", data, {"raster_page": page}, None)
+    if read_selected_bytes(selection, byte_budget=PDF_PNG_SOURCE_MAX_BYTES) != data:
+        raise FileObservationError("selection_changed")
+    return PageRaster(selection, digest(data), page, width, height, png)
+
+
+def selected_image_pdf(decode, selection):
+    from jarvis.image_pdf import ObservedImagePdf
+
+    data = read_selected_bytes(selection, byte_budget=IMAGE_INPUT_MAX_BYTES)
+    output = decode(selection.path.suffix.casefold(), data, {"image_pdf": True}, None)
+    if read_selected_bytes(selection, byte_budget=IMAGE_INPUT_MAX_BYTES) != data:
+        raise FileObservationError("selection_changed")
+    return ObservedImagePdf(selection, output)
 
 def fixture_preview(choose_target, decode, *, selected_decode=None):
     """Keep the selected read distinct from OCR, indexing and conversion."""
@@ -611,24 +772,6 @@ def fixture_preview(choose_target, decode, *, selected_decode=None):
     def workbook_cells(data):
         return decode(".xlsx", data, {"workbook_cells": True}, None)
 
-    def raster(selection, page):
-        from jarvis.pdf_raster import PageRaster
-
-        data = read_selected_bytes(selection, byte_budget=PDF_PNG_SOURCE_MAX_BYTES)
-        w, h, png = decode(".pdf", data, {"raster_page": page}, None)
-        if read_selected_bytes(selection, byte_budget=PDF_PNG_SOURCE_MAX_BYTES) != data:
-            raise FileObservationError("selection_changed")
-        return PageRaster(selection, digest(data), page, w, h, png)
-
-    def image_pdf(selection):
-        from jarvis.image_pdf import ObservedImagePdf
-
-        data = read_selected_bytes(selection, byte_budget=IMAGE_INPUT_MAX_BYTES)
-        output = decode(selection.path.suffix.casefold(), data, {"image_pdf": True}, None)
-        if read_selected_bytes(selection, byte_budget=IMAGE_INPUT_MAX_BYTES) != data:
-            raise FileObservationError("selection_changed")
-        return ObservedImagePdf(selection, output)
-
     def pdf_docx(data):
         return decode(".pdf", data, {"pdf_docx": True}, None)
 
@@ -643,7 +786,7 @@ def fixture_preview(choose_target, decode, *, selected_decode=None):
                                      selected, query, full=True, cancelled=stop, progress=progress, **options),
                                  pdf_folder_search=folder_pdf_search, pdf_folder_index=folder_pdf_index,
                                  pdf_summary_ocr=pdf_summary_ocr, pdf_page_read=pdf_page_read, workbook_cells=workbook_cells,
-                                 pdf_raster=raster, image_pdf=image_pdf,
+                                 pdf_raster=partial(selected_pdf_raster, decode), image_pdf=partial(selected_image_pdf, decode),
                                  pdf_docx=pdf_docx, pdf_table=pdf_table,
                                  office_pdf={suffix: office_converter(suffix) for suffix in OFFICE_PDF_SUFFIXES})
 

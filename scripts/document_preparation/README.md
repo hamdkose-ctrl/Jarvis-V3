@@ -345,6 +345,27 @@ and text alongside a table are refused rather than estimated.
 
 ### Optional Office PDF conversion
 
+For devices without Windows Sandbox, pass `--office-wasm <verified-engine-directory>`
+alongside `--installed-bundle --guest <guest> --xlsx-release <release>` and the
+existing repo, revision and destination arguments. The input is the local,
+unaltered six-file engine listed in `office_pdf_component.WASM_OFFICE_ASSETS`,
+with its original relative paths and Brotli encoded `soffice.data` and
+`soffice.wasm` bytes. The builder places only those exact files under
+`office-wasm/`; it does not download components or fetch updates at runtime.
+The normal installer verifies them again. An invalid opt-in engine stops
+assembly without publishing the output directory; omitting it preserves the
+other document capabilities and leaves the browser Office-to-PDF options off.
+
+The engine is ZetaOffice/LibreOffice WASM with ZetaJS, from the upstream
+[ZetaJS project and source references](https://github.com/allotropia/zetajs).
+Use only an approved engine snapshot that matches the project pins. This
+developer assembly procedure does not grant rights to redistribute the engine;
+include applicable source and notices before any public distribution. Machine-
+installed Chrome was verified on the Windows 10 pilot; Edge is not part of the
+device acceptance.
+
+The remainder of this section describes the existing Windows Sandbox route.
+
 The explicit installer stages the verified bridge and guest into
 `documents-<package-id>` inside the selected Jarvis profile. The application
 derives the slot ID from its fixed bridge and guest pins; the old `documents`
