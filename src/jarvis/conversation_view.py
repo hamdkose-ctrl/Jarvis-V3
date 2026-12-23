@@ -4,7 +4,6 @@ Call render only from the GUI thread. No private history is written by this view
 """
 from dataclasses import dataclass, field
 from enum import Enum
-from pathlib import Path
 from typing import Callable
 
 def choose_new_text_path(parent, title):

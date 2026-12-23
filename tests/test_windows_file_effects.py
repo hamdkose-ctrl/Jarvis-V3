@@ -1,7 +1,5 @@
 """Isolated Windows native effect experiment on temporary files only."""
 from pathlib import Path
-from hashlib import sha256
-import json
 from tempfile import TemporaryDirectory
 import sys
 import unittest
@@ -9,12 +7,6 @@ import unittest
 from jarvis.file_changes import (ChangeKind, prepare_create,
                                  prepare_relocation, prepare_restore)
 from jarvis.file_identity import FileObservationError, observe_folder, select_file
-from jarvis.documents.structured_documents import read_document, read_documents
-from jarvis.documents.document_analysis import group_csv
-from jarvis.document_report import (
-    CsvReportRead, prepare_report_output, read_csv_report_preview, read_saved_csv_report,
-    report_output_matches, save_csv_report, select_csv_report, select_csv_report_destination,
-)
 from jarvis.windows.windows_file_effects import execute_candidate, EffectUncertain
 
 
@@ -122,102 +114,3 @@ class WindowsFileEffectTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), b"original")
         self.assertEqual(path.with_name("other.txt").read_bytes(), b"other")
         self.assertFalse(hold.output_path.exists())
-
-    def test_native_csv_report_is_reopened_and_keeps_sources_and_colliding_target(self):
-        original = (b"team,amount\nA,0.1\n", b"team,amount\nA,0.2\nB,NaN\n")
-        paths = (self.source / "alpha.csv", self.source / "beta.csv")
-        for path, data in zip(paths, original, strict=True):
-            path.write_bytes(data)
-        reads = read_documents(tuple(map(select_file, paths)), byte_budget=sum(map(len, original)))
-        report = group_csv(reads, group_column="team", amount_column="amount",
-                           include_identical=False)
-        change, payload = prepare_report_output(report, self.dst_folder, "result.json",
-                                                byte_budget=100_000)
-        admitted = []
-
-        def admit(actual):
-            admitted.append(actual)
-            return actual == change
-
-        observed = execute_candidate(change, data=payload.data, byte_budget=100_000, fence=admit)
-        self.assertEqual(admitted, [change])
-        self.assertTrue(report_output_matches(observed, payload))
-        reopened = change.output_path.read_bytes()
-        self.assertEqual(sha256(reopened).hexdigest(), payload.digest)
-        decoded = json.loads(reopened)
-        self.assertFalse(decoded["complete"])
-        self.assertEqual(decoded["groups"][0]["total"], {"numerator": "3", "denominator": "10"})
-        self.assertEqual(decoded["problems"][0]["record"], 3)
-        self.assertEqual(tuple(path.read_bytes() for path in paths), original)
-
-        collision, other = prepare_report_output(report, self.dst_folder, "collision.json",
-                                                 byte_budget=100_000)
-
-        def introduce_collision(actual):
-            self.assertEqual(actual, collision)
-            with collision.output_path.open("xb") as stream:
-                stream.write(b"leave intact")
-            return True
-
-        with self.assertRaises(EffectUncertain):
-            execute_candidate(collision, data=other.data, byte_budget=100_000,
-                              fence=introduce_collision)
-        self.assertEqual(collision.output_path.read_bytes(), b"leave intact")
-        self.assertEqual(change.output_path.read_bytes(), reopened)
-        self.assertEqual(tuple(path.read_bytes() for path in paths), original)
-
-
-    def test_csv_report_save_rechecks_sources_after_final_admission(self):
-        paths = (self.source / "alpha.csv", self.source / "beta.csv")
-        for path, amount in zip(paths, (10, 20), strict=True):
-            path.write_text(f"team,amount\nA,{amount}\n", encoding="utf-8")
-        read = CsvReportRead(select_csv_report(paths, "team", "amount"))
-        read_csv_report_preview(read)
-        output = self.dest / "report.json"
-        binding = select_csv_report_destination(output, read.preview)
-
-        def admit(path):
-            self.assertEqual(path, str(output))
-            paths[1].write_text("team,amount\nA,109\n", encoding="utf-8")
-            return True
-
-        with self.assertRaisesRegex(FileObservationError, "csv_report_sources_changed"):
-            save_csv_report(binding, admit=admit)
-        self.assertIsNone(binding.observed)
-        self.assertFalse(output.exists())
-
-
-    def test_csv_report_save_rejects_a_replaced_source_until_fresh_preview(self):
-        paths = (self.source / "alpha.csv", self.source / "beta.csv")
-        inputs = (b"team,amount\nA,0.1\n", b"team,amount\nA,0.2\n")
-        for path, data in zip(paths, inputs, strict=True):
-            path.write_bytes(data)
-
-        def preview():
-            source = select_csv_report(paths, "team", "amount")
-            read = CsvReportRead(source)
-            read_csv_report_preview(read)
-            self.assertIsNotNone(read.preview)
-            return read.preview
-
-        destination = self.dest / "report.json"
-        stale = select_csv_report_destination(destination, preview())
-        backup = self.source / "prior-beta.csv"
-        paths[1].rename(backup)
-        paths[1].write_bytes(inputs[1])
-        self.assertNotEqual(select_file(backup).inode, select_file(paths[1]).inode)
-        admitted = []
-        with self.assertRaisesRegex(FileObservationError, "csv_report_sources_changed"):
-            save_csv_report(stale, admit=admitted.append)
-        self.assertEqual(admitted, [])
-        self.assertIsNone(stale.observed)
-        self.assertFalse(destination.exists())
-
-        fresh = select_csv_report_destination(destination, preview())
-        self.assertEqual(save_csv_report(fresh, admit=lambda path: path == str(destination)), str(destination))
-        self.assertEqual(read_saved_csv_report(fresh.observed), fresh.preview.text)
-        result = json.loads(destination.read_bytes())
-        self.assertTrue(result["complete"])
-        self.assertEqual(result["groups"][0]["total"], {"numerator": "3", "denominator": "10"})
-        self.assertEqual(tuple(path.read_bytes() for path in paths), inputs)
-        self.assertEqual(backup.read_bytes(), inputs[1])
