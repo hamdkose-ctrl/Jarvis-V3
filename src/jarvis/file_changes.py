@@ -59,52 +59,6 @@ class ChangeObservation:
     output: ContentIdentity
 
 
-FILE_MOVE_MAX_BYTES = 16 * 1024 * 1024
-RELOCATION_SUFFIXES = frozenset((".txt", ".md", ".csv", ".pdf", ".docx", ".xlsx"))
-
-
-def select_relocation_source(path):
-    """Identify one supported document without interpreting its contents."""
-    path = Path(path)
-    if path.suffix.casefold() not in RELOCATION_SUFFIXES:
-        raise FileObservationError("unsupported_move_format")
-    if sys.platform == "win32":
-        from .windows_file_handles import observe_read_candidate
-        return observe_read_candidate(path)
-    return select_file(path)
-
-
-@dataclass(slots=True)
-class SelectedFileMove:
-    source: SelectedFile = field(repr=False)
-    destination: FolderIdentity = field(repr=False)
-    previous: ChangeObservation | None = field(default=None, repr=False)
-    name: str | None = field(default=None, repr=False)
-    observed: ChangeObservation | None = field(default=None, init=False, repr=False)
-
-    def __post_init__(self):
-        if self.name is not None:
-            _validate_name(self.name)
-            if (Path(self.name).suffix.casefold() != self.source.path.suffix.casefold()
-                    or self.source.path.name.casefold() == self.name.casefold()):
-                raise FileObservationError("selected_rename_invalid")
-
-    def prepare(self, *, restore, kind=ChangeKind.MOVE):
-        if self.source.path.suffix.casefold() not in RELOCATION_SUFFIXES:
-            raise FileObservationError("unsupported_move_format")
-        if restore:
-            if (self.name is not None or self.previous is None
-                    or self.previous.change.kind not in (ChangeKind.MOVE, ChangeKind.QUARANTINE, ChangeKind.RENAME)
-                    or self.previous.output.selection != self.source):
-                raise FileObservationError("verified_move_required")
-            return prepare_restore(self.previous, self.destination, byte_budget=FILE_MOVE_MAX_BYTES)
-        if (self.previous is not None or kind not in (ChangeKind.MOVE, ChangeKind.QUARANTINE, ChangeKind.RENAME)
-                or (kind is ChangeKind.RENAME) != (self.name is not None)):
-            raise FileObservationError("fresh_selection_required")
-        return prepare_relocation(self.source, self.destination, self.name or self.source.path.name,
-                                  kind=kind, byte_budget=FILE_MOVE_MAX_BYTES)
-
-
 FOLDER_PREVIEW_MAX_ENTRIES = 64
 FOLDER_PREVIEW_MAX_BYTES = 72 * 1024
 FOLDER_SEARCH_MAX_FILE_BYTES = 128 * 1024

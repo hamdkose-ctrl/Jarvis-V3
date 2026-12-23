@@ -7,7 +7,7 @@ import re
 from jarvis.candidates import CandidateKind
 from jarvis.core import Instruction
 from jarvis.decision import ActionProposal, Argument
-from jarvis.file_changes import ChangeKind, FolderPreviewRead, select_folder_preview
+from jarvis.file_changes import FolderPreviewRead, select_folder_preview
 from jarvis.file_documents import (DOCUMENT_ISOLATION_UNAVAILABLE,
                              SelectedStructuredPreview, SelectedSummaryPreview, display_name)
 from jarvis.file_identity import FileObservationError
@@ -16,7 +16,7 @@ from jarvis.providers.provider import ModelAccess, ModelClass, ModelRoute, Provi
 from jarvis.document_report import CsvReportRead, SelectedWorkbookSearch, WorkbookReportInput
 from jarvis.request import ContextReference
 from jarvis.windows_worker import (READ_CSV_REPORT, READ_FOLDER_INVENTORY, READ_SELECTED_TEXT,
-                             MOVE_SELECTED_FILE, QUARANTINE_SELECTED_FILE, RESTORE_SELECTED_MOVE, RENAME_SELECTED_FILE, SAVE_CSV_REPORT, SAVE_DOCUMENT_EXPORT,
+                             SAVE_CSV_REPORT, SAVE_DOCUMENT_EXPORT,
                              SEARCH_FOLDER_CONTENT)
 
 
@@ -193,34 +193,6 @@ def present_selected_document(item, *, desktop, worker, scope, report,
         desktop.selected_folder_result(receipt.observed, entries=selection.entries)
 
 
-def present_file_move(item, *, desktop, worker, publish):
-    request, selection = item.request, item.selection
-    operation = request.ui.action_id
-    proposal = ActionProposal(operation, (Argument("selection", request.request_id),))
-    restore = operation == RESTORE_SELECTED_MOVE
-    if restore:
-        if selection.previous is None:
-            return
-        message = {
-            ChangeKind.QUARANTINE: "Ayırma geri alındı ve doğrulandı.",
-            ChangeKind.MOVE: "Taşıma geri alındı ve doğrulandı.",
-            ChangeKind.RENAME: "Yeniden adlandırma geri alındı ve doğrulandı.",
-        }.get(selection.previous.change.kind)
-        if message is None:
-            return
-    elif operation == RENAME_SELECTED_FILE:
-        message = "Dosya yeniden adlandırıldı ve doğrulandı."
-    elif operation == QUARANTINE_SELECTED_FILE:
-        message = "Dosya silinmeden ayırma klasörüne alındı ve doğrulandı."
-    elif operation == MOVE_SELECTED_FILE:
-        message = "Dosya taşındı ve doğrulandı."
-    else:
-        return
-    with worker.bind_document_input(request, None, None, request.request_id, selection):
-        receipt = publish(request, proposal, worker.typed_catalog, speak=False,
-                          can_apply=desktop.local_effect_allowed, success=message)
-    if not restore:
-        desktop.file_move_result(selection.observed if receipt is not None else None)
 
 
 def present_document_export(item, *, desktop, worker, publish):

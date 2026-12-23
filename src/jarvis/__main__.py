@@ -38,7 +38,7 @@ from jarvis.sessions.text_session_request import decide_session_turn, handle_ref
 from jarvis.sessions.text_session_goals import prepare_resolved_goal, resolve_turn_goal
 from jarvis.documents.document_session import (
     present_csv_save, present_document_export, present_selected_document,
-    present_file_move, present_document_draft,
+    present_document_draft,
 )
 from .capability import EffectKind, ValueKind
 from .core import Authorization, Instruction, Mismatch, Receipt, Refusal, Refused, TrustedScope, describe as core_describe
@@ -52,7 +52,7 @@ from .device_resources import WindowsResourceProbe
 from .scheduler import SchedulerSession
 from .conversation_view import FIND_VISIBLE_TEXT
 from .desktop_session import (DesktopCalculatorRead, DesktopCsvSave, DesktopDocumentExport, DesktopNewText, DesktopSavedNotepad, DesktopDocumentRead,
-                              DesktopFileMove, DesktopTargetControl, DesktopWindowReturn, DesktopDocumentDraft)
+                              DesktopTargetControl, DesktopWindowReturn, DesktopDocumentDraft)
 from .windows_device import WindowsDevice
 from .windows_worker import (CALCULATOR_DOCUMENT_SCOPE, FOREGROUND_FORM, FOREGROUND_INVOKE, FOREGROUND_SELECT, FOREGROUND_WRITE,
                              FORM_PREVIEW, MENU_EXPAND, MENU_PREVIEW,
@@ -503,7 +503,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 captured = type(item) is FinalSpeech and voice_model_dir is not None
                 desktop_control = desktop is not None and type(item) in (
                     DesktopCalculatorRead, DesktopNewText, DesktopSavedNotepad,
-                    DesktopDocumentRead, DesktopCsvSave, DesktopDocumentExport, DesktopFileMove, DesktopTargetControl,
+                    DesktopDocumentRead, DesktopCsvSave, DesktopDocumentExport, DesktopTargetControl,
                     DesktopWindowReturn, DesktopDocumentDraft)
                 if desktop_control and type(item) is DesktopTargetControl and item.target is None:
                     try:
@@ -578,9 +578,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     continue
                 if desktop_control:
                     record(log, session_id, "request.received", "ok", received, request=request)
-                    if type(item) in (DesktopCsvSave, DesktopDocumentExport, DesktopFileMove):
-                        handler = {DesktopCsvSave: present_csv_save, DesktopDocumentExport: present_document_export,
-                                   DesktopFileMove: present_file_move}[type(item)]
+                    if type(item) in (DesktopCsvSave, DesktopDocumentExport):
+                        handler = {DesktopCsvSave: present_csv_save, DesktopDocumentExport: present_document_export}[type(item)]
                         handler(item, desktop=desktop, worker=worker,
                                          publish=lambda request, proposal, catalog, **options:
                                          publish_direct(log, request, proposal, catalog, ui_origin, received, **options))

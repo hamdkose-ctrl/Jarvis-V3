@@ -7,7 +7,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Callable
 
-from .file_changes import DOCUMENT_SEARCH_FORMATS, RELOCATION_SUFFIXES, folder_search_filters
+from .file_changes import DOCUMENT_SEARCH_FORMATS, folder_search_filters
 from .file_documents import local_search_key
 from .file_identity import FileObservationError
 
@@ -357,8 +357,6 @@ class ConversationView:
                  cancel_target: Callable[[], None] | None = None,
                  csv_report: Callable[[tuple[str, ...], str, str], bool] | None = None,
                  csv_save: Callable[[str], bool] | None = None,
-                 select_rename_file=None, rename_selected_file=None, select_move_file=None,
-                 select_move_destination=None, move_selected_file=None, undo_move=None, quarantine_selected_file=None,
                  csv_compare=None, search_folder_content=None, folder_pdf_search=False, folder_word_search=False,
                  folder_pdf_index=True,
                  draft_text_query=None,
@@ -372,7 +370,7 @@ class ConversationView:
         documents = None
         if (read_selected_file is not None or read_pdf_text_range is not None or list_selected_folder is not None
                 or preview_last_output is not None or csv_report is not None
-                or csv_save is not None or select_rename_file is not None
+                or csv_save is not None
                 or csv_compare is not None or csv_combine is not None or workbook_compare is not None
                 or compare_revisions is not None or search_pdf_passages is not None
                 or search_workbooks is not None
@@ -391,8 +389,6 @@ class ConversationView:
                                     pdf_png_export, image_pdf_export, office_pdf_suffixes, pdf_table_export,
                                     pdf_docx_export, select_document_export, save_document_export)
         self._build_report_save(documents, csv_save)
-        self._build_relocation(documents, select_rename_file, rename_selected_file, select_move_file,
-                               select_move_destination, move_selected_file, undo_move, quarantine_selected_file)
         self._build_local_sources(documents, preview_last_output)
         search_inventory = self._build_folder_inventory(documents, list_selected_folder)
         self._build_folder_search(search_inventory, search_folder_content, folder_pdf_search, folder_word_search,
@@ -962,68 +958,6 @@ class ConversationView:
             self.csv_save.pack(side="left", padx=(0, 6))
             self.csv_save.state(["disabled"])
 
-    def _build_relocation(self, documents, select_rename_file, rename_selected_file, select_move_file,
-                          select_move_destination, move_selected_file, undo_move, quarantine_selected_file):
-        from tkinter import ttk
-
-        relocation_patterns = " ".join("*" + suffix for suffix in sorted(RELOCATION_SUFFIXES))
-        self.rename_file = None
-        if select_rename_file is not None and rename_selected_file is not None:
-            from tkinter import filedialog, simpledialog
-
-            def choose_rename():
-                path = filedialog.askopenfilename(parent=self.frame, title="Yeniden adlandırılacak belgeyi seç",
-                                                  filetypes=[("Belgeler", relocation_patterns)])
-                if not path:
-                    return
-                selected = select_rename_file(path)
-                if selected is None:
-                    return
-                new_name = simpledialog.askstring("Dosyayı yeniden adlandır",
-                    f"{selected.path.name} → aynı klasörde yeni ad (uzantıyı koru):",
-                    parent=self.frame, initialvalue=selected.path.name)
-                rename_selected_file(selected, new_name)
-
-            self.rename_file = ttk.Button(documents, text="Yeniden adlandır", command=choose_rename)
-            self.rename_file.pack(side="left", padx=(0, 6))
-            self.rename_file.state(["disabled"])
-        self.move_file = self.undo_move = self.quarantine_file = None
-        self._move_undo_available = False
-        if all(callback is not None for callback in (
-                select_move_file, select_move_destination, move_selected_file, undo_move)):
-            from tkinter import filedialog, messagebox
-
-            def choose_relocation(submit, *, title, destination_title, explanation=""):
-                path = filedialog.askopenfilename(parent=self.frame, title=title,
-                                                  filetypes=[("Belgeler", relocation_patterns)])
-                source = select_move_file(path) if path else None
-                if source is None:
-                    return
-                path = filedialog.askdirectory(parent=self.frame, title=destination_title, mustexist=True)
-                folder = select_move_destination(source, path) if path else None
-                if folder is not None and messagebox.askokcancel(
-                        title, f"{source.path}\n→ {folder.path / source.path.name}{explanation}", parent=self.frame):
-                    submit(source, folder)
-                else:
-                    submit(source, None)
-
-            relocation = ttk.Frame(self.frame)
-            relocation.grid(row=10, column=0, sticky="w", pady=(4, 0))
-            self.move_file = ttk.Button(
-                relocation, text="Belge taşı", state="disabled",
-                command=lambda: choose_relocation(
-                    move_selected_file, title="Taşınacak belgeyi seç", destination_title="Hedef klasörü seç"))
-            self.move_file.pack(side="left", padx=(0, 6))
-            if quarantine_selected_file is not None:
-                self.quarantine_file = ttk.Button(
-                    relocation, text="Belgeyi ayır (silmeden)", state="disabled",
-                    command=lambda: choose_relocation(
-                        quarantine_selected_file, title="Ayrılacak belgeyi seç",
-                        destination_title="Ayırma klasörünü seç",
-                        explanation="\nDosya silinmez. Son işlem bu oturumda geri alınabilir."))
-                self.quarantine_file.pack(side="left", padx=(0, 6))
-            self.undo_move = ttk.Button(relocation, text="Son dosya işlemini geri al", command=undo_move, state="disabled")
-            self.undo_move.pack(side="left")
 
     def _build_local_sources(self, documents, preview_last_output):
         from tkinter import ttk
@@ -1284,12 +1218,6 @@ class ConversationView:
         if snap is not None:
             self._dispatch(Control.UNMUTE if snap.muted else Control.MUTE)
 
-    def offer_move_undo(self, available):
-        self._move_undo_available = available
-        if self.undo_move is not None:
-            snapshot = self.binding.snapshot
-            enabled = available and snapshot is not None and request_available(snapshot)
-            self.undo_move.state(["!disabled"] if enabled else ["disabled"])
 
     def render(self, snapshot: Snapshot) -> bool:
         previous = self.binding.snapshot
@@ -1340,13 +1268,6 @@ class ConversationView:
             self.pdf_search.state(availability)
         if self.pdf_full_search is not None:
             self.pdf_full_search.state(availability)
-        if self.rename_file is not None:
-            self.rename_file.state(availability)
-        if self.move_file is not None:
-            self.move_file.state(availability)
-            self.undo_move.state(availability if self._move_undo_available else ["disabled"])
-        if self.quarantine_file is not None:
-            self.quarantine_file.state(availability)
         if self.csv_report is not None:
             self.csv_report.state(availability)
         if self.revision_compare is not None:

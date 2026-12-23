@@ -12,9 +12,8 @@ from uuid import uuid4
 from .conversation_view import (
     FIND_VISIBLE_TEXT, Activity, Control, ConversationView, Message, Snapshot, Speaker, choose_new_text_path,
 )
-from .file_changes import (FOLDER_PREVIEW_MAX_ENTRIES, FolderContentSearch, ListedFile, PdfMatch, SelectedFileMove,
-                           select_folder_preview, select_folder_search,
-                           select_relocation_source)
+from .file_changes import (FOLDER_PREVIEW_MAX_ENTRIES, FolderContentSearch, ListedFile, PdfMatch,
+                           select_folder_preview, select_folder_search)
 from .file_identity import FileObservationError, FolderIdentity, SelectedFile
 from .file_documents import (LocalStructuredPreview, SelectedPdfSearch, SelectedStructuredPreview, SelectedSummaryPreview,
                              select_text_preview)
@@ -31,8 +30,8 @@ from .request import Request, RequestSource, UIInput
 from .datapolicy import contains_secret
 from .windows_device import Window
 from .windows_worker import (FOREGROUND_FORM, FOREGROUND_SELECT, MENU_EXPAND, OPEN_SAVED_NOTEPAD, READ_CALCULATOR_RESULT,
-                             MOVE_SELECTED_FILE, QUARANTINE_SELECTED_FILE, READ_CSV_REPORT, READ_FOLDER_INVENTORY, READ_SELECTED_TEXT,
-                             RENAME_SELECTED_FILE, RESTORE_SELECTED_MOVE, SAVE_CSV_REPORT, SAVE_DOCUMENT_EXPORT, SAVE_NEW_TEXT,
+                             READ_CSV_REPORT, READ_FOLDER_INVENTORY, READ_SELECTED_TEXT,
+                             SAVE_CSV_REPORT, SAVE_DOCUMENT_EXPORT, SAVE_NEW_TEXT,
                              SEARCH_FOLDER_CONTENT, WINDOW_ACTIVATE, SavedTextPreview)
 from .voice_input import VoiceInputError, capture, open_microphone
 from .workbook_conversion import csv_workbook_available
@@ -79,10 +78,6 @@ class DesktopDocumentRead:
                 | FolderContentSearch | SavedCsvReport | ContentIdentity | SelectedPdfSearch | SelectedSummaryPreview | SelectedWorkbookSearch) = field(repr=False)
 
 
-@dataclass(frozen=True)
-class DesktopFileMove:
-    request: Request
-    selection: SelectedFileMove = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -152,9 +147,6 @@ class DesktopSession:
         self._saved_text = None
         self._last_saved_output = None
         self._csv_preview = None
-        self._rename_selection = None
-        self._move_pick = (None, None)
-        self._last_move = None
         self._saved_open_requested = False
         self._document_ticket = None
         self._folder_ticket = None
@@ -244,80 +236,6 @@ class DesktopSession:
 
     def calculator_result(self, result):
         self._events.put(("calculator_result", result))
-
-    def _select_rename_file(self, path):
-        self._rename_selection = None
-        if not path or self._busy or not self.local_effect_allowed():
-            return None
-        try:
-            self._rename_selection = select_relocation_source(path)
-        except FileObservationError:
-            self.notice("Yeniden adlandırılacak belge doğrulanamadı.")
-        return self._rename_selection
-
-    def _submit_selected_rename(self, selected, name):
-        current, self._rename_selection = self._rename_selection, None
-        if current is None or current is not selected or not name or not self.local_effect_allowed():
-            return False
-        try:
-            selection = SelectedFileMove(selected, select_folder_preview(selected.path.parent), name=name)
-        except FileObservationError:
-            self.notice("Aynı klasörde, uzantıyı koruyan farklı bir dosya adı gir.")
-            return False
-        return self._submit_control(RENAME_SELECTED_FILE, lambda request: DesktopFileMove(request, selection))
-
-    def _select_relocation_file(self, path):
-        self._move_pick = (None, None)
-        self._consume("verified_move", None)
-        if not path or self._busy or not self.local_effect_allowed():
-            return None
-        try:
-            source = select_relocation_source(path)
-        except (OSError, ValueError):
-            self.notice("Taşınacak belge doğrulanamadı.")
-            return None
-        self._move_pick = (source, None)
-        return source
-
-    def _select_move_destination(self, source, path):
-        if source is None or source is not self._move_pick[0] or not path or not self.local_effect_allowed():
-            return None
-        try:
-            folder = select_folder_preview(path)
-            if folder.path == source.path.parent or folder.device != source.device:
-                raise FileObservationError("unsupported_move_destination")
-        except (OSError, ValueError):
-            self.notice("Aynı diskte farklı, yerel bir klasör seç.")
-            return None
-        self._move_pick = (source, folder)
-        return folder
-
-    def _submit_selected_move(self, source, folder):
-        return self._submit_selected_relocation(MOVE_SELECTED_FILE, source, folder)
-
-    def _submit_selected_quarantine(self, source, folder):
-        return self._submit_selected_relocation(QUARANTINE_SELECTED_FILE, source, folder)
-
-    def _submit_selected_relocation(self, operation, source, folder):
-        current, self._move_pick = self._move_pick, (None, None)
-        if (source is None or folder is None or source is not current[0] or folder is not current[1]
-                or not self.local_effect_allowed()):
-            return False
-        selection = SelectedFileMove(source, folder)
-        return self._submit_control(operation, lambda request: DesktopFileMove(request, selection))
-
-    def file_move_result(self, proof):
-        self._events.put(("verified_move", proof))
-
-    def _undo_selected_move(self):
-        proof = self._last_move
-        if proof is None:
-            return False
-        selection = SelectedFileMove(proof.output.selection, proof.change.source_folder, proof)
-        if not self._submit_control(RESTORE_SELECTED_MOVE, lambda request: DesktopFileMove(request, selection)):
-            return False
-        self._consume("verified_move", None)
-        return True
 
     def _submit_selected_file(self, path):
         reader = self._structured_preview
@@ -910,10 +828,6 @@ class DesktopSession:
                 draft_workbook_search=(self._submit_workbook_draft if self._workbook_report_decoder is not None else None),
                 workbook_compare=(self._submit_workbook_comparison if self._workbook_report_decoder is not None
                                   else None),
-                select_rename_file=self._select_rename_file,
-                rename_selected_file=self._submit_selected_rename, select_move_file=self._select_relocation_file,
-                select_move_destination=self._select_move_destination, move_selected_file=self._submit_selected_move,
-                undo_move=self._undo_selected_move, quarantine_selected_file=self._submit_selected_quarantine,
                 search_folder_content=self._submit_folder_search,
                 folder_pdf_search=callable(getattr(reader, "pdf_folder_search", None)),
                 folder_pdf_index=False,
@@ -928,10 +842,6 @@ class DesktopSession:
                     self._messages.append(Message(Speaker.USER, turn.request.text))
                 if turn.reply:
                     self._messages.append(Message(Speaker.JARVIS, turn.reply))
-        elif code == "verified_move":
-            self._last_move = None if self._closed.is_set() else value
-            if self.view is not None:
-                self.view.offer_move_undo(self._last_move is not None)
         elif code == "clear_saved_text":
             with self._confirmation_lock:
                 current = self._document_ticket is value
