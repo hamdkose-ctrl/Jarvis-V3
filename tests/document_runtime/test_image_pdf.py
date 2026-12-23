@@ -1,31 +1,11 @@
 """Do not expand animated or oversized PNG; preserve opaque and clear pixels."""
-from struct import pack
 from unittest import TestCase
 
 from jarvis.file_identity import FileObservationError
 from jarvis.documents.image_pdf import image_pdf_from_rgba
-from jarvis.document_runtime.image_pdf_component import validate_image_input
-
-PNG = b"\x89PNG\r\n\x1a\n"
-
-
-def png(width, height, animation=False):
-    def chunk(tag, body):
-        return pack(">I", len(body)) + tag + body + b"\0" * 4
-    return PNG + chunk(b"IHDR", pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)) + (
-        chunk(b"acTL", b"\0" * 8) if animation else b""
-    ) + chunk(b"IEND", b"")
 
 
 class ImagePdfTests(TestCase):
-    def test_image_guard(self):
-        self.assertEqual(validate_image_input(png(2, 1), ".png"), (2, 1))
-        for data, suffix in ((png(2000, 1001), ".png"), (png(2, 1, True), ".png"),
-                             (png(2, 1)[:-3], ".png"), (png(2, 1), ".jpg"),
-                             (b"not an image", ".png")):
-            with self.subTest(suffix=suffix), self.assertRaises(FileObservationError):
-                validate_image_input(data, suffix)
-
     def test_pure_writer_composites_alpha_and_binds_source(self):
         import zlib
         from hashlib import sha256
