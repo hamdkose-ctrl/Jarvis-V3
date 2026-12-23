@@ -22,6 +22,28 @@ from jarvis.paths import ProfilePaths
 
 class SelectedFileSessionTests(unittest.TestCase):
 
+    def test_pdf_revision_uses_existing_lightweight_reader_without_enabling_other_tools(self):
+        from jarvis.file_documents import LocalStructuredPreview, PdfTextMatches, SourceValue
+
+        reader = LocalStructuredPreview(Mock())
+        lines = Mock(side_effect=lambda data: (data.decode(),))
+        search = Mock(side_effect=lambda data, _: PdfTextMatches((SourceValue("page:1", data.decode()),), 1, 0, False))
+        desktop = DesktopSession(Mock(), structured_preview=reader, folder_pdf_search=search, folder_pdf_lines=lines)
+        with tempfile.TemporaryDirectory() as directory:
+            old, new = (Path(directory).resolve() / name for name in ("old.pdf", "new.pdf"))
+            old.write_bytes(b"Overlap: 10 cm")
+            new.write_bytes(b"Overlap: 15 cm")
+            with patch.object(desktop, "_submit_document_read", side_effect=lambda paths, _, select: select(paths).read()):
+                for focus in ("", "overlap"):
+                    report = desktop._submit_revision_comparison(old, new, focus)
+                    self.assertIn("old.pdf (sayfa 1)", report)
+                    self.assertIn("new.pdf (sayfa 1)", report)
+                    self.assertIn("Overlap: 10 cm", report)
+                    self.assertIn("Overlap: 15 cm", report)
+        self.assertEqual((lines.call_count, search.call_count), (2, 2))
+        self.assertIsNone(reader.pdf_folder_index)
+        self.assertIsNone(reader.pdf_folder_search)
+
     @unittest.skipUnless(sys.platform == "win32", "real Windows selected-file identity")
     def test_excel_index_nominates_only_validated_cells_in_explicit_folder(self):
         from dataclasses import replace

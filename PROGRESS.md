@@ -12,6 +12,9 @@
 
 ## Aktif kart — 15 Dosya ve belge uzmanı (23 Aralık 2026, ana dal pilotu)
 
+- **23 Aralik, yerel tasima 3/3:** Mevcut PDF surum karsilastirmasina ayni korumali metin okuyucusunu bagla. Odakli karsilastirma ve odaksiz metin farki ayni raporu kullanir; eksik metinde tam karsilastirma iddiasi yok. Yerel test: 200 sayfali iki yapay surumde son sayfa farki ve eksik metin. Ayni inceleme dalina; PR, Actions ve merge yok.
+- **Yerel kanit (3/3):** Ev PC gercek Tk ekraninda iki yapay 200 sayfalik PDF'nin son sayfasinda 10 cm -> 15 cm farki genel raporda 1,26 sn, odakli raporda 1,17 sn. Bir sayfa okunamadiginda sonuc bilinmiyor; kaynaklar ayni. 104 odakli test gecti; is PC ve elle tiklama olculmedi.
+- **Sandbox kaldirma temizlik listesi (bu adimda yapilmaz):** Eski belge paketi surumlerinin destegini kaldir; Sandbox ve Sandbox'siz iki baglantiyi tek korumali baglantida birlestir. Once ev ve is PC kabulunu tamamla.
 - **23 Aralik, yerel tasima 2/3:** PDF klasorunde metin ara; dosya, fiziksel sayfa ve kaynak alintisini goster. Mevcut korumali PDFium ve klasor arama zincirine bagla; OCR ve kalici indeks yok. Sandbox yolu, surum karsilastirma, ana dal ve GitHub CI kapsam disi. Yerel Windows: once baglanti testi, sonra gercek PDF ekraninda eslesme, okunamayan sayfa, kaynak butunlugu ve ilgili regresyonlar.
 - **Yerel kanit:** Ev Windows gercek Tk ekraninda iki yapay 200 sayfalik PDF, bir TXT filtre disi; 1,23 sn'de sayfa 200 eslesmesi, secilince ozgun alinti, 3 okunamayan sayfa ve eksik tarama uyarisi. Kaynaklar ayni; model ve kalici indeks yok. 103 odakli test gecti. Is PC ve elle tiklama bu aday icin olculmedi. Sonraki adim PDF surum karsilastirmasi ancak kullanici onayiyla.
 

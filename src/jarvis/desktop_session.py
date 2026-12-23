@@ -385,6 +385,9 @@ class DesktopSession:
 
     def _submit_revision_comparison(self, old, new, focus):
         reader = self._structured_preview
+        if reader is not None and self._folder_pdf_search is not None:
+            reader = replace(reader, pdf_folder_search=self._folder_pdf_search,
+                             pdf_folder_index=self._folder_pdf_lines)
         return self._submit_document_read((old, new), READ_SELECTED_TEXT,
                                           lambda paths: select_revision_comparison(paths, focus, reader=reader))
 
@@ -920,6 +923,7 @@ class DesktopSession:
             reader = self._structured_preview
             suffixes = tuple(suffix for suffix in ('.pdf', '.docx', '.xlsx')
                              if reader is not None and reader.supports('fixture' + suffix))
+            pdf_revision_overview = callable(self._folder_pdf_lines or getattr(reader, "pdf_folder_index", None))
             self.view = ConversationView(
                 self.root, profile_id=self._text_origin.profile_id, session_id=self._text_origin.session_id,
                 submit=self._submit, control=self._control, return_to_notepad=self._return_to_notepad,
@@ -933,9 +937,9 @@ class DesktopSession:
                 pdf_table_export=self._pdf_table_converter is not None,
                 pdf_docx_export=self._pdf_docx_converter is not None,
                 compare_revisions=(self._submit_revision_comparison if
-                                   ".docx" in suffixes or callable(getattr(reader, "pdf_folder_search", None))
-                                   or callable(getattr(reader, "pdf_folder_index", None)) else None),
-                pdf_revision_overview=callable(getattr(reader, "pdf_folder_index", None)),
+                                   ".docx" in suffixes or pdf_revision_overview or
+                                   callable(self._folder_pdf_search or getattr(reader, "pdf_folder_search", None)) else None),
+                pdf_revision_overview=pdf_revision_overview,
                 summarize_document=(self._submit_document_summary if
                                     any(suffix in (".pdf", ".docx") for suffix in suffixes) else None),
                 read_pdf_text_range=(self._submit_pdf_text_range if self._pdf_text_range_available(reader)
