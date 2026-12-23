@@ -6,7 +6,8 @@ from pathlib import Path
 import re
 
 from sandbox_fixture_lifecycle import lazy_sandbox_fixture_preview
-from sandbox_preview_bridge import (fixture_preview, isolated_pdf_table, isolated_selected_reader, selected_image_pdf,
+from sandbox_preview_bridge import (fixture_preview, isolated_pdf_table, isolated_selected_reader, isolated_workbook_cells,
+                                    selected_image_pdf,
                                     selected_pdf_raster, tk_fixture_target)
 
 
@@ -59,6 +60,7 @@ def document_desktop(cli, package, *, expected_digest, editable_pdf=False, offic
 
                 return DesktopSession(root, structured_preview=reader, experimental_exports=True,
                                       experimental_pdf_png=True, experimental_image_pdf=True,
+                                      workbook_report_decoder=partial(isolated_workbook_cells, package, expected_digest),
                                       **({"pdf_docx_converter": word,
                                           "pdf_table_converter": partial(isolated_pdf_table, package, expected_digest,
                                                                          selected_xlsx)}

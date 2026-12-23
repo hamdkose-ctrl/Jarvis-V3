@@ -229,3 +229,15 @@ class DocumentDesktopEntryTests(TestCase):
             self.assertIs(result, convert.return_value)
             convert.assert_called_once_with(Path("C:/package"), "a" * 64, "C:/package/xlsx.wasm", source, 7, 2)
             sandbox.assert_not_called()
+
+    def test_no_sandbox_routes_excel_sheet_csv_to_protected_workbook_decoder(self):
+        source = b"synthetic workbook"
+        with (patch("run_document_desktop.isolated_workbook_cells") as cells,
+              patch("run_document_desktop.lazy_sandbox_fixture_preview") as sandbox,
+              patch("jarvis.desktop_session.DesktopSession") as desktop):
+            desktop.return_value.run.side_effect = lambda _: desktop.call_args.kwargs["workbook_report_decoder"](source)
+            result = document_desktop(None, "C:/package", expected_digest="a" * 64,
+                                      selected_xlsx="C:/package/xlsx.wasm")(Mock(), Mock())
+            self.assertIs(result, cells.return_value)
+            cells.assert_called_once_with(Path("C:/package"), "a" * 64, source)
+            sandbox.assert_not_called()

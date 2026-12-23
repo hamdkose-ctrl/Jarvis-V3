@@ -460,13 +460,58 @@ with open("result.xlsx", "xb") as stream:
 """
 
 
-def isolated_pdf_table(guest, expected_digest, xlsx_module, data, page, table):
-    """Feed only checked cell text to the verified bundled writer in a second bounded job."""
+def _stage_verified_workbook_runtime(guest, expected_digest, target):
+    from sandbox_fixture_lifecycle import _stage_verified_package
     from zipfile import ZipFile
 
+    snapshot = target / "verified"
+    _stage_verified_package(guest, snapshot, expected_digest)
+    # This archive belongs to the pinned runtime, not to the user document.
+    with ZipFile(snapshot / "source.zip") as archive:
+        archive.extractall(target / "source")
+    return snapshot
+
+
+def isolated_workbook_cells(guest, expected_digest, data):
+    from probe_staging import temporary_reader_scope
+    from windows_job_probe import JobFailure, run_job
+
+    if type(data) is not bytes or not 1 <= len(data) <= INPUT_LIMIT:
+        raise FileObservationError("invalid_workbook_input")
+    identity = digest(data)
+    request = {"operation": "decode", "suffix": ".xlsx", "source_sha256": identity,
+               "input_bytes": len(data), "output_budget": OUTPUT_LIMIT,
+               "limits": {"expanded_bytes": 4000000, "entries": 512,
+                          "values": 8192, "characters": 65536, "pages": 8}}
+
+    def stage(target):
+        _stage_verified_workbook_runtime(guest, expected_digest, target)
+
+    try:
+        with temporary_reader_scope(stage) as (runtime, workspace, profile):
+            with (workspace / "input.bin").open("xb") as out:
+                out.write(data)
+            with (workspace / "request.json").open("x", encoding="utf-8") as out:
+                json.dump(request, out)
+            script = runtime / "source/scripts/document_preparation/probe_codec.py"
+            args = ("-I", "-B", str(script), "--child", str(workspace))
+            if run_job(runtime / "verified/py/python.exe", args, cwd=workspace,
+                       memory_bytes=512 * 1024 * 1024, timeout_ms=5000,
+                       appcontainer_profile=profile, fresh_environment=True) != 0:
+                raise FileObservationError("workbook_codec_failed")
+            response = read_selected_bytes(observe_read_candidate(workspace / "result.json"),
+                                           byte_budget=OUTPUT_LIMIT)
+            rows, _ = decode_response(response, source_digest=identity, output_budget=OUTPUT_LIMIT,
+                                      value_budget=512, character_budget=8192)
+            return tuple(SourceValue(**row) for row in rows)
+    except (OSError, ValueError, JobFailure, ProbeProtocolError) as exc:
+        raise FileObservationError("workbook_codec_failed") from exc
+
+
+def isolated_pdf_table(guest, expected_digest, xlsx_module, data, page, table):
+    """Feed only checked cell text to the verified bundled writer in a second bounded job."""
     from pdf_editable_docx_codec import _checked_pages, _table_grid
     from probe_staging import staging_directory, temporary_reader_scope
-    from sandbox_fixture_lifecycle import _stage_verified_package
     from wasm_preview_session import stage_selected_preview_runtime, verified_pdf_geometry
     from windows_job_probe import JobFailure, run_job
 
@@ -475,11 +520,7 @@ def isolated_pdf_table(guest, expected_digest, xlsx_module, data, page, table):
         raise FileObservationError("invalid_pdf_table_request")
 
     def stage(target):
-        snapshot = target / "verified"
-        _stage_verified_package(guest, snapshot, expected_digest)
-        # This archive is part of the exact verified guest digest, not a user document.
-        with ZipFile(snapshot / "source.zip") as archive:
-            archive.extractall(target / "source")
+        snapshot = _stage_verified_workbook_runtime(guest, expected_digest, target)
         preview = target / "preview"
         preview.mkdir()
         stage_selected_preview_runtime(snapshot, preview, xlsx_module=xlsx_module)
