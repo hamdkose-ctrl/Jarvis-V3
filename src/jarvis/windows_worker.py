@@ -2,18 +2,12 @@
 
 import asyncio
 from contextlib import contextmanager
-from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from threading import Event, Lock
 from time import monotonic
 
 from .capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
-from .candidates import CandidateKind
-from .file_changes import read_document_preview, read_folder_preview, read_folder_search, valid_folder_preview
-from .file_documents import (DOCUMENT_ISOLATION_UNAVAILABLE, DocumentIsolationUnavailable,
-                             SelectedPdfSearch, SelectedStructuredPreview, SelectedSummaryPreview, valid_text_preview)
-from .document_report import SelectedRevisionComparison, SelectedWorkbookSearch, CsvReportSave, SavedCsvReport, read_csv_report_preview, read_saved_csv_report, save_csv_report
 from .catalog import Catalog, CatalogEntry
 from .core import Authorization, Instruction, effect_target
 from .decision import ActionProposal, Argument
@@ -42,15 +36,6 @@ VERIFY_TEXT_FILE = "pc.verify_text_file"
 VERIFY_NOTEPAD_TAB_PATH = "pc.verify_notepad_tab_path"
 VERIFY_CALCULATOR_DISPLAY = "pc.verify_calculator_display"
 READ_CALCULATOR_RESULT = "pc.read_calculator_result"
-READ_SELECTED_TEXT = "documents.read_selected_text"
-READ_FOLDER_INVENTORY = "documents.read_folder_inventory"
-SEARCH_FOLDER_CONTENT = "documents.search_folder_content"
-READ_CSV_REPORT = "documents.read_csv_report"
-SAVE_CSV_REPORT = "documents.save_csv_report"
-_DOCUMENT_READS = {READ_SELECTED_TEXT: (CandidateKind.SELECTED_FILE, read_document_preview, valid_text_preview),
-                   READ_FOLDER_INVENTORY: (CandidateKind.SELECTED_FOLDER, read_folder_preview, valid_folder_preview),
-                   SEARCH_FOLDER_CONTENT: (CandidateKind.SELECTED_FOLDER, read_folder_search, valid_folder_preview),
-                   READ_CSV_REPORT: (CandidateKind.SELECTED_CSV_SET, read_csv_report_preview, valid_text_preview)}
 CALCULATOR_DOCUMENT_SCOPE = "calculator_document"
 INVOKE_CALCULATOR_DIGIT = "pc.invoke_calculator_digit"
 _VERIFY_PACKAGED_FOREGROUND = "pc.verify_foreground_app"
@@ -67,14 +52,14 @@ FORM_PREVIEW = "pc.preview_form"
 _BOX_IDENTIFY = "pc.identify_foreground_box"
 _BOX_CHECK = "pc.check_foreground_box"
 _TYPED_OBSERVATIONS = frozenset((_FOREGROUND_IDENTIFY, _FIELD_IDENTIFY, _MENU_IDENTIFY, _BOX_IDENTIFY, _BUTTON_IDENTIFY))
-_TYPED_EFFECTS = frozenset((FOREGROUND_SELECT, FOREGROUND_WRITE, FOREGROUND_FORM, _FIELD_COPY, MENU_EXPAND, _BOX_CHECK, FOREGROUND_INVOKE, INVOKE_CALCULATOR_DIGIT, SAVE_NEW_TEXT, OPEN_SAVED_NOTEPAD, _WINDOW_MINIMIZE, _WINDOW_RESTORE, WINDOW_ACTIVATE, _RENAME_TEXT_FILE, SAVE_CSV_REPORT))
+_TYPED_EFFECTS = frozenset((FOREGROUND_SELECT, FOREGROUND_WRITE, FOREGROUND_FORM, _FIELD_COPY, MENU_EXPAND, _BOX_CHECK, FOREGROUND_INVOKE, INVOKE_CALCULATOR_DIGIT, SAVE_NEW_TEXT, OPEN_SAVED_NOTEPAD, _WINDOW_MINIMIZE, _WINDOW_RESTORE, WINDOW_ACTIVATE, _RENAME_TEXT_FILE))
 _TYPED_ONLY = _TYPED_OBSERVATIONS | _TYPED_EFFECTS | {VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY,
                                                       _VERIFY_PACKAGED_FOREGROUND, _WINDOW_IDENTIFY, _WINDOW_SWITCH_IDENTIFY,
-                                                      READ_CALCULATOR_RESULT, VERIFY_NOTEPAD_TAB_PATH} | _DOCUMENT_READS.keys()
+                                                      READ_CALCULATOR_RESULT, VERIFY_NOTEPAD_TAB_PATH}
 _DESKTOP_OPERATIONS = _TYPED_EFFECTS | {"pc.open_app", "pc.close_app", READ_CALCULATOR_RESULT, VERIFY_NOTEPAD_TAB_PATH}
 _READ_ONLY = _TYPED_OBSERVATIONS | {"clock.read", "date.read", _FOREGROUND_READ,
                                     VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY, _VERIFY_PACKAGED_FOREGROUND, _WINDOW_IDENTIFY,
-                                    _WINDOW_SWITCH_IDENTIFY, READ_CALCULATOR_RESULT, VERIFY_NOTEPAD_TAB_PATH} | _DOCUMENT_READS.keys()
+                                    _WINDOW_SWITCH_IDENTIFY, READ_CALCULATOR_RESULT, VERIFY_NOTEPAD_TAB_PATH}
 
 
 def read_instruction(request, proposal):
@@ -112,8 +97,6 @@ def _verify(authorization, result):
         return bound_effect and _valid_file_identity(result.value)
     if key in _TYPED_EFFECTS:
         return bound_effect and result.value is True
-    if key in _DOCUMENT_READS:
-        return _DOCUMENT_READS[key][2](result.value)
     if key == READ_CALCULATOR_RESULT:
         return expected in ('calculator', CALCULATOR_DOCUMENT_SCOPE) and valid_calculator_display(result.value)
     if key in (VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY, _VERIFY_PACKAGED_FOREGROUND, VERIFY_NOTEPAD_TAB_PATH):
@@ -160,12 +143,6 @@ def _capability(key, summary, argument, result, effect, *, level_labels=(), leve
 
 
 _CAPABILITIES = (
-    *(Capability(key, "documents", "documents", summary, Support.SUPPORTED,
-                 (ArgumentSpec("selection", ValueKind.REFERENCE),), ValueKind.TEXT, EffectKind.READ_ONLY)
-      for key, summary in ((READ_SELECTED_TEXT, "Local preview of explicitly selected text"),
-                           (READ_FOLDER_INVENTORY, "Local inventory of one explicitly selected folder"),
-                           (SEARCH_FOLDER_CONTENT, "Local content search in one explicitly selected folder"),
-                           (READ_CSV_REPORT, "Local report preview for explicitly selected CSV files"))),
     _capability("clock.read", "Yerel saat (zone=local)", _ZONE, ValueKind.TEXT, EffectKind.READ_ONLY),
     _capability("date.read", "Yerel tarih (zone=local)", _ZONE, ValueKind.TEXT, EffectKind.READ_ONLY),
     _capability(_FOREGROUND_READ, "On plandaki pencerenin gorunur kontrollerini say (scope=foreground)",
@@ -195,9 +172,6 @@ _CAPABILITIES = (
                 _CONTROL_ID, ValueKind.TEXT, EffectKind.READ_ONLY),
     Capability(FOREGROUND_INVOKE, "pc", "pc", "Invoke a scoped button which changes a separate result field",
                Support.SUPPORTED, (_CONTROL_ID, ArgumentSpec("text", ValueKind.TEXT)),
-               ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
-    Capability(SAVE_CSV_REPORT, "documents", "documents", "Save the current local CSV report to a new JSON file",
-               Support.SUPPORTED, (_DOCUMENT_PATH, ArgumentSpec("report_digest", ValueKind.TEXT)),
                ValueKind.BOOLEAN, EffectKind.LOCAL_CHANGE),
     Capability(SAVE_NEW_TEXT, "pc", "pc", "Create a new local text file and return its verified identity",
                Support.SUPPORTED, (_DOCUMENT_PATH, ArgumentSpec("text", ValueKind.TEXT)),
@@ -266,12 +240,6 @@ def _catalog(capabilities):
         bind_input=read_instruction)
 
 
-@dataclass(frozen=True, slots=True)
-class SavedTextPreview:
-    """The exact output already verified by this session's save receipt."""
-    path: str = field(repr=False)
-    text: str = field(repr=False)
-    identity: str = field(repr=False)
 
 
 class WindowsWorker:
@@ -416,38 +384,6 @@ class WindowsWorker:
                 if self.device.verify_notepad_tab_path(value) is not True or cancelled.is_set():
                     return failure("windows_notepad_tab_unverified")
                 return success(True)
-            if key in _DOCUMENT_READS:
-                kind, read, _ = _DOCUMENT_READS[key]
-                request = authorization.request
-                explicit_control = request.ui is not None and request.ui.action_id == key
-                if (not explicit_control or authorization.correlation is not None
-                        or value != ContextReference(kind.value, request.request_id)
-                        or cancelled.is_set()):
-                    return failure("windows_typed_control_required")
-                with self._document_lock:
-                    selection = self._document_inputs.get((request, None, None, value.reference_id))
-                try:
-                    if key == READ_SELECTED_TEXT and isinstance(selection, SavedTextPreview):
-                        if not _valid_file_identity(selection.identity):
-                            return failure("selected_file_unavailable")
-                        self.device.verify_text_file(selection.path, selection.text, saved_identity=selection.identity)
-                        text = selection.text
-                    elif (key == READ_SELECTED_TEXT and isinstance(selection, SavedCsvReport)
-                          and explicit_control):
-                        text = read_saved_csv_report(selection)
-                    elif (key == READ_SELECTED_TEXT and explicit_control
-                          and type(selection) in (SelectedStructuredPreview, SelectedPdfSearch, SelectedSummaryPreview,
-                                              SelectedRevisionComparison, SelectedWorkbookSearch)):
-                        text = selection.read()
-                    else:
-                        text = read(selection)
-                except DocumentIsolationUnavailable:
-                    return failure(DOCUMENT_ISOLATION_UNAVAILABLE)
-                except (OSError, ValueError):
-                    return failure("selected_file_unavailable")
-                if cancelled.is_set():
-                    return failure("selected_file_cancelled")
-                return success(text)
             if key == READ_CALCULATOR_RESULT:
                 request = authorization.request
                 ui = request.ui
@@ -528,13 +464,6 @@ class WindowsWorker:
                     identity = {} if file_id is None else {"saved_identity": file_id}
                     selected = self.device.open_saved_notepad(
                         value, text, admit=authorize_selection, cancelled=cancelled, **identity)
-                elif key == SAVE_CSV_REPORT:
-                    with self._document_lock:
-                        binding = self._document_inputs.get((request, None, None, request.request_id))
-                    if (not isinstance(binding, CsvReportSave) or str(binding.path) != value
-                            or binding.preview.digest != action.arguments[1].value):
-                        return failure("csv_report_binding_invalid")
-                    selected = save_csv_report(binding, admit=authorize_selection)
                 elif key == SAVE_NEW_TEXT:
                     text = self._document_text(authorization) if planned_document else action.arguments[1].value
                     if text is None:
