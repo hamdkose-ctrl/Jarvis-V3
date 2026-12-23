@@ -51,34 +51,16 @@ class ReadyBundleTests(TestCase):
         selected = _guest_source_archive_entries(entries)
         self.assertEqual(set(selected), set(GUEST_SOURCE_FILES))
         self.assertIn(prefix + "probe_codec.py", selected)
-        self.assertIn(prefix + "sandbox_ocr_package.py", selected)
+        self.assertIn("src/jarvis/document_runtime/sandbox_ocr_package.py", selected)
         self.assertIn("src/jarvis/structured_documents.py", selected)
-        del entries[prefix + "wasm_preview_child.cjs"]
+        del entries["src/jarvis/document_runtime/wasm_preview_child.cjs"]
         with self.assertRaisesRegex(ValueError, "guest_runtime_source_missing"):
             _guest_source_archive_entries(entries)
 
-    def test_host_bridge_contains_only_exact_runtime_files(self):
-        from prepare_document_bundle import HOST_BRIDGE_FILES, _host_bridge_archive
-        prefix = "scripts/document_preparation/"
-        files = {prefix + leaf: leaf.encode("ascii") for leaf in HOST_BRIDGE_FILES}
-        files[prefix + "test_sandbox_preview_bridge.py"] = b"not installed"
-        files["src/jarvis/example.py"] = b"not in the document bridge"
-        raw = _host_bridge_archive(files)
-        self.assertEqual(raw, _host_bridge_archive(dict(reversed(list(files.items())))))
-        with ZipFile(BytesIO(raw)) as saved:
-            self.assertEqual(saved.namelist(), sorted(HOST_BRIDGE_FILES))
-            for leaf in saved.namelist():
-                self.assertEqual(saved.read(leaf), files[prefix + leaf])
-        del files[prefix + "run_document_desktop.py"]
-        with self.assertRaisesRegex(ValueError, "host_bridge_source_missing"):
-            _host_bridge_archive(files)
-
-
     def test_installed_bundle_includes_only_the_explicit_verified_office_engine(self):
         from prepare_document_bundle import prepare_installed_bundle
-        from office_pdf_component import FileObservationError
+        from jarvis.document_runtime.office_pdf_component import FileObservationError
 
-        raw = b"verified host bridge"
         payload = b"small deterministic engine fixture"
         with TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -93,16 +75,14 @@ class ReadyBundleTests(TestCase):
             def stage_guest(_source, target, _digest):
                 target.mkdir(parents=True)
 
-            build = partial(prepare_installed_bundle, guest, xlsx, root, "a" * 40)
-            with (patch("jarvis.installed_documents.BRIDGE_SHA256", sha256(raw).hexdigest()),
-                  patch("prepare_document_bundle._source_files"),
-                  patch("prepare_document_bundle._host_bridge_archive", return_value=raw),
-                  patch("prepare_document_bundle._stage_verified_package", side_effect=stage_guest),
-                  patch("prepare_wasm_readers._verified_members", return_value=(b"xlsx", b"license", b"notice")),
-                  patch("office_pdf_component.WASM_OFFICE_ASSETS",
+            build = partial(prepare_installed_bundle, guest, xlsx)
+            with (patch("prepare_document_bundle._stage_verified_package", side_effect=stage_guest),
+                  patch("jarvis.document_runtime.prepare_wasm_readers._verified_members", return_value=(b"xlsx", b"license", b"notice")),
+                  patch("jarvis.document_runtime.office_pdf_component.WASM_OFFICE_ASSETS",
                         {"soffice.wasm": (len(payload), sha256(payload).hexdigest())})):
                 build(root / "without-office")
                 self.assertFalse((root / "without-office" / "office-wasm").exists())
+                self.assertFalse((root / "without-office" / "bridge.zip").exists())
                 build(root / "with-office", office_wasm=engine)
                 staged = root / "with-office" / "office-wasm"
                 self.assertEqual({f.name for f in staged.iterdir()}, {"soffice.wasm"})

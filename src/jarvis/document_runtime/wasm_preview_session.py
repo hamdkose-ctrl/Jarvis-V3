@@ -9,10 +9,10 @@ from tempfile import TemporaryFile
 import json
 import re
 
-from codec_protocol import ProbeProtocolError, decode_raster_response, decode_response, digest
-from prepare_wasm_readers import ASSETS
-from probe_staging import approved_directory, isolation_root, staging_directory
-from windows_job_probe import JobFailure, run_job
+from jarvis.document_runtime.codec_protocol import ProbeProtocolError, decode_raster_response, decode_response, digest
+from jarvis.document_runtime.prepare_wasm_readers import ASSETS
+from jarvis.document_runtime.probe_staging import approved_directory, isolation_root, staging_directory
+from jarvis.document_runtime.windows_job_probe import JobFailure, run_job
 
 from jarvis.document_conversion import OFFICE_PDF_MAX_BYTES, PDF_PNG_MAX_BYTES, PDF_PNG_MAX_PIXELS
 from jarvis.pdf_raster import PageRaster

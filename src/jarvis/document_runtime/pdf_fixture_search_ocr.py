@@ -3,9 +3,9 @@ from collections import defaultdict
 from pathlib import Path
 import re
 
-from codec_protocol import digest
+from jarvis.document_runtime.codec_protocol import digest
 from jarvis.file_documents import (FileObservationError, SourceValue, ocr_search_key as _search_key)
-from wasm_preview_session import (PdfFixtureSearchResult, parse_pdf_search_result,
+from jarvis.document_runtime.wasm_preview_session import (PdfFixtureSearchResult, parse_pdf_search_result,
                                   pdf_ocr_candidate_pages)
 
 OCR_PAGE_LIMIT = 3
@@ -70,10 +70,9 @@ def lightweight_pdf_search(guest, xlsx_module, selection, query, *, full=False,
     """Search one selected document with the existing bounded reader and OCR."""
     from jarvis.file_documents import DocumentIsolationUnavailable, read_selected_bytes
     from jarvis.pdf_raster import PageRaster
-    from jarvis.windows_file_effects import observe_read_candidate
-    from probe_staging import temporary_reader_scope
-    from sandbox_ocr_package import observe_raster_ocr, prepare_fixture_ocr
-    from wasm_preview_session import (_preview_reader, pdf_search_rows, render_pdf_search_result,
+    from jarvis.document_runtime.probe_staging import temporary_reader_scope
+    from jarvis.document_runtime.sandbox_ocr_package import observe_raster_ocr, stage_verified_ocr
+    from jarvis.document_runtime.wasm_preview_session import (_preview_reader, pdf_search_rows, render_pdf_search_result,
                                       stage_selected_preview_runtime, PDF_FULL_OCR_INPUT_BUDGET,
                                       PDF_SEARCH_INPUT_BUDGET)
     stop = "Tarama durduruldu."
@@ -87,17 +86,7 @@ def lightweight_pdf_search(guest, xlsx_module, selection, query, *, full=False,
         stage_selected_preview_runtime(guest, target, xlsx_module=xlsx_module)
         if not full:
             return
-        for leaf, pin, limit in (
-            ("ocr-fixture-manifest.json", "c86071c3162d905387ab4946e7c2d9f85d9c00ef368e60d9ec3262e7f1c3293a", 32768),
-            ("ocr-fixture.zip", "9d1757a2a219141cda428891e07de61d43b2a44cd566a136d64bd7186fb52b6f", 8 * 1024 * 1024),
-        ):
-            candidate = observe_read_candidate(Path(guest) / "assets" / leaf)
-            payload = read_selected_bytes(candidate, byte_budget=limit)
-            if digest(payload) != pin:
-                raise FileObservationError("unverified_fixture_ocr_package")
-            with (target / leaf).open("xb") as out:
-                out.write(payload)
-        prepare_fixture_ocr(target)
+        stage_verified_ocr(Path(guest) / "assets", target / "ocr")
 
     try:
         with temporary_reader_scope(stage) as (runtime, workspace, profile):

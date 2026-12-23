@@ -1,14 +1,14 @@
 """Decode one image in the existing no-network guest's bounded Node child."""
 import json
 
-from codec_protocol import digest
-from probe_staging import staging_directory
-from windows_job_probe import run_job
+from jarvis.document_runtime.codec_protocol import digest
+from jarvis.document_runtime.probe_staging import staging_directory
+from jarvis.document_runtime.windows_job_probe import run_job
 from jarvis.file_documents import FileObservationError, read_selected_bytes
 from jarvis.image_pdf import (IMAGE_INPUT_MAX_BYTES, IMAGE_PDF_MAX_PIXELS, IMAGE_SUFFIXES,
                               image_pdf_from_rgba)
 from jarvis.windows_file_effects import observe_read_candidate
-from wasm_preview_session import verified_pdf_page_count
+from jarvis.document_runtime.wasm_preview_session import verified_pdf_page_count
 
 JIMP_SHA256 = "cb87454cffa89417a4720604e7b5c4406feff79d5910f2d02b9101bf5653061e"
 JIMP_BYTES = 731728

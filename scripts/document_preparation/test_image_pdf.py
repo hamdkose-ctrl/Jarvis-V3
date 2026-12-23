@@ -4,7 +4,7 @@ from unittest import TestCase
 
 from jarvis.file_documents import FileObservationError
 from jarvis.image_pdf import image_pdf_from_rgba
-from image_pdf_component import validate_image_input
+from jarvis.document_runtime.image_pdf_component import validate_image_input
 
 PNG = b"\x89PNG\r\n\x1a\n"
 

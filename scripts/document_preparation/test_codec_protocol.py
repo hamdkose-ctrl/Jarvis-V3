@@ -1,6 +1,6 @@
 """Portable protocol checks; Windows process containment tested separately."""
 import unittest
-from codec_protocol import digest, encode_response, decode_response, ProbeProtocolError
+from jarvis.document_runtime.codec_protocol import digest, encode_response, decode_response, ProbeProtocolError
 
 
 class CodecProtocolTests(unittest.TestCase):

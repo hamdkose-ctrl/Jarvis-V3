@@ -66,7 +66,7 @@ def isolation_root(profile, approved_root):
         return None
     if sys.platform != "win32":
         raise ValueError("appcontainer_requires_windows")
-    from windows_job_probe import _profile_name
+    from jarvis.document_runtime.windows_job_probe import _profile_name
     _profile_name(profile)
     return approved_directory(approved_root)
 

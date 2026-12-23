@@ -6,8 +6,8 @@ from pathlib import Path
 import re
 from typing import Callable
 
-from codec_protocol import ProbeProtocolError, decode_response, digest
-from wasm_preview_session import PDF_SEARCH_PAGE_LIMIT
+from jarvis.document_runtime.codec_protocol import ProbeProtocolError, decode_response, digest
+from jarvis.document_runtime.wasm_preview_session import PDF_SEARCH_PAGE_LIMIT
 from jarvis.document_conversion import EXPORT_MAX_BYTES, PDF_PNG_SOURCE_MAX_BYTES, PdfEditableDocx, PdfTableWorkbook
 from jarvis.file_documents import DocumentIsolationUnavailable, FileObservationError, LocalStructuredPreview, SourceValue, read_selected_bytes
 from jarvis.image_pdf import IMAGE_INPUT_MAX_BYTES, IMAGE_SUFFIXES
@@ -64,8 +64,8 @@ class SelectedDocumentPreview(LocalStructuredPreview):
 
 @contextmanager
 def isolated_selected_reader(guest, *, xlsx_module=None):
-    from probe_staging import temporary_reader_scope
-    from wasm_preview_session import stage_selected_preview_runtime
+    from jarvis.document_runtime.probe_staging import temporary_reader_scope
+    from jarvis.document_runtime.wasm_preview_session import stage_selected_preview_runtime
 
     try:
         with temporary_reader_scope(lambda target: stage_selected_preview_runtime(guest, target, xlsx_module=xlsx_module)) as scope:
@@ -84,8 +84,8 @@ from pathlib import Path
 import sys
 
 source = Path(sys.argv[1])
-sys.path[:0] = [str(source / "src"), str(source / "scripts/document_preparation")]
-from pdf_editable_docx_codec import _write_workbook
+sys.path.insert(0, str(source / "src"))
+from jarvis.document_runtime.pdf_editable_docx_codec import _write_workbook
 
 with open("table.json", encoding="utf-8") as stream:
     grid, page, table = json.load(stream)
@@ -95,20 +95,16 @@ with open("result.xlsx", "xb") as stream:
 
 
 def _stage_verified_workbook_runtime(guest, expected_digest, target):
-    from sandbox_fixture_lifecycle import _stage_verified_package
-    from zipfile import ZipFile
+    from jarvis.document_runtime.sandbox_fixture_lifecycle import _stage_verified_package
 
     snapshot = target / "verified"
     _stage_verified_package(guest, snapshot, expected_digest)
-    # This archive belongs to the pinned runtime, not to the user document.
-    with ZipFile(snapshot / "source.zip") as archive:
-        archive.extractall(target / "source")
     return snapshot
 
 
 def isolated_workbook_cells(guest, expected_digest, data):
-    from probe_staging import temporary_reader_scope
-    from windows_job_probe import JobFailure, run_job
+    from jarvis.document_runtime.probe_staging import temporary_reader_scope
+    from jarvis.document_runtime.windows_job_probe import JobFailure, run_job
 
     if type(data) is not bytes or not 1 <= len(data) <= INPUT_LIMIT:
         raise FileObservationError("invalid_workbook_input")
@@ -127,7 +123,7 @@ def isolated_workbook_cells(guest, expected_digest, data):
                 out.write(data)
             with (workspace / "request.json").open("x", encoding="utf-8") as out:
                 json.dump(request, out)
-            script = runtime / "source/scripts/document_preparation/probe_codec.py"
+            script = runtime / "verified/source/scripts/document_preparation/probe_codec.py"
             args = ("-I", "-B", str(script), "--child", str(workspace))
             if run_job(runtime / "verified/py/python.exe", args, cwd=workspace,
                        memory_bytes=512 * 1024 * 1024, timeout_ms=5000,
@@ -144,10 +140,10 @@ def isolated_workbook_cells(guest, expected_digest, data):
 
 def isolated_pdf_table(guest, expected_digest, xlsx_module, data, page, table):
     """Feed only checked cell text to the verified bundled writer in a second bounded job."""
-    from pdf_editable_docx_codec import _checked_pages, _table_grid
-    from probe_staging import staging_directory, temporary_reader_scope
-    from wasm_preview_session import stage_selected_preview_runtime, verified_pdf_geometry
-    from windows_job_probe import JobFailure, run_job
+    from jarvis.document_runtime.pdf_editable_docx_codec import _checked_pages, _table_grid
+    from jarvis.document_runtime.probe_staging import staging_directory, temporary_reader_scope
+    from jarvis.document_runtime.wasm_preview_session import stage_selected_preview_runtime, verified_pdf_geometry
+    from jarvis.document_runtime.windows_job_probe import JobFailure, run_job
 
     if (type(page) is not int or not 1 <= page <= PDF_SEARCH_PAGE_LIMIT
             or type(table) is not int or not 1 <= table <= 16):
@@ -168,7 +164,7 @@ def isolated_pdf_table(guest, expected_digest, xlsx_module, data, page, table):
             with staging_directory(profile, workspace) as writable:
                 with (writable / "table.json").open("x", encoding="utf-8") as stream:
                     json.dump((grid, page, table), stream, ensure_ascii=False)
-                args = ("-I", "-B", "-c", _WRITE_PDF_TABLE, str(runtime / "source"))
+                args = ("-I", "-B", "-c", _WRITE_PDF_TABLE, str(runtime / "verified/source"))
                 if run_job(runtime / "verified/py/python.exe", args, cwd=writable,
                            memory_bytes=192 * 1024 * 1024, timeout_ms=10000, fresh_environment=True,
                            appcontainer_profile=profile) != 0:
@@ -184,7 +180,7 @@ def isolated_pdf_table(guest, expected_digest, xlsx_module, data, page, table):
 
 def protected_selected_decode(node, assets, *, profile, staging, guest_assets=None):
     """Send only selected reads or a single PDF raster to the pinned worker."""
-    from wasm_preview_session import (DOCX_LOCATION, _preview_rows, parse_pdf_alternatives_result,
+    from jarvis.document_runtime.wasm_preview_session import (DOCX_LOCATION, _preview_rows, parse_pdf_alternatives_result,
                                       parse_pdf_index_result, parse_pdf_search_result, pdf_index_rows,
                                       pdf_range_text, pdf_search_alternatives_rows, pdf_search_rows)
 
@@ -211,8 +207,8 @@ def protected_selected_decode(node, assets, *, profile, staging, guest_assets=No
                 raise FileObservationError("invalid_pdf_text_range")
             return pdf_range_text(node, assets, data, *pages, profile=profile, approved=staging)
         if suffix in IMAGE_SUFFIXES and "image_pdf" in coordinates:
-            from image_pdf_component import convert_verified_image
-            from windows_job_probe import JobFailure
+            from jarvis.document_runtime.image_pdf_component import convert_verified_image
+            from jarvis.document_runtime.windows_job_probe import JobFailure
 
             if (set(coordinates) != {"image_pdf"} or coordinates["image_pdf"] is not True
                     or location is not None or guest_assets is None):
@@ -223,8 +219,8 @@ def protected_selected_decode(node, assets, *, profile, staging, guest_assets=No
             except (OSError, ValueError, JobFailure, ProbeProtocolError) as exc:
                 raise FileObservationError("image_pdf_conversion_failed") from exc
         if suffix == ".pdf" and "pdf_docx" in coordinates:
-            from pdf_editable_docx_codec import convert_verified_pdf_docx
-            from windows_job_probe import JobFailure
+            from jarvis.document_runtime.pdf_editable_docx_codec import convert_verified_pdf_docx
+            from jarvis.document_runtime.windows_job_probe import JobFailure
 
             if (set(coordinates) != {"pdf_docx"} or coordinates["pdf_docx"] is not True
                     or location is not None or guest_assets is None):

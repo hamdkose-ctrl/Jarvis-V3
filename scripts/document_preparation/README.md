@@ -119,7 +119,7 @@ The optional AppContainer branch of the existing Job Object probe accepts a deve
 Obtain the exact release archives for `@hyzyla/pdfium@3.0.1` and `@coloop-ai/xlsx-wasm@0.2.0` separately. This step never contacts npm, installs a package, or executes package scripts:
 
 ```powershell
-python scripts/document_preparation/prepare_wasm_readers.py --pdf-archive pdfium-3.0.1.tgz --xlsx-archive xlsx-wasm-0.2.0.tgz --output <new-directory>
+python -m jarvis.document_runtime.prepare_wasm_readers --pdf-archive pdfium-3.0.1.tgz --xlsx-archive xlsx-wasm-0.2.0.tgz --output <new-directory>
 ```
 
 The output must not exist. Use a private developer staging directory. The manifest appears last; discard an incomplete staging directory rather than using its contents. The script verifies the archive and binary digests and keeps each release's license and third-party notices. The manifest is not runtime trust or isolation evidence. This preparation does not enable Jarvis preview or install a system dependency.
@@ -253,23 +253,19 @@ passed the real network-off Sandbox user-interface fixture, with no standalone
 VC++ installer or host install. This is not a redistribution approval and does
 not enable the normal launcher.
 
-### Separate installed-host bridge candidate
+### Installed document assets
 
-The Windows Sandbox session still starts only for the first supported document.
-Assemble the host-side code separately from the guest reader bundle, from the
-same reviewed full Git revision:
+The runtime ships with Jarvis under `src/jarvis/document_runtime`. The installer
+uses a verified `guest` tree and verified reader components, not `bridge.zip`.
+The builder verifies and unpacks the OCR release and places the protected Excel
+worker source in the guest tree at preparation time. Runtime copies only
+verified files into the existing isolated worker scope.
 
 ```powershell
-py -3.14 scripts/document_preparation/prepare_document_bundle.py --host-bridge --repo . --revision <full-sha> --destination <new-zip>
+py -3.14 scripts/document_preparation/prepare_document_bundle.py --installed-bundle --guest <verified-guest> --xlsx-release <release> --destination <new-directory>
 ```
 
-The archive contains only the ten host bridge files needed by the installed
-application, not tests, tools used to build the guest archive, or the guest
-payload. A repeat build of the same revision produces the same ZIP bytes. The
-command prints the ZIP fingerprint and does not install it or turn on the
-normal document path. This is developer preparation, not release authorization.
-
-For the guest archive, also give the builder `--word <source-built-word-candidate.zip>`
+For the guest tree, also give the builder `--word <source-built-word-candidate.zip>`
 along with the pinned base, wheelhouse, and OCR inputs. The Word archive is
 verified as a whole and includes the exact source-built reader and its notices.
 The package does not use Docling or NumPy to read DOCX.
@@ -300,7 +296,7 @@ and text alongside a table are refused rather than estimated.
 
 For devices without Windows Sandbox, pass `--office-wasm <verified-engine-directory>`
 alongside `--installed-bundle --guest <guest> --xlsx-release <release>` and the
-existing repo, revision and destination arguments. The input is the local,
+destination argument. The input is the local,
 unaltered six-file engine listed in `office_pdf_component.WASM_OFFICE_ASSETS`,
 with its original relative paths and Brotli encoded `soffice.data` and
 `soffice.wasm` bytes. The builder places only those exact files under

@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from jarvis.file_documents import FileObservationError
-from wasm_preview_session import synthetic_preview
+from jarvis.document_runtime.wasm_preview_session import synthetic_preview
 
 
 NODE = os.environ.get("JARVIS_FIXTURE_NODE")

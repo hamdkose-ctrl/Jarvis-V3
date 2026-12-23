@@ -26,7 +26,7 @@ def fixture(name):
 
 class PrepareWasmReaderTests(unittest.TestCase):
     def test_prepares_only_pinned_assets_with_license_in_a_new_directory(self):
-        import prepare_wasm_readers as prep
+        from jarvis.document_runtime import prepare_wasm_readers as prep
         for mode in ("ready", "corrupt", "occupied"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temp:
                 root = Path(temp)

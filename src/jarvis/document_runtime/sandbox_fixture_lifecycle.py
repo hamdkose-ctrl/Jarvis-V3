@@ -7,7 +7,7 @@ from stat import S_ISDIR, S_ISREG
 from jarvis.file_documents import FileObservationError
 
 
-def _stage_verified_package(package, staged, expected_digest):
+def _stage_verified_package(package, staged, expected_digest, *, builder_base=False):
     """Copy only fixture bytes and map only the verified private snapshot."""
     if (type(expected_digest) is not str or len(expected_digest) != 64
             or any(ch not in "0123456789abcdef" for ch in expected_digest)):
@@ -48,6 +48,7 @@ def _stage_verified_package(package, staged, expected_digest):
     except OSError as exc:
         raise FileObservationError("sandbox_fixture_package_unavailable") from exc
     snapshot = json.dumps(sorted(rows), separators=(",", ":")).encode("ascii")
-    if (not any(name == "source.zip" for name, _, _ in rows)
+    workbook_entry = "source.zip" if builder_base else "source/scripts/document_preparation/probe_codec.py"
+    if (not any(name == workbook_entry for name, _, _ in rows)
             or sha256(snapshot).hexdigest() != expected_digest):
         raise FileObservationError("sandbox_fixture_package_mismatch")

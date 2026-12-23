@@ -2,9 +2,9 @@
 import unittest
 
 from jarvis.file_documents import FileObservationError, SourceValue
-from wasm_preview_session import PdfFixtureSearchResult, parse_pdf_search_result, render_pdf_search_result
-from codec_protocol import digest
-from pdf_fixture_search_ocr import merge_ocr_search
+from jarvis.document_runtime.wasm_preview_session import PdfFixtureSearchResult, parse_pdf_search_result, render_pdf_search_result
+from jarvis.document_runtime.codec_protocol import digest
+from jarvis.document_runtime.pdf_fixture_search_ocr import merge_ocr_search
 
 
 def word(page, line, index, text):
@@ -98,7 +98,7 @@ class PdfOcrSearchTests(unittest.TestCase):
         self.assertEqual(result.unsearched_pages, 197)
 
     def test_multi_phrase_receipt_binds_all_terms_and_the_winning_term(self):
-        from wasm_preview_session import parse_pdf_alternatives_result, pdf_search_alternatives_bytes
+        from jarvis.document_runtime.wasm_preview_session import parse_pdf_alternatives_result, pdf_search_alternatives_bytes
 
         phrases = ("yangin durdurucu", "firestop sealant", "intumescent mastic")
         group = "queries:" + digest(pdf_search_alternatives_bytes(phrases))

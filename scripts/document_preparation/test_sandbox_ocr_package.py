@@ -7,7 +7,7 @@ import unittest
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from jarvis.file_documents import FileObservationError
-from sandbox_ocr_package import prepare_fixture_ocr
+from jarvis.document_runtime.sandbox_ocr_package import prepare_fixture_ocr
 
 
 class SandboxOcrPackageTests(unittest.TestCase):

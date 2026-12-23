@@ -5,8 +5,8 @@ from functools import partial
 from pathlib import Path
 import re
 
-from office_pdf_component import FILTERS, render_wasm_office
-from sandbox_preview_bridge import (fixture_preview, isolated_pdf_table, isolated_selected_reader, isolated_workbook_cells,
+from jarvis.document_runtime.office_pdf_component import FILTERS, render_wasm_office
+from jarvis.document_runtime.sandbox_preview_bridge import (fixture_preview, isolated_pdf_table, isolated_selected_reader, isolated_workbook_cells,
                                     selected_image_pdf,
                                     selected_pdf_raster, tk_fixture_target)
 
@@ -37,7 +37,7 @@ def document_desktop(package, *, expected_digest, selected_xlsx, editable_pdf=Fa
                     decoder = stack.enter_context(isolated_selected_reader(package, xlsx_module=selected_xlsx))
                 return decoder(*args)
 
-            from pdf_fixture_search_ocr import lightweight_pdf_search
+            from jarvis.document_runtime.pdf_fixture_search_ocr import lightweight_pdf_search
 
             def fast(selection, query):
                 return lightweight_pdf_search(package, selected_xlsx, selection, query)

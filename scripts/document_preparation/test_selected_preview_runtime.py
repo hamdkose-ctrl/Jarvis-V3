@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-import wasm_preview_session as preview
+from jarvis.document_runtime import wasm_preview_session as preview
 from jarvis.file_documents import FileObservationError
 
 

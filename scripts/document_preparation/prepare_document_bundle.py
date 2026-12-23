@@ -12,10 +12,9 @@ import subprocess
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-from jarvis.installed_documents import BRIDGE_FILES as HOST_BRIDGE_FILES
-from probe_staging import approved_directory
-from sandbox_fixture_lifecycle import _stage_verified_package
-from wasm_preview_session import DOCX_WASM_SHA256
+from jarvis.document_runtime.probe_staging import approved_directory
+from jarvis.document_runtime.sandbox_fixture_lifecycle import _stage_verified_package
+from jarvis.document_runtime.wasm_preview_session import DOCX_WASM_SHA256
 
 HERE = Path(__file__).resolve().parent
 PACKAGE_LIMIT = 256 * 1024 * 1024
@@ -25,14 +24,16 @@ GUEST_SOURCE_FILES = (
         "file_changes", "file_documents", "image_pdf", "ocr_evidence", "pdf_raster",
         "structured_documents", "windows_file_effects", "windows_file_notification", "workbook_conversion",
     )),
-    *(f"scripts/document_preparation/{name}" for name in (
-        "codec_protocol.py", "image_pdf_component.py", "office_pdf_component.py",
+    "scripts/document_preparation/probe_codec.py",
+    *(f"src/jarvis/document_runtime/{name}" for name in (
+        "__init__.py", "codec_protocol.py", "image_pdf_component.py", "office_pdf_component.py",
         "pdf_editable_docx_codec.py", "pdf_fixture_search_ocr.py", "prepare_wasm_readers.py",
-        "probe_codec.py", "probe_staging.py", "sandbox_ocr_package.py",
-        "sandbox_preview_bridge.py", "wasm_preview_session.py", "windows_job_probe.py",
-        "probe_docx_wasm.cjs", "probe_pdfium_wasm.cjs", "probe_xlsx_wasm.cjs", "wasm_preview_child.cjs",
+        "probe_staging.py", "sandbox_ocr_package.py", "sandbox_preview_bridge.py",
+        "wasm_preview_session.py", "windows_job_probe.py", "probe_docx_wasm.cjs",
+        "probe_pdfium_wasm.cjs", "probe_xlsx_wasm.cjs", "wasm_preview_child.cjs",
     )),
 )
+
 
 
 def _guest_source_archive_entries(entries):
@@ -92,30 +93,6 @@ def _source_files(repo, revision):
                 and not item.filename.endswith("/ready_document_components.json")}
 
 
-def _host_bridge_archive(entries):
-    prefix = "scripts/document_preparation/"
-    try:
-        files = {leaf: entries[prefix + leaf] for leaf in HOST_BRIDGE_FILES}
-    except KeyError as exc:
-        raise ValueError("host_bridge_source_missing") from exc
-    stream = BytesIO()
-    _write_source(stream, files)
-    return stream.getvalue()
-
-
-def prepare_host_bridge(repo, revision, destination):
-    """Build only the host-side fixture bridge; do not install or activate it."""
-    repo = approved_directory(Path(repo).absolute())
-    destination = Path(destination).absolute()
-    approved_directory(destination.parent)
-    if isreserved(destination.name) or destination.suffix.casefold() != ".zip":
-        raise ValueError("host_bridge_destination_invalid")
-    payload = _host_bridge_archive(_source_files(repo, revision))
-    with destination.open("xb") as output:
-        output.write(payload)
-    return sha256(payload).hexdigest()
-
-
 def _stage_word_archive(archive, stage, expected):
     approved_directory(archive.parent)
     raw = _checked_file(archive, expected)
@@ -145,7 +122,8 @@ def prepare_bundle(base, wheelhouse, ocr, word, repo, revision, destination):
     claimed = {name.casefold() for name in entries}
     with TemporaryDirectory(prefix="jarvis-doc-build-", dir=destination.parent) as scratch:
         stage = Path(scratch) / "package"
-        _stage_verified_package(base, stage, pins["base"])
+        _stage_verified_package(base, stage, pins["base"], builder_base=True)
+        (stage / "source.zip").unlink()
         # Word uses the verified source build; Excel uses OpenPyXL.
         (stage / "assets" / "xlsx.wasm").unlink()
         _stage_word_archive(Path(word).absolute(), stage, pins["word"])
@@ -158,7 +136,7 @@ def prepare_bundle(base, wheelhouse, ocr, word, repo, revision, destination):
                     with leaf.open("xb") as stream:
                         stream.write(data)
                 else:
-                    key = "scripts/document_preparation/docling_site/" + member
+                    key = "src/jarvis/document_runtime/docling_site/" + member
                     if key.casefold() in claimed:
                         raise ValueError("unsafe_bundle_entry")
                     claimed.add(key.casefold())
@@ -170,8 +148,14 @@ def prepare_bundle(base, wheelhouse, ocr, word, repo, revision, destination):
         for name, expected in pins["ocr"].items():
             with (stage / "assets" / name).open("xb") as stream:
                 stream.write(_checked_file(ocr / name, expected))
-        with (stage / "source.zip").open("wb") as stream:
-            _write_source(stream, entries)
+        from jarvis.document_runtime.sandbox_ocr_package import prepare_fixture_ocr
+        prepare_fixture_ocr(stage / "assets")
+        (stage / "assets" / "ocr-fixture.zip").unlink()
+        for name, data in sorted(entries.items()):
+            leaf = stage / "source" / name
+            leaf.parent.mkdir(parents=True, exist_ok=True)
+            with leaf.open("xb") as stream:
+                stream.write(data)
         rows = []
         for leaf in stage.rglob("*"):
             if leaf.is_file():
@@ -185,20 +169,16 @@ def prepare_bundle(base, wheelhouse, ocr, word, repo, revision, destination):
     return fingerprint
 
 
-def prepare_installed_bundle(guest, xlsx_release, repo, revision, destination, *, office_wasm=None):
-    """Assemble one pinned install source; leave the existing guest bytes unchanged."""
-    from jarvis.installed_documents import BRIDGE_SHA256, GUEST_SHA256
-    from prepare_wasm_readers import ASSETS, _verified_members
+def prepare_installed_bundle(guest, xlsx_release, destination, *, office_wasm=None):
+    """Package the verified compiled engines and guest worker; host code is installed with Jarvis."""
+    from jarvis.installed_documents import GUEST_SHA256
+    from jarvis.document_runtime.prepare_wasm_readers import ASSETS, _verified_members
 
     guest = approved_directory(Path(guest).absolute())
-    repo = approved_directory(Path(repo).absolute())
     destination = Path(destination).absolute()
     approved_directory(destination.parent)
     if destination.exists() or destination.is_symlink() or isreserved(destination.name):
         raise ValueError("bundle_destination_unavailable")
-    bridge = _host_bridge_archive(_source_files(repo, revision))
-    if sha256(bridge).hexdigest() != BRIDGE_SHA256:
-        raise ValueError("document_package_bridge_mismatch")
     spec = ASSETS["xlsx"]
     xlsx_release = Path(xlsx_release).absolute()
     approved_directory(xlsx_release.parent)
@@ -208,52 +188,44 @@ def prepare_installed_bundle(guest, xlsx_release, repo, revision, destination, *
     with TemporaryDirectory(prefix="jarvis-doc-install-source-", dir=destination.parent) as scratch:
         staged = Path(scratch) / "package"
         _stage_verified_package(guest, staged / "guest", GUEST_SHA256)
-        (staged / "bridge.zip").write_bytes(bridge)
         (staged / "preview-xlsx.wasm").write_bytes(wasm)
         notices = staged / "licenses"
         notices.mkdir()
         (notices / "xlsx-LICENSE.txt").write_bytes(license_text)
         (notices / "xlsx-THIRD-PARTY-NOTICES.md").write_bytes(third_party)
         if office_wasm is not None:
-            from office_pdf_component import verified_wasm_office_assets
+            from jarvis.document_runtime.office_pdf_component import verified_wasm_office_assets
             with verified_wasm_office_assets(Path(office_wasm).absolute()) as assets:
                 copytree(assets, staged / "office-wasm")
         staged.rename(destination)
-    return sha256(bridge).hexdigest()
+    return GUEST_SHA256
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--host-bridge", action="store_true")
-    mode.add_argument("--installed-bundle", action="store_true")
+    parser.add_argument("--installed-bundle", action="store_true")
     parser.add_argument("--guest", type=Path)
     parser.add_argument("--xlsx-release", type=Path)
     parser.add_argument("--office-wasm", type=Path,
                         help="Optional local, pinned Office WASM engine directory for an installed bundle")
-    for key in ("repo", "destination"):
-        parser.add_argument("--" + key, type=Path, required=True)
+    parser.add_argument("--destination", type=Path, required=True)
+    parser.add_argument("--repo", type=Path)
     for key in ("base", "wheelhouse", "ocr", "word"):
         parser.add_argument("--" + key, type=Path)
-    parser.add_argument("--revision", required=True)
+    parser.add_argument("--revision")
     args = parser.parse_args()
     guest_paths = (args.base, args.wheelhouse, args.ocr, args.word)
     if args.installed_bundle:
         if args.guest is None or args.xlsx_release is None or any(x is not None for x in guest_paths):
             parser.error("--installed-bundle requires --guest and --xlsx-release only for components")
-        print(prepare_installed_bundle(args.guest, args.xlsx_release, args.repo, args.revision,
-                                       args.destination, office_wasm=args.office_wasm))
+        print(prepare_installed_bundle(args.guest, args.xlsx_release, args.destination,
+                                       office_wasm=args.office_wasm))
         return
     if any(x is not None for x in (args.guest, args.xlsx_release, args.office_wasm)):
         parser.error("--guest, --xlsx-release and --office-wasm require --installed-bundle")
-    if args.host_bridge:
-        if any(path is not None for path in guest_paths):
-            parser.error("--host-bridge does not accept guest component paths")
-        print(prepare_host_bridge(args.repo, args.revision, args.destination))
-    else:
-        if any(path is None for path in guest_paths):
-            parser.error("guest bundle requires --base, --wheelhouse, --ocr and --word")
-        print(prepare_bundle(*guest_paths, args.repo, args.revision, args.destination))
+    if args.repo is None or args.revision is None or any(path is None for path in guest_paths):
+        parser.error("guest bundle requires --repo, --revision, --base, --wheelhouse, --ocr and --word")
+    print(prepare_bundle(*guest_paths, args.repo, args.revision, args.destination))
 
 
 if __name__ == "__main__":

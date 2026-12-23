@@ -16,10 +16,10 @@ import sys
 # repository source and script directory are added, never the document path.
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parents[1] / "src")]
-from codec_protocol import (digest, encode_response, decode_response,
+from jarvis.document_runtime.codec_protocol import (digest, encode_response, decode_response,
                             decode_raster_response, ProbeProtocolError)
-from windows_job_probe import run_job
-from probe_staging import staging_directory, isolation_root, read_staged_input
+from jarvis.document_runtime.windows_job_probe import run_job
+from jarvis.document_runtime.probe_staging import staging_directory, isolation_root, read_staged_input
 from jarvis.file_documents import select_file, read_selected_bytes
 from jarvis.structured_documents import StructuredLimits, decode_structured
 from jarvis.pdf_raster import PageRaster
@@ -55,7 +55,7 @@ def child(root):
     raw = read_staged_input(root, "input.bin", expected_bytes=request["input_bytes"])
     if len(raw) != request["input_bytes"] or digest(raw) != request["source_sha256"]:
         raise ProbeProtocolError("staged_source_changed")
-    bundled_site = HERE / "docling_site"
+    bundled_site = HERE.parents[1] / "src" / "jarvis" / "document_runtime" / "docling_site"
     if request["suffix"] == ".xlsx" and bundled_site.is_dir():
         # Only the explicitly staged, verified developer bundle supplies this.
         # The bundled numerical library may also be loaded indirectly by OpenPyXL.

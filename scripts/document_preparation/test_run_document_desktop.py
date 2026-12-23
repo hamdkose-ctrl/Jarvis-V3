@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from run_document_desktop import document_desktop
+from jarvis.document_runtime.run_document_desktop import document_desktop
 
 
 class DocumentDesktopEntryTests(TestCase):
@@ -17,7 +17,7 @@ class DocumentDesktopEntryTests(TestCase):
                 return ("Late page", None)
             yield decode
         desktop = Mock()
-        with (patch("run_document_desktop.isolated_selected_reader", side_effect=reader),
+        with (patch("jarvis.document_runtime.run_document_desktop.isolated_selected_reader", side_effect=reader),
               patch("jarvis.desktop_session.DesktopSession", return_value=desktop) as create):
             def run(_):
                 preview = create.call_args.kwargs["structured_preview"]
@@ -39,7 +39,7 @@ class DocumentDesktopEntryTests(TestCase):
         from io import BytesIO
         from zipfile import ZipFile
         from jarvis.file_documents import FileObservationError
-        from office_pdf_component import _preflight
+        from jarvis.document_runtime.office_pdf_component import _preflight
 
         data = BytesIO()
         with ZipFile(data, "w") as package:
@@ -62,10 +62,10 @@ class DocumentDesktopEntryTests(TestCase):
         with TemporaryDirectory() as scratch:
             path = Path(scratch).resolve() / "selected.pdf"
             path.write_bytes(source)
-            with (patch("wasm_preview_session._preview_rows", return_value=(2, 3, png)) as render,
-                  patch("run_document_desktop.isolated_selected_reader") as context,
+            with (patch("jarvis.document_runtime.wasm_preview_session._preview_rows", return_value=(2, 3, png)) as render,
+                  patch("jarvis.document_runtime.run_document_desktop.isolated_selected_reader") as context,
                   patch("jarvis.desktop_session.DesktopSession") as desktop):
-                from sandbox_preview_bridge import protected_selected_decode
+                from jarvis.document_runtime.sandbox_preview_bridge import protected_selected_decode
 
                 profile = "Jarvis.Test"
                 context.return_value.__enter__.return_value = protected_selected_decode(
@@ -95,7 +95,7 @@ class DocumentDesktopEntryTests(TestCase):
             path = Path(scratch).resolve() / "selected.jpg"
             path.write_bytes(source)
             transport = Mock(return_value=artifact)
-            with (patch("run_document_desktop.isolated_selected_reader") as reader,
+            with (patch("jarvis.document_runtime.run_document_desktop.isolated_selected_reader") as reader,
                   patch("jarvis.desktop_session.DesktopSession") as desktop):
                 reader.return_value.__enter__.return_value = transport
 
@@ -114,7 +114,7 @@ class DocumentDesktopEntryTests(TestCase):
     def test_no_sandbox_routes_pdf_word_to_the_protected_converter_when_enabled(self):
         source = b"%PDF-1.4"
         transport = Mock()
-        with (patch("run_document_desktop.isolated_selected_reader") as reader,
+        with (patch("jarvis.document_runtime.run_document_desktop.isolated_selected_reader") as reader,
               patch("jarvis.desktop_session.DesktopSession") as desktop):
             reader.return_value.__enter__.return_value = transport
 
@@ -129,7 +129,7 @@ class DocumentDesktopEntryTests(TestCase):
 
     def test_no_sandbox_routes_selected_pdf_table_to_the_protected_converter(self):
         source = b"%PDF-1.4"
-        with (patch("run_document_desktop.isolated_pdf_table") as convert,
+        with (patch("jarvis.document_runtime.run_document_desktop.isolated_pdf_table") as convert,
               patch("jarvis.desktop_session.DesktopSession") as desktop):
             def run(_session):
                 return desktop.call_args.kwargs["pdf_table_converter"](source, 7, 2)
@@ -142,7 +142,7 @@ class DocumentDesktopEntryTests(TestCase):
 
     def test_no_sandbox_routes_excel_sheet_csv_to_protected_workbook_decoder(self):
         source = b"synthetic workbook"
-        with (patch("run_document_desktop.isolated_workbook_cells") as cells,
+        with (patch("jarvis.document_runtime.run_document_desktop.isolated_workbook_cells") as cells,
               patch("jarvis.desktop_session.DesktopSession") as desktop):
             desktop.return_value.run.side_effect = lambda _: desktop.call_args.kwargs["workbook_report_decoder"](source)
             result = document_desktop("C:/package", expected_digest="a" * 64,
@@ -152,7 +152,7 @@ class DocumentDesktopEntryTests(TestCase):
 
     def test_verified_wasm_converter_uses_normal_office_menu_on_windows_10(self):
         sentinel = b"%PDF-1.7, checked"
-        with (patch("run_document_desktop.render_wasm_office", create=True, return_value=sentinel) as render,
+        with (patch("jarvis.document_runtime.run_document_desktop.render_wasm_office", create=True, return_value=sentinel) as render,
               patch("jarvis.desktop_session.DesktopSession") as desktop):
             document_desktop("C:/package", expected_digest="a" * 64,
                              selected_xlsx="C:/package/xlsx.wasm",

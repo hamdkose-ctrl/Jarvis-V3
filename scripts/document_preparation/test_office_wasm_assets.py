@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-import office_pdf_component as office
+from jarvis.document_runtime import office_pdf_component as office
 from jarvis.file_documents import FileObservationError
 
 

@@ -4,7 +4,7 @@ from unittest import TestCase
 from unittest.mock import Mock
 
 from jarvis.file_documents import DocumentIsolationUnavailable, SourceValue
-from sandbox_preview_bridge import fixture_preview
+from jarvis.document_runtime.sandbox_preview_bridge import fixture_preview
 
 
 class SelectedBackendTests(TestCase):

@@ -1,6 +1,6 @@
 """Conversion uses only a completely understood layout."""
 import unittest
-from pdf_editable_docx_codec import _page_blocks, _table_grid
+from jarvis.document_runtime.pdf_editable_docx_codec import _page_blocks, _table_grid
 
 
 def glyph(c, x, y):
@@ -22,18 +22,18 @@ def fixture():
 class PdfEditableGuardTests(unittest.TestCase):
     def test_selected_table_on_page_166_retains_both_columns(self):
         from unittest.mock import patch
-        from pdf_editable_docx_codec import convert_pdf_export
+        from jarvis.document_runtime.pdf_editable_docx_codec import convert_pdf_export
 
         page = {**fixture(), "page": 166}
-        with patch("pdf_editable_docx_codec.pdf_export_geometry",
+        with patch("jarvis.document_runtime.pdf_editable_docx_codec.pdf_export_geometry",
                    return_value={"total": 166, "pages": [page]}), patch(
-                       "pdf_editable_docx_codec._write_workbook", return_value=b"test-workbook") as write:
+                       "jarvis.document_runtime.pdf_editable_docx_codec._write_workbook", return_value=b"test-workbook") as write:
             self.assertEqual(convert_pdf_export(None, b"source", table=(166, 1)), b"test-workbook")
         write.assert_called_once_with((("A", "B"), ("C", "D")), 166, 1)
 
     def test_selected_table_budget_is_still_bounded(self):
         from jarvis.file_documents import FileObservationError
-        from sandbox_preview_bridge import isolated_pdf_table
+        from jarvis.document_runtime.sandbox_preview_bridge import isolated_pdf_table
         for target in ([201, 1], [200, 17], [True, 1]):
             with self.assertRaises(FileObservationError):
                 isolated_pdf_table(None, "", None, b"fixture", *target)

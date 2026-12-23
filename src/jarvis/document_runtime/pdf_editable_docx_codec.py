@@ -10,14 +10,14 @@ from unicodedata import bidirectional
 from xml.etree.ElementTree import fromstring
 from zipfile import ZipFile
 
-from codec_protocol import digest
+from jarvis.document_runtime.codec_protocol import digest
 from jarvis.document_conversion import EXPORT_MAX_BYTES
 from jarvis.file_documents import FileObservationError, read_selected_bytes
 from jarvis.structured_documents import StructuredLimits, _office_preflight
 from jarvis.windows_file_effects import observe_read_candidate
-from probe_staging import staging_directory
-from wasm_preview_session import PDF_SEARCH_PAGE_LIMIT, pdf_export_geometry, verified_pdf_geometry
-from windows_job_probe import run_job
+from jarvis.document_runtime.probe_staging import staging_directory
+from jarvis.document_runtime.wasm_preview_session import PDF_SEARCH_PAGE_LIMIT, pdf_export_geometry, verified_pdf_geometry
+from jarvis.document_runtime.windows_job_probe import run_job
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 WRITER = "docx-writer.umd.cjs"

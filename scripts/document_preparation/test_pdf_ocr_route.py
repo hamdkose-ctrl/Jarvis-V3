@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from jarvis.file_documents import FileObservationError, SourceValue
-from wasm_preview_session import synthetic_preview
+from jarvis.document_runtime.wasm_preview_session import synthetic_preview
 
 
 class PdfOcrRouteTests(unittest.TestCase):
@@ -32,19 +32,19 @@ class PdfOcrRouteTests(unittest.TestCase):
                 return child
 
             verified_empty=("pdf_selected_page_no_text",)
-            with patch("wasm_preview_session._verified_module",return_value=b"fixture"):
+            with patch("jarvis.document_runtime.wasm_preview_session._verified_module",return_value=b"fixture"):
                 for maker,reason in [(receipt("",flags=verified_empty,source="bad"),"preview_child_failed"),
                                      (receipt("",flags=verified_empty,page=3),"preview_source_mismatch")]:
-                    with patch("wasm_preview_session.run_job",side_effect=maker):
+                    with patch("jarvis.document_runtime.wasm_preview_session.run_job",side_effect=maker):
                         with self.assertRaisesRegex(FileObservationError,reason):
                             reader.decode(".pdf",data)
-                with patch("wasm_preview_session.run_job",return_value=1):
+                with patch("jarvis.document_runtime.wasm_preview_session.run_job",return_value=1):
                     with self.assertRaisesRegex(FileObservationError,"preview_child_failed"):
                         reader.decode(".pdf",data)
-                with patch("wasm_preview_session.run_job",side_effect=receipt("Searchable")):
+                with patch("jarvis.document_runtime.wasm_preview_session.run_job",side_effect=receipt("Searchable")):
                     self.assertEqual(reader.decode(".pdf",data),(SourceValue("page:2","Searchable"),))
                 ocr.assert_not_called()
-                with patch("wasm_preview_session.run_job",side_effect=receipt("",flags=verified_empty)):
+                with patch("jarvis.document_runtime.wasm_preview_session.run_job",side_effect=receipt("",flags=verified_empty)):
                     self.assertEqual(reader.decode(".pdf",data),ocr.return_value)
                     ordinary=synthetic_preview(node,root,pdf_page=2,xlsx_sheet="Sheet",xlsx_range=(1,1,1,1))
                     with self.assertRaisesRegex(FileObservationError,"pdf_preview_text_unavailable"):

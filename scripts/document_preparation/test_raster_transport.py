@@ -3,7 +3,7 @@ import json
 import struct
 import unittest
 
-from codec_protocol import digest, decode_raster_response, ProbeProtocolError
+from jarvis.document_runtime.codec_protocol import digest, decode_raster_response, ProbeProtocolError
 
 
 class RasterTransportTests(unittest.TestCase):
@@ -43,16 +43,16 @@ class RasterTransportTests(unittest.TestCase):
 
         from jarvis.file_documents import FileObservationError
         from jarvis.windows_file_effects import observe_read_candidate
-        from wasm_preview_session import render_pdf_fixture
+        from jarvis.document_runtime.wasm_preview_session import render_pdf_fixture
 
         with TemporaryDirectory() as folder:
             root = Path(folder)
             path = root / "selected.pdf"
             path.write_bytes(b"synthetic PDF bytes")
             selected = observe_read_candidate(path)
-            with (patch("wasm_preview_session._fixture_runtime",
+            with (patch("jarvis.document_runtime.wasm_preview_session._fixture_runtime",
                         return_value=(root / "bin/node.exe", root / "assets")),
-                  patch("wasm_preview_session._preview_rows", return_value=(20, 10, self.png)) as call):
+                  patch("jarvis.document_runtime.wasm_preview_session._preview_rows", return_value=(20, 10, self.png)) as call):
                 result = render_pdf_fixture(root, selected, 2, for_ocr=True)
                 self.assertEqual((result.page, result.width, result.height, result.png),
                                  (2, 20, 10, self.png))
@@ -75,7 +75,7 @@ class RasterTransportTests(unittest.TestCase):
         from tempfile import TemporaryDirectory
         from unittest.mock import patch
         from jarvis.file_documents import FileObservationError
-        import wasm_preview_session as reader
+        from jarvis.document_runtime import wasm_preview_session as reader
 
         data = b"selected original PDF bytes"
         with TemporaryDirectory() as folder:

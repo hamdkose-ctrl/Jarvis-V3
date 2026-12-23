@@ -1,46 +1,38 @@
-"""Normal desktop enables only the pinned, explicitly provisioned bridge."""
+"""Document assets never supply executable host code."""
 from hashlib import sha256
-from io import BytesIO
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
-from zipfile import ZipFile
 
-from jarvis.installed_documents import installed_document_runner
+from jarvis import installed_documents as runtime
 
 
 class InstalledDocumentsTests(TestCase):
-    def test_missing_or_tampered_bridge_does_not_select_an_installed_runner(self):
+    def test_old_bridge_is_rejected_without_loading_code(self):
         with TemporaryDirectory() as scratch:
-            host = Path(scratch).resolve() / "documents"
-            host.mkdir()
-            (host / "guest").mkdir()
-            self.assertIsNone(installed_document_runner(host))
-            (host / "bridge.zip").write_bytes(b"not the approved bridge")
-            self.assertIsNone(installed_document_runner(host))
+            slot = Path(scratch).resolve()
+            (slot / "guest").mkdir()
+            (slot / "bridge.zip").write_bytes(b"not application code")
+            with patch.object(runtime, "_selected_preview_asset", return_value=b"verified"):
+                self.assertIsNone(runtime.installed_document_runner(slot))
+                with self.assertRaisesRegex(ValueError, "document_package_layout_mismatch"):
+                    runtime.install_document_package(slot, slot / "new")
 
-    def test_verified_bridge_uses_fixed_guest_identity_and_does_not_run_until_called(self):
-        from jarvis import installed_documents as runtime
-
-        script = b"def document_desktop(guest, *, expected_digest, editable_pdf, selected_xlsx, office_wasm_assets):\n    return lambda root, session: (guest.name, expected_digest, editable_pdf, session(root))\n"
-        stream = BytesIO()
-        with ZipFile(stream, "w") as archive:
-            archive.writestr("run_document_desktop.py", script)
+    def test_uses_application_owned_runner_and_fixed_guest_identity(self):
         with TemporaryDirectory() as scratch:
-            host = Path(scratch).resolve() / "documents"
-            host.mkdir()
-            (host / "guest").mkdir()
-            (host / "bridge.zip").write_bytes(stream.getvalue())
-            with (patch.object(runtime, "BRIDGE_SHA256", sha256(stream.getvalue()).hexdigest()),
-                  patch.object(runtime, "BRIDGE_FILES", ("run_document_desktop.py",)),
-                  patch.object(runtime, "_selected_preview_asset", return_value=b"verified")):
-                runner = installed_document_runner(host)
-                session = Mock(return_value="ok")
-                session.assert_not_called()
-                self.assertEqual(runner("root", session), ("guest", runtime.GUEST_SHA256, True, "ok"))
-                session.assert_called_once_with("root")
-
+            slot = Path(scratch).resolve()
+            (slot / "guest").mkdir()
+            with (patch.object(runtime, "_selected_preview_asset", return_value=b"verified"),
+                  patch("jarvis.document_runtime.run_document_desktop.document_desktop") as desktop):
+                runner = runtime.installed_document_runner(slot)
+                desktop.assert_not_called()
+                session = Mock()
+                runner("root", session)
+                desktop.assert_called_once_with(slot / "guest", expected_digest=runtime.GUEST_SHA256,
+                    editable_pdf=True, selected_xlsx=slot / "preview-xlsx.wasm", office_wasm_assets=None)
+                desktop.return_value.assert_called_once_with("root", session)
 
     def test_current_package_has_versioned_slot_without_renaming_legacy(self):
         from jarvis import installed_documents as runtime
@@ -64,42 +56,32 @@ class InstalledDocumentsTests(TestCase):
                 runner.assert_called_once_with(current)
             self.assertEqual((legacy / "keep").read_bytes(), b"old pilot")
 
-    def test_explicit_package_install_is_atomic_and_never_overwrites(self):
-        from jarvis import installed_documents as runtime
-
+    def test_verify_copy_rejects_tampering_and_never_overwrites(self):
         with TemporaryDirectory() as scratch:
             root = Path(scratch).resolve()
             source = root / "prepared"
-            source.mkdir()
-            guest = source / "guest"
-            guest.mkdir()
-            payload = guest / "source.zip"
+            member = "source/scripts/document_preparation/probe_codec.py"
+            payload = source / "guest" / member
+            payload.parent.mkdir(parents=True)
+            good = b"good"
+            pin = sha256(json.dumps([(member, len(good), sha256(good).hexdigest())],
+                                    separators=(",", ":")).encode("ascii")).hexdigest()
             payload.write_bytes(b"bad")
-            bridge = source / "bridge.zip"
-            with ZipFile(bridge, "w") as archive:
-                archive.writestr("sandbox_fixture_lifecycle.py", """def _stage_verified_package(source, target, expected):
-    data = (source / 'source.zip').read_bytes()
-    if data != b'good':
-        raise ValueError('fixture mismatch')
-    target.mkdir()
-    (target / 'source.zip').write_bytes(data)
-""")
             destination = root / "profile" / "documents"
-            with (patch.object(runtime, "BRIDGE_SHA256", sha256(bridge.read_bytes()).hexdigest()),
-                  patch.object(runtime, "BRIDGE_FILES", ("sandbox_fixture_lifecycle.py",)),
+            with (patch.object(runtime, "GUEST_SHA256", pin),
                   patch.object(runtime, "_selected_preview_asset", return_value=None) as asset):
                 with self.assertRaisesRegex(ValueError, "document_preview_asset_missing"):
                     runtime.install_document_package(source, destination)
                 self.assertFalse(destination.parent.exists())
                 asset.return_value = b"verified"
-                with self.assertRaisesRegex(ValueError, "fixture mismatch"):
+                with self.assertRaisesRegex(ValueError, "package_mismatch"):
                     runtime.install_document_package(source, destination)
                 self.assertFalse(destination.exists())
                 self.assertEqual(tuple(destination.parent.iterdir()), ())
-                payload.write_bytes(b"good")
+                payload.write_bytes(good)
                 runtime.install_document_package(source, destination)
-                self.assertEqual((destination / "guest" / "source.zip").read_bytes(), b"good")
-                self.assertEqual((destination / "bridge.zip").read_bytes(), bridge.read_bytes())
+                self.assertFalse((destination / "bridge.zip").exists())
+                self.assertEqual((destination / "guest" / member).read_bytes(), good)
                 with self.assertRaisesRegex(ValueError, "already_installed"):
                     runtime.install_document_package(source, destination)
-                self.assertEqual((destination / "guest" / "source.zip").read_bytes(), b"good")
+                self.assertEqual((destination / "guest" / member).read_bytes(), good)

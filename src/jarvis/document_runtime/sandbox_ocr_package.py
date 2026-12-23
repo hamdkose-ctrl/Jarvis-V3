@@ -133,6 +133,30 @@ def prepare_fixture_ocr(assets):
     return target
 
 
+def stage_verified_ocr(assets, target):
+    """Copy the approved unpacked engine and language files into the private job."""
+    from jarvis.file_documents import read_selected_bytes
+    from jarvis.windows_file_effects import observe_read_candidate
+
+    assets = Path(assets)
+    manifest_path = assets / OCR_MANIFEST
+    manifest, signature = _manifest(manifest_path)
+    if signature != "c86071c3162d905387ab4946e7c2d9f85d9c00ef368e60d9ec3262e7f1c3293a":
+        raise _fail()
+    installed = assets / "ocr"
+    _ordinary(installed)
+    for relative, (size, expected) in manifest["files"].items():
+        source = installed / relative
+        _ordinary(source.parent)
+        raw = read_selected_bytes(observe_read_candidate(source), byte_budget=size)
+        if len(raw) != size or sha256(raw).hexdigest() != expected:
+            raise _fail()
+        destination = target / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with destination.open("xb") as stream:
+            stream.write(raw)
+
+
 # Only trusted application code and pinned OCR assets are loadable. The PNG is
 # data, and the only writable Node path is the bounded evidence receipt.
 _OCR_CHILD = r"""
@@ -189,8 +213,8 @@ def observe_raster_ocr(node, workspace, profile, prepared, raster):
     from jarvis.file_documents import read_selected_bytes
     from jarvis.pdf_raster import bind_page_ocr
     from jarvis.windows_file_effects import observe_read_candidate
-    from probe_staging import staging_directory
-    from windows_job_probe import JobFailure, run_job
+    from jarvis.document_runtime.probe_staging import staging_directory
+    from jarvis.document_runtime.windows_job_probe import JobFailure, run_job
 
 
     try:

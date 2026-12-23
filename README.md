@@ -46,15 +46,13 @@ Windows'ta kurulu Google Chrome gerekir. `uv sync --locked --extra web --no-pyth
 
 ## İsteğe bağlı çevrimdışı belge paketi (Aşama 15 pilotu)
 
-Jarvis kuruluysa ve onaylı hazır paket klasörü elindeyse, `bridge.zip` ve `guest` içeren klasörü tek komutla kurabilirsin:
+Jarvis kuruluysa, onaylı belge paketini ayrı bir klasörden kurabilirsin. Paket, doğrulanmış `guest` dizini ve `preview-xlsx.wasm` bileşenini içerir; ana uygulamanın kodu paketten yüklenmez.
 
 ```powershell
 & .\.venv\Scripts\python.exe -m jarvis.installed_documents 'C:\Ornek\JarvisBelgePaketi'
 ```
 
-Komut iki bileşeni doğrulamadan kurulumu tamamlamaz; ağdan indirmez, Windows ayarlarını değiştirmez, Sandbox başlatmaz ve önceki kurulumun üzerine yazmaz. Paket yoksa veya gerekli Windows Sandbox komutu kullanılamıyorsa yapılandırılmış belge okuma etkinleşmez; temel Jarvis işlevleri ayrı çalışır. Kurulumdan sonra Jarvis'i yeniden aç. İlk belge işinde ağsız Sandbox açılır. Bu adım hazır okuyucu paketini kurar; paket dağıtımı ve isteğe bağlı Office→PDF motoru ayrı kalır.
-
-Yeni belge paketi profil içindeki `documents-<paket-kimliği>` klasörüne kurulur. Eski `documents` klasörü olduğu gibi kalır; mevcut pilotun üzerine yazılmaz. Paket üretiminde Sandbox kaynakları izinli listeyle sınırlıdır; laboratuvar okuyucuları ve ölçüm araçları dahil edilmez.
+Kurulum ağdan indirmez, Windows ayarlarını değiştirmez, Windows Sandbox açmaz veya önceki kurulumu ezmez. Sonra Jarvis'i yeniden aç. Belge işçileri mevcut ağ yalıtımı ve işlem sınırlarıyla çalışır. Paket yoksa temel Jarvis işlevleri ayrı çalışır.
 
 ## 05.1 tek Core yetki sınırı (tarihsel geliştirme notu)
 

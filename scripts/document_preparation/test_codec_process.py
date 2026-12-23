@@ -10,7 +10,7 @@ from openpyxl import Workbook
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
-from codec_protocol import ProbeProtocolError
+from jarvis.document_runtime.codec_protocol import ProbeProtocolError
 from probe_codec import probe, probe_raster
 from jarvis.file_documents import FileObservationError, select_file
 from jarvis.structured_documents import StructuredLimits

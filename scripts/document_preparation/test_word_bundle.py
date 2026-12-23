@@ -5,7 +5,7 @@ from unittest import TestCase
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from codec_protocol import digest
+from jarvis.document_runtime.codec_protocol import digest
 import prepare_document_bundle as bundle
 
 
