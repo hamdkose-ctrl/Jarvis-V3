@@ -28,11 +28,11 @@ from .research_sources import render_sources
 from .youtube import canonical_video_url
 from .paths import ProfilePaths, development_profile
 from .memory import HistoryTurn, Memory
-from .brain import BrainContractError, decide as brain_decide, task_preview
+from .brain import decide as brain_decide, task_preview
 from .datapolicy import contains_secret
-from .context import with_recall
 from .text_session_context import background_history, pending_deliveries, prepare_turn_context
 from .text_session_output import announce_session, close_session, publish_reply
+from .text_session_request import decide_session_turn, handle_reflex
 from .document_session import (
     present_attached_text, present_csv_save, present_document_export, present_document_transfer, present_selected_document,
     present_file_move, present_document_draft,
@@ -59,7 +59,7 @@ from .worker import describe as step_describe, execute
 from .permission import apply as permission_apply
 from .credentials import CredentialError, ProfileSecrets
 from .llama_cpp_adapter import LlamaCppAdapter, select_local_model
-from .provider import ModelAccess, ModelClass, ProviderError, ProviderHub, ProviderProblem
+from .provider import ModelAccess, ModelClass, ProviderError, ProviderHub
 from .provider_catalog import provider_hub
 from .provider_http import valid_bearer, valid_cloudflare_account
 from .reflex import propose_reflex
@@ -644,26 +644,11 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     if verified is not None and type(item) is DesktopNewText:
                         desktop.saved_text(item.path, item.text, verified.observed)
                     continue
-                # A context-free protocol command cannot consume a pending question.
-                reflex_started = perf_counter()
-                proposal = None if attached else propose_reflex(request)
-                if proposal is not None:
-                    reflex_finished = perf_counter()
-                    record(log, session_id, "request.received", "ok", received, request=request)
-                    record(log, session_id, "reflex.matched", "ok", reflex_started,
-                           finished=reflex_finished, request=request)
-                    if proposal.capability_id == "voice.mute":
-                        if output is None or not output.available:
-                            response = "JARVIS ses çıkışı kullanılamıyor."
-                        else:
-                            if desktop is None:
-                                output.set_muted(True)
-                            else:
-                                desktop.set_muted(True)
-                            response = "JARVIS sesi kapatıldı."
-                        publish(request, response, speak=False)
-                    else:
-                        publish_direct(log, request, proposal, catalog, request_origin, received)
+                if handle_reflex(
+                        request, attached=attached, log=log, session_id=session_id, received=received,
+                        catalog=catalog, request_origin=request_origin, output=output, desktop=desktop,
+                        match=propose_reflex, now=perf_counter, record=record, publish=publish,
+                        publish_direct=publish_direct):
                     continue
                 recorded = None
                 context, goal_origin, goal_store_failed, goal_observation = prepare_turn_context(
@@ -683,33 +668,13 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                  and request.source is RequestSource.TEXT else catalog)
                 level_experiment = (ingress is not None and allow_direct_model
                                     and (route.provider_id, route.model_id) == _WINDOWS_DIRECT_ENGINE)
-                try:
-                    turn = asyncio.run(brain_decide(
-                        hub, profile, context, brain_catalog, route=route,
-                        allow_alternative=allow_alternative, allow_remote_recall=allow_remote_recall and not attached,
-                        **({"allow_level_slots": True} if level_experiment and not attached else {}),
-                        lookup_record=None if attached else lambda target: memory.match_record(
-                            conversation_id, request, label=target.label, mention=target.mention),
-                        load_recall=None if attached else lambda: with_recall(memory, context, include_local_only=local_only),
-                        on_event=lambda event: write_event(log, event)))
-                except ProviderError as error:
-                    record(log, session_id, "model.failed", "error", received,
-                           request=request, error_code=error.problem.value)
-                    wait = (f" Yaklaşık {error.retry_after} saniye sonra tekrar denenebilir."
-                            if error.retry_after is not None else "")
-                    if error.problem is ProviderProblem.LOCAL_CAPACITY:
-                        request_status("Yerel model başlatılmadı: çalışma belleği doğrulanamadı, kaynak yetersiz veya kayıt sürüyor.")
-                    else:
-                        request_status("Model yanıtı alınamadı (" + error.problem.value + ")." + wait)
-                except KeyboardInterrupt:
-                    record(log, session_id, "model.cancelled", "cancelled", received, request=request)
-                    raise
-                except BrainContractError:
-                    # One bounded repair already ran; guessing further is not a decision.
-                    record(log, session_id, "brain.invalid", "not_processed", received,
-                           request=request, error_code="contract_mismatch")
-                    request_status("Model geçerli bir karar üretemedi. Bu istek için işlem yapılmadı.")
-                else:
+                decided, turn = decide_session_turn(
+                    brain_decide, hub, profile, context, brain_catalog, route=route, attached=attached,
+                    allow_alternative=allow_alternative, allow_remote_recall=allow_remote_recall,
+                    level_experiment=level_experiment, memory=memory, conversation_id=conversation_id,
+                    request=request, local_only=local_only, on_event=lambda event: write_event(log, event),
+                    record=record, log=log, session_id=session_id, received=received, request_status=request_status)
+                if decided:
                     decision = turn.decision
                     if attached:
                         present_attached_text(item, decision, context, desktop=desktop, worker=worker, scope=scope,
