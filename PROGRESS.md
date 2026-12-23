@@ -16,7 +16,7 @@
 
 - Yerel küçük commit’ler: `0c9ddc5`/ `72043f5` eski metin eki ve işçi istisnası; `4e0c45b` / `eb1fa27` eski çevrimdışı kurucu ve belge açılış yolu; `455be40` / `6acc48f` tek seferlik klasör izleme ve ölü yerel bildirim kodu; `09e3f24` artık çağrılmayan PDF OCR işçisi. Aşama 13 ekran OCR’si değiştirilmedi.
 - `13abbf5`: Hesap Makinesi → Not Defteri yeniden doğrulaması korunup eski belge çıktısından ayrıldı. Bağımsız ara denetim bunu Aşama 15 öncesi kodla karşılaştırdı. Kimlik denetiminin iki veri yapısı değiştirilmeden tek kullanan modüle taşındı.
-- Windows odaklı koşu (`eb1fa27` üzerine klasör izleme farkı): 112 başarılı. İzleme kalıntısı ve eski metin eki istisnası sonrası 4 odaklı test başarılı. `72043f5` üretim içeriğinde genel koşu: 849 test, 26 başarısız alt senaryo/test, 2 hata, 1 atlama. Dosya taşıma/geri alma grubu hâlâ eski uygulamaya ait. Belge dışındaki iki yerel bağlantı testi, değişmemiş `022b337` tabanında da aynı şekilde başarısız; genel kabul verilmedi.
+- Windows odaklı koşu (`e456b09`): 114 başarılı. İzleme kalıntısı ve eski metin eki istisnası sonrası 4 odaklı test başarılı. `72043f5` üretim içeriğinde genel koşu: 849 test, 26 başarısız alt senaryo/test, 2 hata, 1 atlama. Dosya taşıma/geri alma grubu hâlâ eski uygulamaya ait. Belge dışındaki iki yerel bağlantı testi, değişmemiş `022b337` tabanında da aynı şekilde başarısız; genel kabul verilmedi.
 - Açık: son çıktı/okuma ve arama, rapor/dönüşüm, taşıma/geri alma, indeks, kullanılmayan belge işçisi ve bağımlılıklar. Bunlar bittikten sonra tam Windows regresyonu ve bağımsız kapanış denetimi gerekir. Temel hazır değil; yeni Aşama 15 başlamadı. PR, Actions ve ana dala birleştirme yok.
 
 ## Temizlik: baştan sona
