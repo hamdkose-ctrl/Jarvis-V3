@@ -30,12 +30,12 @@ from .paths import ProfilePaths, development_profile
 from jarvis.recall.memory import HistoryTurn, Memory
 from .brain import decide as brain_decide, task_preview
 from .datapolicy import contains_secret
-from .text_session_context import (
+from jarvis.sessions.text_session_context import (
     background_history, pending_deliveries, prepare_turn_context, resolve_turn_reference,
 )
-from .text_session_output import announce_session, close_session, publish_reply
-from .text_session_request import decide_session_turn, handle_reflex
-from .text_session_goals import prepare_resolved_goal, resolve_turn_goal
+from jarvis.sessions.text_session_output import announce_session, close_session, publish_reply
+from jarvis.sessions.text_session_request import decide_session_turn, handle_reflex
+from jarvis.sessions.text_session_goals import prepare_resolved_goal, resolve_turn_goal
 from jarvis.documents.document_session import (
     present_attached_text, present_csv_save, present_document_export, present_document_transfer, present_selected_document,
     present_file_move, present_document_draft,

@@ -1,9 +1,9 @@
 """Coordinate existing Goal Core calls for a written session turn."""
 import asyncio
 
-from .core_goals import CONTROL_REFERENCES, TERMINAL, BrainFeedback, GoalConflict, GoalResolution, GoalStorageError, describe_resolution
-from .decision import DecisionKind, GoalRelation, TaskShape
-from .plan_model import PlanUnavailable
+from jarvis.core_goals import CONTROL_REFERENCES, TERMINAL, BrainFeedback, GoalConflict, GoalResolution, GoalStorageError, describe_resolution
+from jarvis.decision import DecisionKind, GoalRelation, TaskShape
+from jarvis.plan_model import PlanUnavailable
 from jarvis.providers.provider import ProviderError
 
 

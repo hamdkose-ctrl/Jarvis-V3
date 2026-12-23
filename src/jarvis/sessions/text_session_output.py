@@ -3,7 +3,7 @@ from dataclasses import replace
 from datetime import datetime, timezone
 
 from jarvis.providers.provider import ModelAccess
-from .request import RequestSource
+from jarvis.request import RequestSource
 
 
 def announce_session(source, route, conversation_id, *, hub, task_class,

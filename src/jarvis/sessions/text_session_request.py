@@ -1,7 +1,7 @@
 """Apply the written session's existing reflex and model dispatch paths."""
 import asyncio
 
-from .brain import BrainContractError
+from jarvis.brain import BrainContractError
 from jarvis.recall.context import with_recall
 from jarvis.providers.provider import ProviderError, ProviderProblem
 

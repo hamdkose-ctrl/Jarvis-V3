@@ -2,11 +2,11 @@
 from dataclasses import replace
 from datetime import datetime, timezone
 
-from .brain import recall_allowed
+from jarvis.brain import recall_allowed
 from jarvis.recall.context import MAX_HISTORY, build_context
-from .core_goals import GoalResolution, GoalStorageError, describe_resolution
-from .datapolicy import contains_secret
-from .decision import TaskShape
+from jarvis.core_goals import GoalResolution, GoalStorageError, describe_resolution
+from jarvis.datapolicy import contains_secret
+from jarvis.decision import TaskShape
 from jarvis.documents.document_session import attached_text_context
 
 
