@@ -366,55 +366,7 @@ class ConversationView:
         from tkinter import ttk
         self.binding = ViewBinding(profile_id, session_id)
         self._submit, self._control, self._save_new_text = submit, control, save_new_text
-        self.frame = ttk.Frame(parent, padding=12)
-        self.frame.columnconfigure(0, weight=1)
-        self.frame.rowconfigure(2, weight=1)
-        ttk.Label(self.frame, text='JARVIS', font=('Segoe UI', 18, 'bold')).grid(row=0, column=0, sticky='w')
-        self.status = ttk.Label(self.frame, text='Bağlantı bekleniyor')
-        self.status.grid(row=1, column=0, sticky='w', pady=(4, 10))
-        transcript = ttk.Frame(self.frame)
-        transcript.grid(row=2, column=0, sticky='nsew')
-        transcript.columnconfigure(0, weight=1)
-        transcript.rowconfigure(0, weight=1)
-        self.history = tk.Text(transcript, wrap='word', state='disabled', height=14, undo=False)
-        self.history.grid(row=0, column=0, sticky='nsew')
-        scroll = ttk.Scrollbar(transcript, command=self.history.yview)
-        scroll.grid(row=0, column=1, sticky='ns')
-        self.history.configure(yscrollcommand=scroll.set)
-        self.history.tag_configure('name', font=('Segoe UI', 10, 'bold'))
-        compose = ttk.Frame(self.frame)
-        compose.grid(row=3, column=0, sticky='ew', pady=(10, 6))
-        compose.columnconfigure(0, weight=1)
-        self.entry = ttk.Entry(compose)
-        self.entry.grid(row=0, column=0, sticky='ew')
-        self.entry.bind('<Return>', self._send)
-        self.send = ttk.Button(compose, text='Gönder', command=self._send)
-        self.send.grid(row=0, column=1, padx=(6, 0))
-        controls = ttk.Frame(self.frame)
-        controls.grid(row=4, column=0, sticky='w')
-        self.capture = ttk.Button(controls, text='Konuş', command=self._capture)
-        self.stop = ttk.Button(controls, text='Sesi kes', command=lambda: self._dispatch(Control.STOP_SPEECH))
-        self.mute = ttk.Button(controls, text='Sesi kapat', command=self._mute)
-        for button in (self.capture, self.stop, self.mute):
-            button.pack(side='left', padx=(0, 6))
-            button.state(['disabled'])
-        self.notepad = None
-        if return_to_notepad is not None:
-            self.notepad = ttk.Button(controls, text='Not Defteri\u2019ne d\u00f6n', command=return_to_notepad)
-            self.notepad.pack(side='left', padx=(0, 6))
-            self.notepad.state(['disabled'])
-        self.saved_notepad = None
-        self._saved_text_available = False
-        if open_saved_notepad is not None:
-            self.saved_notepad = ttk.Button(
-                controls, text='Kaydedileni aç', command=open_saved_notepad)
-            self.saved_notepad.pack(side='left', padx=(0, 6))
-            self.saved_notepad.state(['disabled'])
-        self.save_text = None
-        if save_new_text is not None:
-            self.save_text = ttk.Button(compose, text='Yeni dosyaya kaydet', command=self._save_entry)
-            self.save_text.grid(row=0, column=2, padx=(6, 0))
-            self.save_text.state(['disabled'])
+        controls = self._build_conversation(parent, return_to_notepad, open_saved_notepad, save_new_text)
         if (read_selected_file is not None or read_pdf_text_range is not None or list_selected_folder is not None
                 or preview_last_output is not None or attach_text_file is not None or csv_report is not None
                 or csv_save is not None or select_rename_file is not None
@@ -1009,6 +961,69 @@ class ConversationView:
         self._inventory_names = ()
         self._inventory_supported = ()
         self._inventory_rows = ()
+        self._build_calculator(controls, read_calculator_result)
+        self._build_screen_targets(inspect_target, confirm_target, cancel_target)
+        self.entry.state(['disabled'])
+        self.send.state(['disabled'])
+
+    def _build_conversation(self, parent, return_to_notepad, open_saved_notepad, save_new_text):
+        import tkinter as tk
+        from tkinter import ttk
+
+        self.frame = ttk.Frame(parent, padding=12)
+        self.frame.columnconfigure(0, weight=1)
+        self.frame.rowconfigure(2, weight=1)
+        ttk.Label(self.frame, text='JARVIS', font=('Segoe UI', 18, 'bold')).grid(row=0, column=0, sticky='w')
+        self.status = ttk.Label(self.frame, text='Bağlantı bekleniyor')
+        self.status.grid(row=1, column=0, sticky='w', pady=(4, 10))
+        transcript = ttk.Frame(self.frame)
+        transcript.grid(row=2, column=0, sticky='nsew')
+        transcript.columnconfigure(0, weight=1)
+        transcript.rowconfigure(0, weight=1)
+        self.history = tk.Text(transcript, wrap='word', state='disabled', height=14, undo=False)
+        self.history.grid(row=0, column=0, sticky='nsew')
+        scroll = ttk.Scrollbar(transcript, command=self.history.yview)
+        scroll.grid(row=0, column=1, sticky='ns')
+        self.history.configure(yscrollcommand=scroll.set)
+        self.history.tag_configure('name', font=('Segoe UI', 10, 'bold'))
+        compose = ttk.Frame(self.frame)
+        compose.grid(row=3, column=0, sticky='ew', pady=(10, 6))
+        compose.columnconfigure(0, weight=1)
+        self.entry = ttk.Entry(compose)
+        self.entry.grid(row=0, column=0, sticky='ew')
+        self.entry.bind('<Return>', self._send)
+        self.send = ttk.Button(compose, text='Gönder', command=self._send)
+        self.send.grid(row=0, column=1, padx=(6, 0))
+        controls = ttk.Frame(self.frame)
+        controls.grid(row=4, column=0, sticky='w')
+        self.capture = ttk.Button(controls, text='Konuş', command=self._capture)
+        self.stop = ttk.Button(controls, text='Sesi kes', command=lambda: self._dispatch(Control.STOP_SPEECH))
+        self.mute = ttk.Button(controls, text='Sesi kapat', command=self._mute)
+        for button in (self.capture, self.stop, self.mute):
+            button.pack(side='left', padx=(0, 6))
+            button.state(['disabled'])
+        self.notepad = None
+        if return_to_notepad is not None:
+            self.notepad = ttk.Button(controls, text='Not Defteri\u2019ne d\u00f6n', command=return_to_notepad)
+            self.notepad.pack(side='left', padx=(0, 6))
+            self.notepad.state(['disabled'])
+        self.saved_notepad = None
+        self._saved_text_available = False
+        if open_saved_notepad is not None:
+            self.saved_notepad = ttk.Button(
+                controls, text='Kaydedileni aç', command=open_saved_notepad)
+            self.saved_notepad.pack(side='left', padx=(0, 6))
+            self.saved_notepad.state(['disabled'])
+        self.save_text = None
+        if save_new_text is not None:
+            self.save_text = ttk.Button(compose, text='Yeni dosyaya kaydet', command=self._save_entry)
+            self.save_text.grid(row=0, column=2, padx=(6, 0))
+            self.save_text.state(['disabled'])
+        return controls
+
+    def _build_calculator(self, controls, read_calculator_result):
+        from tkinter import ttk
+
         self.calculator = None
         self._local_result = None
         if read_calculator_result is not None:
@@ -1021,6 +1036,10 @@ class ConversationView:
             self.calculator_save.state(['disabled'])
             self.calculator_preview = ttk.Label(self.frame)
             self.calculator_preview.grid(row=5, column=0, sticky='w')
+
+    def _build_screen_targets(self, inspect_target, confirm_target, cancel_target):
+        from tkinter import ttk
+
         self.target = None
         self._target_pending = False
         if inspect_target is not None:
@@ -1039,8 +1058,6 @@ class ConversationView:
                 button.state(["disabled"])
             self.target_preview = ttk.Label(self.frame, wraplength=540)
             self.target_preview.grid(row=7, column=0, sticky="w")
-        self.entry.state(['disabled'])
-        self.send.state(['disabled'])
 
     def _send(self, event=None):
         if self.binding.snapshot is None:
