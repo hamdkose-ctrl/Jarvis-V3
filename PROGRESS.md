@@ -21,8 +21,8 @@
 - İnceleme adayı `6f05bdc`. Dört ayırma commit’i (`add85d5`, `39fdb17`, `f622544`, `a5a1abd`): kurucu 708 → 69 satır, en uzun yeni yardımcı 76 satır. Dosya 1.315 → 1.423 satır, +203/−95; 16 yardımcı, imza/çağrı ve yerel importlar. Excel düzeltmesiyle kurucu 70, dosya 1.424 satır; ürün kodu +1, regresyon testi +25. Her yardımcı tek noktada çağrılıyor; önceki 24 yöntemin yapısı ve 378 iç import bağlantısı değişmedi.
 - Bulgu ve düzeltme: Yalnız Excel araması seçiliyken belge çerçevesi kurulmadığı için iki düğme Tk köküne bağlanıyordu. Mevcut belge çerçevesi artık bu ayarda da kuruluyor. Yeni test önce doğru sebeple başarısız oldu, sonra geçti.
 - Ev PC: Gerçek Tk düğmelerine otomatik fare olayı gönderildi; yerel sentetik XLSX için dosya ve klasör araması `Bakım!B4` sonucunu buldu. Dosya/klasör seçimi testte sağlandı; arama ve iptal pencereleri gerçekti. İptal çağrı üretmedi; XLSX değişmedi. Aynı Excel çözümleyicisiyle denendi; korumalı paket işçisi bu özel denemede yeniden sınanmadı. Normal pencerenin 1100×650 ekran görüntüleri piksel piksel aynı; 44 düğme ve 24 Tab durağı korundu. Yerel paket: 977 koştu, 963 geçti, 14 beklenen atlama, 0 hata. PR/Actions yok.
-- Önceden var olan döngü: `conversation_view` → `desktop_session` doğrudan ve `file_changes` → `document_index` → `installed_documents` → `document_runtime.run_document_desktop` üzerinden dolaylı geri dönüş var. Statik incelemede ekran komut kimliğini mevcut görünüm sözleşmesine, paket kimliğini mevcut doğrulama bileşenine almak iki geri dönüşü de kesiyor. Yeni modül veya uyumluluk katmanı gerekmez; paket kimliği ve indeks kapsamı değişmemeli. Bu düzenleme uygulanmadı.
-- Ana dal onayı bekleniyor; diğer dört büyük parça değiştirilmedi, klasörleme başlamadı.
+- İlk pencere denetiminde iki eski geri dönüş bulundu. Bunların kapanış kanıtı aşağıdaki Pencere bağımlılıkları kaydında.
+- Pencere kurulumu ve Excel düzeltmesi `ccecfcb` ile ana dalda. Daha sonraki bağımlılık düzeltmeleri aşağıda ayrı izleniyor.
 
 ### Pencere bağımlılıkları (23 Aralık 2026)
 
@@ -33,7 +33,15 @@
 - Statik karşılaştırma: 378 iç import bağlantısı; iki eski bağlantı kalktı, iki doğru yönlü bağlantı geldi. Görünümden masaüstü oturumuna hiçbir doğrudan veya dolaylı yol kalmadı; iki modül artık bir döngüye dahil değil. Yeni döngü yok; bu işle ilgisiz eski döngüler kapsam dışı.
 - Ev PC, önce/sonra gerçek Tk: “Ekranda metin bul” aynı istemi, aynı tipli isteği ve aynı kaynak pencere bağını üretti; iletişim kutusunu ve bekleyen hedefi iptal etmek işlem başlatmadı. Bu karşılaştırma OCR’ı yeniden çalıştırmadı. Normal pencere piksel piksel aynı. Nihai tam yerel paket: 977 koştu, 963 geçti, 14 beklenen atlama, 0 hata. Ana dal onayı bekleniyor; PR veya Actions yok.
 
+**Kapanış sınırı:** Pencere döngüsü kaldırıldı; diğer mevcut döngüler ürün hatası kanıtı değil, statik mimari bulgu. Kaynak değişiklikleri ve gerçek deneme yalnız aday kapsamı için geçerli. İş PC’sinde bu adayın elle kabulü, korumalı paket işçisi ve canlı OCR bu tur doğrulanmadı. Onay bekleniyor.
+
+- **Aşama 15, belge ve dosya:** `document_index`, `file_changes`, `file_documents`, `structured_documents`, `windows_file_effects`, `windows_file_notification` ve paket doğrulamasında karşılıklı bağımlılık kaldı. Pencere adayının dışında; dosya kimliği ve izin sınırlarının testleri sabitlenmeden ayrıştırılmasın.
+- **Aşama 17–20, zamanlama ve devam:** `core_goals`, `device_resources`, `scheduler` döngüsü mevcut. Tek hedef kaydı, iptal ve kaynak sınırı korunarak ilgili aşamada ele alınmalı; bu tur dokunulmadı.
+- **Aşama 13/21, ekran gözlemi ve masaüstü:** `screen_ocr` ile `windows_device` bağı mevcut. Ayrı gerçek Windows kabulü gerek; bu tur değişmedi. Dar pencerede kesilen düğmeler de Aşama 21’in ayrı açık işi.
+
 ## Açık hata: Yazılı sohbetin devamı kişisel hafıza sorgusuyla karışıyor
+
+**Yol haritası:** 03.1 yazılı konuşma bağlamı ve 12.2 hafıza ayrımı. Düzeltme, pencere/bağımlılık temizliğinin kapsamı dışında.
 
 - Ev PC, yerel Qwen 7B, komut penceresi, `a81fd72`. İlk soru: “Bir örnek düşün: Mira'nın kutusu kehribar renginde. Kutunun rengi ne? Yalnız rengi yaz.” Yanıt: “Kutunun rengi kehribar.”
 - Devam sorusu: “Az önceki örnekte kutunun rengi neydi? Yalnız rengi yaz.” Alınan yanıt: “Bu soruyu yanıtlayacak bir kayıt bulamadım.” Beklenen: “kehribar”.
