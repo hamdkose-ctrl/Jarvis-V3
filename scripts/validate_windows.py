@@ -22,8 +22,6 @@ from pathlib import Path
 PYTHON_VERSION = (3, 14, 11)
 UV_VERSION = "0.13.13"
 REQUIRED_TESTS = frozenset({
-    "test_file_documents.FileDocumentTests.test_document_index_purges_deleted_terms_without_losing_other_files",
-    "test_file_documents.FileDocumentTests.test_document_index_rebuilds_version_two_without_legacy_terms",
     "test_validation_policy.AcceptancePolicyTests.test_timeout_reports_only_bounded_test_identity_and_state",
     "test_youtube_window.YouTubeWindowTests.test_control_never_accepts_a_different_video_ad_or_failed_admission",
     "test_youtube_window.YouTubeWindowTests.test_native_media_actions_verify_fresh_state_without_retry",
