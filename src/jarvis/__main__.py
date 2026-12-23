@@ -32,6 +32,7 @@ from .brain import BrainContractError, decide as brain_decide, task_preview
 from .datapolicy import contains_secret
 from .context import with_recall
 from .text_session_context import background_history, pending_deliveries, prepare_turn_context
+from .text_session_output import announce_session, close_session, publish_reply
 from .document_session import (
     present_attached_text, present_csv_save, present_document_export, present_document_transfer, present_selected_document,
     present_file_move, present_document_draft,
@@ -363,20 +364,9 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
     model_response_prefix = "Model yanıtı, işlem yürütülmedi: "
 
     def publish(request, response, receipt=None, *, turn=None, speak=True, model_text=False):
-        original = None if turn is None or not model_text else turn.original_reply
-        if original is not None:
-            original = replace(original, text=model_response_prefix + original.text)
-        memory.record_reply(conversation_id, request.request_id, response,
-                            provider_id=None if turn is None else turn.provider_id,
-                            model_id=None if turn is None else turn.model_id,
-                            memory_sources=turn.memory_sources if turn is not None and model_text else (),
-                            original=original,
-                            created_at=datetime.now(timezone.utc))
-        print("JARVIS: " + response, flush=True)
-        if desktop is not None:
-            desktop.reply(response, spoken_response(response, receipt) if speak else None)
-        elif output is not None and speak:
-            output.speak(spoken_response(response, receipt))
+        publish_reply(memory, conversation_id, request, response, receipt, turn=turn, speak=speak,
+                      model_text=model_text, model_response_prefix=model_response_prefix, desktop=desktop,
+                      output=output, spoken_response=spoken_response)
 
     def request_status(message):
         print("JARVIS: " + message, flush=True)
@@ -498,34 +488,9 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     for line in sys.stdin if line.strip())
     with (profile.log_dir / "events.jsonl").open("a", encoding="utf-8") as log:
         record(log, session_id, "application.started", "ok", started)
-        print(("JARVIS: Sesli giriş açık. " if source is RequestSource.VOICE else "JARVIS: Yazılı giriş açık. ") + (
-            "Model seçilmedi. Kesin saat, tarih ve ses komutları etkin." if route is None
-            else f"Model denemesi: {route.provider_id}/{route.model_id}. "
-                 "Yalnız doğrulanabilen yerel işlemler yürütülür."), flush=True)
-        if conversation_id is not None:
-            print(f"JARVIS: Konuşma: {conversation_id}", flush=True)
-        if route is not None:
-            if route.access is ModelAccess.LOCAL:
-                privacy_notice = ("Yerel model oturumu; model isteği uzak sağlayıcıya aktarılmaz. "
-                                  "Bu konuşma yalnız yerel modelle tekrar açılabilir.")
-            else:
-                privacy_notice = (f"İstek ve etkin konuşma bağlamı {route.provider_id} sağlayıcısına "
-                                  "gönderilebilir. Özel veri için --local-only ile ayrı oturum aç.")
-                if conversation_id is not None:
-                    privacy_notice += " Açılan konuşmanın hedef bağlamı da modele gidebilir."
-                if allow_remote_recall:
-                    privacy_notice += " Geniş kayıtlı hafıza paylaşımına izin verdin."
-            print("JARVIS: " + privacy_notice, flush=True)
-            if desktop is not None:
-                desktop.notice(privacy_notice)
-        if allow_alternative:
-            alternatives = hub.alternatives_for(route, task_class)
-            names = ", ".join(f"{item.provider_id}/{item.model_id}" for item in alternatives)
-            notice = (f"Ücretsiz alternatifler sırayla izinli: {names}. "
-                      "İstek içeriği bu sağlayıcıya gönderilebilir; özel veri kullanma.")
-            print("JARVIS: " + notice, flush=True)
-            if desktop is not None:
-                desktop.notice(notice)
+        announce_session(source, route, conversation_id, hub=hub, task_class=task_class,
+                         allow_alternative=allow_alternative, allow_remote_recall=allow_remote_recall,
+                         desktop=desktop)
         try:
             for pending_result, message in pending_results:
                 show_notice(message, pending_result)
@@ -1068,15 +1033,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                    error_code="session_io_error")
             raise
         finally:
-            try:
-                plans.close()
-            finally:
-                try:
-                    if browser_worker is not None:
-                        browser_worker.close()
-                finally:
-                    if output is not None:
-                        output.stop()
+            close_session(plans, browser_worker, output)
         record(log, session_id, "application.stopped", "ok", started)
         print("JARVIS: Kapatıldı.", flush=True)
         return 0
