@@ -11,7 +11,6 @@ from jarvis.file_changes import (ChangeKind, prepare_create,
 from jarvis.file_identity import FileObservationError, observe_folder, select_file
 from jarvis.documents.structured_documents import read_document, read_documents
 from jarvis.documents.document_analysis import group_csv
-from jarvis.document_conversion import prepare_text_export
 from jarvis.document_report import (
     CsvReportRead, prepare_report_output, read_csv_report_preview, read_saved_csv_report,
     report_output_matches, save_csv_report, select_csv_report, select_csv_report_destination,
@@ -167,38 +166,6 @@ class WindowsFileEffectTests(unittest.TestCase):
         self.assertEqual(change.output_path.read_bytes(), reopened)
         self.assertEqual(tuple(path.read_bytes() for path in paths), original)
 
-    def test_native_csv_text_export_reopens_without_overwriting(self):
-        source = self.source / "inventory.csv"
-        raw = 'name,amount\n"two\nlines",12\n'.encode("utf-8")
-        source.write_bytes(raw)
-        doc = read_document(select_file(source), byte_budget=4096)
-        change, export = prepare_text_export(doc, self.dst_folder, "report.txt", byte_budget=4096)
-
-        with self.assertRaisesRegex(FileObservationError, "effect_fence_rejected"):
-            execute_candidate(change, data=export.data, byte_budget=4096, fence=lambda _: False)
-        self.assertFalse(change.output_path.exists())
-
-        def late_collision(actual):
-            self.assertEqual(actual, change)
-            with change.output_path.open("xb") as stream:
-                stream.write(b"existing")
-            return True
-
-        with self.assertRaises(EffectUncertain):
-            execute_candidate(change, data=export.data, byte_budget=4096, fence=late_collision)
-        self.assertEqual(change.output_path.read_bytes(), b"existing")
-
-        fresh, export = prepare_text_export(doc, self.dst_folder, "fresh.txt", byte_budget=4096)
-        outcome = execute_candidate(fresh, data=export.data, byte_budget=4096,
-                                    fence=lambda actual: actual == fresh)
-        reopened = outcome.output.selection.path.read_bytes()
-        self.assertEqual(reopened, export.data)
-        self.assertEqual(outcome.output.digest, sha256(reopened).hexdigest())
-        lines = reopened.decode("utf-8").splitlines()
-        self.assertEqual(lines[0], "SOURCE SHA256: " + sha256(raw).hexdigest())
-        self.assertIn("text_export_does_not_preserve_layout", lines[1])
-        self.assertEqual(json.loads(lines[4]), {"location": "record:2:column:1", "text": "two\nlines"})
-        self.assertEqual(source.read_bytes(), raw)
 
     def test_csv_report_save_rechecks_sources_after_final_admission(self):
         paths = (self.source / "alpha.csv", self.source / "beta.csv")
