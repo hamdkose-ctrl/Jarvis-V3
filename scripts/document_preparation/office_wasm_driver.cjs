@@ -136,7 +136,7 @@ function browserCommands(child) {
   });
 }
 
-async function render(browser, directory, suffix, inputs, maxOutput) {
+async function render(browser, directory, suffix, inputs, maxOutput, profiles) {
   const work = process.cwd();
   const input = fs.readFileSync(path.join(work, "input.bin"));
   const { listener, prefix } = localAssets(directory, inputs);
@@ -150,7 +150,8 @@ async function render(browser, directory, suffix, inputs, maxOutput) {
       "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
       "--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=127.0.0.1",
       "--remote-debugging-pipe", "--user-data-dir=" + path.join(work, "chrome-profile"), "about:blank"],
-      { windowsHide: true, stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
+      { windowsHide: true, env: { ...process.env, ...profiles },
+        stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
     const closed = once(child, "exit").catch(() => []);
     const send = browserCommands(child);
     try {
@@ -204,7 +205,12 @@ async function render(browser, directory, suffix, inputs, maxOutput) {
   if (browserFailure) throw Error("office_browser_unclean_exit");
   fs.writeFileSync(path.join(work, "result.pdf"), result, { flag: "wx" });
 }
-const [browser, directory, suffix, inputList, max] = process.argv.slice(2);
+const [browser, directory, suffix, inputList, max, profileList] = process.argv.slice(2);
+const supplied = JSON.parse(profileList);
+const profiles = Object.fromEntries(["LOCALAPPDATA", "APPDATA", "USERPROFILE"].map(key => {
+  if (typeof supplied[key] !== "string" || !path.isAbsolute(supplied[key])) throw Error("office_profile_folders");
+  return [key, supplied[key]];
+}));
 if (![".docx", ".xlsx"].includes(suffix) || !path.isAbsolute(browser) || !path.isAbsolute(directory)
     || !Number.isSafeInteger(Number(max)) || Number(max) < 16 || Number(max) > 1000000) process.exit(2);
-render(browser, directory, suffix, JSON.parse(inputList), Number(max)).catch(() => { process.exitCode = 2; });
+render(browser, directory, suffix, JSON.parse(inputList), Number(max), profiles).catch(() => { process.exitCode = 2; });

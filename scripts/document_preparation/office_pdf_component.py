@@ -180,11 +180,28 @@ def _installed_chromium():
     raise FileObservationError("office_wasm_browser_unavailable")
 
 
+def _browser_profile_folders():
+    from ctypes import WinDLL, create_unicode_buffer
+
+    # Chromium needs genuine Windows folder identities to recognize that the
+    # explicit scratch --user-data-dir is not its default. Only its child sees
+    # these three paths; the Node parent and the other readers stay minimal.
+    shell = WinDLL("shell32")
+    paths = {}
+    for name, number in (("LOCALAPPDATA", 28), ("APPDATA", 26), ("USERPROFILE", 40)):
+        folder = create_unicode_buffer(260)
+        if shell.SHGetFolderPathW(None, number, None, 0, folder) or not Path(folder.value).is_absolute():
+            raise FileObservationError("office_wasm_browser_folders_unavailable")
+        paths[name] = folder.value
+    return paths
+
+
 def render_wasm_office(guest, xlsx, engine, suffix, raw):
     """Validate Office input, then run one sealed-profile browser job and reopen its PDF."""
     from json import dumps
 
-    from jarvis.windows_file_effects import observe_read_candidate, read_selected_bytes
+    from jarvis.file_documents import read_selected_bytes
+    from jarvis.windows_file_effects import observe_read_candidate
     from probe_staging import temporary_reader_scope
     from wasm_preview_session import stage_selected_preview_runtime, verified_pdf_page_count
     from windows_job_probe import JobFailure, run_job
@@ -198,7 +215,8 @@ def render_wasm_office(guest, xlsx, engine, suffix, raw):
                   guest, target, xlsx_module=xlsx)) as (runtime, workspace, profile)):
             (workspace / "input.bin").write_bytes(raw)
             args = (str(driver), str(browser), str(assets), suffix,
-                    dumps(tuple(WASM_OFFICE_ASSETS)), str(OFFICE_PDF_MAX_BYTES))
+                    dumps(tuple(WASM_OFFICE_ASSETS)), str(OFFICE_PDF_MAX_BYTES),
+                    dumps(_browser_profile_folders()))
             if run_job(runtime / "node.exe", args, cwd=workspace, timeout_ms=55000,
                        memory_bytes=2560 * 1024**2, fresh_environment=True, process_limit=24):
                 raise FileObservationError("office_wasm_conversion_failed")
