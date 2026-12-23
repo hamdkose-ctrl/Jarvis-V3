@@ -10,7 +10,7 @@ from zipfile import ZipFile
 
 from jarvis.document_conversion import OFFICE_PDF_MAX_BYTES, OFFICE_PDF_SOURCE_MAX_BYTES
 from jarvis.file_identity import FileObservationError
-from jarvis.structured_documents import StructuredLimits, _office_preflight
+from jarvis.documents.structured_documents import StructuredLimits, _office_preflight
 from jarvis.document_runtime.isolated_workspace import approved_directory
 
 FILTERS = {".docx": "writer_pdf_Export", ".xlsx": "calc_pdf_Export"}

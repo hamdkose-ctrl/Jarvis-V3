@@ -17,7 +17,7 @@ from .file_identity import FileObservationError
 from .file_changes import ContentIdentity
 from .document_conversion import (DocumentExportSelection, prepare_selected_export,
                                   read_saved_document_export, save_selected_export)
-from .file_events import read_folder_watch
+from jarvis.documents.file_events import read_folder_watch
 from .document_report import SelectedRevisionComparison, SelectedWorkbookSearch, CsvReportSave, SavedCsvReport, read_csv_report_preview, read_saved_csv_report, save_csv_report
 from .catalog import Catalog, CatalogEntry
 from .core import Authorization, Instruction, effect_target

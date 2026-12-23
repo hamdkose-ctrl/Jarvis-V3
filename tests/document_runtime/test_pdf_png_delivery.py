@@ -6,7 +6,7 @@ import unittest
 
 from jarvis.document_conversion import prepare_pdf_png_export
 from jarvis.file_identity import FileObservationError, select_file
-from jarvis.pdf_raster import PageRaster
+from jarvis.documents.pdf_raster import PageRaster
 
 
 class PdfPngDeliveryTests(unittest.TestCase):

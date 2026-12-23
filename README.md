@@ -49,7 +49,7 @@ Windows'ta kurulu Google Chrome gerekir. `uv sync --locked --extra web --no-pyth
 Jarvis kuruluysa, onaylı belge paketini ayrı bir klasörden kurabilirsin. Paket, doğrulanmış `guest` dizini ve `preview-xlsx.wasm` bileşenini içerir; ana uygulamanın kodu paketten yüklenmez.
 
 ```powershell
-& .\.venv\Scripts\python.exe -m jarvis.installed_documents 'C:\Ornek\JarvisBelgePaketi'
+& .\.venv\Scripts\python.exe -m jarvis.documents.installed_documents 'C:\Ornek\JarvisBelgePaketi'
 ```
 
 Kurulum ağdan indirmez, Windows ayarlarını değiştirmez, Windows Sandbox açmaz veya önceki kurulumu ezmez. Sonra Jarvis'i yeniden aç. Belge işçileri mevcut ağ yalıtımı ve işlem sınırlarıyla çalışır. Paket yoksa temel Jarvis işlevleri ayrı çalışır.

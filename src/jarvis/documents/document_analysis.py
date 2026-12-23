@@ -8,8 +8,8 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 
-from .file_documents import DocumentRead, ReadFailure, SourceValue, local_search_key
-from .file_identity import SelectedFile
+from jarvis.file_documents import DocumentRead, ReadFailure, SourceValue, local_search_key
+from jarvis.file_identity import SelectedFile
 
 
 @dataclass(frozen=True, slots=True)

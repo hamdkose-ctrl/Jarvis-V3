@@ -10,9 +10,9 @@ from hashlib import sha256
 from io import BytesIO, StringIO
 from zipfile import ZipFile, BadZipFile
 
-from .file_documents import (DocumentRead, ReadFailure,
+from jarvis.file_documents import (DocumentRead, ReadFailure,
                              SourceValue, read_selected_bytes)
-from .file_identity import FileObservationError, SelectedFile
+from jarvis.file_identity import FileObservationError, SelectedFile
 
 
 @dataclass(frozen=True, slots=True)

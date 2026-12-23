@@ -9,8 +9,8 @@ import unittest
 from jarvis.file_changes import (ChangeKind, prepare_create,
                                  prepare_relocation, prepare_restore)
 from jarvis.file_identity import FileObservationError, observe_folder, select_file
-from jarvis.structured_documents import read_document, read_documents
-from jarvis.document_analysis import group_csv
+from jarvis.documents.structured_documents import read_document, read_documents
+from jarvis.documents.document_analysis import group_csv
 from jarvis.document_conversion import prepare_text_export
 from jarvis.document_report import (
     CsvReportRead, prepare_report_output, read_csv_report_preview, read_saved_csv_report,

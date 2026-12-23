@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 from unicodedata import normalize
 
-from .document_analysis import (CitedValue, CombinedCsv, KeyedComparison, SearchReport, TableReport, _xlsx_records,
+from jarvis.documents.document_analysis import (CitedValue, CombinedCsv, KeyedComparison, SearchReport, TableReport, _xlsx_records,
                                 combine_csv, compare_keyed_tables, group_csv, literal_matches)
 from .file_changes import (ChangeKind, ChangeObservation, ContentIdentity, FOLDER_PDF_MAX_BYTES,
                            checked_pdf_text_matches,
@@ -21,7 +21,7 @@ from .file_documents import (DocumentIsolationUnavailable, DocumentRead, LocalSt
                              SelectedStructuredPreview, SourceValue, STRUCTURED_PREVIEW_MAX_BYTES,
                              display_name, local_search_key, read_selected_bytes,
                              select_text_preview, valid_text_preview)
-from .structured_documents import read_documents
+from jarvis.documents.structured_documents import read_documents
 
 
 class CsvOperation(StrEnum):

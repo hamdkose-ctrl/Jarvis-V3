@@ -2,9 +2,9 @@
 from dataclasses import dataclass
 from hashlib import sha256
 
-from .file_documents import DocumentRead, SourceValue
-from .file_identity import FileObservationError, SelectedFile
-from .ocr_evidence import parse_tsv
+from jarvis.file_documents import DocumentRead, SourceValue
+from jarvis.file_identity import FileObservationError, SelectedFile
+from jarvis.ocr_evidence import parse_tsv
 
 
 @dataclass(frozen=True, slots=True)

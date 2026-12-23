@@ -1,8 +1,8 @@
 """Bind observed values to their original document coordinates."""
 
-from .document_analysis import CitedValue
-from .file_documents import DocumentRead
-from .file_identity import FileObservationError
+from jarvis.documents.document_analysis import CitedValue
+from jarvis.file_documents import DocumentRead
+from jarvis.file_identity import FileObservationError
 
 
 def coordinate_index(document):

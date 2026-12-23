@@ -11,7 +11,7 @@ from jarvis.document_runtime.wasm_preview_session import PDF_SEARCH_PAGE_LIMIT
 from jarvis.document_conversion import EXPORT_MAX_BYTES, PDF_PNG_SOURCE_MAX_BYTES, PdfEditableDocx, PdfTableWorkbook
 from jarvis.file_documents import DocumentIsolationUnavailable, LocalStructuredPreview, SourceValue, read_selected_bytes
 from jarvis.file_identity import FileObservationError
-from jarvis.image_pdf import IMAGE_INPUT_MAX_BYTES, IMAGE_SUFFIXES
+from jarvis.documents.image_pdf import IMAGE_INPUT_MAX_BYTES, IMAGE_SUFFIXES
 from jarvis.windows_file_handles import observe_read_candidate
 
 INPUT_LIMIT = 64 * 1024
@@ -278,7 +278,7 @@ def protected_selected_decode(node, assets, *, profile, staging, guest_assets=No
 
 
 def selected_pdf_raster(decode, selection, page):
-    from jarvis.pdf_raster import PageRaster
+    from jarvis.documents.pdf_raster import PageRaster
 
     data = read_selected_bytes(selection, byte_budget=PDF_PNG_SOURCE_MAX_BYTES)
     width, height, png = decode(".pdf", data, {"raster_page": page}, None)
@@ -288,7 +288,7 @@ def selected_pdf_raster(decode, selection, page):
 
 
 def selected_image_pdf(decode, selection):
-    from jarvis.image_pdf import ObservedImagePdf
+    from jarvis.documents.image_pdf import ObservedImagePdf
 
     data = read_selected_bytes(selection, byte_budget=IMAGE_INPUT_MAX_BYTES)
     output = decode(selection.path.suffix.casefold(), data, {"image_pdf": True}, None)

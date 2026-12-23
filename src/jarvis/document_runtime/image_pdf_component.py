@@ -6,7 +6,7 @@ from jarvis.document_runtime.isolated_workspace import staging_directory
 from jarvis.document_runtime.windows_job import run_job
 from jarvis.file_documents import read_selected_bytes
 from jarvis.file_identity import FileObservationError
-from jarvis.image_pdf import (IMAGE_INPUT_MAX_BYTES, IMAGE_PDF_MAX_PIXELS, IMAGE_SUFFIXES,
+from jarvis.documents.image_pdf import (IMAGE_INPUT_MAX_BYTES, IMAGE_PDF_MAX_PIXELS, IMAGE_SUFFIXES,
                               image_pdf_from_rgba)
 from jarvis.windows_file_handles import observe_read_candidate
 from jarvis.document_runtime.wasm_preview_session import verified_pdf_page_count

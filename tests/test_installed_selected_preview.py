@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from jarvis import installed_documents as product
+from jarvis.documents import installed_documents as product
 
 
 class InstalledSelectedPreviewTests(TestCase):

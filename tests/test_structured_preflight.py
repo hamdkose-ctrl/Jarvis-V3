@@ -4,7 +4,7 @@ from zipfile import ZipFile
 import unittest
 
 from jarvis.file_identity import FileObservationError
-from jarvis.structured_documents import StructuredLimits, _office_preflight, decode_structured
+from jarvis.documents.structured_documents import StructuredLimits, _office_preflight, decode_structured
 
 
 class StructuredPreflightTests(unittest.TestCase):

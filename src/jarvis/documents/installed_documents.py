@@ -6,7 +6,7 @@ from stat import S_ISDIR, S_ISREG
 import sys
 from tempfile import TemporaryDirectory
 
-from .document_runtime.package_verification import GUEST_SHA256
+from jarvis.document_runtime.package_verification import GUEST_SHA256
 
 SELECTED_XLSX_SHA256 = "e0ba69748ce97ff694ef6053ecdc26b8e9bae20a944176a15526dc6f5c3558dc"
 
@@ -57,7 +57,7 @@ def installed_document_runner(slot):
     use_wasm = wasm.is_dir()
 
     def run(root, session):
-        from .document_runtime.run_document_desktop import document_desktop
+        from jarvis.document_runtime.run_document_desktop import document_desktop
 
         runner = document_desktop(
             slot / "guest", expected_digest=GUEST_SHA256, editable_pdf=True,
@@ -88,7 +88,7 @@ def install_document_package(source, destination):
         raise ValueError("documents_already_installed")
     if not _asset_layout(source):
         raise ValueError("document_package_layout_mismatch")
-    from .document_runtime.package_verification import _stage_verified_package
+    from jarvis.document_runtime.package_verification import _stage_verified_package
 
     selected = _selected_preview_asset(source)
     if selected is None:
@@ -106,7 +106,7 @@ def install_document_package(source, destination):
         except FileNotFoundError:
             pass
         else:
-            from .document_runtime.office_pdf_component import verified_wasm_office_assets
+            from jarvis.document_runtime.office_pdf_component import verified_wasm_office_assets
 
             with verified_wasm_office_assets(engine) as verified:
                 copytree(verified, staged / "office-wasm")
@@ -117,7 +117,7 @@ def install_document_package(source, destination):
 
 def main():
     import argparse
-    from .paths import development_profile
+    from jarvis.paths import development_profile
 
     parser = argparse.ArgumentParser(description="Hazır, çevrimdışı Jarvis belge paketini kur.")
     parser.add_argument("package", type=Path, help="guest klasörü ve doğrulanmış belge bileşenleri bulunan paket dizini")

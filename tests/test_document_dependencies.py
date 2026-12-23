@@ -26,8 +26,8 @@ class DocumentDependencyTests(unittest.TestCase):
                     targets.update(alias.name for alias in node.names)
             graph[name] = sorted(targets.intersection(modules) - {name})
 
-        self.assertNotIn("jarvis.structured_documents", graph["jarvis.file_documents"])
-        self.assertIn("jarvis.file_documents", graph["jarvis.structured_documents"])
+        self.assertNotIn("jarvis.documents.structured_documents", graph["jarvis.file_documents"])
+        self.assertIn("jarvis.file_documents", graph["jarvis.documents.structured_documents"])
 
         self.assertIn("jarvis.file_identity", graph)
         self.assertEqual([], graph["jarvis.file_identity"])

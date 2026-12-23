@@ -9,7 +9,7 @@ import unittest
 from jarvis import workbook_conversion
 from jarvis.file_identity import FileObservationError, observe_folder, select_file
 from jarvis.file_documents import DocumentRead, SourceValue
-from jarvis.structured_documents import StructuredLimits
+from jarvis.documents.structured_documents import StructuredLimits
 
 
 class WorkbookCsvTests(unittest.TestCase):

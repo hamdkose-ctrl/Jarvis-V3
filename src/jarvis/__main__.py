@@ -36,7 +36,7 @@ from .text_session_context import (
 from .text_session_output import announce_session, close_session, publish_reply
 from .text_session_request import decide_session_turn, handle_reflex
 from .text_session_goals import prepare_resolved_goal, resolve_turn_goal
-from .document_session import (
+from jarvis.documents.document_session import (
     present_attached_text, present_csv_save, present_document_export, present_document_transfer, present_selected_document,
     present_file_move, present_document_draft,
 )
@@ -1284,7 +1284,7 @@ def main(*, desktop_runner=None) -> int:
                     run_session = lambda desktop: session(desktop=desktop)
                     runner = desktop_runner
                     if runner is None:
-                        from .installed_documents import profile_document_runner
+                        from jarvis.documents.installed_documents import profile_document_runner
 
                         runner = profile_document_runner(profile.root)
                     if runner is not None:

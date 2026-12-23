@@ -4,9 +4,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from jarvis.document_versions import coordinate_index
+from jarvis.documents.document_versions import coordinate_index
 from jarvis.file_identity import FileObservationError, select_file
-from jarvis.structured_documents import read_document
+from jarvis.documents.structured_documents import read_document
 
 
 class DocumentCoordinateTests(unittest.TestCase):

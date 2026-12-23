@@ -211,7 +211,7 @@ def observe_raster_ocr(node, workspace, profile, prepared, raster):
     if not profile or workspace is None:
         raise FileObservationError("ocr_isolation_required")
     from jarvis.file_documents import read_selected_bytes
-    from jarvis.pdf_raster import bind_page_ocr
+    from jarvis.documents.pdf_raster import bind_page_ocr
     from jarvis.windows_file_handles import observe_read_candidate
     from jarvis.document_runtime.isolated_workspace import staging_directory
     from jarvis.document_runtime.windows_job import JobFailure, run_job

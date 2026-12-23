@@ -9,9 +9,9 @@ import unittest
 from jarvis.file_changes import (ChangeKind, prepare_relocation,
                                  prepare_restore, observe_after_change, validate_before_change)
 from jarvis.file_identity import FileObservationError, observe_folder, select_file
-from jarvis.structured_documents import read_documents
-from jarvis.file_events import snapshot, reconcile, ChangeType
-from jarvis.document_analysis import group_csv
+from jarvis.documents.structured_documents import read_documents
+from jarvis.documents.file_events import snapshot, reconcile, ChangeType
+from jarvis.documents.document_analysis import group_csv
 from jarvis.document_report import prepare_report_output, report_output_matches
 
 

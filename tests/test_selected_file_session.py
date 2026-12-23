@@ -590,7 +590,7 @@ class SelectedFileSessionTests(unittest.TestCase):
     def test_workbook_csv_export_reuses_existing_admission_and_observed_reopen(self):
         import csv
         from tkinter import Tk, filedialog, simpledialog
-        from jarvis.structured_documents import StructuredLimits, decode_structured
+        from jarvis.documents.structured_documents import StructuredLimits, decode_structured
         try:
             from openpyxl import Workbook
         except ImportError:
@@ -1444,7 +1444,7 @@ class SelectedFileSessionTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "win32", "Windows folder notification")
     def test_one_selected_folder_watch_delivers_one_local_result(self):
         from hashlib import sha256
-        from jarvis.file_events import snapshot
+        from jarvis.documents.file_events import snapshot
 
         for mode in ("changed", "cancel", "stale"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
@@ -1477,7 +1477,7 @@ class SelectedFileSessionTests(unittest.TestCase):
 
                 session.configure = configure
                 with (redirect_stdout(StringIO()) as stdout, patch("jarvis.__main__.brain_decide") as brain,
-                      patch("jarvis.file_events.snapshot", side_effect=capture)):
+                      patch("jarvis.documents.file_events.snapshot", side_effect=capture)):
                     self.assertEqual(text_session(profile, perf_counter(), hub=None, desktop=session), 0)
                 brain.assert_not_called()
                 self.assertNotIn("watch-result.txt", stdout.getvalue())

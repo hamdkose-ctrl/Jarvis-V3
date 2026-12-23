@@ -3,9 +3,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from jarvis.document_analysis import compare_keyed_tables
+from jarvis.documents.document_analysis import compare_keyed_tables
 from jarvis.file_identity import select_file
-from jarvis.structured_documents import read_documents
+from jarvis.documents.structured_documents import read_documents
 
 
 class KeyedTableTests(unittest.TestCase):
@@ -26,7 +26,7 @@ class KeyedTableTests(unittest.TestCase):
         return compare_keyed_tables(reads, key_column="id", value_column="price")
 
     def test_csv_combine_keeps_identical_rows_and_formula_text_inert(self):
-        from jarvis.document_analysis import combine_csv
+        from jarvis.documents.document_analysis import combine_csv
 
         reads = self.read((("one.csv", b"id,value\nA,=1+1\n"),
                            ("two.csv", b"id,value\nA,=1+1\n")))

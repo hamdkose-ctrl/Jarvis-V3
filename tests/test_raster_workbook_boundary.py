@@ -4,10 +4,10 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from jarvis.file_identity import FileObservationError, observe_folder, select_file
-from jarvis.structured_documents import read_document
-from jarvis.pdf_raster import PageRaster, bind_page_ocr
+from jarvis.documents.structured_documents import read_document
+from jarvis.documents.pdf_raster import PageRaster, bind_page_ocr
 from jarvis.workbook_conversion import prepare_csv_workbook
-from jarvis.structured_documents import StructuredLimits
+from jarvis.documents.structured_documents import StructuredLimits
 
 
 class RasterWorkbookBoundaryTests(unittest.TestCase):

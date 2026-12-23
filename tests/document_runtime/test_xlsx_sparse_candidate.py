@@ -3,7 +3,7 @@ from io import BytesIO
 from zipfile import ZipFile
 import unittest
 
-from jarvis.structured_documents import StructuredLimits, decode_structured, _worksheet_bounds
+from jarvis.documents.structured_documents import StructuredLimits, decode_structured, _worksheet_bounds
 from jarvis.file_identity import FileObservationError
 
 

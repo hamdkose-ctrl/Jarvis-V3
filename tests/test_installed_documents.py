@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from jarvis import installed_documents as runtime
+from jarvis.documents import installed_documents as runtime
 
 
 class InstalledDocumentsTests(TestCase):
@@ -35,7 +35,7 @@ class InstalledDocumentsTests(TestCase):
                 desktop.return_value.assert_called_once_with("root", session)
 
     def test_current_package_has_versioned_slot_without_renaming_legacy(self):
-        from jarvis import installed_documents as runtime
+        from jarvis.documents import installed_documents as runtime
 
         with TemporaryDirectory() as scratch:
             root = Path(scratch).resolve()

@@ -11,7 +11,7 @@ sys.path.insert(0, str(HERE.parents[1]))
 
 from jarvis.document_runtime.codec_protocol import ProbeProtocolError, digest, encode_response
 from jarvis.document_runtime.isolated_workspace import read_staged_input
-from jarvis.structured_documents import StructuredLimits, decode_structured
+from jarvis.documents.structured_documents import StructuredLimits, decode_structured
 
 
 def child(root):

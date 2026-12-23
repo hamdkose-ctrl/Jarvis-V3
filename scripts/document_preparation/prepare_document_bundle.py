@@ -20,10 +20,15 @@ HERE = Path(__file__).resolve().parent
 PACKAGE_LIMIT = 256 * 1024 * 1024
 GUEST_SOURCE_FILES = (
     *(f"src/jarvis/{name}.py" for name in (
-        "__init__", "document_analysis", "document_conversion", "document_report",
-        "file_changes", "file_documents", "file_identity", "image_pdf", "ocr_evidence", "pdf_raster",
-        "structured_documents", "windows_file_effects", "windows_file_handles", "windows_file_notification", "workbook_conversion",
+        "__init__", "document_conversion", "document_report",
+        "file_changes", "file_documents", "file_identity", "ocr_evidence",
+        "windows_file_effects", "windows_file_handles", "windows_file_notification", "workbook_conversion",
     )),
+    "src/jarvis/documents/__init__.py",
+    "src/jarvis/documents/document_analysis.py",
+    "src/jarvis/documents/image_pdf.py",
+    "src/jarvis/documents/pdf_raster.py",
+    "src/jarvis/documents/structured_documents.py",
     "src/jarvis/document_runtime/workbook_worker.py",
     *(f"src/jarvis/document_runtime/{name}" for name in (
         "__init__.py", "codec_protocol.py", "image_pdf_component.py", "office_pdf_component.py",

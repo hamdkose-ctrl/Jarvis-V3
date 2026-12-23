@@ -70,7 +70,7 @@ def lightweight_pdf_search(guest, xlsx_module, selection, query, *, full=False,
                            cancelled=None, progress=None):
     """Search one selected document with the existing bounded reader and OCR."""
     from jarvis.file_documents import DocumentIsolationUnavailable, read_selected_bytes
-    from jarvis.pdf_raster import PageRaster
+    from jarvis.documents.pdf_raster import PageRaster
     from jarvis.document_runtime.isolated_workspace import temporary_reader_scope
     from jarvis.document_runtime.ocr_runtime import observe_raster_ocr, stage_verified_ocr
     from jarvis.document_runtime.wasm_preview_session import (_preview_reader, pdf_search_rows, render_pdf_search_result,

@@ -9,10 +9,10 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from hashlib import sha256
 
-from .file_changes import (FOLDER_PREVIEW_MAX_ENTRIES,
+from jarvis.file_changes import (FOLDER_PREVIEW_MAX_ENTRIES,
                            valid_folder_preview)
-from .file_identity import FileObservationError, FolderIdentity, SelectedFile, observe_folder
-from .file_documents import display_name, inventory, read_selected_bytes
+from jarvis.file_identity import FileObservationError, FolderIdentity, SelectedFile, observe_folder
+from jarvis.file_documents import display_name, inventory, read_selected_bytes
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,7 +99,7 @@ class FolderWatchRead:
 
 def read_folder_watch(request):
     """One explicit Windows observation, not a background job or event history."""
-    from .windows_file_notification import DirectorySignal, WindowsDirectoryNotification
+    from jarvis.windows_file_notification import DirectorySignal, WindowsDirectoryNotification
 
     if not isinstance(request, FolderWatchRead) or request.cancelled():
         raise FileObservationError("watch_selection_required")

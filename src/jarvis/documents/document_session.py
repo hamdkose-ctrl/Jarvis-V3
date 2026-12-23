@@ -4,21 +4,21 @@ from asyncio import run
 from dataclasses import replace
 import re
 
-from .candidates import Candidate, CandidateKind, CandidateSnapshot
+from jarvis.candidates import Candidate, CandidateKind, CandidateSnapshot
 from jarvis.recall.context import ConversationContext
-from .core import Instruction
-from .core_goals import GoalLifecycle
-from .decision import ActionProposal, Argument, DecisionKind, GoalRelation, TaskShape
-from .file_changes import ChangeKind, FolderPreviewRead, select_folder_preview
-from .file_documents import (DOCUMENT_ISOLATION_UNAVAILABLE,
+from jarvis.core import Instruction
+from jarvis.core_goals import GoalLifecycle
+from jarvis.decision import ActionProposal, Argument, DecisionKind, GoalRelation, TaskShape
+from jarvis.file_changes import ChangeKind, FolderPreviewRead, select_folder_preview
+from jarvis.file_documents import (DOCUMENT_ISOLATION_UNAVAILABLE,
                              SelectedStructuredPreview, SelectedSummaryPreview, display_name)
-from .file_identity import FileObservationError
-from .document_discovery import draft_document_search_phrases, draft_workbook_filter, literal_focus_excerpts, search_candidates, summarize_local_document
+from jarvis.file_identity import FileObservationError
+from jarvis.document_discovery import draft_document_search_phrases, draft_workbook_filter, literal_focus_excerpts, search_candidates, summarize_local_document
 from jarvis.providers.provider import ModelAccess, ModelClass, ModelRoute, ProviderError
-from .file_events import FolderWatchRead
-from .document_report import CsvReportRead, SelectedWorkbookSearch, WorkbookReportInput
-from .request import ContextReference
-from .windows_worker import (READ_CSV_REPORT, READ_FOLDER_INVENTORY, READ_SELECTED_TEXT,
+from jarvis.documents.file_events import FolderWatchRead
+from jarvis.document_report import CsvReportRead, SelectedWorkbookSearch, WorkbookReportInput
+from jarvis.request import ContextReference
+from jarvis.windows_worker import (READ_CSV_REPORT, READ_FOLDER_INVENTORY, READ_SELECTED_TEXT,
                              MOVE_SELECTED_FILE, QUARANTINE_SELECTED_FILE, RESTORE_SELECTED_MOVE, RENAME_SELECTED_FILE, SAVE_CSV_REPORT, SAVE_DOCUMENT_EXPORT,
                              SEARCH_FOLDER_CONTENT, WATCH_SELECTED_FOLDER)
 

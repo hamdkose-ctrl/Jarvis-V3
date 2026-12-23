@@ -8,9 +8,9 @@ from pathlib import Path
 from .file_documents import (DocumentRead,
                              SelectedStructuredPreview, TEXT_PREVIEW_MAX_BYTES, read_selected_bytes)
 from .file_identity import FileObservationError, FolderIdentity, SelectedFile
-from .structured_documents import read_document
+from jarvis.documents.structured_documents import read_document
 from .document_report import observe_workbook_cells
-from .image_pdf import IMAGE_INPUT_MAX_BYTES, IMAGE_PDF_MAX_BYTES, IMAGE_SUFFIXES
+from jarvis.documents.image_pdf import IMAGE_INPUT_MAX_BYTES, IMAGE_PDF_MAX_BYTES, IMAGE_SUFFIXES
 from .file_changes import ChangeInput, ContentIdentity, prepare_create, select_folder_preview
 
 
@@ -293,21 +293,21 @@ def prepare_selected_export(selection, destination, *, folder=None):
         change = prepare_create(folder, target.name, pdf, byte_budget=OFFICE_PDF_MAX_BYTES)
         return PreparedDocumentExport(ContentIdentity(selection.source, sha256(raw).hexdigest()), change, pdf)
     if isinstance(selection, SelectedImagePdf) and suffix == ".pdf":
-        from .image_pdf import ObservedImagePdf
+        from jarvis.documents.image_pdf import ObservedImagePdf
 
         observation = selection.convert(selection.source)
         if not isinstance(observation, ObservedImagePdf) or observation.source != selection.source:
             raise FileObservationError("invalid_image_pdf_export")
         return prepare_image_pdf_export(observation, target, folder=folder)
     if isinstance(selection, SelectedPdfPng) and suffix == ".png":
-        from .pdf_raster import PageRaster
+        from jarvis.documents.pdf_raster import PageRaster
 
         raster = selection.render(selection.source, selection.page)
         if not isinstance(raster, PageRaster) or raster.source != selection.source:
             raise FileObservationError("invalid_pdf_export_raster")
         return prepare_pdf_png_export(raster, target, page=selection.page, folder=folder)
     if isinstance(selection, SelectedWorkbookCsv) and suffix == ".csv":
-        from .structured_documents import StructuredLimits
+        from jarvis.documents.structured_documents import StructuredLimits
         from .workbook_conversion import prepare_workbook_csv
 
         document = observe_workbook_cells(selection.source, selection.decode)
@@ -320,7 +320,7 @@ def prepare_selected_export(selection, destination, *, folder=None):
         options = {"byte_budget": EXPORT_MAX_BYTES}
     elif (isinstance(selection, SelectedFile) and selection.path.suffix.casefold() == ".csv"
           and suffix == ".xlsx"):
-        from .structured_documents import StructuredLimits
+        from jarvis.documents.structured_documents import StructuredLimits
         from .workbook_conversion import prepare_csv_workbook
 
         document = read_document(selection, byte_budget=EXPORT_SOURCE_MAX_BYTES)
@@ -336,7 +336,7 @@ def prepare_selected_export(selection, destination, *, folder=None):
 
 def prepare_pdf_png_export(raster, destination, *, page, folder=None):
     """Prepare one explicitly selected, previously verified page raster."""
-    from .pdf_raster import PageRaster
+    from jarvis.documents.pdf_raster import PageRaster
 
     target = Path(destination)
     if not target.is_absolute() or ".." in target.parts or target.suffix.casefold() != ".png":
@@ -360,7 +360,7 @@ def prepare_pdf_png_export(raster, destination, *, page, folder=None):
 
 def prepare_image_pdf_export(observation, destination, *, folder=None):
     """Accept only an image PDF already checked in the isolated codec."""
-    from .image_pdf import IMAGE_PDF_MAX_PIXELS, ImagePdf, ObservedImagePdf
+    from jarvis.documents.image_pdf import IMAGE_PDF_MAX_PIXELS, ImagePdf, ObservedImagePdf
 
     target = Path(destination)
     if not target.is_absolute() or ".." in target.parts or target.suffix.casefold() != ".pdf":

@@ -52,7 +52,7 @@ class ReadyBundleTests(TestCase):
         self.assertEqual(set(selected), set(GUEST_SOURCE_FILES))
         self.assertIn("src/jarvis/document_runtime/workbook_worker.py", selected)
         self.assertIn("src/jarvis/document_runtime/ocr_runtime.py", selected)
-        self.assertIn("src/jarvis/structured_documents.py", selected)
+        self.assertIn("src/jarvis/documents/structured_documents.py", selected)
         del entries["src/jarvis/document_runtime/wasm_preview_child.cjs"]
         with self.assertRaisesRegex(ValueError, "guest_runtime_source_missing"):
             _guest_source_archive_entries(entries)

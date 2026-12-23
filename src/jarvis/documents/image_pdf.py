@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 import zlib
 
-from .file_identity import FileObservationError, SelectedFile
+from jarvis.file_identity import FileObservationError, SelectedFile
 
 IMAGE_INPUT_MAX_BYTES = 2 * 1024 * 1024
 IMAGE_PDF_MAX_BYTES = 1_000_000
