@@ -35,7 +35,7 @@ from .text_session_context import (
 )
 from .text_session_output import announce_session, close_session, publish_reply
 from .text_session_request import decide_session_turn, handle_reflex
-from .text_session_goals import install_turn_plan, resolve_turn_goal
+from .text_session_goals import prepare_resolved_goal, resolve_turn_goal
 from .document_session import (
     present_attached_text, present_csv_save, present_document_export, present_document_transfer, present_selected_document,
     present_file_move, present_document_draft,
@@ -43,8 +43,7 @@ from .document_session import (
 from .capability import EffectKind, ValueKind
 from .core import Authorization, Instruction, Mismatch, Receipt, Refusal, Refused, TrustedScope, describe as core_describe
 from .core_goals import (
-    TERMINAL, GoalConflict, GoalCore, GoalResolution, GoalState, GoalStorageError,
-    describe_resolution,
+    TERMINAL, GoalConflict, GoalCore, GoalState, GoalStorageError,
 )
 from .decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape
 from .plan_model import propose_plan
@@ -721,24 +720,12 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                 and not decision.missing_fields):
                             memory.answer_question(conversation_id, pending.request_id,
                                                    answered_by=goal_resolution.source_answered_by or request.request_id)
-                        state = goal_resolution.state
-                        installed = False
-                        response = describe_resolution(goal_resolution)
-                        if (state is not None and state.lifecycle not in TERMINAL
-                                and state.task_shape in (TaskShape.BATCH, TaskShape.LONG)
-                                and state.current_plan is None and not decision.missing_fields
-                                and request.request_id == (state.last_request_id or state.original_request_id)
-                                and decision.relation in (GoalRelation.NEW, GoalRelation.ADD, GoalRelation.CHANGE,
-                                                          GoalRelation.CONTINUE, GoalRelation.RESUME)):
-                            state, response, installed = install_turn_plan(
-                                propose_plan, hub, profile, state, decision, catalog, route=route,
-                                goal_core=goal_core, goal_origin=goal_origin, request=request,
-                                conversation_id=conversation_id, registered_workers=registered_workers,
-                                allow_alternative=allow_alternative, log=log, session_id=session_id,
-                                received=received, record=record, on_event=lambda event: write_event(log, event),
-                                response=response)
-                        if state is not None and state.lifecycle in TERMINAL:
-                            response = goal_core.delivery(state, workers=registered_workers)
+                        state, response, installed = prepare_resolved_goal(
+                            propose_plan, hub, profile, goal_resolution, decision, catalog, route=route,
+                            goal_core=goal_core, goal_origin=goal_origin, request=request,
+                            conversation_id=conversation_id, registered_workers=registered_workers,
+                            allow_alternative=allow_alternative, log=log, session_id=session_id,
+                            received=received, record=record, on_event=lambda event: write_event(log, event))
                         record(log, session_id, "goal.resolved", "waiting" if goal_resolution.feedback else "ok",
                                received, request=request, goal=state,
                                error_code=None if goal_resolution.feedback is None else

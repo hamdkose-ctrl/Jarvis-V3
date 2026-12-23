@@ -1,8 +1,8 @@
 """Coordinate existing Goal Core calls for a written session turn."""
 import asyncio
 
-from .core_goals import CONTROL_REFERENCES, BrainFeedback, GoalConflict, GoalResolution, GoalStorageError, describe_resolution
-from .decision import DecisionKind, GoalRelation
+from .core_goals import CONTROL_REFERENCES, TERMINAL, BrainFeedback, GoalConflict, GoalResolution, GoalStorageError, describe_resolution
+from .decision import DecisionKind, GoalRelation, TaskShape
 from .plan_model import PlanUnavailable
 from .provider import ProviderError
 
@@ -31,7 +31,32 @@ def resolve_turn_goal(context, decision, request, goal_core, conversation_id, go
     return goal_resolution, pending, sources, source_answer, source_valid
 
 
-def install_turn_plan(propose_plan, hub, profile, state, decision, catalog, *,
+def prepare_resolved_goal(propose_plan, hub, profile, goal_resolution, decision, catalog, *,
+                          route, goal_core, goal_origin, request, conversation_id, registered_workers,
+                          allow_alternative, log, session_id, received, record, on_event):
+    """Prepare the existing plan or report an already completed goal."""
+    state = goal_resolution.state
+    installed = False
+    response = describe_resolution(goal_resolution)
+    if (state is not None and state.lifecycle not in TERMINAL
+            and state.task_shape in (TaskShape.BATCH, TaskShape.LONG)
+            and state.current_plan is None and not decision.missing_fields
+            and request.request_id == (state.last_request_id or state.original_request_id)
+            and decision.relation in (GoalRelation.NEW, GoalRelation.ADD, GoalRelation.CHANGE,
+                                      GoalRelation.CONTINUE, GoalRelation.RESUME)):
+        state, response, installed = _install_turn_plan(
+            propose_plan, hub, profile, state, decision, catalog, route=route,
+            goal_core=goal_core, goal_origin=goal_origin, request=request,
+            conversation_id=conversation_id, registered_workers=registered_workers,
+            allow_alternative=allow_alternative, log=log, session_id=session_id,
+            received=received, record=record, on_event=on_event,
+            response=response)
+    if state is not None and state.lifecycle in TERMINAL:
+        response = goal_core.delivery(state, workers=registered_workers)
+    return state, response, installed
+
+
+def _install_turn_plan(propose_plan, hub, profile, state, decision, catalog, *,
                       route, goal_core, goal_origin, request, conversation_id, registered_workers,
                       allow_alternative, log, session_id, received, record, on_event, response):
     installed = False
