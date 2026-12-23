@@ -11,7 +11,8 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 # The profile cannot substitute the pinned offline bridge or guest.
-BRIDGE_SHA256 = 'e2f65d875035b425169ddad6244af497df8ee0e2b5fa3b77f2296f2c5c18f1fe'
+OCR_BRIDGE_SHA256 = 'e2f65d875035b425169ddad6244af497df8ee0e2b5fa3b77f2296f2c5c18f1fe'
+BRIDGE_SHA256 = 'f9ee09c71a7fed8d7ac1ca9b7edaa0543c9a51d74cae80f6a474d4582828c3bc'
 GUEST_SHA256 = "65c2a05b66b44ae7bbceb762ae8834049ea6476417ba7dca350ebb681f542ea3"
 PREVIOUS_BRIDGE_SHA256 = "e6f6b50e67fb90efe671ea6e2ae17a9fe10254f6331ebe3082fb6d3b4f793b72"
 SELECTED_XLSX_SHA256 = "e0ba69748ce97ff694ef6053ecdc26b8e9bae20a944176a15526dc6f5c3558dc"
@@ -109,7 +110,8 @@ def _verified_bridge(slot):
         return None
     pin = sha256(data).hexdigest()
     expected = {PREVIOUS_BRIDGE_SHA256: LEGACY_BRIDGE_FILES,
-                PREVIEW_BRIDGE_SHA256: PREVIEW_BRIDGE_FILES, BRIDGE_SHA256: BRIDGE_FILES}.get(pin)
+                PREVIEW_BRIDGE_SHA256: PREVIEW_BRIDGE_FILES, OCR_BRIDGE_SHA256: BRIDGE_FILES,
+                BRIDGE_SHA256: BRIDGE_FILES}.get(pin)
     if len(data) > 128 * 1024 or expected is None:
         return None
     with ZipFile(BytesIO(data)) as archive:
