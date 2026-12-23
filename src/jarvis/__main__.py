@@ -33,6 +33,7 @@ from .datapolicy import contains_secret
 from .text_session_context import background_history, pending_deliveries, prepare_turn_context
 from .text_session_output import announce_session, close_session, publish_reply
 from .text_session_request import decide_session_turn, handle_reflex
+from .text_session_goals import install_turn_plan, resolve_turn_goal
 from .document_session import (
     present_attached_text, present_csv_save, present_document_export, present_document_transfer, present_selected_document,
     present_file_move, present_document_draft,
@@ -40,11 +41,11 @@ from .document_session import (
 from .capability import EffectKind, ValueKind
 from .core import Authorization, Instruction, Mismatch, Receipt, Refusal, Refused, TrustedScope, describe as core_describe
 from .core_goals import (
-    CONTROL_REFERENCES, TERMINAL, BrainFeedback, GoalConflict, GoalCore, GoalResolution, GoalState, GoalStorageError,
+    TERMINAL, GoalConflict, GoalCore, GoalResolution, GoalState, GoalStorageError,
     describe_resolution,
 )
 from .decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape
-from .plan_model import PlanUnavailable, propose_plan
+from .plan_model import propose_plan
 from .planning import PlanProposal, PlanStep, StepInput
 from .device_resources import WindowsResourceProbe
 from .scheduler import SchedulerSession
@@ -692,26 +693,11 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     receipt = None
                     record(log, session_id, "brain.decided", "ok", received, request=request)
                     print(f"JARVIS: Karar: {decision.kind.value}; istem={turn.prompt_chars} karakter.", flush=True)
-                    pending = context.open_question
-                    sources = tuple(ref for ref in decision.references if ref.kind not in CONTROL_REFERENCES)
-                    source_answer = (pending is not None and decision.relation is GoalRelation.CONTINUE
-                                     and bool(sources) and sources == decision.references)
-                    source_valid = (not source_answer or
-                                    (len(sources) == 1 and sources[0] in context.question_outputs))
-                    try:
-                        if goal_store_failed and decision.kind is DecisionKind.TASK:
-                            raise GoalStorageError("goal store unavailable")
-                        goal_resolution = goal_core.resolve(
-                            decision, conversation_id, origin=goal_origin, cards=context.goal_cards,
-                            source_selection_valid=source_valid,
-                            source_question_id=pending.request_id if source_answer else None,
-                            observation=goal_observation,
-                            local_level_catalog=(catalog if level_experiment
-                                and (turn.provider_id, turn.model_id) == _WINDOWS_DIRECT_ENGINE else None),
-                        )
-                    except GoalStorageError:
-                        goal_resolution = GoalResolution(feedback=BrainFeedback(
-                            request.request_id, "goal_store_unavailable", ("goal",)))
+                    goal_resolution, pending, sources, source_answer, source_valid = resolve_turn_goal(
+                        context, decision, request, goal_core, conversation_id, goal_origin, goal_observation,
+                        goal_store_failed=goal_store_failed,
+                        local_level_catalog=(catalog if level_experiment
+                            and (turn.provider_id, turn.model_id) == _WINDOWS_DIRECT_ENGINE else None))
                     if goal_resolution.level_instruction is not None:
                         scoped = TrustedScope(profile.root.name, session_id, request_id=request.request_id,
                                               available_references=goal_origin.available_references)
@@ -742,32 +728,13 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                 and request.request_id == (state.last_request_id or state.original_request_id)
                                 and decision.relation in (GoalRelation.NEW, GoalRelation.ADD, GoalRelation.CHANGE,
                                                           GoalRelation.CONTINUE, GoalRelation.RESUME)):
-                            try:
-                                proposal = asyncio.run(propose_plan(
-                                    hub, profile, state, decision, catalog, route=route,
-                                    available_references=goal_origin.available_references,
-                                    allow_alternative=allow_alternative,
-                                    on_event=lambda event: write_event(log, event)))
-                                state = goal_core.install_plan(
-                                    proposal, request, conversation_id, origin=goal_origin,
-                                    catalog=catalog, workers=registered_workers,
-                                    expected_expert_id=decision.expert_id,
-                                    expected_domain_id=decision.domain_id)
-                                installed = True
-                                response = describe_resolution(GoalResolution(state=state))
-                                record(log, session_id, "plan.installed", "ok", received, request=request, goal=state)
-                            except PlanUnavailable as error:
-                                record(log, session_id, "plan.unavailable", "waiting", received,
-                                       request=request, error_code=str(error))
-                                response += " Plan henüz oluşturulmadı; uygun yetenek veya geçerli plan yok."
-                            except ProviderError as error:
-                                record(log, session_id, "plan.unavailable", "waiting", received,
-                                       request=request, error_code=error.problem.value)
-                                response += " Plan için model erişimi sağlanamadı."
-                            except (GoalConflict, GoalStorageError):
-                                record(log, session_id, "plan.conflict", "waiting", received,
-                                       request=request, error_code="plan_conflict")
-                                response = "Hedef değişti veya plan güvenle kabul edilemedi; yeni plan kurulmadı."
+                            state, response, installed = install_turn_plan(
+                                propose_plan, hub, profile, state, decision, catalog, route=route,
+                                goal_core=goal_core, goal_origin=goal_origin, request=request,
+                                conversation_id=conversation_id, registered_workers=registered_workers,
+                                allow_alternative=allow_alternative, log=log, session_id=session_id,
+                                received=received, record=record, on_event=lambda event: write_event(log, event),
+                                response=response)
                         if state is not None and state.lifecycle in TERMINAL:
                             response = goal_core.delivery(state, workers=registered_workers)
                         record(log, session_id, "goal.resolved", "waiting" if goal_resolution.feedback else "ok",
