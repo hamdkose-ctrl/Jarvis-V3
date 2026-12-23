@@ -5,9 +5,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
+import json
 import sys
 
 from jarvis.__main__ import text_session
+from jarvis.memory import Memory
 from jarvis.paths import ProfilePaths
 from jarvis.provider import ModelAccess, ModelRoute, ProviderError, ProviderProblem
 
@@ -28,7 +30,13 @@ class WrittenSessionMessages(TestCase):
         with (TemporaryDirectory() as root, patch("sys.stdin", StringIO("Bir sohbet cümlesi\nSaat kaç?\n")),
               patch("jarvis.__main__.brain_decide", side_effect=error) as decide,
               redirect_stdout(StringIO()) as text):
-            self.assertEqual(text_session(ProfilePaths(Path(root)), 0, hub=None, route=route), 0)
+            profile = ProfilePaths(Path(root))
+            self.assertEqual(text_session(profile, 0, hub=None, route=route), 0)
+            memory = Memory(profile)
+            conversation, = memory.conversations()
+            failed, observed = memory.history(conversation)
+            self.assertIsNone(failed.reply)
+            self.assertTrue(observed.reply.startswith("Yapıldı: clock.read;"))
         decide.assert_called_once()
         lines = text.getvalue().splitlines()
         failure = "JARVIS: Model yanıtı alınamadı (" + error.problem.value + "). Yaklaşık 7 saniye sonra tekrar denenebilir."
@@ -36,3 +44,24 @@ class WrittenSessionMessages(TestCase):
         self.assertRegex(lines[lines.index(failure) + 1], r"^JARVIS: Yapıldı: clock\.read; gözlenen=\d\d:\d\d:\d\d$")
         self.assertEqual(lines[-1], "JARVIS: Kapatıldı.")
 
+
+
+    def test_interrupt_while_waiting_for_model_records_cancel_and_closes(self):
+        route = ModelRoute("test", "test", ModelAccess.FREE_REMOTE)
+        with (TemporaryDirectory() as root, patch("sys.stdin", StringIO("Bir sohbet cümlesi\n")),
+              patch("jarvis.__main__.brain_decide", side_effect=KeyboardInterrupt) as decide,
+              patch("jarvis.__main__.SchedulerSession") as scheduler,
+              redirect_stdout(StringIO()) as text):
+            profile = ProfilePaths(Path(root))
+            self.assertEqual(text_session(profile, 0, hub=None, route=route), 130)
+            events = [json.loads(line) for line in
+                      (profile.log_dir / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+            self.assertEqual([(event["event"], event["status"]) for event in events[-2:]],
+                             [("model.cancelled", "cancelled"), ("application.stopped", "cancelled")])
+            memory = Memory(profile)
+            conversation, = memory.conversations()
+            turn, = memory.history(conversation)
+            self.assertIsNone(turn.reply)
+        decide.assert_called_once()
+        scheduler.return_value.close.assert_called_once_with()
+        self.assertEqual(text.getvalue().splitlines()[-1], "JARVIS: Kapatıldı.")
