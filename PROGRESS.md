@@ -12,6 +12,7 @@
 
 ## Aktif kart — 15 Dosya ve belge uzmanı (20 Aralık 2026, yerel aday)
 
+- 23 Aralik: Is PC Windows 10 22H2, normal Jarvis temiz profili ve Sandbox olmadan: metinli yapay PDF -> DOCX iki satir geri okundu; secili PDF tablosu -> XLSX 2x2 hucre, basliklar ve 8/16 saat ayni sutunlarda geri okundu. Kaynak baytlari degismedi, model cagrisi yok. Tablo PDF'si ayni korumali okuyucuda, yalniz hucre metni dogrulanmis ve korumali Excel yazicisinda. Yerel aday; Word/Excel -> PDF, Excel -> CSV ve daha genis kabul acik. Merge yok.
 - 23 Aralik: Is PC 22H2, normal Jarvis temiz profili ve Sandbox olmadan, yapay PNG ve JPEG gercek menuden tek sayfali PDF'ye donustu. Iki cikti geri okundu ve 43x19 boyut korundu; kaynaklar ayni. Ayni sabit goruntu motoru ve korumali calisan kullanildi. PDF -> Word ve tablo -> Excel, Office -> PDF, Excel -> CSV bu adayda henuz yok.
 - 23 Aralik: Windows 10 donusum adayi ayri dalda. Gercek 22H2 is PC, Sandbox olmadan normal Jarvis temiz test profili: iki sayfali yapay PDF'nin ikinci sayfasi 560x280 PNG olarak kaydedildi ve yeniden okundu; kaynak degismedi. Diger donusumlerin korumali Windows 10 kabulu acik. Birlestirme yok.
 - 23 Aralik: #71 pilot ana dalda. Bu dal yalniz Sandbox bulunmayan Windows'ta secili PDF icin korumali hizli arama ve tam OCR. Mevcut OCR motoru, sayfa kaynak kaniti, durdurma ve Sandbox donusumleri korunur; kalici OCR indeksi bu dilimde acilmaz. 200 sayfa is PC denemesi tamam; Windows 11 temiz profilde Sandbox yoklugu ile normal yeni paketten OCR bulundu/bulunmadi gecti. Is PC yeni paket ve CI ayri; push/merge yok.
