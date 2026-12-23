@@ -4,11 +4,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from jarvis.file_changes import (ChangeKind, observe_folder, prepare_create,
+from jarvis.file_changes import (ChangeKind, prepare_create,
                                  prepare_relocation, prepare_restore,
                                  validate_before_change, observe_after_change,
                                  content_identity, ChangeObservation)
-from jarvis.file_documents import FileObservationError, select_file
+from jarvis.file_identity import FileObservationError, observe_folder, select_file
 
 
 class FileChangeTests(unittest.TestCase):

@@ -41,7 +41,7 @@ class RasterTransportTests(unittest.TestCase):
         from tempfile import TemporaryDirectory
         from unittest.mock import patch
 
-        from jarvis.file_documents import FileObservationError
+        from jarvis.file_identity import FileObservationError
         from jarvis.windows_file_effects import observe_read_candidate
         from jarvis.document_runtime.wasm_preview_session import render_pdf_fixture
 
@@ -74,7 +74,7 @@ class RasterTransportTests(unittest.TestCase):
         from pathlib import Path
         from tempfile import TemporaryDirectory
         from unittest.mock import patch
-        from jarvis.file_documents import FileObservationError
+        from jarvis.file_identity import FileObservationError
         from jarvis.document_runtime import wasm_preview_session as reader
 
         data = b"selected original PDF bytes"

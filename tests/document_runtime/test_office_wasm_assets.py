@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from jarvis.document_runtime import office_pdf_component as office
-from jarvis.file_documents import FileObservationError
+from jarvis.file_identity import FileObservationError
 
 
 class OfficeWasmAssetsTests(unittest.TestCase):

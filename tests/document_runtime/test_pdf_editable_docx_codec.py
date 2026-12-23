@@ -32,7 +32,7 @@ class PdfEditableGuardTests(unittest.TestCase):
         write.assert_called_once_with((("A", "B"), ("C", "D")), 166, 1)
 
     def test_selected_table_budget_is_still_bounded(self):
-        from jarvis.file_documents import FileObservationError
+        from jarvis.file_identity import FileObservationError
         from jarvis.document_runtime.protected_document_reader import isolated_pdf_table
         for target in ([201, 1], [200, 17], [True, 1]):
             with self.assertRaises(FileObservationError):

@@ -10,8 +10,9 @@ from hashlib import sha256
 from io import BytesIO, StringIO
 from zipfile import ZipFile, BadZipFile
 
-from .file_documents import (DocumentRead, FileObservationError, ReadFailure,
-                             SelectedFile, SourceValue, read_selected_bytes)
+from .file_documents import (DocumentRead, ReadFailure,
+                             SourceValue, read_selected_bytes)
+from .file_identity import FileObservationError, SelectedFile
 
 
 @dataclass(frozen=True, slots=True)

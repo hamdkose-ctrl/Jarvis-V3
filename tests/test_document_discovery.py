@@ -5,7 +5,8 @@ import unittest
 
 from jarvis.document_discovery import SemanticSearchMatch, _bind_quotes, search_candidates
 from jarvis.file_changes import select_folder_preview
-from jarvis.file_documents import FileObservationError, select_text_preview
+from jarvis.file_documents import select_text_preview
+from jarvis.file_identity import FileObservationError
 from jarvis.structured_documents import read_document
 
 

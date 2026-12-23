@@ -8,7 +8,8 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 
-from .file_documents import DocumentRead, ReadFailure, SelectedFile, SourceValue, local_search_key
+from .file_documents import DocumentRead, ReadFailure, SourceValue, local_search_key
+from .file_identity import SelectedFile
 
 
 @dataclass(frozen=True, slots=True)

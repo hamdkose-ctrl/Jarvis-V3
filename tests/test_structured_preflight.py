@@ -3,7 +3,7 @@ from io import BytesIO
 from zipfile import ZipFile
 import unittest
 
-from jarvis.file_documents import FileObservationError
+from jarvis.file_identity import FileObservationError
 from jarvis.structured_documents import StructuredLimits, _office_preflight, decode_structured
 
 

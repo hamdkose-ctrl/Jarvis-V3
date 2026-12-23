@@ -10,7 +10,8 @@ from re import fullmatch
 from unicodedata import category, normalize
 
 from .document_analysis import _csv_records, _xlsx_records
-from .file_documents import DocumentRead, FileObservationError
+from .file_documents import DocumentRead
+from .file_identity import FileObservationError
 from .file_changes import prepare_create
 from .structured_documents import StructuredLimits, _office_preflight
 

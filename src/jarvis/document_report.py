@@ -13,12 +13,13 @@ from unicodedata import normalize
 
 from .document_analysis import (CitedValue, CombinedCsv, KeyedComparison, SearchReport, TableReport, _xlsx_records,
                                 combine_csv, compare_keyed_tables, group_csv, literal_matches)
-from .file_changes import (ChangeKind, ChangeObservation, ContentIdentity, FOLDER_PDF_MAX_BYTES, FolderIdentity,
+from .file_changes import (ChangeKind, ChangeObservation, ContentIdentity, FOLDER_PDF_MAX_BYTES,
                            checked_pdf_text_matches,
                            _selected_folder_inventory, prepare_create, select_folder_preview, word_preview_location)
-from .file_documents import (DocumentIsolationUnavailable, DocumentRead, FileObservationError, LocalStructuredPreview, ReadFailure,
-                             SelectedFile, SelectedStructuredPreview, SourceValue, STRUCTURED_PREVIEW_MAX_BYTES,
-                             display_name, local_search_key, read_selected_bytes, select_file,
+from .file_identity import FileObservationError, FolderIdentity, SelectedFile, select_file
+from .file_documents import (DocumentIsolationUnavailable, DocumentRead, LocalStructuredPreview, ReadFailure,
+                             SelectedStructuredPreview, SourceValue, STRUCTURED_PREVIEW_MAX_BYTES,
+                             display_name, local_search_key, read_selected_bytes,
                              select_text_preview, valid_text_preview)
 from .structured_documents import read_documents
 

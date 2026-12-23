@@ -2,7 +2,8 @@
 from dataclasses import dataclass
 from hashlib import sha256
 
-from .file_documents import DocumentRead, FileObservationError, SourceValue, SelectedFile
+from .file_documents import DocumentRead, SourceValue
+from .file_identity import FileObservationError, SelectedFile
 from .ocr_evidence import parse_tsv
 
 

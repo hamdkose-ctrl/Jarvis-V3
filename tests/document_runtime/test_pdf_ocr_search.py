@@ -1,7 +1,8 @@
 """Counter-tests for isolated selected-PDF OCR fallback."""
 import unittest
 
-from jarvis.file_documents import FileObservationError, SourceValue
+from jarvis.file_documents import SourceValue
+from jarvis.file_identity import FileObservationError
 from jarvis.document_runtime.wasm_preview_session import PdfFixtureSearchResult, parse_pdf_search_result, render_pdf_search_result
 from jarvis.document_runtime.codec_protocol import digest
 from jarvis.document_runtime.pdf_fixture_search_ocr import merge_ocr_search

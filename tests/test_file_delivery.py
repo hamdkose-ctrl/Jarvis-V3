@@ -6,9 +6,9 @@ from hashlib import sha256
 import json
 import unittest
 
-from jarvis.file_changes import (ChangeKind, observe_folder, prepare_relocation,
+from jarvis.file_changes import (ChangeKind, prepare_relocation,
                                  prepare_restore, observe_after_change, validate_before_change)
-from jarvis.file_documents import FileObservationError, select_file
+from jarvis.file_identity import FileObservationError, observe_folder, select_file
 from jarvis.structured_documents import read_documents
 from jarvis.file_events import snapshot, reconcile, ChangeType
 from jarvis.document_analysis import group_csv

@@ -11,8 +11,9 @@ from time import monotonic
 from .capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
 from .candidates import CandidateKind
 from .file_changes import read_document_preview, read_folder_preview, read_folder_search, valid_folder_preview
-from .file_documents import (DOCUMENT_ISOLATION_UNAVAILABLE, DocumentIsolationUnavailable, FileObservationError,
+from .file_documents import (DOCUMENT_ISOLATION_UNAVAILABLE, DocumentIsolationUnavailable,
                              SelectedPdfSearch, SelectedStructuredPreview, SelectedSummaryPreview, valid_text_preview)
+from .file_identity import FileObservationError
 from .file_changes import ContentIdentity
 from .document_conversion import (DocumentExportSelection, prepare_selected_export,
                                   read_saved_document_export, save_selected_export)

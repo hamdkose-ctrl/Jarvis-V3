@@ -4,7 +4,7 @@ from zipfile import ZipFile
 import unittest
 
 from jarvis.structured_documents import StructuredLimits, decode_structured, _worksheet_bounds
-from jarvis.file_documents import FileObservationError
+from jarvis.file_identity import FileObservationError
 
 
 class XlsxSparseTests(unittest.TestCase):

@@ -11,8 +11,7 @@ from enum import StrEnum
 from time import monotonic
 import sys
 
-from .file_changes import FolderIdentity, observe_folder
-from .file_documents import FileObservationError
+from .file_identity import FileObservationError, FolderIdentity, observe_folder
 
 
 class DirectorySignal(StrEnum):

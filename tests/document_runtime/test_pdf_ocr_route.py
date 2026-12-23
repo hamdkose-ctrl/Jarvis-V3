@@ -5,7 +5,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from jarvis.file_documents import FileObservationError, SourceValue
+from jarvis.file_documents import SourceValue
+from jarvis.file_identity import FileObservationError
 from jarvis.document_runtime.wasm_preview_session import synthetic_preview
 
 

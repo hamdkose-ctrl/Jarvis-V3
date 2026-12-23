@@ -66,7 +66,8 @@ class SelectedFileSessionTests(unittest.TestCase):
         from pathlib import Path
         from tempfile import TemporaryDirectory
         from jarvis.document_report import select_workbook_search, WorkbookRowFilter
-        from jarvis.file_documents import FileObservationError, SourceValue
+        from jarvis.file_documents import SourceValue
+        from jarvis.file_identity import FileObservationError
 
         with TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -129,7 +130,8 @@ class SelectedFileSessionTests(unittest.TestCase):
                 self.assertEqual(db.execute("SELECT count(*) FROM lex WHERE lex MATCH ?", ("word",)).fetchone()[0], 0)
 
     def test_selected_workbook_search_shows_cell_and_incomplete_coverage(self):
-        from jarvis.file_documents import FileObservationError, SourceValue
+        from jarvis.file_documents import SourceValue
+        from jarvis.file_identity import FileObservationError
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -550,7 +552,8 @@ class SelectedFileSessionTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "win32", "real Windows selected-file identity")
     def test_structured_isolation_refusal_is_reported_without_source_or_success(self):
-        from jarvis.file_documents import DocumentIsolationUnavailable, FileObservationError, LocalStructuredPreview
+        from jarvis.file_documents import DocumentIsolationUnavailable, LocalStructuredPreview
+        from jarvis.file_identity import FileObservationError
 
         for error, isolated in ((DocumentIsolationUnavailable, True), (FileObservationError, False)):
             with self.subTest(error=error), tempfile.TemporaryDirectory() as directory:
@@ -767,7 +770,8 @@ class SelectedFileSessionTests(unittest.TestCase):
     def test_workbook_comparison_reuses_existing_preview_save_and_reopen(self):
         import json
         from jarvis import document_report as reports
-        from jarvis.file_documents import FileObservationError, SourceValue
+        from jarvis.file_documents import SourceValue
+        from jarvis.file_identity import FileObservationError
 
         self.assertTrue(hasattr(reports, "select_workbook_comparison"),
                         "Excel comparison does not use the shared report flow")

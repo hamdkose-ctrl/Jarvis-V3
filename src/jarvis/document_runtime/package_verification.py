@@ -4,7 +4,7 @@ import json
 from ntpath import isreserved
 from stat import S_ISDIR, S_ISREG
 
-from jarvis.file_documents import FileObservationError
+from jarvis.file_identity import FileObservationError
 
 
 GUEST_SHA256 = "3b46335bd925b9e670b4a951152fe5cce02b713d49e94e51fd740778748be95c"

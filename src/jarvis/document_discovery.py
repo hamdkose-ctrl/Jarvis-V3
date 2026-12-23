@@ -10,9 +10,10 @@ from hashlib import sha256
 from .datapolicy import DataSource, Payload, evaluate
 from .document_analysis import CitedValue
 from .document_versions import coordinate_index
-from .file_changes import FolderIdentity, ListedFile, PdfMatch, observe_folder
-from .file_documents import (DocumentRead, FileObservationError, SelectedFile,
-                             SelectedPdfSearch, SourceValue, checked_pdf_index_pages, local_search_key, read_selected_bytes, select_file)
+from .file_changes import ListedFile, PdfMatch
+from .file_identity import FileObservationError, FolderIdentity, SelectedFile, observe_folder, select_file
+from .file_documents import (DocumentRead,
+                             SelectedPdfSearch, SourceValue, checked_pdf_index_pages, local_search_key, read_selected_bytes)
 from .provider import (MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage,
                        ModelRoute, OutputMode, ProviderError)
 from .request import RequestSource

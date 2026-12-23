@@ -3,9 +3,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from jarvis.file_documents import select_file, FileObservationError
+from jarvis.file_identity import FileObservationError, observe_folder, select_file
 from jarvis.structured_documents import read_document
-from jarvis.file_changes import observe_folder
 from jarvis.pdf_raster import PageRaster, bind_page_ocr
 from jarvis.workbook_conversion import prepare_csv_workbook
 from jarvis.structured_documents import StructuredLimits

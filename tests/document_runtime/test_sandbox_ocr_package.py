@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from jarvis.file_documents import FileObservationError
+from jarvis.file_identity import FileObservationError
 from jarvis.document_runtime.ocr_runtime import prepare_fixture_ocr
 
 

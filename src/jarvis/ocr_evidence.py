@@ -9,7 +9,8 @@ from decimal import Decimal, InvalidOperation
 import csv
 import io
 
-from .file_documents import DocumentRead, FileObservationError, SelectedFile, SourceValue
+from .file_documents import DocumentRead, SourceValue
+from .file_identity import FileObservationError, SelectedFile
 
 _COLUMNS = ("level", "page_num", "block_num", "par_num", "line_num",
             "word_num", "left", "top", "width", "height", "conf", "text")

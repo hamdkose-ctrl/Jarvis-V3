@@ -8,7 +8,7 @@ from shutil import rmtree
 from uuid import uuid4
 from zipfile import BadZipFile, ZipFile
 
-from jarvis.file_documents import FileObservationError
+from jarvis.file_identity import FileObservationError
 
 OCR_MANIFEST = "ocr-fixture-manifest.json"
 _ARCHIVE = "ocr-fixture.zip"

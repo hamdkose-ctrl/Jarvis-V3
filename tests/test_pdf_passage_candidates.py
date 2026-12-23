@@ -5,7 +5,7 @@ from unittest import TestCase
 
 from jarvis.document_discovery import find_pdf_passages
 from jarvis.file_changes import read_document_preview
-from jarvis.file_documents import FileObservationError, select_file
+from jarvis.file_identity import FileObservationError, select_file
 
 
 class PdfPassageCandidatesTests(TestCase):

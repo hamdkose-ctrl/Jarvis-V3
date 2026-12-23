@@ -12,10 +12,11 @@ from uuid import uuid4
 from .conversation_view import (
     FIND_VISIBLE_TEXT, Activity, Control, ConversationView, Message, Snapshot, Speaker, choose_new_text_path,
 )
-from .file_changes import (FOLDER_PREVIEW_MAX_ENTRIES, FolderContentSearch, FolderIdentity, ListedFile, PdfMatch, SelectedFileMove,
+from .file_changes import (FOLDER_PREVIEW_MAX_ENTRIES, FolderContentSearch, ListedFile, PdfMatch, SelectedFileMove,
                            select_folder_preview, select_folder_search,
                            select_relocation_source)
-from .file_documents import (FileObservationError, LocalStructuredPreview, SelectedFile, SelectedPdfSearch, SelectedStructuredPreview, SelectedSummaryPreview,
+from .file_identity import FileObservationError, FolderIdentity, SelectedFile
+from .file_documents import (LocalStructuredPreview, SelectedPdfSearch, SelectedStructuredPreview, SelectedSummaryPreview,
                              select_text_preview)
 from .file_changes import ContentIdentity
 from .document_discovery import select_pdf_passage_search

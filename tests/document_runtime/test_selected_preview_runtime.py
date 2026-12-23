@@ -5,7 +5,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from jarvis.document_runtime import wasm_preview_session as preview
-from jarvis.file_documents import FileObservationError
+from jarvis.file_identity import FileObservationError
 
 
 class PreviewRuntimeTests(TestCase):

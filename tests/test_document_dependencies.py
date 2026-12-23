@@ -28,3 +28,12 @@ class DocumentDependencyTests(unittest.TestCase):
 
         self.assertNotIn("jarvis.structured_documents", graph["jarvis.file_documents"])
         self.assertIn("jarvis.file_documents", graph["jarvis.structured_documents"])
+
+        self.assertIn("jarvis.file_identity", graph)
+        self.assertEqual([], graph["jarvis.file_identity"])
+        for owner in ("document_index", "document_runtime.package_verification", "windows_file_notification"):
+            with self.subTest(owner=owner):
+                edges = graph[f"jarvis.{owner}"]
+                self.assertIn("jarvis.file_identity", edges)
+                self.assertNotIn("jarvis.file_documents", edges)
+                self.assertNotIn("jarvis.file_changes", edges)

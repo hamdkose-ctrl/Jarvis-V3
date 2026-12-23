@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from jarvis.document_conversion import prepare_pdf_png_export
-from jarvis.file_documents import FileObservationError, select_file
+from jarvis.file_identity import FileObservationError, select_file
 from jarvis.pdf_raster import PageRaster
 
 

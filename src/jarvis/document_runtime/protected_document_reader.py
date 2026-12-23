@@ -9,7 +9,8 @@ from typing import Callable
 from jarvis.document_runtime.codec_protocol import ProbeProtocolError, decode_response, digest
 from jarvis.document_runtime.wasm_preview_session import PDF_SEARCH_PAGE_LIMIT
 from jarvis.document_conversion import EXPORT_MAX_BYTES, PDF_PNG_SOURCE_MAX_BYTES, PdfEditableDocx, PdfTableWorkbook
-from jarvis.file_documents import DocumentIsolationUnavailable, FileObservationError, LocalStructuredPreview, SourceValue, read_selected_bytes
+from jarvis.file_documents import DocumentIsolationUnavailable, LocalStructuredPreview, SourceValue, read_selected_bytes
+from jarvis.file_identity import FileObservationError
 from jarvis.image_pdf import IMAGE_INPUT_MAX_BYTES, IMAGE_SUFFIXES
 from jarvis.windows_file_effects import observe_read_candidate
 

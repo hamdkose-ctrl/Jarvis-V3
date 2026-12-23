@@ -6,9 +6,9 @@ from tempfile import TemporaryDirectory
 import sys
 import unittest
 
-from jarvis.file_changes import (ChangeKind, observe_folder, prepare_create,
+from jarvis.file_changes import (ChangeKind, prepare_create,
                                  prepare_relocation, prepare_restore)
-from jarvis.file_documents import FileObservationError, select_file
+from jarvis.file_identity import FileObservationError, observe_folder, select_file
 from jarvis.structured_documents import read_document, read_documents
 from jarvis.document_analysis import group_csv
 from jarvis.document_conversion import prepare_text_export

@@ -12,14 +12,16 @@ from hashlib import sha256
 from pathlib import Path
 from enum import StrEnum
 import re
-import stat
 import sys
 
-from .file_documents import (DocumentIsolationUnavailable, FileObservationError, LocalStructuredPreview, PdfTextMatches,
-                             SelectedFile, SourceValue, STRUCTURED_PREVIEW_MAX_BYTES,
-                             TEXT_PREVIEW_MAX_BYTES, TEXT_PREVIEW_SUFFIXES, _checked_stat,
+from .file_identity import (FileObservationError, FolderIdentity, SelectedFile,
+                            _checked_stat, _validate_name, observe_folder, select_file)
+
+from .file_documents import (DocumentIsolationUnavailable, LocalStructuredPreview, PdfTextMatches,
+                             SourceValue, STRUCTURED_PREVIEW_MAX_BYTES,
+                             TEXT_PREVIEW_MAX_BYTES, TEXT_PREVIEW_SUFFIXES,
                              checked_pdf_index_pages, display_name, inventory, local_search_key, read_selected_bytes, read_text_preview,
-                             select_file, valid_text_preview)
+                             valid_text_preview)
 
 
 class ChangeKind(StrEnum):
@@ -28,13 +30,6 @@ class ChangeKind(StrEnum):
     RENAME = "rename"
     QUARANTINE = "quarantine"
     RESTORE = "restore"
-
-
-@dataclass(frozen=True, slots=True)
-class FolderIdentity:
-    path: Path
-    device: int
-    inode: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,20 +103,6 @@ class SelectedFileMove:
             raise FileObservationError("fresh_selection_required")
         return prepare_relocation(self.source, self.destination, self.name or self.source.path.name,
                                   kind=kind, byte_budget=FILE_MOVE_MAX_BYTES)
-
-
-def observe_folder(path):
-    path = Path(path)
-    if not path.is_absolute() or ".." in path.parts:
-        raise FileObservationError("absolute_selection_required")
-    try:
-        for parent in (*reversed(path.parents), path):
-            info = _checked_stat(parent)
-            if not stat.S_ISDIR(info.st_mode) or not info.st_ino:
-                raise FileObservationError("folder_identity_unavailable")
-        return FolderIdentity(path, info.st_dev, info.st_ino)
-    except OSError as exc:
-        raise FileObservationError("folder_unavailable") from exc
 
 
 FOLDER_PREVIEW_MAX_ENTRIES = 64
@@ -856,19 +837,6 @@ def valid_folder_preview(text):
     return (type(text) is str and len(text.encode("utf-8")) <= FOLDER_PREVIEW_MAX_BYTES
             and 1 <= len(text.splitlines()) <= FOLDER_PREVIEW_MAX_ENTRIES + 1
             and all(ch.isprintable() or ch == "\n" for ch in text))
-
-
-def _validate_name(name):
-    # One Windows-compatible leaf only, no stream, device, traversal or
-    # trailing normalization. The native adapter must still validate handles.
-    if (not isinstance(name, str) or not name or name in (".", "..")
-            or name[-1] in " ." or any(ord(c) < 32 or c in '<>:"/\\|?*' for c in name)):
-        raise FileObservationError("invalid_destination_name")
-    stem = name.split(".", 1)[0].rstrip(" ").upper()
-    reserved = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
-    reserved.update(prefix + digit for prefix in ("COM", "LPT") for digit in "123456789¹²³")
-    if stem in reserved:
-        raise FileObservationError("invalid_destination_name")
 
 
 def _absent(path):

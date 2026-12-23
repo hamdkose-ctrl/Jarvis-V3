@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from jarvis.file_documents import FileObservationError
+from jarvis.file_identity import FileObservationError
 from jarvis.document_runtime.wasm_preview_session import synthetic_preview
 
 

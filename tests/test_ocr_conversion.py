@@ -4,9 +4,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from jarvis.file_documents import FileObservationError, select_file
+from jarvis.file_identity import FileObservationError, observe_folder, select_file
 from jarvis.structured_documents import read_document
-from jarvis.file_changes import observe_folder, observe_after_change
+from jarvis.file_changes import observe_after_change
 from jarvis.ocr_evidence import parse_tsv, image_document
 from jarvis.document_conversion import prepare_text_export
 

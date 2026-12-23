@@ -4,7 +4,8 @@ from pathlib import Path
 import re
 
 from jarvis.document_runtime.codec_protocol import digest
-from jarvis.file_documents import (FileObservationError, SourceValue, ocr_search_key as _search_key)
+from jarvis.file_documents import (SourceValue, ocr_search_key as _search_key)
+from jarvis.file_identity import FileObservationError
 from jarvis.document_runtime.wasm_preview_session import (PdfFixtureSearchResult, parse_pdf_search_result,
                                   pdf_ocr_candidate_pages)
 

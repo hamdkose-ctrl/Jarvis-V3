@@ -10,9 +10,10 @@ from contextlib import ExitStack, contextmanager
 from hashlib import sha256
 import sys
 
-from .file_changes import (ChangeInput, ChangeKind, _validate_name,
-                           checked_folder_inventory, observe_after_change, observe_folder, validate_before_change)
-from .file_documents import FileObservationError, read_text_preview, select_file
+from .file_changes import (ChangeInput, ChangeKind,
+                           checked_folder_inventory, observe_after_change, validate_before_change)
+from .file_identity import FileObservationError, _validate_name, observe_folder, select_file
+from .file_documents import read_text_preview
 from .windows_file_notification import _FileId, _Attributes
 
 
@@ -213,7 +214,7 @@ def read_candidate(selection):
     inferred here. Hold every directory and the regular file through reading.
     Deny concurrent write/delete access; do not reopen by pathname for bytes.
     """
-    from .file_documents import SelectedFile
+    from .file_identity import SelectedFile
     if not isinstance(selection, SelectedFile) or selection.size < 0:
         raise FileObservationError("selection_required")
     with _open_read_candidate(selection.path) as (api, source):

@@ -9,7 +9,7 @@ from xml.etree.ElementTree import fromstring
 from zipfile import ZipFile
 
 from jarvis.document_conversion import OFFICE_PDF_MAX_BYTES, OFFICE_PDF_SOURCE_MAX_BYTES
-from jarvis.file_documents import FileObservationError
+from jarvis.file_identity import FileObservationError
 from jarvis.structured_documents import StructuredLimits, _office_preflight
 from jarvis.document_runtime.isolated_workspace import approved_directory
 

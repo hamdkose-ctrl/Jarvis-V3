@@ -5,8 +5,8 @@ import tempfile
 import sys
 import unittest
 
-from jarvis.file_documents import (FileObservationError, ReadFailure, inventory,
-                                   select_file)
+from jarvis.file_documents import (ReadFailure, inventory)
+from jarvis.file_identity import FileObservationError, select_file
 from jarvis.structured_documents import read_document, read_documents
 
 
@@ -107,7 +107,8 @@ class FileDocumentTests(unittest.TestCase):
 
     def test_pdf_index_reuses_only_complete_source_bound_text_and_keeps_page_evidence(self):
         from jarvis.file_changes import read_folder_search, select_folder_search
-        from jarvis.file_documents import PdfTextMatches, SourceValue, FileObservationError
+        from jarvis.file_documents import PdfTextMatches, SourceValue
+        from jarvis.file_identity import FileObservationError
 
         folder = self.root / "pdf"
         folder.mkdir()
@@ -451,7 +452,8 @@ class FileDocumentTests(unittest.TestCase):
 
     def test_word_folder_search_returns_exact_table_cell_and_rejects_changed_source(self):
         from jarvis.file_changes import read_document_preview, read_folder_search, select_folder_search
-        from jarvis.file_documents import FileObservationError, LocalStructuredPreview, SourceValue
+        from jarvis.file_documents import LocalStructuredPreview, SourceValue
+        from jarvis.file_identity import FileObservationError
 
         path = self.root / "spec.docx"
         path.write_bytes(b"word")
@@ -477,7 +479,8 @@ class FileDocumentTests(unittest.TestCase):
 
     def test_pdf_folder_search_agreed_alternatives_show_each_source_once(self):
         from jarvis.file_changes import read_document_preview, read_folder_search, select_folder_search
-        from jarvis.file_documents import FileObservationError, PdfTextMatches, SourceValue
+        from jarvis.file_documents import PdfTextMatches, SourceValue
+        from jarvis.file_identity import FileObservationError
 
         docs = {
             "a": "Fire stopping system: cable openings are sealed with intumescent mastic.",
@@ -720,7 +723,7 @@ class FileDocumentTests(unittest.TestCase):
     def test_pdf_search_result_page_context_is_bound_to_original_match(self):
         from dataclasses import replace
         from jarvis.file_changes import ListedFile, PdfMatch, read_document_preview, select_folder_preview
-        from jarvis.file_documents import select_file
+        from jarvis.file_identity import select_file
         from hashlib import sha256
 
         path = self.make("spec.pdf", b"selected")
@@ -741,7 +744,8 @@ class FileDocumentTests(unittest.TestCase):
     def test_pdf_search_result_partial_page_and_isolation_failures_are_distinct(self):
         from dataclasses import replace
         from jarvis.file_changes import ListedFile, PdfMatch, read_document_preview, select_folder_preview
-        from jarvis.file_documents import DocumentIsolationUnavailable, select_file
+        from jarvis.file_documents import DocumentIsolationUnavailable
+        from jarvis.file_identity import select_file
         from hashlib import sha256
 
         path = self.make("spec.pdf", b"selected")

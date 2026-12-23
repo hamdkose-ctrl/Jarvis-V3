@@ -12,7 +12,8 @@ from zipfile import ZipFile
 
 from jarvis.document_runtime.codec_protocol import digest
 from jarvis.document_conversion import EXPORT_MAX_BYTES
-from jarvis.file_documents import FileObservationError, read_selected_bytes
+from jarvis.file_documents import read_selected_bytes
+from jarvis.file_identity import FileObservationError
 from jarvis.structured_documents import StructuredLimits, _office_preflight
 from jarvis.windows_file_effects import observe_read_candidate
 from jarvis.document_runtime.isolated_workspace import staging_directory

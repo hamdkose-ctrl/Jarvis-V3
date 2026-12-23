@@ -38,7 +38,7 @@ class DocumentDesktopEntryTests(TestCase):
     def test_office_rejects_external_relationships_before_render(self):
         from io import BytesIO
         from zipfile import ZipFile
-        from jarvis.file_documents import FileObservationError
+        from jarvis.file_identity import FileObservationError
         from jarvis.document_runtime.office_pdf_component import _preflight
 
         data = BytesIO()

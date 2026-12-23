@@ -7,7 +7,8 @@ import unittest
 
 from jarvis.document_conversion import (prepare_selected_export, reopen_selected_export,
                                         save_selected_export)
-from jarvis.file_documents import FileObservationError, LocalStructuredPreview, SourceValue, select_text_preview
+from jarvis.file_documents import LocalStructuredPreview, SourceValue, select_text_preview
+from jarvis.file_identity import FileObservationError
 
 
 @unittest.skipUnless(sys.platform == "win32", "native Windows file effects")

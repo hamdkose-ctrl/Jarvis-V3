@@ -1,7 +1,8 @@
 """Bind observed values to their original document coordinates."""
 
 from .document_analysis import CitedValue
-from .file_documents import DocumentRead, FileObservationError
+from .file_documents import DocumentRead
+from .file_identity import FileObservationError
 
 
 def coordinate_index(document):

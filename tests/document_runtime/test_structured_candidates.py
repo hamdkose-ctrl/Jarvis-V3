@@ -11,10 +11,10 @@ import unittest
 
 from openpyxl import Workbook, load_workbook
 
-from jarvis.file_documents import select_file
+from jarvis.file_identity import observe_folder, select_file
 from jarvis.structured_documents import read_document
 from jarvis.structured_documents import StructuredLimits
-from jarvis.file_changes import observe_folder, observe_after_change
+from jarvis.file_changes import observe_after_change
 from jarvis.workbook_conversion import prepare_csv_workbook
 
 

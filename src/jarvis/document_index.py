@@ -3,7 +3,7 @@ from pathlib import Path
 from stat import S_ISDIR, S_ISREG
 import sqlite3
 
-from .file_documents import FileObservationError, _checked_stat
+from .file_identity import FileObservationError, _checked_stat
 from .document_runtime.package_verification import GUEST_SHA256
 
 

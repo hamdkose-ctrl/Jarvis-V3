@@ -150,7 +150,7 @@ class DesktopExportTests(unittest.TestCase):
 
     def test_word_pdf_invalid_result_and_changed_source(self):
         from jarvis.document_conversion import prepare_selected_export, save_selected_export
-        from jarvis.file_documents import FileObservationError
+        from jarvis.file_identity import FileObservationError
         with TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             src = root / "fixture.docx"
@@ -193,7 +193,7 @@ class DesktopExportTests(unittest.TestCase):
         from hashlib import sha256
         from jarvis.document_conversion import (PdfTableWorkbook, select_pdf_table_xlsx,
                                                 prepare_selected_export, save_selected_export)
-        from jarvis.file_documents import FileObservationError
+        from jarvis.file_identity import FileObservationError
         with TemporaryDirectory() as tmp:
             root=Path(tmp).resolve()
             src=root/"fixture.pdf"; src.write_bytes(b"%PDF-1.4\nfixture")
@@ -221,7 +221,7 @@ class DesktopExportTests(unittest.TestCase):
         from hashlib import sha256
         from jarvis.document_conversion import (PdfEditableDocx, prepare_selected_export,
                                                 save_selected_export, reopen_selected_export)
-        from jarvis.file_documents import FileObservationError
+        from jarvis.file_identity import FileObservationError
         with TemporaryDirectory() as tmp:
             root=Path(tmp).resolve()
             src=root/"fixture.pdf"

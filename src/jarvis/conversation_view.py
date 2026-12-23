@@ -8,7 +8,8 @@ from pathlib import Path
 from typing import Callable
 
 from .file_changes import DOCUMENT_SEARCH_FORMATS, RELOCATION_SUFFIXES, folder_search_filters
-from .file_documents import FileObservationError, local_search_key
+from .file_documents import local_search_key
+from .file_identity import FileObservationError
 
 
 def inventory_matches(names, query):

@@ -16,9 +16,10 @@ from jarvis.document_runtime.windows_job import JobFailure, run_job
 
 from jarvis.document_conversion import OFFICE_PDF_MAX_BYTES, PDF_PNG_MAX_BYTES, PDF_PNG_MAX_PIXELS
 from jarvis.pdf_raster import PageRaster
-from jarvis.file_documents import (FileObservationError, LocalStructuredPreview, PdfTextMatches as PdfFixtureSearchResult,
-                                   SelectedFile, SourceValue, PDF_INDEX_RECEIPT_BYTES, PDF_INDEX_TEXT_BYTES,
+from jarvis.file_documents import (LocalStructuredPreview, PdfTextMatches as PdfFixtureSearchResult,
+                                   SourceValue, PDF_INDEX_RECEIPT_BYTES, PDF_INDEX_TEXT_BYTES,
                                    checked_pdf_index_pages, checked_pdf_page_range, read_selected_bytes)
+from jarvis.file_identity import FileObservationError, SelectedFile
 from jarvis.structured_documents import StructuredLimits, _office_preflight
 from jarvis.windows_file_effects import observe_read_candidate
 

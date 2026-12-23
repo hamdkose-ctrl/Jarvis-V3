@@ -15,6 +15,9 @@ import os
 import stat
 import sys
 
+from .file_identity import (FileObservationError, SelectedFile, _checked_stat, _identity,
+                            _observe, select_file)
+
 
 def local_search_key(value):
     return normalize("NFC", value).casefold().replace("i\u0307", "i").replace("\u0131", "i")
@@ -24,25 +27,11 @@ def ocr_search_key(value):
     return normalize("NFC", value).lower().replace("i\u0307", "i").replace("\u0131", "i")
 
 
-class FileObservationError(ValueError):
-    """A selected file could not be observed reliably."""
-
-
 class DocumentIsolationUnavailable(FileObservationError):
     """A structured reader refused to execute without isolation evidence."""
 
 
 DOCUMENT_ISOLATION_UNAVAILABLE = "document_isolation_unavailable"
-
-
-@dataclass(frozen=True, slots=True)
-class SelectedFile:
-    path: Path
-    device: int
-    inode: int
-    size: int
-    modified_ns: int
-    changed_ns: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,43 +53,6 @@ class DocumentRead:
 class ReadFailure:
     source: SelectedFile
     reason: str
-
-
-def _checked_stat(path):
-    info = path.lstat()
-    if (stat.S_ISLNK(info.st_mode)
-            or getattr(info, "st_file_attributes", 0)
-            & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)):
-        raise FileObservationError("linked_or_reparse_path")
-    return info
-
-
-def _observe(path):
-    path = Path(path)
-    if not path.is_absolute() or ".." in path.parts:
-        raise FileObservationError("absolute_selection_required")
-    for parent in reversed(path.parents):
-        if not stat.S_ISDIR(_checked_stat(parent).st_mode):
-            raise FileObservationError("invalid_parent")
-    info = _checked_stat(path)
-    if not stat.S_ISREG(info.st_mode):
-        raise FileObservationError("not_regular_file")
-    return _identity(path, info)
-
-
-def _identity(path, info):
-    if not stat.S_ISREG(info.st_mode) or not info.st_ino:
-        raise FileObservationError("file_identity_unavailable")
-    return SelectedFile(path, info.st_dev, info.st_ino, info.st_size,
-                        info.st_mtime_ns, info.st_ctime_ns)
-
-
-def select_file(path):
-    """Observe an explicit selection; never infer a selection from model text."""
-    try:
-        return _observe(path)
-    except OSError as exc:
-        raise FileObservationError("selection_unavailable") from exc
 
 
 TEXT_PREVIEW_MAX_BYTES = 16 * 1024
