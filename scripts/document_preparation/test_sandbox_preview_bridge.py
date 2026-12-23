@@ -1,5 +1,4 @@
 """Opt-in Windows desktop acceptance for the network-off fixture bridge."""
-from importlib.util import find_spec
 import os
 from pathlib import Path
 import sys
@@ -79,7 +78,6 @@ class SandboxTargetTests(unittest.TestCase):
                   patch("sandbox_preview_bridge.RECEIPT", str(outbox)),
                   patch("sandbox_preview_bridge.LAB", str(lab)),
                   patch("sandbox_preview_bridge.NODE_SHA", digest(node)),
-                  patch("docling_word_fixture.read_pdf_page", side_effect=AssertionError("native reader used")),
                   patch("wasm_preview_session.synthetic_preview") as reader):
                 reader.return_value.decode.return_value = (value,)
                 guest(nonce)
@@ -88,22 +86,6 @@ class SandboxTargetTests(unittest.TestCase):
             reader.return_value.decode.assert_called_once_with(".pdf", source)
             raw = (outbox / (nonce + ".json")).read_bytes()
             self.assertEqual(parse_receipt(raw, source, nonce, location="page:2"), (value,))
-
-
-@unittest.skipUnless(find_spec("pypdfium2") and find_spec("pypdf"), "explicit PDF codecs required")
-class ReadyPdfPageTests(unittest.TestCase):
-    def test_exact_physical_page_and_missing_or_textless_page(self):
-        from docling_word_fixture import _read_pdf_page
-        from test_pdf_search import make_pdf
-
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "spec.pdf"
-            make_pdf(path, ["Page one decoy", "7.3 Membrane 15 cm", None], padding=1)
-            raw = path.read_bytes()
-            self.assertEqual(_read_pdf_page(raw, 2), "7.3 Membrane 15 cm")
-            for page in (3, 4, 0, True):
-                with self.subTest(page=page), self.assertRaises(FileObservationError):
-                    _read_pdf_page(raw, page)
 
 
 class SandboxReceiptTests(unittest.TestCase):

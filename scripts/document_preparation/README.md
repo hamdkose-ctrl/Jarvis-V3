@@ -51,42 +51,12 @@ A passing fixture suite is not Windows user acceptance or parser confinement.
   not establish these guarantees.
 - Exact-head Windows acceptance plus actual user PC evidence remain required.
 
-For a synthetic PDF scan, the existing OCR probe also accepts `--pdf <absolute path> --page 1 --dpi 144 --pixels 2000000 --png-bytes 2000000` instead of the image/width/height arguments. It reports the source and raster SHA-256, OCR engine and language data SHA-256, word count and normalized exact text match. The direct child timeout is not process-tree containment; only developer-created fixtures may be used before the production isolation boundary is accepted.
+The structured codec runner handles bounded inputs and outputs in a separate
+process. The Windows Job Object tests cover exit, timeout and child launch
+denial. The Job Object alone does not establish network or filesystem
+confinement; the Linux fixture path is not containment.
 
-Windows OCR probe additionally requires an explicit `--memory-bytes` resource budget; it creates the native OCR process suspended and assigns it to a one-process Job Object before resume. The separate `test_windows_job_probe.py` exercises actual exit, timeout and child launch denial on Windows. This is resource containment only; no network denial, restricted token or filesystem confinement. Do not use on untrusted real documents. The earlier in-parent PDF rendering limitation is superseded by the separate Windows raster child described below.
-
-The developer-only `probe_codec.py` invokes the existing structured codec in a separate process with explicit input/output/expanded/value/character/page/time/memory budgets. On Windows it uses the same one-process Job Object as the OCR probe. Only synthetic fixtures are supported until the OS network and filesystem access boundary is validated. Child output is checked for source digest, duplicate keys/coordinates, types and budgets; no extracted content is printed. The Linux branch is not resource containment.
-
-### Turkish OCR fixture benchmark (2026-12-18)
-
-Run the developer benchmark with the private native Windows Python and explicit
-paths to the trusted engine, model-only language directory and fixture fonts:
-
-```powershell
-& $python -I scripts/document_preparation/measure_ocr_fixtures.py --engine <tesseract.exe> --language <tessdata> --fonts <Windows Fonts>
-```
-
-The Windows candidate came from the
-[UB Mannheim distribution](https://tesseract-ocr.github.io/tessdoc/Installation.html)
-listed by WinGet as 5.4.0.20240606. The package SHA-256 was verified against
-its manifest; binaries were extracted without running the installer.
-
-- Distribution SHA-256: `c885fff6998e0608ba4bb8ab51436e1c6775c2bafc2559a19b423e18678b60c9`
-- OCR executable SHA-256: `babb405f4366b480d02cd8ff2bac8d497170f6c1711ce6f3d5d8bf0fb7fa6ed9`
-- [Pinned tessdata_fast revision](https://github.com/tesseract-ocr/tessdata_fast/tree/87416418657359cb625c412a48b6e1d6d41c29bd):
-  Turkish SHA-256 `7393381111e1152420fc4092cb44eef4237580d21b92bf30d7d221aad192c6b7`,
-  English SHA-256 `7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2`.
-
-Both the Windows Job Object and the explicitly provisioned AppContainer
-passed 7/7 synthetic exact-text cases: six PNG variants and page two of an
-image-only two-page PDF. In this run, the AppContainer PNG cases took
-0.187–0.478 seconds and the PDF page took 0.542 seconds including raster.
-These are fixture measurements, not general Turkish OCR accuracy or benchmark
-results for other machines. The temporary AppContainer profile was deleted.
-The candidate is not the production dependency, and the network gate is
-still unaccepted. No automatic language/engine download is added to Jarvis.
-
-### AppContainer negative-control experiment (explicit Windows setup)
+### AppContainer acceptance boundary
 
 
 #### Stage 15.2 release-evidence handoff
@@ -99,9 +69,8 @@ files and a disposable listener on loopback only.
 
 1. Freeze the candidate commit and verify the existing signed executable and
    parser assets. Record the commit, Windows build and verifier versions.
-2. The Python negative-control script below checks the mechanism only. For
-   release evidence, run the **actual proposed reader executable and launch
-   path**. Verify the suspended token's AppContainer SID and zero capabilities
+2. For release evidence, run the **actual proposed reader executable and launch
+   path**, not a standalone diagnostic. Verify the suspended token's AppContainer SID and zero capabilities
    before resume. Keep the real reader's read/write/time limits in place.
 3. Use the same executable and one synthetic listener for the OS-only
    contrast; an unrestricted control must connect before and after the
@@ -119,16 +88,6 @@ files and a disposable listener on loopback only.
    keeps the release gate closed. Even after a confirmed block, complete
    the normal Jarvis document flow and separate CI acceptance before release.
 
-
-Optional `--audit-security-log` is read-only. It tries to correlate an already
-recorded [Windows Security event 5157](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-5157)
-with the exact child PID, mapped native image path, outbound TCP loopback
-endpoint, and short UTC run window. It prints only the result and matched
-record IDs, not event bodies. Even a correlated event does not promote a
-timeout to denial: the probe does not verify Filter Origin. A timeout, missing event, unreadable log, or
-failed baseline does not establish denial. This option does not elevate or
-enable auditing. On the test PC, the normal desktop session could not read
-Security or enumerate WFP network events.
 
 The 2026-12-18 temporary-profile probe reproduced launch error 203 without
 explicit application-data variables. Pointing APPDATA and LOCALAPPDATA at
@@ -154,12 +113,6 @@ The developer preview uses one deterministic application bundle from the fixed f
 The synthetic Node preview and PDF search accept explicit `appcontainer_profile` and `approved_root` together. Both use the same existing executable, permission switches, staging rules and suspended-token Job Object launcher. An incomplete configuration or launch failure stops; it never retries without Windows isolation. Do not enable this in normal Jarvis or combine it with the separate OCR callback. This is the exact document path for a future pre-provisioned disposable host run, not a successful protected launch or proof of OS network denial.
 
 The optional AppContainer branch of the existing Job Object probe accepts a developer-provisioned profile name. It requests zero capabilities and verifies the actual suspended token's AppContainer flag, SID and capability count before resuming; it uses a minimal environment and no inherited handles. Launch failure is not downgraded. Do not create or grant permissions to user directories from this script.
-
-Run `probe_appcontainer.py` with `--profile <dedicated profile>`, `--python <approved absolute python.exe>`, `--approved-root <synthetic fixture root with inherited AppContainer access>`, `--private-root <disjoint synthetic fixture root without AppContainer access>`, `--memory-bytes <measured budget>`, and `--timeout-ms <budget>`. The approved Python runtime must be readable/executable by the profile. The script creates only temporary synthetic fixtures and a local listening socket; all five check booleans must be true, including explicit access-denied rather than a timeout. The nested loopback diagnostic reports the control connection and the observed error separately. No profile/ACL/firewall changes are performed. No loopback exemptions. This is not an Internet/network-wide test or arbitrary document security proof. Actual Windows execution, package-specific rights and codec/renderer/OCR integration are still required.
-
-The structured codec and synthetic PNG OCR probes now accept `--appcontainer-profile <profile>` together with `--approved-root <provisioned root>`. Both options are required together and Windows-only; there is no fallback when an explicit isolation request fails. The shared staging helper checks all path components and creates a new inherited-permission child directory, never granting new rights. The approved runtime, scripts, dependencies and OCR language files require explicit read/execute permissions. Windows PDF OCR uses the same explicitly configured child launch for the renderer and then for Tesseract; failure is not downgraded. Portable staging tests are not Windows security acceptance.
-
-The raster child returns a PNG and bounded metadata for the selected source SHA-256, page, dimensions and raster SHA-256. Parent checks those identities, byte and pixel limits and PNG header without loading a native image decoder. Full PNG verification remains inside the raster child. Timeout and memory budget apply per sequential child, not to the combined probe. Real Windows codec/raster/OCR and AppContainer acceptance is still mandatory; Linux path is synthetic-only.
 
 ## Offline PDF and XLSX reader staging (developer-only)
 
