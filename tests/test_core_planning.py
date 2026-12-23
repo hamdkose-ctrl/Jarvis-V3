@@ -24,7 +24,7 @@ from jarvis.planning import PlanProposal, PlanStep, StepInput
 from jarvis.plan_model import PlanUnavailable, propose_plan
 from jarvis.providers.provider import (ModelAccess, ModelRoute, ModelReply, OutputMode, ModelClass,
                              ProviderBinding, ProviderHub)
-from jarvis.memory import Memory
+from jarvis.recall.memory import Memory
 from jarvis.wire import encode_message
 from jarvis.request import ContextReference, RequestOrigin, RequestSource, UIInput
 from jarvis.runtime import Correlation, EffectState, GoalLifecycle, ResultStatus

@@ -8,8 +8,8 @@ import unittest
 from uuid import uuid4
 
 from jarvis.candidates import Candidate, CandidateKind, CandidateSnapshot, Resolution
-from jarvis.context import SHORT_FIELD_LIMIT, build_context
-from jarvis.memory import Memory
+from jarvis.recall.context import SHORT_FIELD_LIMIT, build_context
+from jarvis.recall.memory import Memory
 from jarvis.paths import ProfilePaths
 from jarvis.request import ContextReference, RequestOrigin, RequestSource
 

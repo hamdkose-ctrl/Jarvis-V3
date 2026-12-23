@@ -1031,7 +1031,7 @@ with profile_owner(profile):
         from unittest.mock import patch
         from jarvis.__main__ import text_session
         from jarvis.brain import BrainTurn
-        from jarvis.memory import Memory
+        from jarvis.recall.memory import Memory
 
         profile = ProfilePaths(self.root / "p")
         self.conv = Memory(profile).create_conversation(datetime.now(timezone.utc))
@@ -1544,7 +1544,7 @@ with profile_owner(profile):
 
     async def test_delivered_background_result_is_available_after_reopening_only_its_history(self):
         from jarvis.__main__ import background_history
-        from jarvis.memory import Memory
+        from jarvis.recall.memory import Memory
         profile = ProfilePaths(self.root / "p")
         memory = Memory(profile)
         self.conv = memory.create_conversation(datetime.now(timezone.utc))
@@ -1581,7 +1581,7 @@ with profile_owner(profile):
         from unittest.mock import patch
 
         from jarvis.__main__ import text_session
-        from jarvis.memory import Memory
+        from jarvis.recall.memory import Memory
 
         profile = ProfilePaths(self.root / "p")
         memory = Memory(profile)

@@ -22,7 +22,7 @@ from jarvis.capability import CapabilityHub
 from jarvis.level_evidence import _literal_percent
 from jarvis.decision import BrainDecision, DecisionKind
 
-from jarvis.memory import Memory
+from jarvis.recall.memory import Memory
 from jarvis.paths import ProfilePaths
 from jarvis.providers.provider import ModelAccess, ModelRoute
 

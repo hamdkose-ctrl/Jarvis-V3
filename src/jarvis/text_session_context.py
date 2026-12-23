@@ -3,7 +3,7 @@ from dataclasses import replace
 from datetime import datetime, timezone
 
 from .brain import recall_allowed
-from .context import MAX_HISTORY, build_context
+from jarvis.recall.context import MAX_HISTORY, build_context
 from .core_goals import GoalResolution, GoalStorageError, describe_resolution
 from .datapolicy import contains_secret
 from .decision import TaskShape

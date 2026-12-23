@@ -11,8 +11,8 @@ import json
 
 from .capability import ArgumentSchemaError, Capability, Support
 from .catalog import Catalog
-from .memory import Knowledge, OriginalReply, Preference
-from .context import (ConversationContext, RECALL_SELECTED_LIMIT, SHORT_FIELD_LIMIT as MAX_LINE,
+from jarvis.recall.memory import Knowledge, OriginalReply, Preference
+from jarvis.recall.context import (ConversationContext, RECALL_SELECTED_LIMIT, SHORT_FIELD_LIMIT as MAX_LINE,
                       clip_model_field as _clip)
 from .decision import BrainDecision, DecisionKind, MemoryTarget
 from .level_evidence import level_device_label, level_slot_answer

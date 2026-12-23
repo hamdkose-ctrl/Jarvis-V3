@@ -221,7 +221,7 @@ class DesktopFlowTests(unittest.TestCase):
             ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape,
         )
         from jarvis.desktop_session import DesktopSession
-        from jarvis.memory import Memory
+        from jarvis.recall.memory import Memory
         from jarvis.paths import ProfilePaths
         from jarvis.request import RequestSource
         from jarvis.voice_input import CaptureGate
@@ -309,7 +309,7 @@ class DesktopFlowTests(unittest.TestCase):
         from jarvis.brain import BrainTurn
         from jarvis.decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape
         from jarvis.desktop_session import DesktopSession
-        from jarvis.memory import Memory
+        from jarvis.recall.memory import Memory
         from jarvis.paths import ProfilePaths
 
         with TemporaryDirectory() as folder:

@@ -19,7 +19,7 @@ from time import perf_counter
 from uuid import uuid4
 
 from jarvis.brain import BrainContractError, decide
-from jarvis.memory import Experience
+from jarvis.recall.memory import Experience
 from jarvis.paths import ProfilePaths, development_profile
 from jarvis.providers.provider import ModelClass, ProviderError
 from jarvis.providers.provider_catalog import provider_hub

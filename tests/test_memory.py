@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from uuid import uuid4
 
-from jarvis.memory import Memory
+from jarvis.recall.memory import Memory
 from jarvis.paths import ProfilePaths
 from jarvis.request import ContextReference, RequestOrigin, RequestSource
 
@@ -338,7 +338,7 @@ class MemoryTests(unittest.TestCase):
                 self.memory.record_reply(conv, req.request_id, "turkuaz", provider_id="p",
                                          model_id="m", created_at=when, memory_sources=(source,))
                 source = ("reply", req.request_id)
-        from jarvis.context import build_context
+        from jarvis.recall.context import build_context
         reopened = Memory(self.profile)
         hidden = build_context(reopened, conv, req, origin=self.origin, observe_outputs=True)
         self.assertEqual([turn.reply for turn in hidden.model_history], [None, None])
@@ -348,7 +348,7 @@ class MemoryTests(unittest.TestCase):
         self.assertIn(fact, visible.recalled_knowledge)
 
     def test_preference_recreation_rejects_old_snapshot(self):
-        from jarvis.context import build_context
+        from jarvis.recall.context import build_context
         from jarvis.brain import prompt_memory_sources
         conv = self.memory.create_conversation(self.now)
         self.memory.set_preference("biçim", "kısa", updated_at=self.now)
@@ -363,7 +363,7 @@ class MemoryTests(unittest.TestCase):
 
     def test_forgetting_preference_removes_replies_across_revisions(self):
         from jarvis.brain import prompt_memory_sources
-        from jarvis.context import build_context
+        from jarvis.recall.context import build_context
         conv = self.memory.create_conversation(self.now)
         for n, value in enumerate(("a", "b")):
             when = self.now + timedelta(seconds=n)
@@ -402,7 +402,7 @@ class MemoryTests(unittest.TestCase):
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 9)
 
     def test_original_reply_keeps_its_own_source_and_loses_removed_derivatives(self):
-        from jarvis.memory import OriginalReply
+        from jarvis.recall.memory import OriginalReply
 
         conv = self.memory.create_conversation(self.now)
         self.memory.record_request(conv, self.request, origin=self.origin)

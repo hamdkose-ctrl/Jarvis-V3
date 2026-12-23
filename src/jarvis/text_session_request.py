@@ -2,7 +2,7 @@
 import asyncio
 
 from .brain import BrainContractError
-from .context import with_recall
+from jarvis.recall.context import with_recall
 from jarvis.providers.provider import ProviderError, ProviderProblem
 
 

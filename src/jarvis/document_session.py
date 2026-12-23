@@ -5,7 +5,7 @@ from dataclasses import replace
 import re
 
 from .candidates import Candidate, CandidateKind, CandidateSnapshot
-from .context import ConversationContext
+from jarvis.recall.context import ConversationContext
 from .core import Instruction
 from .core_goals import GoalLifecycle
 from .decision import ActionProposal, Argument, DecisionKind, GoalRelation, TaskShape

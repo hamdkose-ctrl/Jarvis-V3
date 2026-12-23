@@ -11,8 +11,8 @@ from uuid import uuid4
 from jarvis.brain import decide, system_prompt
 from jarvis.capability import CapabilityHub
 from jarvis.catalog import Catalog
-from jarvis.context import build_context
-from jarvis.memory import Memory
+from jarvis.recall.context import build_context
+from jarvis.recall.memory import Memory
 from jarvis.paths import ProfilePaths
 from jarvis.request import RequestOrigin, RequestSource
 

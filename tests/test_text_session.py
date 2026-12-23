@@ -17,7 +17,7 @@ from jarvis.conversation_view import Control
 from jarvis.core_goals import GoalCore
 from jarvis.credentials import ProfileSecrets
 from jarvis.desktop_session import DesktopSession
-from jarvis.memory import Memory
+from jarvis.recall.memory import Memory
 from jarvis.paths import ProfilePaths
 from jarvis.providers.provider import (ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding,
                              ProviderError, ProviderHub, ProviderProblem)

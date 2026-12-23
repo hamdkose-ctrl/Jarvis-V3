@@ -14,10 +14,10 @@ from jarvis.candidates import Candidate, CandidateKind, CandidateSnapshot
 from jarvis.capability import (ArgumentSpec, Capability, CapabilityHub, EffectKind, Support,
                                ValueKind)
 from jarvis.catalog import Catalog, CatalogEntry
-from jarvis.context import MAX_HISTORY, build_context
+from jarvis.recall.context import MAX_HISTORY, build_context
 from jarvis.decision import BrainDecision, DecisionKind, GoalRelation, TaskShape
 from jarvis.core_goals import GoalCore
-from jarvis.memory import Memory
+from jarvis.recall.memory import Memory
 from jarvis.paths import ProfilePaths
 from jarvis.providers.provider import (ModelAccess, ModelClass, ModelReply, ModelRoute, OutputMode,
                              ProviderBinding, ProviderError, ProviderHub, ProviderProblem)

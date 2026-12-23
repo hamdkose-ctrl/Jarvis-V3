@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from jarvis.__main__ import text_session
 from jarvis.desktop_session import DesktopSession
-from jarvis.memory import Memory
+from jarvis.recall.memory import Memory
 from jarvis.paths import ProfilePaths
 from test_pdf_search import make_pdf
 from jarvis.document_runtime.wasm_preview_session import observe_read_candidate, search_pdf_fixture, synthetic_preview

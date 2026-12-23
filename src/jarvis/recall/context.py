@@ -6,11 +6,11 @@ No model calls, interpretation, goal state, or authorization live here.
 
 from dataclasses import dataclass, field, replace
 
-from .candidates import Candidate, CandidateKind, CandidateSnapshot, ReferenceResolution, resolve_reference
-from .catalog import Catalog
-from .core_goals import GoalCard, GoalQuestion, MAX_CARDS
-from .memory import Experience, HistoryTurn, Knowledge, Memory, OpenQuestion, Preference
-from .request import ContextReference, Request, RequestOrigin, require_identifier, require_references
+from jarvis.candidates import Candidate, CandidateKind, CandidateSnapshot, ReferenceResolution, resolve_reference
+from jarvis.catalog import Catalog
+from jarvis.core_goals import GoalCard, GoalQuestion, MAX_CARDS
+from jarvis.recall.memory import Experience, HistoryTurn, Knowledge, Memory, OpenQuestion, Preference
+from jarvis.request import ContextReference, Request, RequestOrigin, require_identifier, require_references
 
 
 DEFAULT_HISTORY_LIMIT = 20

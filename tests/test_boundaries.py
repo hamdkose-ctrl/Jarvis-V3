@@ -34,7 +34,7 @@ class BoundaryTests(unittest.TestCase):
                 elif isinstance(node, ast.ImportFrom):
                     imported.add(node.module or "")
             forbidden = {"sqlite3", "urllib", "http", "socket", "subprocess", "asyncio",
-                         "jarvis.memory", "memory"}
+                         "jarvis.recall.memory", "memory"}
             self.assertFalse(imported & forbidden, (name, imported & forbidden))
             text = source_of(name)
             for word in ("GoalState", "Reducer", "compare_and_swap", "journal",
@@ -68,7 +68,7 @@ class BoundaryTests(unittest.TestCase):
         from jarvis.capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
         from jarvis.catalog import Catalog, CatalogEntry
         from jarvis.decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape
-        from jarvis.memory import Memory
+        from jarvis.recall.memory import Memory
         from jarvis.permission import apply
         from jarvis.worker import NotAuthorized, execute
 

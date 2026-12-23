@@ -27,7 +27,7 @@ from jarvis.web.research_meaning import propose_meaning
 from jarvis.web.research_sources import render_sources
 from jarvis.web.youtube import canonical_video_url
 from .paths import ProfilePaths, development_profile
-from .memory import HistoryTurn, Memory
+from jarvis.recall.memory import HistoryTurn, Memory
 from .brain import decide as brain_decide, task_preview
 from .datapolicy import contains_secret
 from .text_session_context import (

@@ -16,10 +16,10 @@ from uuid import uuid4
 from jarvis.brain import BrainContractError, decide
 from jarvis.capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
 from jarvis.catalog import Catalog, CatalogEntry
-from jarvis.context import build_context
+from jarvis.recall.context import build_context
 from jarvis.core_goals import GoalConflict, GoalCore, GoalResolution, describe_resolution
 from jarvis.decision import DecisionKind, GoalRelation, TaskShape
-from jarvis.memory import Memory
+from jarvis.recall.memory import Memory
 from jarvis.paths import ProfilePaths, development_profile
 from jarvis.plan_model import PlanUnavailable, propose_plan
 from jarvis.providers.provider import ModelClass, ProviderError

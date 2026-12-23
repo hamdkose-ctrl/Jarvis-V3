@@ -16,7 +16,7 @@ from jarvis.decision import ActionProposal, Argument
 from jarvis.request import ContextReference, RequestOrigin, RequestSource, UIInput
 from jarvis.windows_worker import READ_SELECTED_TEXT, WindowsWorker
 from jarvis.desktop_session import DesktopSession
-from jarvis.memory import Memory
+from jarvis.recall.memory import Memory
 from jarvis.paths import ProfilePaths
 
 

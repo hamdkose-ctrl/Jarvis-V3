@@ -11,7 +11,7 @@ import unittest
 
 from jarvis.__main__ import text_session
 from jarvis.desktop_session import DesktopSession
-from jarvis.memory import Memory
+from jarvis.recall.memory import Memory
 from jarvis.paths import ProfilePaths
 
 

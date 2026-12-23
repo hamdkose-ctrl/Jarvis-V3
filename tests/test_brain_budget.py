@@ -10,8 +10,8 @@ from jarvis.brain import MAX_CARDS, MAX_LINE, system_prompt
 from jarvis.capability import (ArgumentSpec, Capability, CapabilityHub, EffectKind, Support,
                                ValueKind)
 from jarvis.catalog import Catalog, CatalogEntry
-from jarvis.context import MAX_HISTORY, build_context
-from jarvis.memory import Memory
+from jarvis.recall.context import MAX_HISTORY, build_context
+from jarvis.recall.memory import Memory
 from jarvis.paths import ProfilePaths
 from jarvis.request import RequestOrigin, RequestSource
 

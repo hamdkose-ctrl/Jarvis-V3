@@ -14,7 +14,7 @@ import warnings
 from jarvis.brain import BrainContractError, decide
 from jarvis.capability import CapabilityHub
 from jarvis.catalog import Catalog
-from jarvis.context import ConversationContext
+from jarvis.recall.context import ConversationContext
 from jarvis.credentials import ProfileSecrets
 from jarvis.providers.openai_chat import chat_payload, chat_reply
 from jarvis.providers.provider import (MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage,

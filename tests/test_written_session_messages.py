@@ -9,7 +9,7 @@ import json
 import sys
 
 from jarvis.__main__ import text_session
-from jarvis.memory import Memory
+from jarvis.recall.memory import Memory
 from jarvis.paths import ProfilePaths
 from jarvis.providers.provider import ModelAccess, ModelRoute, ProviderError, ProviderProblem
 

@@ -8,10 +8,10 @@ import heapq
 import sqlite3
 from uuid import uuid4
 
-from .datapolicy import contains_secret
-from .retrieval import literal_score, observed_record_names, terms, words
-from .paths import ProfilePaths
-from .request import (
+from jarvis.datapolicy import contains_secret
+from jarvis.retrieval import literal_score, observed_record_names, terms, words
+from jarvis.paths import ProfilePaths
+from jarvis.request import (
     ContextReference, Request, RequestOrigin, RequestSource, UIInput,
     require_identifier, require_text, require_utc,
 )
@@ -815,7 +815,7 @@ class Memory:
         No automatic policy or model-weight change. A rejected, interrupted,
         unknown or legacy receipt without an observation cannot create experience.
         """
-        from .core_goals import AttemptStatus, GoalCore
+        from jarvis.core_goals import AttemptStatus, GoalCore
         if not isinstance(origin, RequestOrigin):
             raise ValueError("trusted feedback origin required")
         origin.check(request)
