@@ -30,7 +30,9 @@ from .paths import ProfilePaths, development_profile
 from .memory import HistoryTurn, Memory
 from .brain import decide as brain_decide, task_preview
 from .datapolicy import contains_secret
-from .text_session_context import background_history, pending_deliveries, prepare_turn_context
+from .text_session_context import (
+    background_history, pending_deliveries, prepare_turn_context, resolve_turn_reference,
+)
 from .text_session_output import announce_session, close_session, publish_reply
 from .text_session_request import decide_session_turn, handle_reflex
 from .text_session_goals import install_turn_plan, resolve_turn_goal
@@ -756,22 +758,14 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                 plans.submit(state, request, conversation_id, origin=goal_origin,
                                              resumed=goal_resolution.resumed)
                         continue
-                    unresolved = source_answer and not source_valid
-                    if source_answer and source_valid and not decision.missing_fields:
-                        memory.answer_question(conversation_id, pending.request_id, answered_by=request.request_id)
-                    if sources and not unresolved:
-                        resolved = [context.resolve(ref).status.value for ref in sources]
-                        print("JARVIS: Kaynak: " + ",".join(resolved), flush=True)
+                    reference_response = resolve_turn_reference(
+                        context, decision, memory, conversation_id, request, pending, sources,
+                        source_answer=source_answer, source_valid=source_valid,
+                        record_question=lambda: record(log, session_id, "reference.question", "waiting",
+                                                       received, request=request))
                     model_text = False
-                    if unresolved or ("reference" in decision.missing_fields
-                                      and context.requires_user_question()):
-                        if pending is None:
-                            memory.ask(conversation_id, request.request_id,
-                                       reference_kind=context.available_references[0].kind,
-                                       asked_at=datetime.now(timezone.utc))
-                            record(log, session_id, "reference.question", "waiting", received,
-                                   request=request)
-                        response = "Hangi önceki yanıtı kastediyorsun?"
+                    if reference_response is not None:
+                        response = reference_response
                     elif decision.kind is DecisionKind.TASK:
                         if (brain_catalog is desktop_brain_catalog and decision.action is not None
                                 and decision.action.capability_id in (MENU_PREVIEW, FORM_PREVIEW)):

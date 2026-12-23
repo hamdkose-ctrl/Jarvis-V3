@@ -1,5 +1,6 @@
-"""Read-only conversation context and pending result projection for text sessions."""
+"""Conversation context, pending results and reference questions for text sessions."""
 from dataclasses import replace
+from datetime import datetime, timezone
 
 from .brain import recall_allowed
 from .context import MAX_HISTORY, build_context
@@ -83,3 +84,23 @@ def prepare_turn_context(memory, goal_core, conversation_id, request, request_or
     goal_origin = replace(goal_origin, available_references=tuple(dict.fromkeys(
         goal_origin.available_references + context.available_references)))
     return context, goal_origin, goal_store_failed, goal_observation
+
+
+def resolve_turn_reference(context, decision, memory, conversation_id, request, pending, sources, *,
+                           source_answer, source_valid, record_question):
+    """Resolve or ask for a previous reply in the existing conversation context."""
+    unresolved = source_answer and not source_valid
+    if source_answer and source_valid and not decision.missing_fields:
+        memory.answer_question(conversation_id, pending.request_id, answered_by=request.request_id)
+    if sources and not unresolved:
+        resolved = [context.resolve(ref).status.value for ref in sources]
+        print("JARVIS: Kaynak: " + ",".join(resolved), flush=True)
+    if unresolved or ("reference" in decision.missing_fields
+                      and context.requires_user_question()):
+        if pending is None:
+            memory.ask(conversation_id, request.request_id,
+                       reference_kind=context.available_references[0].kind,
+                       asked_at=datetime.now(timezone.utc))
+            record_question()
+        return "Hangi önceki yanıtı kastediyorsun?"
+    return None
