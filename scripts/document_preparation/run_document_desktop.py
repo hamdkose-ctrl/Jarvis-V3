@@ -1,5 +1,6 @@
 """Bind a verified document package to the existing desktop session."""
 from contextlib import ExitStack
+from dataclasses import replace
 from pathlib import Path
 import re
 
@@ -38,7 +39,17 @@ def document_desktop(cli, package, *, expected_digest, editable_pdf=False, offic
                 return decoder(*args)
 
             if cli is None:
-                reader = fixture_preview(choose, None, selected_decode=select_decode)
+                from pdf_fixture_search_ocr import lightweight_pdf_search
+
+                def fast(selection, query):
+                    return lightweight_pdf_search(package, selected_xlsx, selection, query)
+
+                def full(selection, query, cancelled, progress, **options):
+                    return lightweight_pdf_search(package, selected_xlsx, selection, query,
+                                                  full=True, cancelled=cancelled, progress=progress, **options)
+
+                reader = replace(fixture_preview(choose, None, selected_decode=select_decode),
+                                 pdf_search=fast, pdf_full_search=full, ocr_index_available=False)
                 return DesktopSession(root, structured_preview=reader).run(session)
             reader = stack.enter_context(lazy_sandbox_fixture_preview(
                 cli, package, expected_digest=expected_digest, choose_target=choose,

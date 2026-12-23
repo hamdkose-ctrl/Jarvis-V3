@@ -177,16 +177,24 @@ if (!process.permission || process.permission.has('net') || process.permission.h
 
 
 def observe_pdf_raster_ocr(lab, prepared, raster):
-    """Run the pinned non-threaded reader in the existing offline guest job."""
+    """Run the unchanged OCR transport inside the existing offline guest job."""
+    return observe_raster_ocr(lab / "bin/node.exe", lab / "approved", "Jarvis.Readers.Fixture",
+                              prepared, raster)
+
+
+def observe_raster_ocr(node, workspace, profile, prepared, raster):
+    """Run the pinned non-threaded engine only in an already owned scope."""
+    if not profile or workspace is None:
+        raise FileObservationError("ocr_isolation_required")
     from jarvis.file_documents import read_selected_bytes
     from jarvis.pdf_raster import bind_page_ocr
     from jarvis.windows_file_effects import observe_read_candidate
     from probe_staging import staging_directory
     from windows_job_probe import JobFailure, run_job
 
-    profile = "Jarvis.Readers.Fixture"
+
     try:
-        with staging_directory(profile, lab / "approved") as root:
+        with staging_directory(profile, workspace) as root:
             source, output = root / "fixture.png", root / "output.tsv"
             source.write_bytes(raster.png)
             engine = prepared / _ENGINE
@@ -195,7 +203,7 @@ def observe_pdf_raster_ocr(lab, prepared, raster):
             args = ("--permission", *(f"--allow-fs-read={file}" for file in files),
                     f"--allow-fs-write={output}", "-e", _OCR_CHILD, str(engine),
                     *(str(file) for file in languages))
-            if run_job(lab / "bin/node.exe", args, cwd=root, memory_bytes=512 * 1024 * 1024,
+            if run_job(node, args, cwd=root, memory_bytes=512 * 1024 * 1024,
                        timeout_ms=4000, fresh_environment=True, appcontainer_profile=profile) != 0:
                 raise FileObservationError("ocr_fixture_failed")
             raw = read_selected_bytes(observe_read_candidate(output), byte_budget=80065)

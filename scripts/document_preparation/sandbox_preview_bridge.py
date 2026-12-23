@@ -91,6 +91,7 @@ def tk_fixture_target(root, path):
 @dataclass(frozen=True, slots=True)
 class SandboxFixturePreview(LocalStructuredPreview):
     bind_target: Callable | None = None
+    ocr_index_available: bool = True
     workbook_cells: Callable | None = None
     pdf_raster: Callable | None = None
     image_pdf: Callable | None = None

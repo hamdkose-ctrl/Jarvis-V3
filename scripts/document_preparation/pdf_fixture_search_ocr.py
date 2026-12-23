@@ -129,3 +129,66 @@ def complete_pdf_ocr(lab, data, query, rows, flags, *, full=False, cancelled=Non
     if combined.more_matches:
         final.append("more_matches")
     return [asdict(value) for value in combined.matches], final
+
+
+def lightweight_pdf_search(guest, xlsx_module, selection, query, *, full=False,
+                           cancelled=None, progress=None, index_path=None):
+    """Search one selected document with the existing bounded reader and OCR."""
+    from jarvis.file_documents import DocumentIsolationUnavailable, read_selected_bytes
+    from jarvis.pdf_raster import PageRaster
+    from jarvis.windows_file_effects import observe_read_candidate
+    from probe_staging import temporary_reader_scope
+    from sandbox_ocr_package import observe_raster_ocr, prepare_fixture_ocr
+    from wasm_preview_session import (_preview_reader, pdf_search_rows, render_pdf_search_result,
+                                      stage_selected_preview_runtime, PDF_FULL_OCR_INPUT_BUDGET,
+                                      PDF_SEARCH_INPUT_BUDGET)
+    if index_path is not None:
+        raise FileObservationError("ocr_index_unavailable")
+    stop = "Tarama durduruldu."
+    if cancelled is not None and cancelled():
+        return stop
+    budget = PDF_FULL_OCR_INPUT_BUDGET if full else PDF_SEARCH_INPUT_BUDGET
+    data = read_selected_bytes(selection, byte_budget=budget)
+    identity = digest(data)
+
+    def stage(target):
+        stage_selected_preview_runtime(guest, target, xlsx_module=xlsx_module)
+        if not full:
+            return
+        for leaf, pin, limit in (
+            ("ocr-fixture-manifest.json", "c86071c3162d905387ab4946e7c2d9f85d9c00ef368e60d9ec3262e7f1c3293a", 32768),
+            ("ocr-fixture.zip", "9d1757a2a219141cda428891e07de61d43b2a44cd566a136d64bd7186fb52b6f", 8 * 1024 * 1024),
+        ):
+            candidate = observe_read_candidate(Path(guest) / "assets" / leaf)
+            payload = read_selected_bytes(candidate, byte_budget=limit)
+            if digest(payload) != pin:
+                raise FileObservationError("unverified_fixture_ocr_package")
+            with (target / leaf).open("xb") as out:
+                out.write(payload)
+        prepare_fixture_ocr(target)
+
+    try:
+        with temporary_reader_scope(stage) as (runtime, workspace, profile):
+            node = runtime / "node.exe"
+            rows, flags = pdf_search_rows(node, runtime, data, query, full=full,
+                                          appcontainer_profile=profile, approved_root=workspace)
+            result = parse_pdf_search_result(rows, flags, query)
+            candidates = pdf_ocr_candidate_pages(flags, result) if full else ()
+            if candidates:
+                with _preview_reader(node, runtime, "pdf", data, appcontainer_profile=profile,
+                                     approved_root=workspace) as (render, _, _):
+                    def read_page(number):
+                        width, height, png = render((str(number), "ocr"), full=True, raster=True)
+                        raster = PageRaster(selection, identity, number, width, height, png)
+                        proof = observe_raster_ocr(node, workspace, profile, runtime / "ocr", raster)
+                        if proof.digest != identity:
+                            raise FileObservationError("ocr_wrong_source_evidence")
+                        return proof.values
+                    result = merge_ocr_search(result, candidates, query, read_page, full=True,
+                                              cancelled=cancelled, progress=progress)
+    except OSError as exc:
+        raise DocumentIsolationUnavailable("selected_preview_isolation_unavailable") from exc
+    if read_selected_bytes(selection, byte_budget=budget) != data:
+        raise FileObservationError("selection_changed")
+    label = stop + "\n" if cancelled is not None and cancelled() and result.unsearched_pages else ""
+    return label + render_pdf_search_result(result)

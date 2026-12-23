@@ -930,6 +930,7 @@ class DesktopSession:
                 full_search_selected_pdf=(self._submit_pdf_full_search if reader is not None and
                                           reader.pdf_full_search is not None and '.pdf' in suffixes else None),
                 stop_full_pdf_search=self._stop_pdf_full_search,
+                ocr_index_available=getattr(reader, "ocr_index_available", True),
                 open_saved_notepad=self._open_saved_notepad, preview_last_output=self._preview_last_output,
                 attach_text_file=self._attach_text_file, clear_text_attachment=self._clear_text_attachment,
                 inspect_target=self._inspect_target, confirm_target=self._confirm_target,

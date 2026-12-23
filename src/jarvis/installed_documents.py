@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 # The profile cannot substitute the pinned offline bridge or guest.
-BRIDGE_SHA256 = "9e4c6d9894ded1a7347a4f88029ebf6aeda3e1755e2b8aa9dc0a732a624efccf"
+BRIDGE_SHA256 = 'e2f65d875035b425169ddad6244af497df8ee0e2b5fa3b77f2296f2c5c18f1fe'
 GUEST_SHA256 = "65c2a05b66b44ae7bbceb762ae8834049ea6476417ba7dca350ebb681f542ea3"
 PREVIOUS_BRIDGE_SHA256 = "e6f6b50e67fb90efe671ea6e2ae17a9fe10254f6331ebe3082fb6d3b4f793b72"
 SELECTED_XLSX_SHA256 = "e0ba69748ce97ff694ef6053ecdc26b8e9bae20a944176a15526dc6f5c3558dc"
@@ -23,8 +23,10 @@ LEGACY_BRIDGE_FILES = (
 )
 
 
-BRIDGE_FILES = (*LEGACY_BRIDGE_FILES, "wasm_preview_child.cjs", "probe_pdfium_wasm.cjs",
-                "probe_docx_wasm.cjs", "probe_xlsx_wasm.cjs")
+PREVIEW_BRIDGE_SHA256 = "9e4c6d9894ded1a7347a4f88029ebf6aeda3e1755e2b8aa9dc0a732a624efccf"
+PREVIEW_BRIDGE_FILES = (*LEGACY_BRIDGE_FILES, "wasm_preview_child.cjs", "probe_pdfium_wasm.cjs",
+                        "probe_docx_wasm.cjs", "probe_xlsx_wasm.cjs")
+BRIDGE_FILES = (*PREVIEW_BRIDGE_FILES, "pdf_fixture_search_ocr.py", "sandbox_ocr_package.py")
 
 
 def _sandbox_cli():
@@ -106,9 +108,10 @@ def _verified_bridge(slot):
     except OSError:
         return None
     pin = sha256(data).hexdigest()
-    if len(data) > 128 * 1024 or pin not in (BRIDGE_SHA256, PREVIOUS_BRIDGE_SHA256):
+    expected = {PREVIOUS_BRIDGE_SHA256: LEGACY_BRIDGE_FILES,
+                PREVIEW_BRIDGE_SHA256: PREVIEW_BRIDGE_FILES, BRIDGE_SHA256: BRIDGE_FILES}.get(pin)
+    if len(data) > 128 * 1024 or expected is None:
         return None
-    expected = BRIDGE_FILES if pin == BRIDGE_SHA256 else LEGACY_BRIDGE_FILES
     with ZipFile(BytesIO(data)) as archive:
         members = archive.namelist()
         if len(members) != len(expected) or set(members) != set(expected):
@@ -188,11 +191,12 @@ def profile_document_runner(profile_root):
     try:
         current.lstat()
     except FileNotFoundError:
-        # Retain only the exact preceding, trusted versioned installation.
-        previous = sha256(bytes.fromhex(PREVIOUS_BRIDGE_SHA256 + GUEST_SHA256)).hexdigest()
-        old = profile_root / f"documents-{previous[:24]}"
-        if old != current and old.exists():
-            return installed_document_runner(old, office_fallback=legacy)
+        # Keep verified old installations usable until the new package is installed.
+        for pin in (PREVIEW_BRIDGE_SHA256, PREVIOUS_BRIDGE_SHA256):
+            previous = sha256(bytes.fromhex(pin + GUEST_SHA256)).hexdigest()
+            old = profile_root / f"documents-{previous[:24]}"
+            if old != current and old.exists():
+                return installed_document_runner(old, office_fallback=legacy)
         return installed_document_runner(legacy)
     except OSError:
         return None
