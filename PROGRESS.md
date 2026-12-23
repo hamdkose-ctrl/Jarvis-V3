@@ -24,6 +24,13 @@
 - Önceden var olan döngü: `conversation_view` → `desktop_session` doğrudan ve `file_changes` → `document_index` → `installed_documents` → `document_runtime.run_document_desktop` üzerinden dolaylı geri dönüş var. Statik incelemede ekran komut kimliğini mevcut görünüm sözleşmesine, paket kimliğini mevcut doğrulama bileşenine almak iki geri dönüşü de kesiyor. Yeni modül veya uyumluluk katmanı gerekmez; paket kimliği ve indeks kapsamı değişmemeli. Bu düzenleme uygulanmadı.
 - Ana dal onayı bekleniyor; diğer dört büyük parça değiştirilmedi, klasörleme başlamadı.
 
+### Pencere bağımlılıkları (23 Aralık 2026)
+
+- Ekran adayı `ccecfcb` kullanıcı onayıyla ana dalda. PR ve Actions yok.
+- İnceleme commit’i `558f353`: belge indeksinin masaüstü başlatıcısına dolaylı bağı kaldırıldı. Paket kimliğinin tek tanımı mevcut paket doğrulama modülünde; değer, doğrulama kuralları, paket konumu ve SQLite kapsamı değişmedi. Statik grafikte 378 bağlantı: indeks → yükleyici kalktı, indeks → doğrulama eklendi.
+- Ev PC: eski sürümün yazdığı geçici SQLite indeksi yeni kodla açıldı. İki gerçek XLSX’ten eşleşmeyen aday tekrar okunmadan elendi; diğerinin `Bakım!B4` hücresi bulundu. Hedefli 93/93, tam yerel paket 963 başarılı / 14 beklenen atlama / 0 hata, model çağrısız komut satırı çıktısı aynı.
+- `conversation_view` → `desktop_session` doğrudan bağlantısı açık. Temiz çözüm tek ekran komut sabitinin sahibini değiştirmek; `desktop_session.py` içinde yalnız tanım/import bağlantısına dokunma izni gerekli. Dört büyük dosya değiştirilmedi, klasörleme başlamadı, yeni commit ana dala alınmadı.
+
 ## Açık hata: Yazılı sohbetin devamı kişisel hafıza sorgusuyla karışıyor
 
 - Ev PC, yerel Qwen 7B, komut penceresi, `a81fd72`. İlk soru: “Bir örnek düşün: Mira'nın kutusu kehribar renginde. Kutunun rengi ne? Yalnız rengi yaz.” Yanıt: “Kutunun rengi kehribar.”
