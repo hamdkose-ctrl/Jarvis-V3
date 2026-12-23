@@ -653,9 +653,6 @@ class DesktopSession:
             selection = self._last_saved_output
             return self._submit_control(READ_SELECTED_TEXT, lambda request: DesktopDocumentRead(request, selection))
 
-    def verified_output(self, path, text, identity, *, ticket):
-        self._events.put(("verified_output", (SavedTextPreview(path, text, identity), ticket)))
-
     def verified_document_export(self, saved, *, ticket):
         self._events.put(("verified_output", (saved, ticket)))
 
