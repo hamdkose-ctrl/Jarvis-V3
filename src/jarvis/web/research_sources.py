@@ -7,8 +7,8 @@ import json
 import re
 from urllib.parse import urlsplit
 
-from .datapolicy import contains_secret
-from .web_evidence import PageObservation, bind_excerpt, is_archive_abstract_url
+from jarvis.datapolicy import contains_secret
+from jarvis.web.web_evidence import PageObservation, bind_excerpt, is_archive_abstract_url
 
 
 _MAX_QUOTE = 320

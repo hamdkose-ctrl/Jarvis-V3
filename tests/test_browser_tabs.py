@@ -1,7 +1,7 @@
 import unittest
 from dataclasses import replace
 
-from jarvis.browser_observation import TabCandidate, bind_tab, observe_tabs
+from jarvis.web.browser_observation import TabCandidate, bind_tab, observe_tabs
 
 
 CONTEXT = "context-1"

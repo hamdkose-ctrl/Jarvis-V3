@@ -3,7 +3,7 @@ import json
 from hashlib import sha256
 from dataclasses import asdict, replace
 
-from jarvis.browser_observation import DocumentState, FormField, fill_form_field, observe_form_fields
+from jarvis.web.browser_observation import DocumentState, FormField, fill_form_field, observe_form_fields
 
 
 DOCUMENT = DocumentState("frame", "loader", "https://example.invalid/form", "complete")

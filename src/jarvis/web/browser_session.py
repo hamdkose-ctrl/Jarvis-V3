@@ -20,21 +20,21 @@ from threading import Lock, current_thread
 from time import monotonic
 from urllib.parse import quote, urlencode, urlsplit
 
-from .browser_observation import (
+from jarvis.web.browser_observation import (
     bind_tab, fill_form_field, observe_document, observe_form_fields, observe_public_links,
     observe_public_region, observe_tabs,
 )
-from .capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
-from .catalog import Catalog, CatalogEntry
-from .core import Instruction, effect_target
-from .datapolicy import contains_secret
-from .decision import ActionProposal
-from .request import ContextReference, RequestSource
-from .public_network import resolve_public_address
-from .research_sources import collect_sources, decode_sources
-from .runtime import EffectState, ResultStatus, RuntimeProblem, WorkerResult
-from .web_evidence import PageObservation, bind_excerpt, is_archive_abstract_url, valid_public_query
-from .youtube import (
+from jarvis.capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
+from jarvis.catalog import Catalog, CatalogEntry
+from jarvis.core import Instruction, effect_target
+from jarvis.datapolicy import contains_secret
+from jarvis.decision import ActionProposal
+from jarvis.request import ContextReference, RequestSource
+from jarvis.public_network import resolve_public_address
+from jarvis.web.research_sources import collect_sources, decode_sources
+from jarvis.runtime import EffectState, ResultStatus, RuntimeProblem, WorkerResult
+from jarvis.web.web_evidence import PageObservation, bind_excerpt, is_archive_abstract_url, valid_public_query
+from jarvis.web.youtube import (
     MEDIA_OPERATIONS, YOUTUBE_SITE, OwnedYouTubeWindow, read_video_identity,
     valid_title as _valid_video_title, video_id,
 )

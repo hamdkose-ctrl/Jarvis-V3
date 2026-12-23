@@ -9,7 +9,7 @@ from uuid import uuid4
 from jarvis.paths import ProfilePaths
 from jarvis.providers.provider import ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding, ProviderHub
 from jarvis.request import RequestOrigin, RequestSource
-from jarvis.research_meaning import propose_meaning
+from jarvis.web.research_meaning import propose_meaning
 
 
 class ResearchMeaningTests(IsolatedAsyncioTestCase):

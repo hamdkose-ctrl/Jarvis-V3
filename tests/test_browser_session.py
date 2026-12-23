@@ -2,8 +2,8 @@ import unittest
 from unittest.mock import MagicMock, patch
 from concurrent.futures import ThreadPoolExecutor
 
-from jarvis.browser_session import open_isolated_browser
-from jarvis.browser_observation import DocumentState
+from jarvis.web.browser_session import open_isolated_browser
+from jarvis.web.browser_observation import DocumentState
 
 
 class OwnedBrowserTests(unittest.TestCase):
@@ -17,7 +17,7 @@ class OwnedBrowserTests(unittest.TestCase):
         self.cdp = self.context.new_cdp_session.return_value
 
     def test_one_explicit_url_binds_a_single_target(self):
-        from jarvis.browser_session import _single_explicit_url
+        from jarvis.web.browser_session import _single_explicit_url
 
         target = "https://example.invalid/fixture"
         self.assertTrue(_single_explicit_url(f'Open "{target}"', target))
@@ -26,7 +26,7 @@ class OwnedBrowserTests(unittest.TestCase):
         self.assertFalse(_single_explicit_url(f"Choose {target} or https://other.invalid/fixture", target))
 
     def test_explicit_target_fields_must_match_complete_inventory(self):
-        from jarvis.browser_session import _exact_explicit_urls, _quoted_fields_match
+        from jarvis.web.browser_session import _exact_explicit_urls, _quoted_fields_match
 
         left = "https://left.invalid/fixture"
         right = "https://right.invalid/fixture"
@@ -40,7 +40,7 @@ class OwnedBrowserTests(unittest.TestCase):
         self.assertFalse(_quoted_fields_match('Read "Alpha" "', ("Alpha",), (100,)))
 
     def test_public_transport_pins_the_checked_address_and_keeps_tls_hostname(self):
-        from jarvis import browser_session as reader
+        from jarvis.web import browser_session as reader
 
         with patch.object(reader.socket, "getaddrinfo") as dns, \
                 patch.object(reader.socket, "create_connection") as connect, \
@@ -63,7 +63,7 @@ class OwnedBrowserTests(unittest.TestCase):
 
 
     def test_public_read_never_follows_redirects_or_renders_oversize_data(self):
-        from jarvis import browser_session as reader
+        from jarvis.web import browser_session as reader
 
         for status, media, encoding, body in (
             (302, "text/html", "identity", b"redirect"),
@@ -95,7 +95,7 @@ class OwnedBrowserTests(unittest.TestCase):
 
 
     def test_research_only_accepts_bounded_abstracts_for_exact_archive_articles(self):
-        from jarvis import browser_session as reader
+        from jarvis.web import browser_session as reader
         approved = "https://arxiv.org/abs/1807.06209"
         with patch.object(reader, "_fetch_public_body", return_value=b"x" * 100_000) as get, \
                 patch.object(reader, "_open_isolated_pages") as pages:
@@ -121,8 +121,8 @@ class OwnedBrowserTests(unittest.TestCase):
         from datetime import datetime, timezone
         from unittest.mock import Mock
 
-        from jarvis import browser_session as reader
-        from jarvis.web_evidence import PageObservation
+        from jarvis.web import browser_session as reader
+        from jarvis.web.web_evidence import PageObservation
 
         errors = reader._playwright_read_errors()
         if errors:
@@ -150,8 +150,8 @@ class OwnedBrowserTests(unittest.TestCase):
                          [(urls[0], "unreadable"), (urls[1], "observed")])
 
     def test_public_link_resolves_only_one_exact_observed_label_without_navigation(self):
-        from jarvis import browser_session as reader
-        from jarvis.browser_observation import LinkCandidate, PublicLinks
+        from jarvis.web import browser_session as reader
+        from jarvis.web.browser_observation import LinkCandidate, PublicLinks
 
         source = "https://www.iana.org/help/example-domains"
         expected = DocumentState("frame", "loader", source, "complete")
@@ -185,7 +185,7 @@ class OwnedBrowserTests(unittest.TestCase):
 
     def test_read_link_uses_only_observed_same_origin_destination(self):
         from contextlib import contextmanager
-        from jarvis import browser_session as reader
+        from jarvis.web import browser_session as reader
 
         source = "https://www.iana.org/help/example-domains"
         target = "https://www.iana.org/domains/reserved"
@@ -221,7 +221,7 @@ class OwnedBrowserTests(unittest.TestCase):
 
 
     def test_turkish_public_search_uses_fixed_endpoint_and_never_opens_results(self):
-        from jarvis import browser_session as reader
+        from jarvis.web import browser_session as reader
         from urllib.parse import parse_qs, urlsplit
 
         with (patch.object(reader, "_PublicHTTPS") as connect,
@@ -252,7 +252,7 @@ class OwnedBrowserTests(unittest.TestCase):
 
     def test_search_choice_binding_expires_and_cannot_cross_sessions(self):
         from types import SimpleNamespace
-        from jarvis import browser_session as reader
+        from jarvis.web import browser_session as reader
 
         browser = reader.BrowserWorker()
         request = SimpleNamespace(session_id="one", owner_id="owner", profile_id="profile")
@@ -284,7 +284,7 @@ class OwnedBrowserTests(unittest.TestCase):
 
     def test_selected_page_requires_exact_wiki_identity_and_clean_excerpt(self):
         from urllib.parse import parse_qs, urlsplit
-        from jarvis import browser_session as reader
+        from jarvis.web import browser_session as reader
 
         original = dict(ns=0, pageid=77658, title="Ankara", extract="Verified public introduction.")
         for changes in ({}, {"pageid": 77659}, {"title": "Different"}, {"ns": 1},
@@ -304,8 +304,8 @@ class OwnedBrowserTests(unittest.TestCase):
 
 
     def test_form_fill_is_bound_to_one_label_and_never_submits(self):
-        from jarvis import browser_session as reader
-        from jarvis.browser_observation import FormField
+        from jarvis.web import browser_session as reader
+        from jarvis.web.browser_observation import FormField
 
         source = "https://www.iana.org/help/example-domains"
         document = DocumentState("frame", "loader", source, "complete")
@@ -334,8 +334,8 @@ class OwnedBrowserTests(unittest.TestCase):
 
 
     def test_selected_tab_uses_exact_url_and_same_loaded_document(self):
-        from jarvis import browser_session as reader
-        from jarvis.browser_observation import TabCandidate
+        from jarvis.web import browser_session as reader
+        from jarvis.web.browser_observation import TabCandidate
 
         first = "https://www.iana.org/help/example-domains"
         second = "https://www.iana.org/help/abuse-answers"
@@ -368,7 +368,7 @@ class OwnedBrowserTests(unittest.TestCase):
 
 
     def test_two_snapshot_routes_are_bound_to_their_own_tab_and_used_once(self):
-        from jarvis import browser_session as reader
+        from jarvis.web import browser_session as reader
         from types import SimpleNamespace
 
         first = "https://www.iana.org/help/example-domains"
@@ -398,7 +398,7 @@ class OwnedBrowserTests(unittest.TestCase):
     def test_youtube_identity_is_exact_and_does_not_open_the_player(self):
         import json
         from urllib.parse import parse_qs, urlsplit
-        from jarvis import browser_session as reader
+        from jarvis.web import browser_session as reader
 
         video = "M7lc1UVf-VE"
         canonical = "https://www.youtube.com/watch?v=" + video
@@ -424,7 +424,7 @@ class OwnedBrowserTests(unittest.TestCase):
 
     def test_youtube_refuses_metadata_with_different_or_multiple_embeds(self):
         import json
-        from jarvis import browser_session as reader
+        from jarvis.web import browser_session as reader
 
         url = "https://www.youtube.com/watch?v=M7lc1UVf-VE"
         valid = '<iframe src="https://www.youtube.com/embed/M7lc1UVf-VE"></iframe>'
@@ -440,8 +440,8 @@ class OwnedBrowserTests(unittest.TestCase):
 
     def test_single_owned_profile_and_exact_cleanup(self):
         state = DocumentState("frame", "loader", "about:blank", "complete")
-        with (patch("jarvis.browser_session._playwright", return_value=self.manager),
-              patch("jarvis.browser_session.observe_document", return_value=state) as read):
+        with (patch("jarvis.web.browser_session._playwright", return_value=self.manager),
+              patch("jarvis.web.browser_session.observe_document", return_value=state) as read):
             with open_isolated_browser() as session:
                 self.assertEqual(session.document(), state)
                 self.context.new_cdp_session.assert_called_once_with(self.page)
@@ -466,15 +466,15 @@ class OwnedBrowserTests(unittest.TestCase):
 
     def test_setup_failure_releases_prior_resources(self):
         self.context.new_cdp_session.side_effect = OSError("native session unavailable")
-        with patch("jarvis.browser_session._playwright", return_value=self.manager):
+        with patch("jarvis.web.browser_session._playwright", return_value=self.manager):
             with self.assertRaises(OSError), open_isolated_browser():
                 self.fail("partial setup must never be usable")
         self.context.close.assert_called_once()
         self.browser.close.assert_called_once()
 
     def test_foreign_thread_and_closed_page_are_rejected(self):
-        with (patch("jarvis.browser_session._playwright", return_value=self.manager),
-              patch("jarvis.browser_session.observe_document") as read,
+        with (patch("jarvis.web.browser_session._playwright", return_value=self.manager),
+              patch("jarvis.web.browser_session.observe_document") as read,
               open_isolated_browser() as session):
             with ThreadPoolExecutor(max_workers=1) as pool:
                 with self.assertRaises(OSError):
@@ -486,7 +486,7 @@ class OwnedBrowserTests(unittest.TestCase):
 
 
     def test_nested_scope_cannot_start_a_second_driver_on_same_thread(self):
-        with patch("jarvis.browser_session._playwright", return_value=self.manager) as launch:
+        with patch("jarvis.web.browser_session._playwright", return_value=self.manager) as launch:
             with open_isolated_browser():
                 with self.assertRaises(OSError), open_isolated_browser():
                     self.fail("nested browser owner admitted")

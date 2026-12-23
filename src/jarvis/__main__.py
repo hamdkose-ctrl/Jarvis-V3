@@ -17,15 +17,15 @@ from time import perf_counter, sleep
 from uuid import uuid4
 
 from .analysis_worker import WEIGHTED_ANALYSIS, AnalysisWorker, render_analysis, with_weighted_analysis
-from .browser_session import (
+from jarvis.web.browser_session import (
     BROWSER_CAPABILITY_IDS, BROWSER_CHECK, BROWSER_FORM_DRAFT, BROWSER_GUARDED_IDS, BROWSER_LINK, BROWSER_READ_LINK,
     BROWSER_RESEARCH_SOURCES, BROWSER_SEARCH, BROWSER_SEARCH_RESULT, BROWSER_TAB_READ,
     BrowserWorker, YOUTUBE_EFFECT_IDS, YOUTUBE_IDENTIFY, YOUTUBE_MEDIA, YOUTUBE_OPEN, YOUTUBE_SEARCH,
     render_public_search, with_browser_check,
 )
-from .research_meaning import propose_meaning
-from .research_sources import render_sources
-from .youtube import canonical_video_url
+from jarvis.web.research_meaning import propose_meaning
+from jarvis.web.research_sources import render_sources
+from jarvis.web.youtube import canonical_video_url
 from .paths import ProfilePaths, development_profile
 from .memory import HistoryTurn, Memory
 from .brain import decide as brain_decide, task_preview

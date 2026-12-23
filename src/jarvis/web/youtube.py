@@ -8,8 +8,8 @@ import json
 import re
 from urllib.parse import urlencode
 
-from .datapolicy import contains_secret
-from .web_evidence import valid_public_query
+from jarvis.datapolicy import contains_secret
+from jarvis.web.web_evidence import valid_public_query
 
 
 YOUTUBE_HOST = "www.youtube.com"

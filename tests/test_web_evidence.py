@@ -2,7 +2,7 @@ import unittest
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
-from jarvis.web_evidence import PageObservation, SourceSpan, bind_excerpt
+from jarvis.web.web_evidence import PageObservation, SourceSpan, bind_excerpt
 
 
 NOW = datetime(2026, 12, 16, tzinfo=timezone.utc)

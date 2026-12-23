@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock
 
-from jarvis import youtube
+from jarvis.web import youtube
 
 
 class YouTubeWindowTests(unittest.TestCase):

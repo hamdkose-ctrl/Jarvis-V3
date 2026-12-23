@@ -2,12 +2,12 @@
 from datetime import datetime, timezone
 import unittest
 
-from jarvis.web_evidence import PageObservation
+from jarvis.web.web_evidence import PageObservation
 
 
 class ResearchSourcesTests(unittest.TestCase):
     def test_exact_topic_is_bound_and_missing_source_is_not_evidence(self):
-        from jarvis.research_sources import collect_sources
+        from jarvis.web.research_sources import collect_sources
 
         first = "https://www.iana.org/help/example-domains"
         second = "https://www.rfc-editor.org/rfc/rfc2606.txt"
@@ -29,7 +29,7 @@ class ResearchSourcesTests(unittest.TestCase):
         self.assertEqual(rows[1], {"url": second, "status": "unreadable"})
 
     def test_date_roles_and_unrelated_page_cannot_create_false_comparison(self):
-        from jarvis.research_sources import collect_sources, decode_sources, render_sources
+        from jarvis.web.research_sources import collect_sources, decode_sources, render_sources
         import json
 
         first = "https://www.iana.org/help/example-domains"
@@ -54,7 +54,7 @@ class ResearchSourcesTests(unittest.TestCase):
             decode_sources(json.dumps(rows), (first, second))
 
     def test_observed_reference_does_not_count_as_independent_corroboration(self):
-        from jarvis.research_sources import collect_sources, render_sources
+        from jarvis.web.research_sources import collect_sources, render_sources
         import json
         first = "https://www.iana.org/help/example-domains"
         second = "https://www.rfc-editor.org/rfc/rfc2606.txt"
@@ -83,7 +83,7 @@ class ResearchSourcesTests(unittest.TestCase):
         self.assertNotIn("relation", collect_sources((first, second), "example.com", docs.__getitem__)[0])
 
     def test_same_host_and_republished_text_are_not_independent_proof(self):
-        from jarvis.research_sources import collect_sources
+        from jarvis.web.research_sources import collect_sources
         first = "https://p.example/a"
         now = datetime(2026, 12, 17, tzinfo=timezone.utc)
         for second, other, expected in (
@@ -100,7 +100,7 @@ class ResearchSourcesTests(unittest.TestCase):
                 self.assertEqual(rows[0].get("relation"), expected)
 
     def test_exact_dated_values_disagree_only_on_same_record(self):
-        from jarvis.research_sources import collect_sources, render_sources
+        from jarvis.web.research_sources import collect_sources, render_sources
         import json
         urls = ("https://example.com/report", "https://example.org/report")
         now = datetime(2026, 12, 17, tzinfo=timezone.utc)
@@ -137,7 +137,7 @@ class ResearchSourcesTests(unittest.TestCase):
                     self.assertIn("ba\u011f\u0131ms\u0131zl\u0131\u011f\u0131 do\u011frulanmad\u0131", rendered)
 
     def test_rfc_update_uses_only_matching_verified_header_in_both_orders(self):
-        from jarvis.research_sources import collect_sources, render_sources
+        from jarvis.web.research_sources import collect_sources, render_sources
         import json
         old = "https://www.rfc-editor.org/rfc/rfc2606.txt"
         new = "https://www.rfc-editor.org/rfc/rfc6761.txt"
@@ -163,7 +163,7 @@ class ResearchSourcesTests(unittest.TestCase):
                         self.assertIn("g\u00fcncelliyor", render_sources(json.dumps(rows), urls))
 
     def test_topic_uses_explicit_alias_assignment_without_guessing_unbound_values(self):
-        from jarvis.research_sources import collect_sources
+        from jarvis.web.research_sources import collect_sources
         urls = ("https://example.com/paper", "https://example.org/paper")
         now = datetime(2026, 12, 17, tzinfo=timezone.utc)
         topic = "growth rate"
@@ -190,7 +190,7 @@ class ResearchSourcesTests(unittest.TestCase):
                     self.assertIn("baseline", quote)
 
     def test_reported_estimates_are_not_definite_contradictions(self):
-        from jarvis.research_sources import collect_sources, render_sources
+        from jarvis.web.research_sources import collect_sources, render_sources
         import json
         urls = ("https://example.com/team-a", "https://example.org/team-b")
         now = datetime(2026, 12, 17, tzinfo=timezone.utc)
@@ -218,7 +218,7 @@ class ResearchSourcesTests(unittest.TestCase):
                     self.assertIn("73.04", proof)
 
     def test_estimates_keep_separate_literal_abstract_context(self):
-        from jarvis.research_sources import collect_sources, render_sources
+        from jarvis.web.research_sources import collect_sources, render_sources
         import json
         urls = ("https://example.com/paper-a", "https://example.org/paper-b")
         now = datetime(2026, 12, 17, tzinfo=timezone.utc)
@@ -243,7 +243,7 @@ class ResearchSourcesTests(unittest.TestCase):
             render_sources(json.dumps(rows), urls)
 
     def test_unlabeled_or_multiline_introduction_is_not_abstract_context(self):
-        from jarvis.research_sources import collect_sources
+        from jarvis.web.research_sources import collect_sources
         urls = ("https://example.com/paper-a", "https://example.org/paper-b")
         now = datetime(2026, 12, 17, tzinfo=timezone.utc)
         texts = (
@@ -258,7 +258,7 @@ class ResearchSourcesTests(unittest.TestCase):
         self.assertNotIn("abstract_context", rows[1])
 
     def test_archive_submission_is_not_publication_or_truth(self):
-        from jarvis.research_sources import collect_sources, decode_sources, render_sources
+        from jarvis.web.research_sources import collect_sources, decode_sources, render_sources
         import json
         archive = "https://arxiv.org/abs/1807.06209"
         other = "https://example.org/abs/2112.04510"

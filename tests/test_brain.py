@@ -76,7 +76,7 @@ class BrainPromptTests(BrainCase):
         self.assertIn("yapılmamış işlemi olmuş gibi anlatma", prompt)
 
     def test_research_card_treats_source_evidence_and_dates_as_one_read(self):
-        from jarvis.browser_session import with_browser_check
+        from jarvis.web.browser_session import with_browser_check
 
         context = self.ask('Compare two sources and show the measurements and dates.')
         prompt = system_prompt(with_browser_check(self.catalog), context)

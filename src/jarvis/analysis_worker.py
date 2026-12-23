@@ -8,10 +8,10 @@ import json
 import re
 
 from .analysis_math import decode_table, evaluate_table_rows, render_evaluation
-from .browser_session import read_public_research, require_research_urls
+from jarvis.web.browser_session import read_public_research, require_research_urls
 from .datapolicy import contains_secret
-from .research_meaning import analysis_note, propose_meaning
-from .research_sources import decode_sources, render_sources
+from jarvis.web.research_meaning import analysis_note, propose_meaning
+from jarvis.web.research_sources import decode_sources, render_sources
 from .capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
 from .catalog import Catalog, CatalogEntry
 from .core import Instruction

@@ -12,8 +12,8 @@ from datetime import datetime, timezone
 from hashlib import sha256
 import json
 
-from .request import require_text
-from .web_evidence import PageObservation, require_web_url
+from jarvis.request import require_text
+from jarvis.web.web_evidence import PageObservation, require_web_url
 
 
 @dataclass(frozen=True, slots=True)

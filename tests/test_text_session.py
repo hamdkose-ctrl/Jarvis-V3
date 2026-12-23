@@ -324,7 +324,7 @@ class DesktopSessionTests(unittest.TestCase):
                 desktop.requests = requests
                 hub = ProviderHub((ProviderBinding(route, Model(), (ModelClass.BRAIN,)),))
                 from contextlib import contextmanager
-                from jarvis import browser_session
+                from jarvis.web import browser_session
                 read = Mock(side_effect=response) if isinstance(response, Exception) else Mock(return_value=response)
 
                 @contextmanager
@@ -411,7 +411,7 @@ class DesktopSessionTests(unittest.TestCase):
                 desktop.configure = configure
                 desktop.requests = requests
                 hub = ProviderHub((ProviderBinding(route, Model(), (ModelClass.BRAIN,)),))
-                with patch("jarvis.browser_session._search_turkish_wikipedia", return_value=returned) as search:
+                with patch("jarvis.web.browser_session._search_turkish_wikipedia", return_value=returned) as search:
                     self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop,
                                                   route=route, conversation_id=conversation), 0)
                 self.assertEqual(search.call_count, int(accepted))
@@ -469,7 +469,7 @@ class DesktopSessionTests(unittest.TestCase):
             hub=ProviderHub((ProviderBinding(route,Model(),(ModelClass.BRAIN,)),))
             pages = {"pages":[{"id":77658,"key":"Ankara","title":"Ankara"}]}
             extract = {"query":{"pages":[{"pageid":77658,"ns":0,"title":"Ankara","extract":"Public fixture."}]}}
-            with redirect_stdout(io.StringIO()) as out, patch("jarvis.browser_session._wiki_json",
+            with redirect_stdout(io.StringIO()) as out, patch("jarvis.web.browser_session._wiki_json",
                                                               side_effect=(pages, extract)) as fetch:
                 self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop, route=route,
                                               conversation_id=conversation), 0)
@@ -540,7 +540,7 @@ class DesktopSessionTests(unittest.TestCase):
 
                 desktop.configure, desktop.requests = configure, requests
                 hub = ProviderHub((ProviderBinding(route, Model(), (ModelClass.BRAIN,)),))
-                with patch("jarvis.browser_session._open_public_snapshot", side_effect=snapshot) as opened:
+                with patch("jarvis.web.browser_session._open_public_snapshot", side_effect=snapshot) as opened:
                     self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop, route=route), 0)
                 self.assertEqual(opened.call_count, int(proposed == "Ankara"))
                 self.assertEqual(changes, [("demo", "Search", "Ankara")] if verified else [])
@@ -594,7 +594,7 @@ class DesktopSessionTests(unittest.TestCase):
                     yield desktop._requests.get_nowait()
                 desktop.configure,desktop.requests=config,requests
                 hub=ProviderHub((ProviderBinding(route,Model(),(ModelClass.BRAIN,)),))
-                with redirect_stdout(io.StringIO()) as output, patch("jarvis.browser_session._read_public_tab", return_value="Selected public excerpt.") as read:
+                with redirect_stdout(io.StringIO()) as output, patch("jarvis.web.browser_session._read_public_tab", return_value="Selected public excerpt.") as read:
                     self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop,
                                                   route=route, conversation_id=conversation), 0)
                     self.assertEqual(read.call_count, int(accepted))
@@ -648,8 +648,8 @@ class DesktopSessionTests(unittest.TestCase):
 
                 desktop.configure, desktop.requests = configure, requests
                 hub = ProviderHub((ProviderBinding(route, Model(), (ModelClass.BRAIN,)),))
-                with (patch("jarvis.browser_session._read_youtube_identity", return_value=title) as read,
-                      patch("jarvis.browser_session.open_isolated_browser") as browser):
+                with (patch("jarvis.web.browser_session._read_youtube_identity", return_value=title) as read,
+                      patch("jarvis.web.browser_session.open_isolated_browser") as browser):
                     self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop,
                                                   route=route, conversation_id=conversation), 0)
                 self.assertEqual(read.call_count, int(proposed == source))
@@ -709,7 +709,7 @@ class DesktopSessionTests(unittest.TestCase):
 
                 desktop.configure, desktop.requests = configure, requests
                 hub = ProviderHub((ProviderBinding(route, Model(), (ModelClass.BRAIN,)),))
-                with patch("jarvis.browser_session.OwnedYouTubeWindow") as player:
+                with patch("jarvis.web.browser_session.OwnedYouTubeWindow") as player:
                     player.return_value.show.side_effect = show
                     self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop, route=route), 0)
                     self.assertEqual(player.return_value.close.call_count, int(admitted))
@@ -810,7 +810,7 @@ class DesktopSessionTests(unittest.TestCase):
 
                 desktop.configure, desktop.requests = configure, requests
                 hub = ProviderHub((ProviderBinding(route, Model(), (ModelClass.BRAIN,)),))
-                with patch("jarvis.browser_session.OwnedYouTubeWindow") as youtube:
+                with patch("jarvis.web.browser_session.OwnedYouTubeWindow") as youtube:
                     youtube.return_value.control.side_effect = guarded
                     youtube.return_value.search.side_effect = guarded
                     self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop, route=route), 0)
@@ -846,7 +846,7 @@ class DesktopSessionTests(unittest.TestCase):
 
     def test_written_research_reads_only_two_user_sources_and_keeps_evidence_local(self):
         from unittest.mock import Mock
-        from jarvis.web_evidence import PageObservation
+        from jarvis.web.web_evidence import PageObservation
 
         first = "https://www.iana.org/help/example-domains"
         second = "https://www.rfc-editor.org/rfc/rfc2606.txt"
@@ -890,7 +890,7 @@ class DesktopSessionTests(unittest.TestCase):
 
                 desktop.configure, desktop.requests = configure, requests
                 hub = ProviderHub((ProviderBinding(route, Model(), (ModelClass.BRAIN,)),))
-                with patch("jarvis.browser_session._read_research_observation", side_effect=read) as fetch:
+                with patch("jarvis.web.browser_session._read_research_observation", side_effect=read) as fetch:
                     self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop,
                                                   route=route, conversation_id=conv), 0)
                 self.assertEqual(fetch.call_count, 2 if proposed == second else 0)
@@ -906,7 +906,7 @@ class DesktopSessionTests(unittest.TestCase):
 
     def test_written_research_can_show_only_a_local_evidence_bound_suggestion(self):
         from unittest.mock import Mock
-        from jarvis.web_evidence import PageObservation
+        from jarvis.web.web_evidence import PageObservation
 
         first = "https://www.iana.org/help/example-domains"
         second = "https://www.rfc-editor.org/rfc/rfc2606.txt"
@@ -953,7 +953,7 @@ class DesktopSessionTests(unittest.TestCase):
 
                 desktop.configure, desktop.requests = configure, requests
                 hub = ProviderHub((ProviderBinding(route, Model(), (ModelClass.BRAIN, ModelClass.RESEARCH)),))
-                with patch("jarvis.browser_session._read_research_observation", side_effect=read) as fetch:
+                with patch("jarvis.web.browser_session._read_research_observation", side_effect=read) as fetch:
                     self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop,
                                                   route=route, conversation_id=conv), 0)
                 self.assertEqual(fetch.call_count, 2)
@@ -973,7 +973,7 @@ class DesktopSessionTests(unittest.TestCase):
 
     def test_written_weighted_analysis_uses_only_user_table(self):
         from unittest.mock import Mock
-        from jarvis.web_evidence import PageObservation
+        from jarvis.web.web_evidence import PageObservation
 
         capability = "analysis.weighted_compare"
         route = ModelRoute("fixture", "local-test", ModelAccess.LOCAL)
@@ -1046,7 +1046,7 @@ class DesktopSessionTests(unittest.TestCase):
                     if url == urls[1] and mode in ("missing_source", "one_source"):
                         raise OSError("offline")
                     return PageObservation(url, url, datetime.now(timezone.utc), evidence[urls.index(url)])
-                with patch("jarvis.browser_session._read_research_observation", side_effect=read) as fetch:
+                with patch("jarvis.web.browser_session._read_research_observation", side_effect=read) as fetch:
                     self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop,
                                                   route=selected, conversation_id=conv), 0)
                 self.assertEqual([call.args[0] for call in fetch.call_args_list],
@@ -1193,7 +1193,7 @@ class DesktopSessionTests(unittest.TestCase):
                 desktop.configure = configure
                 desktop.requests = requests
                 hub = ProviderHub((ProviderBinding(route, Model(), (ModelClass.BRAIN,)),))
-                with patch("jarvis.browser_session.open_isolated_browser", new=browser):
+                with patch("jarvis.web.browser_session.open_isolated_browser", new=browser):
                     self.assertEqual(text_session(profile, perf_counter(), hub=hub,
                                                   desktop=desktop, route=route), 0)
                 self.assertEqual(len(calls), 1)

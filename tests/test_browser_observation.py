@@ -1,9 +1,9 @@
 import unittest
 from dataclasses import replace
 
-from jarvis.browser_observation import (DocumentState, observe_document,
+from jarvis.web.browser_observation import (DocumentState, observe_document,
                                         observe_public_region, observe_public_links)
-from jarvis.web_evidence import bind_excerpt
+from jarvis.web.web_evidence import bind_excerpt
 
 
 class Session:

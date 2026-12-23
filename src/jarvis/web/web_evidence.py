@@ -13,8 +13,8 @@ import json
 import re
 from urllib.parse import urlsplit
 
-from .datapolicy import contains_secret
-from .request import require_text, require_utc
+from jarvis.datapolicy import contains_secret
+from jarvis.request import require_text, require_utc
 
 
 def is_archive_abstract_url(url):

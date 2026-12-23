@@ -2,11 +2,11 @@
 
 import json
 
-from .datapolicy import DataSource, Payload, evaluate
+from jarvis.datapolicy import DataSource, Payload, evaluate
 from jarvis.providers.provider import (MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage,
                        ModelRoute, OutputMode, ProviderError)
-from .request import RequestSource
-from .research_sources import decode_sources
+from jarvis.request import RequestSource
+from jarvis.web.research_sources import decode_sources
 
 
 _SYSTEM = (
