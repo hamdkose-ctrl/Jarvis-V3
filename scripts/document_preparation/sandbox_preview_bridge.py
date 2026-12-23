@@ -444,6 +444,66 @@ def isolated_selected_reader(guest, *, xlsx_module=None):
         raise DocumentIsolationUnavailable("selected_preview_isolation_unavailable") from exc
 
 
+_WRITE_PDF_TABLE = """
+import json
+from pathlib import Path
+import sys
+
+source = Path(sys.argv[1])
+sys.path[:0] = [str(source / "src"), str(source / "scripts/document_preparation")]
+from pdf_editable_docx_codec import _write_workbook
+
+with open("table.json", encoding="utf-8") as stream:
+    grid, page, table = json.load(stream)
+with open("result.xlsx", "xb") as stream:
+    stream.write(_write_workbook(grid, page, table))
+"""
+
+
+def isolated_pdf_table(guest, expected_digest, xlsx_module, data, page, table):
+    """Feed only checked cell text to the verified bundled writer in a second bounded job."""
+    from zipfile import ZipFile
+
+    from pdf_editable_docx_codec import _checked_pages, _table_grid
+    from probe_staging import staging_directory, temporary_reader_scope
+    from sandbox_fixture_lifecycle import _stage_verified_package
+    from wasm_preview_session import stage_selected_preview_runtime, verified_pdf_geometry
+    from windows_job_probe import JobFailure, run_job
+
+    if (type(page) is not int or not 1 <= page <= PDF_SEARCH_PAGE_LIMIT
+            or type(table) is not int or not 1 <= table <= 16):
+        raise FileObservationError("invalid_pdf_table_request")
+
+    def stage(target):
+        snapshot = target / "verified"
+        _stage_verified_package(guest, snapshot, expected_digest)
+        # This archive is part of the exact verified guest digest, not a user document.
+        with ZipFile(snapshot / "source.zip") as archive:
+            archive.extractall(target / "source")
+        stage_selected_preview_runtime(snapshot, target, xlsx_module=xlsx_module)
+
+    try:
+        with temporary_reader_scope(stage) as (runtime, workspace, profile):
+            layout = verified_pdf_geometry(runtime / "node.exe", runtime, data, page,
+                                           profile=profile, approved=workspace)
+            grid = _table_grid(_checked_pages(layout, page)[0], table)
+            with staging_directory(profile, workspace) as writable:
+                with (writable / "table.json").open("x", encoding="utf-8") as stream:
+                    json.dump((grid, page, table), stream, ensure_ascii=False)
+                args = ("-I", "-B", "-c", _WRITE_PDF_TABLE, str(runtime / "source"))
+                if run_job(runtime / "verified/py/python.exe", args, cwd=writable,
+                           memory_bytes=192 * 1024 * 1024, timeout_ms=10000, fresh_environment=True,
+                           appcontainer_profile=profile) != 0:
+                    raise FileObservationError("pdf_table_writer_failed")
+                payload = read_selected_bytes(observe_read_candidate(writable / "result.xlsx"),
+                                              byte_budget=EXPORT_MAX_BYTES)
+            if not payload.startswith(b"PK\x03\x04"):
+                raise FileObservationError("invalid_pdf_table_workbook")
+            return PdfTableWorkbook(page, table, digest(data), payload)
+    except (OSError, ValueError, JobFailure, ProbeProtocolError) as exc:
+        raise FileObservationError("pdf_table_conversion_failed") from exc
+
+
 def protected_selected_decode(node, assets, *, profile, staging, guest_assets=None):
     """Send only selected reads or a single PDF raster to the pinned worker."""
     from wasm_preview_session import DOCX_LOCATION, _preview_rows

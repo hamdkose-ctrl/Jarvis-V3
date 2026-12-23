@@ -14,7 +14,8 @@ from zipfile import ZipFile
 OCR_BRIDGE_SHA256 = 'e2f65d875035b425169ddad6244af497df8ee0e2b5fa3b77f2296f2c5c18f1fe'
 RASTER_BRIDGE_SHA256 = 'f9ee09c71a7fed8d7ac1ca9b7edaa0543c9a51d74cae80f6a474d4582828c3bc'
 IMAGE_BRIDGE_SHA256 = 'dc8d5056725f5da0d7359d0fc738a49f32519cd11ee2c8919a3673efaf14da85'
-BRIDGE_SHA256 = 'dc8d5056725f5da0d7359d0fc738a49f32519cd11ee2c8919a3673efaf14da85'
+DOCX_BRIDGE_SHA256 = '15ea16df80cf4ed9e909fd843fe170abd6e6d41e66375760ddc417fca3bb2a23'
+BRIDGE_SHA256 = '15ea16df80cf4ed9e909fd843fe170abd6e6d41e66375760ddc417fca3bb2a23'
 GUEST_SHA256 = "65c2a05b66b44ae7bbceb762ae8834049ea6476417ba7dca350ebb681f542ea3"
 PREVIOUS_BRIDGE_SHA256 = "e6f6b50e67fb90efe671ea6e2ae17a9fe10254f6331ebe3082fb6d3b4f793b72"
 SELECTED_XLSX_SHA256 = "e0ba69748ce97ff694ef6053ecdc26b8e9bae20a944176a15526dc6f5c3558dc"
@@ -116,7 +117,8 @@ def _verified_bridge(slot):
     expected = {PREVIOUS_BRIDGE_SHA256: LEGACY_BRIDGE_FILES,
                 PREVIEW_BRIDGE_SHA256: PREVIEW_BRIDGE_FILES, OCR_BRIDGE_SHA256: OCR_BRIDGE_FILES,
                 RASTER_BRIDGE_SHA256: OCR_BRIDGE_FILES,
-                IMAGE_BRIDGE_SHA256: IMAGE_BRIDGE_FILES, BRIDGE_SHA256: BRIDGE_FILES}.get(pin)
+                IMAGE_BRIDGE_SHA256: IMAGE_BRIDGE_FILES, DOCX_BRIDGE_SHA256: BRIDGE_FILES,
+                BRIDGE_SHA256: BRIDGE_FILES}.get(pin)
     if len(data) > 128 * 1024 or expected is None:
         return None
     with ZipFile(BytesIO(data)) as archive:
@@ -199,7 +201,7 @@ def profile_document_runner(profile_root):
         current.lstat()
     except FileNotFoundError:
         # Keep verified old installations usable until the new package is installed.
-        for pin in (IMAGE_BRIDGE_SHA256, RASTER_BRIDGE_SHA256, OCR_BRIDGE_SHA256,
+        for pin in (DOCX_BRIDGE_SHA256, IMAGE_BRIDGE_SHA256, RASTER_BRIDGE_SHA256, OCR_BRIDGE_SHA256,
                     PREVIEW_BRIDGE_SHA256, PREVIOUS_BRIDGE_SHA256):
             previous = sha256(bytes.fromhex(pin + GUEST_SHA256)).hexdigest()
             old = profile_root / f"documents-{previous[:24]}"

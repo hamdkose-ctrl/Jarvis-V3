@@ -214,3 +214,18 @@ class DocumentDesktopEntryTests(TestCase):
             self.assertIs(result, transport.return_value)
             transport.assert_called_once_with(".pdf", source, {"pdf_docx": True}, None)
             sandbox.assert_not_called()
+
+    def test_no_sandbox_routes_selected_pdf_table_to_the_protected_converter(self):
+        source = b"%PDF-1.4"
+        with (patch("run_document_desktop.isolated_pdf_table") as convert,
+              patch("run_document_desktop.lazy_sandbox_fixture_preview") as sandbox,
+              patch("jarvis.desktop_session.DesktopSession") as desktop):
+            def run(_session):
+                return desktop.call_args.kwargs["pdf_table_converter"](source, 7, 2)
+
+            desktop.return_value.run.side_effect = run
+            result = document_desktop(None, "C:/package", expected_digest="a" * 64,
+                                      editable_pdf=True, selected_xlsx="C:/package/xlsx.wasm")(Mock(), Mock())
+            self.assertIs(result, convert.return_value)
+            convert.assert_called_once_with(Path("C:/package"), "a" * 64, "C:/package/xlsx.wasm", source, 7, 2)
+            sandbox.assert_not_called()
