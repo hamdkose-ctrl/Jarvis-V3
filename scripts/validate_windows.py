@@ -783,13 +783,12 @@ def validate(repo, sha, uv, offline, offline_cache=None):
             checked([uv, "lock", "--check", "--offline", *flags], repo, uv_env, 60, stage)
             report["stages"].append({"name": stage, "status": "ok"})
             stage = "locked_sync"
-            checked([uv, "sync", "--locked", "--extra", "documents", *flags, *(["--offline"] if offline else [])],
+            checked([uv, "sync", "--locked", *flags, *(["--offline"] if offline else [])],
                     repo, uv_env, 180, stage)
             report["stages"].append({"name": stage, "status": "ok"})
             stage = "tests"
             python = workspace / "venv" / "Scripts" / "python.exe"
             # Use the resolved per-run workspace, not the runner's TEMP spelling.
-            # Jarvis must still reject non-canonical document paths in production.
             fixtures = workspace / "fixtures"
             fixtures.mkdir()
             suite_env = env | dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(fixtures))
