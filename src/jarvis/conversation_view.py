@@ -367,6 +367,7 @@ class ConversationView:
         self.binding = ViewBinding(profile_id, session_id)
         self._submit, self._control, self._save_new_text = submit, control, save_new_text
         controls = self._build_conversation(parent, return_to_notepad, open_saved_notepad, save_new_text)
+        documents = None
         if (read_selected_file is not None or read_pdf_text_range is not None or list_selected_folder is not None
                 or preview_last_output is not None or attach_text_file is not None or csv_report is not None
                 or csv_save is not None or select_rename_file is not None
@@ -375,227 +376,12 @@ class ConversationView:
                 or (select_document_export is not None and save_document_export is not None)):
             documents = ttk.Frame(self.frame)
             documents.grid(row=8, column=0, sticky="w", pady=(6, 0))
-        structured_file_preview = bool(structured_file_suffixes)
-        structured_patterns = ' '.join('*' + suffix for suffix in structured_file_suffixes)
-        self.selected_file = None
-        if read_selected_file is not None:
-            from tkinter import filedialog
-
-            def choose_file():
-                path = filedialog.askopenfilename(
-                    parent=self.frame,
-                    title="Yerel belge seç" if structured_file_preview else "Yerel metin dosyası seç",
-                    filetypes=([("Desteklenen belgeler", "*.txt *.md *.csv " + structured_patterns)]
-                               if structured_file_preview else [("Metin dosyaları", "*.txt *.md *.csv")]),
-                )
-                if path:
-                    read_selected_file(path)
-
-            label = "Belge oku" if structured_file_preview else "Metin dosyası oku"
-            self.selected_file = ttk.Button(documents, text=label, command=choose_file)
-            self.selected_file.pack(side="left", padx=(0, 6))
-            self.selected_file.state(["disabled"])
-        self.pdf_text_range = None
-        if read_pdf_text_range is not None:
-            from tkinter import filedialog, messagebox, simpledialog
-            from .file_documents import PDF_TEXT_RANGE_MAX_PAGES, checked_pdf_page_range
-
-            def choose_pdf_text_range():
-                path = filedialog.askopenfilename(parent=self.frame, title="Metinli PDF se\u00e7",
-                                                  filetypes=[("PDF", "*.pdf")])
-                if not path:
-                    return
-                raw = simpledialog.askstring("PDF metin d\u00f6k\u00fcm\u00fc",
-                                             f"Sayfa veya aral\u0131k (\u00f6r. 193-200, en fazla {PDF_TEXT_RANGE_MAX_PAGES} sayfa). "
-                                             "Yaln\u0131zca metinli PDF; OCR ve model kullan\u0131lmaz.",
-                                             parent=self.frame)
-                if raw is None:
-                    return
-                parts = tuple(part.strip() for part in raw.split("-"))
-                try:
-                    if not 1 <= len(parts) <= 2 or not all(
-                            part.isascii() and part.isdigit() and len(part) <= 3 for part in parts):
-                        raise ValueError("invalid_pdf_text_range")
-                    first, last = checked_pdf_page_range(int(parts[0]), int(parts[-1]))
-                except ValueError:
-                    messagebox.showwarning("PDF sayfa aral\u0131\u011f\u0131",
-                                           f"1\u2013200 aras\u0131nda en fazla {PDF_TEXT_RANGE_MAX_PAGES} ard\u0131\u015f\u0131k sayfa se\u00e7.",
-                                           parent=self.frame)
-                    return
-                read_pdf_text_range(path, first, last)
-
-            self.pdf_text_range = ttk.Button(documents, text="PDF metin d\u00f6k\u00fcm\u00fc", command=choose_pdf_text_range)
-            self.pdf_text_range.pack(side="left", padx=(0, 6))
-            self.pdf_text_range.state(["disabled"])
-        self.document_summary = None
-        if summarize_document is not None:
-            from tkinter import filedialog, simpledialog
-
-            def choose_summary():
-                patterns = " ".join("*" + suffix for suffix in structured_file_suffixes
-                                    if suffix in (".pdf", ".docx"))
-                path = filedialog.askopenfilename(parent=self.frame, title="Özetlenecek belgeyi seç",
-                                                  filetypes=[("PDF ve Word", patterns)])
-                pdf = bool(path) and Path(path).suffix.casefold() == ".pdf"
-                draft = self._text_query_draft
-                if path and (pdf or draft):
-                    class SummaryOptions(simpledialog.Dialog):
-                        def body(dialog, frame):
-                            dialog.whole = tk.BooleanVar(master=frame, value=pdf)
-                            if pdf:
-                                ttk.Checkbutton(frame, text="PDF metin katman\u0131n\u0131 ba\u015ftan sona tara",
-                                                variable=dialog.whole).pack(anchor="w")
-                                ttk.Label(frame, wraplength=360,
-                                          text="En fazla 200 sayfa ve 2 MiB. OCR yap\u0131lmaz. "
-                                               "Tek sayfa se\u00e7mek i\u00e7in i\u015fareti kald\u0131r.").pack(anchor="w")
-                            ttk.Label(frame, text="Odak ifadesi (iste\u011fe ba\u011fl\u0131)").pack(anchor="w")
-                            if draft:
-                                ttk.Label(frame, wraplength=360,
-                                          text="Bir terim se\u00e7 veya kendin yaz. Belge yerelde kal\u0131r."
-                                          ).pack(anchor="w")
-                                dialog.focus_entry = ttk.Combobox(frame, width=40, values=draft)
-                            else:
-                                dialog.focus_entry = ttk.Entry(frame, width=40)
-                            dialog.focus_entry.pack(fill="x")
-                            return dialog.focus_entry
-
-                        def apply(dialog):
-                            dialog.result = (dialog.focus_entry.get(), dialog.whole.get())
-
-                    options = SummaryOptions(self.frame, "Kaynakl\u0131 \u00f6zet").result
-                    if options is not None:
-                        focus, whole_pdf = options
-                        if summarize_document(path, focus=focus, whole_pdf=whole_pdf) and draft:
-                            self.offer_text_query_draft(None)
-                elif path:
-                    focus = simpledialog.askstring(
-                        "Kaynaklı özet", "Belgenin önizlemesi özetlenir. Odak konusu yoksa boş bırak.", parent=self.frame,
-                    )
-                    if focus is not None:
-                        summarize_document(path, focus=focus)
-
-            self.document_summary = ttk.Button(documents, text="Kaynaklı özet", command=choose_summary)
-            self.document_summary.pack(side="left", padx=(0, 6))
-            self.document_summary.state(["disabled"])
-        self.workbook_search = self.workbook_folder_search = self.workbook_draft_button = None
-        self._workbook_draft = None
-        if search_workbooks is not None:
-            from tkinter import filedialog, simpledialog
-
-            def choose_workbook_search():
-                paths = filedialog.askopenfilenames(parent=self.frame, title="Aranacak Excel dosyalarını seç",
-                                                    filetypes=[("Excel", "*.xlsx")])
-                if paths:
-                    query = simpledialog.askstring("Excel'de ara", "Aranacak metin:", parent=self.frame)
-                    if query and query.strip():
-                        search_workbooks(tuple(paths), query)
-
-            self.workbook_search = ttk.Button(documents, text="Excel dosyalarında ara", command=choose_workbook_search)
-            self.workbook_search.pack(side="left", padx=(0, 6))
-            self.workbook_search.state(["disabled"])
-
-            def choose_workbook_folder():
-                folder = filedialog.askdirectory(parent=self.frame, title="Excel dosyalarının aranacağı klasörü seç",
-                                                 mustexist=True)
-                if folder:
-                    draft = self._workbook_draft
-                    self.offer_workbook_draft(None)
-                    options = choose_workbook_folder_options(self.frame, draft) if draft else choose_workbook_folder_options(self.frame)
-                    if options is not None:
-                        query, row_filter, *index = options
-                        search_workbooks(folder, query, row_filter=row_filter,
-                                         **({"index_mode": index[0]} if index else {}))
-
-            self.workbook_folder_search = ttk.Button(documents, text="Klasörde Excel ara", command=choose_workbook_folder)
-            self.workbook_folder_search.pack(side="left", padx=(0, 6))
-            self.workbook_folder_search.state(["disabled"])
-            if draft_workbook_search is not None:
-                def ask_workbook_draft():
-                    text = simpledialog.askstring(
-                        "Gemini ile filtre taslağı",
-                        "Yalnız yazdığın cümle Gemini’ye gider. Özel bilgi yazma. Dosya okunmaz.",
-                        parent=self.frame,
-                    )
-                    if text and text.strip():
-                        if draft_workbook_search(text):
-                            self.offer_workbook_draft(None)
-                        else:
-                            from tkinter import messagebox
-                            messagebox.showwarning("Excel filtresi", "Kısa bir cümle gir ve özel bilgi kullanma.",
-                                                   parent=self.frame)
-                self.workbook_draft_button = ttk.Button(documents, text="Excel filtre taslağı", command=ask_workbook_draft)
-                self.workbook_draft_button.pack(side="left", padx=(0, 6))
-                self.workbook_draft_button.state(["disabled"])
-        self.pdf_search = self.pdf_full_search = self.pdf_full_stop = self.pdf_passage_search = None
-        if search_pdf_passages is not None:
-            from tkinter import filedialog, simpledialog, messagebox
-
-            def choose_pdf_passages():
-                path = filedialog.askopenfilename(parent=self.frame, title="Aranacak metinli PDF'yi se\u00e7",
-                                                  filetypes=[("PDF", "*.pdf")])
-                if not path:
-                    return
-                draft = self._text_query_draft
-
-                class PassageOptions(simpledialog.Dialog):
-                    def body(dialog, frame):
-                        labels = ("\u0130ngilizce arama ifadesi", "\u0130kinci ifade (iste\u011fe ba\u011fl\u0131)",
-                                  "Birebir aranacak kod (iste\u011fe ba\u011fl\u0131)")
-                        entries = []
-                        for line, label in enumerate(labels):
-                            ttk.Label(frame, text=label).grid(row=line, column=0, sticky="w", padx=4, pady=3)
-                            entry = ttk.Entry(frame, width=36)
-                            entry.grid(row=line, column=1, sticky="ew", padx=4)
-                            if line < 2 and line < len(draft):
-                                entry.insert(0, draft[line])
-                            entries.append(entry)
-                        dialog.entries = entries
-                        return entries[0]
-
-                    def validate(dialog):
-                        first, second, code = (entry.get().strip() for entry in dialog.entries)
-                        if (not first or any(len(t) > 100 or (t and not t.isprintable()) for t in (first, second))
-                                or (code and (len(code) > 40 or not code.isascii() or not any(c.isdigit() for c in code)
-                                              or any(not (c.isalnum() or c in "-./") for c in code)))):
-                            messagebox.showwarning("PDF aday aramas\u0131", "K\u0131sa ifade ve varsa ge\u00e7erli belge kodu yaz.",
-                                                   parent=dialog)
-                            return False
-                        return True
-
-                    def apply(dialog):
-                        first, second, code = (entry.get().strip() for entry in dialog.entries)
-                        dialog.result = (tuple(t for t in (first, second) if t), (code,) if code else ())
-
-                chosen = PassageOptions(self.frame, "PDF aday aramas\u0131 (yerel)").result
-                if chosen is not None and search_pdf_passages(path, chosen[0], required=chosen[1]) and draft:
-                    self.offer_text_query_draft(None)
-
-            self.pdf_passage_search = ttk.Button(documents, text="PDF aday ara", command=choose_pdf_passages, state="disabled")
-            self.pdf_passage_search.pack(side="left", padx=(0, 6))
-        if search_selected_pdf is not None and read_selected_file is not None:
-            from tkinter import simpledialog
-
-            def choose_pdf_search(submit=search_selected_pdf):
-                path = filedialog.askopenfilename(parent=self.frame, title="Aranacak PDF'yi se\u00e7",
-                                                 filetypes=[("PDF", "*.pdf")])
-                if path:
-                    query = simpledialog.askstring("PDF'de metin ara", "Aranacak metin:", parent=self.frame)
-                    if query and query.strip():
-                        submit(path, query)
-
-            self.pdf_search = ttk.Button(documents, text="PDF'de metin ara", command=choose_pdf_search)
-            self.pdf_search.pack(side="left", padx=(0, 6))
-            self.pdf_search.state(["disabled"])
-            if full_search_selected_pdf is not None and stop_full_pdf_search is not None:
-                self.pdf_full_search = ttk.Button(
-                    documents, text="PDF tam tarama (OCR)",
-                    command=lambda: choose_pdf_search(full_search_selected_pdf))
-                self.pdf_full_search.pack(side="left", padx=(0, 6))
-                self.pdf_full_search.state(["disabled"])
-                self.pdf_full_stop = ttk.Button(
-                    documents, text="Taramayı durdur", command=stop_full_pdf_search)
-                self.pdf_full_stop.pack(side="left", padx=(0, 6))
-                self.pdf_full_stop.state(["disabled"])
+        structured_patterns = self._build_document_readers(
+            documents, structured_file_suffixes, read_selected_file, read_pdf_text_range)
+        self._build_document_summary(documents, structured_file_suffixes, summarize_document)
+        self._build_workbook_search(documents, search_workbooks, draft_workbook_search)
+        self._build_pdf_search(documents, read_selected_file, search_pdf_passages, search_selected_pdf,
+                               full_search_selected_pdf, stop_full_pdf_search)
         self.csv_report = self.csv_compare = self.csv_combine = self.workbook_compare = None
         if any(handler is not None for handler in (csv_report, csv_compare, csv_combine, workbook_compare)):
             from tkinter import filedialog, simpledialog
@@ -1058,6 +844,247 @@ class ConversationView:
                 button.state(["disabled"])
             self.target_preview = ttk.Label(self.frame, wraplength=540)
             self.target_preview.grid(row=7, column=0, sticky="w")
+
+    def _build_document_readers(self, documents, structured_file_suffixes, read_selected_file,
+                                read_pdf_text_range):
+        from tkinter import ttk
+
+        structured_file_preview = bool(structured_file_suffixes)
+        structured_patterns = ' '.join('*' + suffix for suffix in structured_file_suffixes)
+        self.selected_file = None
+        if read_selected_file is not None:
+            from tkinter import filedialog
+
+            def choose_file():
+                path = filedialog.askopenfilename(
+                    parent=self.frame,
+                    title="Yerel belge seç" if structured_file_preview else "Yerel metin dosyası seç",
+                    filetypes=([("Desteklenen belgeler", "*.txt *.md *.csv " + structured_patterns)]
+                               if structured_file_preview else [("Metin dosyaları", "*.txt *.md *.csv")]),
+                )
+                if path:
+                    read_selected_file(path)
+
+            label = "Belge oku" if structured_file_preview else "Metin dosyası oku"
+            self.selected_file = ttk.Button(documents, text=label, command=choose_file)
+            self.selected_file.pack(side="left", padx=(0, 6))
+            self.selected_file.state(["disabled"])
+        self.pdf_text_range = None
+        if read_pdf_text_range is not None:
+            from tkinter import filedialog, messagebox, simpledialog
+            from .file_documents import PDF_TEXT_RANGE_MAX_PAGES, checked_pdf_page_range
+
+            def choose_pdf_text_range():
+                path = filedialog.askopenfilename(parent=self.frame, title="Metinli PDF se\u00e7",
+                                                  filetypes=[("PDF", "*.pdf")])
+                if not path:
+                    return
+                raw = simpledialog.askstring("PDF metin d\u00f6k\u00fcm\u00fc",
+                                             f"Sayfa veya aral\u0131k (\u00f6r. 193-200, en fazla {PDF_TEXT_RANGE_MAX_PAGES} sayfa). "
+                                             "Yaln\u0131zca metinli PDF; OCR ve model kullan\u0131lmaz.",
+                                             parent=self.frame)
+                if raw is None:
+                    return
+                parts = tuple(part.strip() for part in raw.split("-"))
+                try:
+                    if not 1 <= len(parts) <= 2 or not all(
+                            part.isascii() and part.isdigit() and len(part) <= 3 for part in parts):
+                        raise ValueError("invalid_pdf_text_range")
+                    first, last = checked_pdf_page_range(int(parts[0]), int(parts[-1]))
+                except ValueError:
+                    messagebox.showwarning("PDF sayfa aral\u0131\u011f\u0131",
+                                           f"1\u2013200 aras\u0131nda en fazla {PDF_TEXT_RANGE_MAX_PAGES} ard\u0131\u015f\u0131k sayfa se\u00e7.",
+                                           parent=self.frame)
+                    return
+                read_pdf_text_range(path, first, last)
+
+            self.pdf_text_range = ttk.Button(documents, text="PDF metin d\u00f6k\u00fcm\u00fc", command=choose_pdf_text_range)
+            self.pdf_text_range.pack(side="left", padx=(0, 6))
+            self.pdf_text_range.state(["disabled"])
+        return structured_patterns
+
+    def _build_document_summary(self, documents, structured_file_suffixes, summarize_document):
+        import tkinter as tk
+        from tkinter import ttk
+
+        self.document_summary = None
+        if summarize_document is not None:
+            from tkinter import filedialog, simpledialog
+
+            def choose_summary():
+                patterns = " ".join("*" + suffix for suffix in structured_file_suffixes
+                                    if suffix in (".pdf", ".docx"))
+                path = filedialog.askopenfilename(parent=self.frame, title="Özetlenecek belgeyi seç",
+                                                  filetypes=[("PDF ve Word", patterns)])
+                pdf = bool(path) and Path(path).suffix.casefold() == ".pdf"
+                draft = self._text_query_draft
+                if path and (pdf or draft):
+                    class SummaryOptions(simpledialog.Dialog):
+                        def body(dialog, frame):
+                            dialog.whole = tk.BooleanVar(master=frame, value=pdf)
+                            if pdf:
+                                ttk.Checkbutton(frame, text="PDF metin katman\u0131n\u0131 ba\u015ftan sona tara",
+                                                variable=dialog.whole).pack(anchor="w")
+                                ttk.Label(frame, wraplength=360,
+                                          text="En fazla 200 sayfa ve 2 MiB. OCR yap\u0131lmaz. "
+                                               "Tek sayfa se\u00e7mek i\u00e7in i\u015fareti kald\u0131r.").pack(anchor="w")
+                            ttk.Label(frame, text="Odak ifadesi (iste\u011fe ba\u011fl\u0131)").pack(anchor="w")
+                            if draft:
+                                ttk.Label(frame, wraplength=360,
+                                          text="Bir terim se\u00e7 veya kendin yaz. Belge yerelde kal\u0131r."
+                                          ).pack(anchor="w")
+                                dialog.focus_entry = ttk.Combobox(frame, width=40, values=draft)
+                            else:
+                                dialog.focus_entry = ttk.Entry(frame, width=40)
+                            dialog.focus_entry.pack(fill="x")
+                            return dialog.focus_entry
+
+                        def apply(dialog):
+                            dialog.result = (dialog.focus_entry.get(), dialog.whole.get())
+
+                    options = SummaryOptions(self.frame, "Kaynakl\u0131 \u00f6zet").result
+                    if options is not None:
+                        focus, whole_pdf = options
+                        if summarize_document(path, focus=focus, whole_pdf=whole_pdf) and draft:
+                            self.offer_text_query_draft(None)
+                elif path:
+                    focus = simpledialog.askstring(
+                        "Kaynaklı özet", "Belgenin önizlemesi özetlenir. Odak konusu yoksa boş bırak.", parent=self.frame,
+                    )
+                    if focus is not None:
+                        summarize_document(path, focus=focus)
+
+            self.document_summary = ttk.Button(documents, text="Kaynaklı özet", command=choose_summary)
+            self.document_summary.pack(side="left", padx=(0, 6))
+            self.document_summary.state(["disabled"])
+
+    def _build_workbook_search(self, documents, search_workbooks, draft_workbook_search):
+        from tkinter import ttk
+
+        self.workbook_search = self.workbook_folder_search = self.workbook_draft_button = None
+        self._workbook_draft = None
+        if search_workbooks is not None:
+            from tkinter import filedialog, simpledialog
+
+            def choose_workbook_search():
+                paths = filedialog.askopenfilenames(parent=self.frame, title="Aranacak Excel dosyalarını seç",
+                                                    filetypes=[("Excel", "*.xlsx")])
+                if paths:
+                    query = simpledialog.askstring("Excel'de ara", "Aranacak metin:", parent=self.frame)
+                    if query and query.strip():
+                        search_workbooks(tuple(paths), query)
+
+            self.workbook_search = ttk.Button(documents, text="Excel dosyalarında ara", command=choose_workbook_search)
+            self.workbook_search.pack(side="left", padx=(0, 6))
+            self.workbook_search.state(["disabled"])
+
+            def choose_workbook_folder():
+                folder = filedialog.askdirectory(parent=self.frame, title="Excel dosyalarının aranacağı klasörü seç",
+                                                 mustexist=True)
+                if folder:
+                    draft = self._workbook_draft
+                    self.offer_workbook_draft(None)
+                    options = choose_workbook_folder_options(self.frame, draft) if draft else choose_workbook_folder_options(self.frame)
+                    if options is not None:
+                        query, row_filter, *index = options
+                        search_workbooks(folder, query, row_filter=row_filter,
+                                         **({"index_mode": index[0]} if index else {}))
+
+            self.workbook_folder_search = ttk.Button(documents, text="Klasörde Excel ara", command=choose_workbook_folder)
+            self.workbook_folder_search.pack(side="left", padx=(0, 6))
+            self.workbook_folder_search.state(["disabled"])
+            if draft_workbook_search is not None:
+                def ask_workbook_draft():
+                    text = simpledialog.askstring(
+                        "Gemini ile filtre taslağı",
+                        "Yalnız yazdığın cümle Gemini’ye gider. Özel bilgi yazma. Dosya okunmaz.",
+                        parent=self.frame,
+                    )
+                    if text and text.strip():
+                        if draft_workbook_search(text):
+                            self.offer_workbook_draft(None)
+                        else:
+                            from tkinter import messagebox
+                            messagebox.showwarning("Excel filtresi", "Kısa bir cümle gir ve özel bilgi kullanma.",
+                                                   parent=self.frame)
+                self.workbook_draft_button = ttk.Button(documents, text="Excel filtre taslağı", command=ask_workbook_draft)
+                self.workbook_draft_button.pack(side="left", padx=(0, 6))
+                self.workbook_draft_button.state(["disabled"])
+
+    def _build_pdf_search(self, documents, read_selected_file, search_pdf_passages, search_selected_pdf,
+                          full_search_selected_pdf, stop_full_pdf_search):
+        from tkinter import filedialog, ttk
+
+        self.pdf_search = self.pdf_full_search = self.pdf_full_stop = self.pdf_passage_search = None
+        if search_pdf_passages is not None:
+            from tkinter import filedialog, simpledialog, messagebox
+
+            def choose_pdf_passages():
+                path = filedialog.askopenfilename(parent=self.frame, title="Aranacak metinli PDF'yi se\u00e7",
+                                                  filetypes=[("PDF", "*.pdf")])
+                if not path:
+                    return
+                draft = self._text_query_draft
+
+                class PassageOptions(simpledialog.Dialog):
+                    def body(dialog, frame):
+                        labels = ("\u0130ngilizce arama ifadesi", "\u0130kinci ifade (iste\u011fe ba\u011fl\u0131)",
+                                  "Birebir aranacak kod (iste\u011fe ba\u011fl\u0131)")
+                        entries = []
+                        for line, label in enumerate(labels):
+                            ttk.Label(frame, text=label).grid(row=line, column=0, sticky="w", padx=4, pady=3)
+                            entry = ttk.Entry(frame, width=36)
+                            entry.grid(row=line, column=1, sticky="ew", padx=4)
+                            if line < 2 and line < len(draft):
+                                entry.insert(0, draft[line])
+                            entries.append(entry)
+                        dialog.entries = entries
+                        return entries[0]
+
+                    def validate(dialog):
+                        first, second, code = (entry.get().strip() for entry in dialog.entries)
+                        if (not first or any(len(t) > 100 or (t and not t.isprintable()) for t in (first, second))
+                                or (code and (len(code) > 40 or not code.isascii() or not any(c.isdigit() for c in code)
+                                              or any(not (c.isalnum() or c in "-./") for c in code)))):
+                            messagebox.showwarning("PDF aday aramas\u0131", "K\u0131sa ifade ve varsa ge\u00e7erli belge kodu yaz.",
+                                                   parent=dialog)
+                            return False
+                        return True
+
+                    def apply(dialog):
+                        first, second, code = (entry.get().strip() for entry in dialog.entries)
+                        dialog.result = (tuple(t for t in (first, second) if t), (code,) if code else ())
+
+                chosen = PassageOptions(self.frame, "PDF aday aramas\u0131 (yerel)").result
+                if chosen is not None and search_pdf_passages(path, chosen[0], required=chosen[1]) and draft:
+                    self.offer_text_query_draft(None)
+
+            self.pdf_passage_search = ttk.Button(documents, text="PDF aday ara", command=choose_pdf_passages, state="disabled")
+            self.pdf_passage_search.pack(side="left", padx=(0, 6))
+        if search_selected_pdf is not None and read_selected_file is not None:
+            from tkinter import simpledialog
+
+            def choose_pdf_search(submit=search_selected_pdf):
+                path = filedialog.askopenfilename(parent=self.frame, title="Aranacak PDF'yi se\u00e7",
+                                                 filetypes=[("PDF", "*.pdf")])
+                if path:
+                    query = simpledialog.askstring("PDF'de metin ara", "Aranacak metin:", parent=self.frame)
+                    if query and query.strip():
+                        submit(path, query)
+
+            self.pdf_search = ttk.Button(documents, text="PDF'de metin ara", command=choose_pdf_search)
+            self.pdf_search.pack(side="left", padx=(0, 6))
+            self.pdf_search.state(["disabled"])
+            if full_search_selected_pdf is not None and stop_full_pdf_search is not None:
+                self.pdf_full_search = ttk.Button(
+                    documents, text="PDF tam tarama (OCR)",
+                    command=lambda: choose_pdf_search(full_search_selected_pdf))
+                self.pdf_full_search.pack(side="left", padx=(0, 6))
+                self.pdf_full_search.state(["disabled"])
+                self.pdf_full_stop = ttk.Button(
+                    documents, text="Taramayı durdur", command=stop_full_pdf_search)
+                self.pdf_full_stop.pack(side="left", padx=(0, 6))
+                self.pdf_full_stop.state(["disabled"])
 
     def _send(self, event=None):
         if self.binding.snapshot is None:
