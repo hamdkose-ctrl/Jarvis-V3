@@ -157,7 +157,7 @@ async def run_windows_step(verdict, workers, verifiers, scope, *, direct=None, r
 
 
 def report_core_verdict(log, decision, catalog, scope, received, *, workers, verifiers, instruction=None,
-                        on_working=None, direct=None, can_apply=None, request_only=False, level_card=None, on_problem=None):
+                        on_working=None, direct=None, can_apply=None, request_only=False, level_card=None):
     verdict = permission_apply(decision, catalog, scope, instruction=instruction)
     record(log, decision.request.session_id, "core.verdict", "ok", received,
            request=decision.request, error_code=core_reason(verdict))
@@ -182,9 +182,6 @@ def report_core_verdict(log, decision, catalog, scope, received, *, workers, ver
                 on_working(False)
         if isinstance(step, Receipt) and (state is None or state.lifecycle is GoalLifecycle.SUCCEEDED):
             receipt = step
-        if on_problem is not None and isinstance(step, Mismatch) and step.result is not None:
-            if step.result.problem is not None:
-                on_problem(step.result.problem.code)
         record(log, decision.request.session_id, "worker.result", "ok" if receipt else "error",
                started, finished=finished, request=decision.request,
                error_code=None if receipt else "worker.unverified")

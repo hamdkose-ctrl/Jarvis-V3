@@ -1,6 +1,6 @@
 # JARVIS — İlerleme ve devir
 
-**23 Aralık 2026.** Temizlik kapsamı denetlendi; `8845b8d` ana dalda. PR açılmadı, bu SHA için GitHub Actions koşusu yok. Bu kapanış belgesi inceleme dalında; ana dala alma ve yeni iş için kullanıcı onayı beklenir.
+**24 Aralık 2026.** Eski Aşama 15 yalnız yerel inceleme dalından kaldırıldı. Bağımsız denetimin onaylanan düzeltmeleri bu dalda; ana dala alınmadı ve yeni Aşama 15 başlamadı.
 
 | Durum | Kapsam |
 |---|---|
@@ -23,13 +23,13 @@
 | Bağlantısız dönüşüm, keşif, karşılaştırma, rapor, belge OCR ve eski dosya altyapısı | `c94e6c1`, `f576cc4`, `040620a`, `0da3e98`, `c90c7a5`. Eski dosya modülleri yüklenemezken 233 Windows senaryosu (232 başarılı, 1 beklenen atlama); ortak güvenli yeniden adlandırma 2/2; son okuyucu silme sonrası 151 odaklı test. |
 | Eski ek bağımlılıklar, kullanılmayan aday türleri ve zorunlu test listesinde kalan eski kayıt | `97f5cc6`, `1026e08`. Sabit uv 0.13.13 ile çevrimdışı kilit doğrulaması ve ayrı geçici ortama temiz kurulum geçti. Worker kataloğunda belge yeteneği, temiz ortamda openpyxl veya defusedxml yok. |
 
-**Kapanış kanıtı, `1026e08`:** Yerel Windows, CPython 3.14.7 x64: 676 genel senaryoda 675 başarılı, 1 Windows’ta beklenen platform atlaması; 61 ses çalışma testi ve keşif dışında ayrı yürütülen 7 ses istek sınırı testi başarılı. Toplam **743 başarılı, 1 beklenen atlama, 0 hata**. Zorunlu 520 test adı keşfedildi; eksik 0. GitHub Actions çalıştırılmadı. Resmî Windows doğrulayıcısının sabitlediği Python 3.14.11 bu PC’de kurulu olmadığından o tam sürümle onay verilmedi. Fiziksel ses/ayrı iş PC kabulü bu kaldırma turunda yapılmadı.
+**Önceki yerel koşu, `1026e08` (Python 3.14.7):** Yerel Windows, CPython 3.14.7 x64: 676 genel senaryoda 675 başarılı, 1 Windows’ta beklenen platform atlaması; 61 ses çalışma testi ve keşif dışında ayrı yürütülen 7 ses istek sınırı testi başarılı. Toplam **743 başarılı, 1 beklenen atlama, 0 hata**. Zorunlu 520 test adı keşfedildi; eksik 0. GitHub Actions çalıştırılmadı. Bu koşu, sabit 3.14.11 doğrulaması değildir. Fiziksel ses/ayrı iş PC kabulü bu kaldırma turunda yapılmadı.
 
-**Bağımsız denetim:** Aktif kaynak, test, paket, kurulum ve yapılandırmada eski Aşama 15 başvurusu bulunmadı. Ana dal tabanına göre 97 dosya silindi; tam liste için `git diff --name-status --diff-filter=D 022b337 1026e08`. Core, Scheduler, Memory, WindowsDevice ve ekran OCR koduna dokunulmadı. Brain’de yalnız önceki açık onayla eski ek talimatı çıkarıldı. Dosya kimliği, yetki kontrolü, üzerine yazmayan metin yeniden adlandırma ve Hesap Makinesi → Not Defteri’nin salt okunur yeniden kontrolü korunuyor. Yerel geçmiş ve kullanıcı verileri silinmedi. PR ve birleştirme yok.
+**Bağımsız denetim, `669f900`:** PC’de zaten kurulu CPython 3.14.11 x64 ve uv 0.13.13 ile çevrimdışı resmî Windows doğrulayıcısı 8/8 adımda geçti; 675 genel test başarılı, 1 beklenen atlama. Aynı sürümde 61 ses ve 7 ses istek sınırı testi de geçti. Bu, yukarıdaki 3.14.7 koşusundan ayrı kanıttır. Denetim eski `on_problem` geri bildiriminin tek çağıranının silindiğini saptadı; bu düzeltmede kullanılmayan parametre ve koşul çıkarıldı. Başka aktif belge yolu bulunmadı. Ana dal tabanına göre 97 dosya silindi; tam liste için `git diff --name-status --diff-filter=D 022b337 1026e08`. Core, Scheduler, Memory, WindowsDevice ve ekran OCR koduna dokunulmadı. Brain’de yalnız önceki açık onayla eski ek talimatı çıkarıldı. Dosya kimliği, yetki kontrolü, üzerine yazmayan metin yeniden adlandırma ve Hesap Makinesi → Not Defteri’nin salt okunur yeniden kontrolü korunuyor. Yerel geçmiş ve kullanıcı verileri silinmedi. PR ve birleştirme yok.
 
-## Temizlik: baştan sona
+## Tarihî kayıt: kaldırma öncesi temizlik
 
-Denetim aralığı `64b9869..8845b8d` (51 commit; `03a17a3` ile başlayan temizlik). Yalnız bu kayıt ve README güncellendi; **ürün kodu, Brain ve dört büyük dosya bu kapanışta değiştirilmedi.**
+Bu bölüm eski pilotun temizliğini ve o tarihteki kabulü anlatır; inceleme dalında bu işçi artık yoktur. Denetim aralığı `64b9869..8845b8d` (51 commit; `03a17a3` ile başlayan temizlik). Yalnız bu kayıt ve README güncellendi; **ürün kodu, Brain ve dört büyük dosya bu kapanışta değiştirilmedi.**
 
 | İş | Sonuç ve dayanak |
 |---|---|
