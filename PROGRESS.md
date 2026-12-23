@@ -10,6 +10,12 @@
 | Kabulü tamamlanan son aşama | 14 — Web, YouTube, araştırma ve analiz (14.1–14.4) |
 | Aktif kabul | 15: Belge pilotu ve temizlik tamamlandı; genel dağıtım ve aşağıdaki işlevler açık. |
 
+## Açık hata: Yazılı sohbetin devamı kişisel hafıza sorgusuyla karışıyor
+
+- Ev PC, yerel Qwen 7B, komut penceresi, `a81fd72`. İlk soru: “Bir örnek düşün: Mira'nın kutusu kehribar renginde. Kutunun rengi ne? Yalnız rengi yaz.” Yanıt: “Kutunun rengi kehribar.”
+- Devam sorusu: “Az önceki örnekte kutunun rengi neydi? Yalnız rengi yaz.” Alınan yanıt: “Bu soruyu yanıtlayacak bir kayıt bulamadım.” Beklenen: “kehribar”.
+- Model çağırmadan yapılan karşılaştırmada hem önceki sürüm `0698adc` hem `a81fd72` ikinci soruya ilk soru ve yanıtı eksiksiz ekledi. Soru hafıza sorgusu olarak işaretlenince iki sürümde de aynı hata mesajı çıktı; canlı denemede modelin bu işareti verip vermediği kaydedilmedi. Hata açık, düzeltme yapılmadı.
+
 ## Aşama 15: Dosya ve belge işleri (23 Aralık 2026)
 
 **Bitti:** Ev ve iş PC’de Windows Sandbox açmadan tek korumalı belge yolu çalışıyor. PDF’de sayfa aralığı dökümü, klasör ve bölüm araması, seçilen konunun sayfa kaynaklı özeti, sürüm karşılaştırması, OCR ve denenen dönüşümler geçti. Belge kodu artık ZIP’ten yüklenmiyor. Eski okuyucu ve deneme aracı kaldırıldı; Excel işçisi uygulama kaynağına taşındı, üç deneysel ayar kaldırıldı. Dosya doğrulaması, ağ yalıtımı ve işlem sınırları korundu. Prototipler, profiller ve kullanıcı verileri silinmedi.
