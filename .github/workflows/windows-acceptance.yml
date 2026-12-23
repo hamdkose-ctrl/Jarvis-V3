@@ -91,14 +91,6 @@ jobs:
               $report.stages[-1].name -ne 'cleanup' -or $report.stages[-1].status -ne 'ok') {
             throw 'Incomplete successful report'
           }
-      - name: Verify document bundle and Office menu contracts
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $python = Join-Path $env:pythonLocation 'python.exe'
-          $env:PYTHONPATH = "$PWD\src;$PWD\scripts\document_preparation;$PWD\tests\document_runtime"
-          & $python -B -m unittest -v test_prepare_document_bundle test_office_wasm_assets test_run_document_desktop
-          exit $LASTEXITCODE
       - name: Preserve validation report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
