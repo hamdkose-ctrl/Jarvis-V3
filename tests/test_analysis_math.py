@@ -1,7 +1,7 @@
 from fractions import Fraction
 import unittest
 
-from jarvis.analysis_math import Alternative, Criterion, evaluate_alternatives, render_evaluation
+from jarvis.analysis.analysis_math import Alternative, Criterion, evaluate_alternatives, render_evaluation
 
 
 class AnalysisMathTests(unittest.TestCase):
@@ -45,7 +45,7 @@ class AnalysisMathTests(unittest.TestCase):
         self.assertNotEqual(str(result.alternatives[0].score), str(result.alternatives[1].score))
 
     def test_explicit_assumption_table_is_the_only_calculation_input(self):
-        from jarvis.analysis_math import evaluate_table
+        from jarvis.analysis.analysis_math import evaluate_table
         import json
         table = {"criteria": [{"name":"cost","basis":"lower cost scores higher","weight":3},
                               {"name":"runtime","basis":"longer runtime scores higher","weight":1}],

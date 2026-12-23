@@ -6,8 +6,8 @@ from fractions import Fraction
 import json
 from math import isfinite
 
-from .datapolicy import contains_secret
-from .request import require_text
+from jarvis.datapolicy import contains_secret
+from jarvis.request import require_text
 
 
 type Scalar = int | float | Decimal

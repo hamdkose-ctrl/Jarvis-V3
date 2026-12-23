@@ -16,7 +16,7 @@ from pathlib import Path
 from time import perf_counter, sleep
 from uuid import uuid4
 
-from .analysis_worker import WEIGHTED_ANALYSIS, AnalysisWorker, render_analysis, with_weighted_analysis
+from jarvis.analysis.analysis_worker import WEIGHTED_ANALYSIS, AnalysisWorker, render_analysis, with_weighted_analysis
 from jarvis.web.browser_session import (
     BROWSER_CAPABILITY_IDS, BROWSER_CHECK, BROWSER_FORM_DRAFT, BROWSER_GUARDED_IDS, BROWSER_LINK, BROWSER_READ_LINK,
     BROWSER_RESEARCH_SOURCES, BROWSER_SEARCH, BROWSER_SEARCH_RESULT, BROWSER_TAB_READ,

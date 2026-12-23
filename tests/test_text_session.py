@@ -1121,7 +1121,7 @@ class DesktopSessionTests(unittest.TestCase):
                 desktop.configure, desktop.requests = configure, requests
                 hub = ProviderHub((ProviderBinding(route, Model(), (ModelClass.BRAIN,)),))
                 conv = Memory(profile).create_conversation(datetime.now(timezone.utc))
-                with patch("jarvis.analysis_worker.read_public_research") as fetch:
+                with patch("jarvis.analysis.analysis_worker.read_public_research") as fetch:
                     self.assertEqual(text_session(profile, perf_counter(), hub=hub, desktop=desktop,
                                                   route=route, conversation_id=conv), 0)
                     fetch.assert_not_called()

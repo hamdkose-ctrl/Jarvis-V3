@@ -7,17 +7,17 @@ from hashlib import sha256
 import json
 import re
 
-from .analysis_math import decode_table, evaluate_table_rows, render_evaluation
+from jarvis.analysis.analysis_math import decode_table, evaluate_table_rows, render_evaluation
 from jarvis.web.browser_session import read_public_research, require_research_urls
-from .datapolicy import contains_secret
+from jarvis.datapolicy import contains_secret
 from jarvis.web.research_meaning import analysis_note, propose_meaning
 from jarvis.web.research_sources import decode_sources, render_sources
-from .capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
-from .catalog import Catalog, CatalogEntry
-from .core import Instruction
-from .decision import ActionProposal
-from .request import ContextReference, RequestSource
-from .runtime import EffectState, ResultStatus, RuntimeProblem, WorkerResult
+from jarvis.capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
+from jarvis.catalog import Catalog, CatalogEntry
+from jarvis.core import Instruction
+from jarvis.decision import ActionProposal
+from jarvis.request import ContextReference, RequestSource
+from jarvis.runtime import EffectState, ResultStatus, RuntimeProblem, WorkerResult
 
 
 WEIGHTED_ANALYSIS = Capability(
