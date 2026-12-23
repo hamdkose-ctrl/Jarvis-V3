@@ -4,7 +4,7 @@ from stat import S_ISDIR, S_ISREG
 import sqlite3
 
 from .file_documents import FileObservationError, _checked_stat
-from .installed_documents import GUEST_SHA256
+from .document_runtime.package_verification import GUEST_SHA256
 
 
 class DocumentFolderIndex:

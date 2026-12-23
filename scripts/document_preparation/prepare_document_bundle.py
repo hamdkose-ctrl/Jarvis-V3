@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from jarvis.document_runtime.isolated_workspace import approved_directory
-from jarvis.document_runtime.package_verification import _stage_verified_package
+from jarvis.document_runtime.package_verification import GUEST_SHA256, _stage_verified_package
 from jarvis.document_runtime.wasm_preview_session import DOCX_WASM_SHA256
 
 HERE = Path(__file__).resolve().parent
@@ -171,7 +171,6 @@ def prepare_bundle(base, wheelhouse, ocr, word, repo, revision, destination):
 
 def prepare_installed_bundle(guest, xlsx_release, destination, *, office_wasm=None):
     """Package the verified compiled engines and guest worker; host code is installed with Jarvis."""
-    from jarvis.installed_documents import GUEST_SHA256
     from jarvis.document_runtime.prepare_wasm_readers import ASSETS, _verified_members
 
     guest = approved_directory(Path(guest).absolute())

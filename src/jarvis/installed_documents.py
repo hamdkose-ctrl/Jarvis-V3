@@ -6,7 +6,8 @@ from stat import S_ISDIR, S_ISREG
 import sys
 from tempfile import TemporaryDirectory
 
-GUEST_SHA256 = "3b46335bd925b9e670b4a951152fe5cce02b713d49e94e51fd740778748be95c"
+from .document_runtime.package_verification import GUEST_SHA256
+
 SELECTED_XLSX_SHA256 = "e0ba69748ce97ff694ef6053ecdc26b8e9bae20a944176a15526dc6f5c3558dc"
 
 def _plain(path, predicate):
