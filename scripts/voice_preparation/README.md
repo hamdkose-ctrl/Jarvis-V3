@@ -59,8 +59,8 @@ Kaynak kontrolü: SEDA'nın gerçek API'sinde PTT release ile `end_utterance()` 
 
 ```powershell
 $env:PYTHONPATH = 'C:\path\to\Jarvis-V3\src'
-python check_request_boundary.py
-python -m unittest discover -v
+python C:/path/to/Jarvis-V3/tests/voice_runtime/check_request_boundary.py
+python -m unittest discover -s C:/path/to/Jarvis-V3/tests -p "test_voice_preparation.py" -v
 ```
 
 Kanıt: Linux, CPython 3.13.5, Tk 8.6, sanal X ekranında `xvfb-run -a python -m unittest discover -v`: 29/29 PASS (önceki 19, yeni 6 görünüm sınır testi + 4 gerçek Tk widget testi); fiziksel Windows UI kabulü değil. Ayrıca gerçek main `request.py` blob `3e40c350ea735dea8747ce74537a1e47e37a19bf` kaynak içeriği ayrı geçici ortamda git hash-object ile birebir doğrulandı, `PYTHONPATH` ile `python check_request_boundary.py`: 3/3 PASS. Bu yalnız Request paritesi; Brain/Core/Worker uçtan uca paritesi, fiziksel ses, model, persona kabulü, Windows CI ve merge yapılmadı. 07 kapanmış değildir. Sonraki kesin adım: 06 gerçek kabulü ve merge başını doğrula, tek ortak session girişini mevcut koddan çıkar/yeniden kullan, gerçek mikrofon ve STT adaylarını izole Windows ortamında karşılaştır, sonra 07.1–07.5 sırasıyla üretime bağla. Bu hazırlık ayrı roadmap veya üretim PR'ı değildir.

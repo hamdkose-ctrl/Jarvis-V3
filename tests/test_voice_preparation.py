@@ -10,6 +10,7 @@ import unittest
 
 
 def load_tests(loader, tests, pattern):
+    test_dir = Path(__file__).resolve().parent / "voice_runtime"
     candidate_dir = str(Path(__file__).resolve().parents[1] / "scripts" / "voice_preparation")
     names = (
         "test_voice_contract_candidate",
@@ -19,13 +20,14 @@ def load_tests(loader, tests, pattern):
         "check_request_boundary",
     )
     suite = unittest.TestSuite()
-    sys.path.insert(0, candidate_dir)
+    sys.path[:0] = [str(test_dir), candidate_dir]
     try:
         for name in names:
             module = importlib.import_module(name)
-            if Path(module.__file__).resolve().parent != Path(candidate_dir).resolve():
+            if Path(module.__file__).resolve().parent != test_dir:
                 raise ImportError("wrong voice preparation test source")
             suite.addTests(loader.loadTestsFromModule(module))
     finally:
+        sys.path.remove(str(test_dir))
         sys.path.remove(candidate_dir)
     return suite

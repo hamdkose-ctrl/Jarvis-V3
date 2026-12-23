@@ -15,7 +15,9 @@ $python = (py -3.14 scripts/document_preparation/prepare_windows_codec.py | Sele
 if ($LASTEXITCODE -ne 0 -or -not $python) { throw "candidate dependency setup failed" }
 $oldPythonPath = $env:PYTHONPATH
 try {
-  $env:PYTHONPATH = (Resolve-Path src).Path
+  $env:PYTHONPATH = "$PWD/src;$PWD/scripts/document_preparation"
+  & $python -m unittest discover -s tests/document_runtime -p "test_*.py" -v
+  if ($LASTEXITCODE -ne 0) { throw "product document tests failed" }
   & $python -m unittest discover -s scripts/document_preparation -p "test_*.py" -v
   if ($LASTEXITCODE -ne 0) { throw "candidate tests failed" }
 } finally {
