@@ -27,6 +27,8 @@
 
 **Bağımsız denetim, `669f900`:** PC’de zaten kurulu CPython 3.14.11 x64 ve uv 0.13.13 ile çevrimdışı resmî Windows doğrulayıcısı 8/8 adımda geçti; 675 genel test başarılı, 1 beklenen atlama. Aynı sürümde 61 ses ve 7 ses istek sınırı testi de geçti. Bu, yukarıdaki 3.14.7 koşusundan ayrı kanıttır. Denetim eski `on_problem` geri bildiriminin tek çağıranının silindiğini saptadı; bu düzeltmede kullanılmayan parametre ve koşul çıkarıldı. Başka aktif belge yolu bulunmadı. Ana dal tabanına göre 97 dosya silindi; tam liste için `git diff --name-status --diff-filter=D 022b337 1026e08`. Core, Scheduler, Memory, WindowsDevice ve ekran OCR koduna dokunulmadı. Brain’de yalnız önceki açık onayla eski ek talimatı çıkarıldı. Dosya kimliği, yetki kontrolü, üzerine yazmayan metin yeniden adlandırma ve Hesap Makinesi → Not Defteri’nin salt okunur yeniden kontrolü korunuyor. Yerel geçmiş ve kullanıcı verileri silinmedi. PR ve birleştirme yok.
 
+**Son doğrulama, `aa14ef2`:** CPython 3.14.11 x64 ve uv 0.13.13 ile çevrimdışı resmî Windows doğrulayıcısı 8/8 adımda geçti (46,6 sn): 675 başarılı, 1 beklenen atlama, 0 hata. Aynı Python ile 61 ek ses testi ve 7 ses istek sınırı testi geçti. Ölü kod ve kapsam karşılaştırması yalnız onaylı parametre ve koşulun silindiğini doğruladı; yeni kod veya mükerrer yol yok. Fiziksel ses ve ayrı iş PC kabulü bu turda yapılmadı. Dal yerel; PR, Actions, push ve merge yok.
+
 ## Tarihî kayıt: kaldırma öncesi temizlik
 
 Bu bölüm eski pilotun temizliğini ve o tarihteki kabulü anlatır; inceleme dalında bu işçi artık yoktur. Denetim aralığı `64b9869..8845b8d` (51 commit; `03a17a3` ile başlayan temizlik). Yalnız bu kayıt ve README güncellendi; **ürün kodu, Brain ve dört büyük dosya bu kapanışta değiştirilmedi.**
