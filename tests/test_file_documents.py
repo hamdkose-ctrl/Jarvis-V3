@@ -610,6 +610,29 @@ class FileDocumentTests(unittest.TestCase):
         self.assertNotIn("c.docx", result)
         self.assertNotIn("d.docx", result)
 
+    def test_pdf_text_range_uses_only_requested_pages_and_labels_missing_text(self):
+        from jarvis.file_documents import LocalStructuredPreview
+        source = self.make("range.pdf", b"test source")
+        calls = []
+
+        def selected(raw, first, last):
+            calls.append((raw, first, last))
+            return ("Original late page", None)
+
+        reader = LocalStructuredPreview(lambda *_: self.fail("no preview fallback"),
+                                        pdf_range_read=selected)
+        result = reader.select_pdf_range(source, 199, 200).read()
+        self.assertEqual(calls, [(b"test source", 199, 200)])
+        self.assertIn("Sayfa 199: Original late page", result)
+        self.assertIn("Sayfa 200: [Metin okunamad", result)
+        self.assertNotIn("Sayfa 198", result)
+        with self.assertRaises(FileObservationError):
+            reader.select_summary(source, whole_pdf=True)
+        incomplete = LocalStructuredPreview(lambda *_: (),
+                                            pdf_range_read=lambda *_: ("one",))
+        with self.assertRaisesRegex(FileObservationError, "pdf_text_range_incomplete"):
+            incomplete.select_pdf_range(source, 199, 200).read()
+
     def test_pdf_text_range_preserves_page_content_and_rejects_partial_reads(self):
         from jarvis.file_documents import LocalStructuredPreview
         src = self.make("source.pdf", b"generated")

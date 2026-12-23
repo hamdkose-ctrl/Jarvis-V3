@@ -550,12 +550,18 @@ def isolated_pdf_table(guest, expected_digest, xlsx_module, data, page, table):
 
 def protected_selected_decode(node, assets, *, profile, staging, guest_assets=None):
     """Send only selected reads or a single PDF raster to the pinned worker."""
-    from wasm_preview_session import DOCX_LOCATION, _preview_rows
+    from wasm_preview_session import DOCX_LOCATION, _preview_rows, pdf_range_text
 
     if not profile or staging is None:
         raise DocumentIsolationUnavailable("selected_preview_isolation_required")
 
     def decode(suffix, data, coordinates, location):
+        if suffix == ".pdf" and "text_range" in coordinates:
+            pages = coordinates["text_range"]
+            if (set(coordinates) != {"text_range"} or location is not None
+                    or type(pages) is not tuple or len(pages) != 2):
+                raise FileObservationError("invalid_pdf_text_range")
+            return pdf_range_text(node, assets, data, *pages, profile=profile, approved=staging)
         if suffix in IMAGE_SUFFIXES and "image_pdf" in coordinates:
             from image_pdf_component import convert_verified_image
             from windows_job_probe import JobFailure

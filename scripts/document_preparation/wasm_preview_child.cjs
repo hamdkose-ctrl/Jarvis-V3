@@ -40,7 +40,8 @@ function main([kind, ...selector]) {
   const full = kind === 'pdf-full-ocr';
   const alternatives = kind === 'pdf-alternatives';
   const searching = full || alternatives || kind === 'pdf-search';
-  const indexing = kind === 'pdf-index' && selector.length === 0;
+  const range = kind === 'pdf-index' && selector.length === 2;
+  const indexing = kind === 'pdf-index' && (selector.length === 0 || range);
   const raster = kind === 'pdf-render' || kind === 'pdf-render-full';
   const counting = kind === 'pdf' && selector.length === 1 && selector[0] === 'pages';
   const geometry = kind === 'pdf-geometry' && selector.length === 1;
@@ -68,9 +69,11 @@ function main([kind, ...selector]) {
   let rows;
   const limitations = [];
   if (indexing) {
-    const result = pdf.indexPdfText(boundedRead('pdf.wasm', 8 * 1024 * 1024), document);
+    const result = pdf.indexPdfText(boundedRead('pdf.wasm', 8 * 1024 * 1024), document,
+      range ? selector.map(Number) : undefined);
     rows = result.rows;
-    limitations.push('pdf_index_complete', 'pages:' + result.pageCount);
+    if (range) limitations.push('pdf_text_range');
+    else limitations.push('pdf_index_complete', 'pages:' + result.pageCount);
   } else if (searching && selector.length === 0) {
     const query = boundedRead('query.txt', alternatives ? 2000 : 640);
     const decoded = new TextDecoder('utf-8', {fatal: true}).decode(query);

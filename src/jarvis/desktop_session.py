@@ -351,9 +351,13 @@ class DesktopSession:
         observe = reader.select if path and reader is not None and reader.supports(path) else select_text_preview
         return self._submit_document_read(path, READ_SELECTED_TEXT, observe)
 
+    @staticmethod
+    def _pdf_text_range_available(reader):
+        return any(callable(getattr(reader, name, None)) for name in ("pdf_range_read", "pdf_folder_index"))
+
     def _submit_pdf_text_range(self, path, first, last):
         reader = self._structured_preview
-        if reader is None or reader.pdf_folder_index is None:
+        if self._pdf_text_range_available(reader) is False:
             return False
         return self._submit_document_read(path, READ_SELECTED_TEXT,
                                           lambda chosen: reader.select_pdf_range(chosen, first, last))
@@ -921,7 +925,7 @@ class DesktopSession:
                 pdf_revision_overview=callable(getattr(reader, "pdf_folder_index", None)),
                 summarize_document=(self._submit_document_summary if
                                     any(suffix in (".pdf", ".docx") for suffix in suffixes) else None),
-                read_pdf_text_range=(self._submit_pdf_text_range if callable(getattr(reader, "pdf_folder_index", None))
+                read_pdf_text_range=(self._submit_pdf_text_range if self._pdf_text_range_available(reader)
                                      and ".pdf" in suffixes else None),
                 search_pdf_passages=(self._submit_pdf_passages if callable(getattr(reader, "pdf_folder_index", None))
                                      and ".pdf" in suffixes else None),

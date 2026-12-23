@@ -18,7 +18,7 @@ from jarvis.document_conversion import OFFICE_PDF_MAX_BYTES, PDF_PNG_MAX_BYTES, 
 from jarvis.pdf_raster import PageRaster
 from jarvis.file_documents import (FileObservationError, LocalStructuredPreview, PdfTextMatches as PdfFixtureSearchResult,
                                    SelectedFile, SourceValue, PDF_INDEX_RECEIPT_BYTES, PDF_INDEX_TEXT_BYTES,
-                                   checked_pdf_index_pages, read_selected_bytes)
+                                   checked_pdf_index_pages, checked_pdf_page_range, read_selected_bytes)
 from jarvis.structured_documents import StructuredLimits, _office_preflight
 from jarvis.windows_file_effects import observe_read_candidate
 
@@ -57,7 +57,7 @@ def _verified_module(root, kind):
 
 
 NODE_SHA256 = "f5109dc868ec38703ad8f305e0aceece717cb60d4889873f434017af4e96cccb"
-READER_BUNDLE_SHA256 = "2b9ee672bc8f3b36f9195a0e06e0e1d16a14ad774a1fa7b73c842c94408f5bd8"
+READER_BUNDLE_SHA256 = "b52a30824ad2859f05d9f100bdbc28a97cc6caa257c103c3431b0a5e2d02787d"
 READER_BOOTSTRAP = r"""
 const fs = require('node:fs'), crypto = require('node:crypto'), vm = require('node:vm');
 if (!process.permission || process.permission.has('net')) process.exit(21);
@@ -331,6 +331,21 @@ def pdf_index_rows(node, assets, data, *, appcontainer_profile, approved_root):
         rows, flags = read((), indexing=True)
     parse_pdf_index_result(rows, flags)
     return rows, flags
+
+
+def pdf_range_text(node, assets, data, first, last, *, profile, approved):
+    first, last = checked_pdf_page_range(first, last)
+    if type(data) is not bytes or not 1 <= len(data) <= PDF_SEARCH_INPUT_BUDGET:
+        raise FileObservationError("invalid_preview_input")
+    with _preview_reader(node, assets, "pdf", data, appcontainer_profile=profile,
+                         approved_root=approved) as (read, _, _):
+        rows, flags = read((str(first), str(last)), indexing=True)
+    if (flags != ["pdf_text_range"] or len(rows) != last - first + 1
+            or any(row["location"] != f"page:{i}" or
+                   (row["kind"], bool(row["text"].strip())) not in {("text", True), ("error", False)}
+                   for i, row in enumerate(rows, first))):
+        raise FileObservationError("pdf_text_range_incomplete")
+    return tuple(row["text"] if row["kind"] == "text" else None for row in rows)
 
 
 def pdf_search_query_bytes(query):

@@ -59,6 +59,8 @@ def document_desktop(cli, package, *, expected_digest, editable_pdf=False, offic
 
                 reader = replace(fixture_preview(choose, None, selected_decode=select_decode),
                                  pdf_search=fast, pdf_full_search=full, ocr_index_available=False,
+                                 pdf_range_read=lambda data, first, last: select_decode(
+                                     ".pdf", data, {"text_range": (first, last)}, None),
                                  pdf_raster=partial(selected_pdf_raster, select_decode),
                                  image_pdf=partial(selected_image_pdf, select_decode))
                 def word(data):

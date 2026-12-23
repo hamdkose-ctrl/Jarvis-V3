@@ -7,6 +7,32 @@ from run_document_desktop import document_desktop
 
 
 class DocumentDesktopEntryTests(TestCase):
+    def test_no_sandbox_ranges_do_not_enable_whole_document_tools(self):
+        source = b"PDF fixture"
+        calls = []
+        @contextmanager
+        def reader(*_, **__):
+            def decode(*args):
+                calls.append(args)
+                return ("Late page", None)
+            yield decode
+        desktop = Mock()
+        with (patch("run_document_desktop.isolated_selected_reader", side_effect=reader),
+              patch("run_document_desktop.lazy_sandbox_fixture_preview") as sandbox,
+              patch("jarvis.desktop_session.DesktopSession", return_value=desktop) as create):
+            def run(_):
+                preview = create.call_args.kwargs["structured_preview"]
+                self.assertIsNone(preview.pdf_folder_index)
+                self.assertIsNone(preview.pdf_folder_search)
+                self.assertFalse(preview.ocr_index_available)
+                return preview.pdf_range_read(source, 199, 200)
+            desktop.run.side_effect = run
+            result = document_desktop(None, "C:/package", expected_digest="a" * 64,
+                                      selected_xlsx="C:/package/xlsx.wasm")(Mock(), Mock())
+            sandbox.assert_not_called()
+        self.assertEqual(result, ("Late page", None))
+        self.assertEqual(calls, [(".pdf", source, {"text_range": (199, 200)}, None)])
+
     def test_explicit_runner_owns_the_reader_until_desktop_closes(self):
         events, root, reader = [], Mock(), Mock()
         cli = Path("C:/Windows/System32/wsb.exe")

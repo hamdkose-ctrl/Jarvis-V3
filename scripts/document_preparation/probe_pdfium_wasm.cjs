@@ -248,14 +248,22 @@ function searchPdfText(moduleBytes, input, query, full = false) {
     }, full);
 }
 
-function indexPdfText(moduleBytes, input) {
+function indexPdfText(moduleBytes, input, range) {
     return withPdf(moduleBytes, input, PDF_SEARCH_INPUT_BUDGET, (e, doc, count) => {
         if (count > 200) throw Error('pdf_index_page_budget');
+        const [first, last] = range ?? [1, count];
+        if (range && (!Number.isInteger(first) || !Number.isInteger(last)
+            || first < 1 || last < first || last > count || last - first >= 8))
+            throw Error('invalid_pdf_text_range');
         const rows = [];
         let bytes = 0;
-        for (let page = 1; page <= count; page++) {
+        for (let page = first; page <= last; page++) {
             const text = readPage(e, doc, page, 16384);
-            if (text === null || !text.trim()) throw Error('pdf_index_incomplete');
+            if (text === null || !text.trim()) {
+                if (!range) throw Error('pdf_index_incomplete');
+                rows.push({location:'page:' + page, kind:'error', text:''});
+                continue;
+            }
             // Keep physical lines for evidence; the optional index can flatten them.
             const kept = text.split(/\r\n|[\r\n\u2028\u2029]/u).map(line => line.trim()).join('\n');
             if (/[\p{C}]/u.test(kept.replace(/[\t\n]/g, ''))) throw Error('pdf_index_incomplete');

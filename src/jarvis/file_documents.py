@@ -188,6 +188,7 @@ class LocalStructuredPreview:
     pdf_summary_ocr: Callable[[bytes, str, Callable[[], bool], Callable[[int, int], None]], tuple[str, ...]] | None = None
 
     pdf_page_read: Callable[[bytes, int], str | None] | None = None
+    pdf_range_read: Callable[[bytes, int, int], tuple[str | None, ...]] | None = None
 
     def supports(self, path):
         return Path(path).suffix.casefold() in (".pdf", ".xlsx")
@@ -222,8 +223,11 @@ class LocalStructuredPreview:
         return SelectedStructuredPreview(self._select_source(path), self, whole_pdf=True)
 
     def select_pdf_range(self, path, first, last):
-        selected = self.select_summary(path, whole_pdf=True)
-        return SelectedStructuredPreview(selected.source, self, whole_pdf=True,
+        if self.pdf_range_read is not None and Path(path).suffix.casefold() == ".pdf":
+            source = self._select_source(path)
+        else:
+            source = self.select_summary(path, whole_pdf=True).source
+        return SelectedStructuredPreview(source, self, whole_pdf=True,
                                          page_range=checked_pdf_page_range(first, last))
 
     def select_pdf(self, path, query):
@@ -313,6 +317,22 @@ class SelectedStructuredPreview:
             values = tuple(SourceValue(f"page:{i}", page, "ocr") for i, page in enumerate(pages, 1))
             return DocumentRead(self.source, sha256(raw).hexdigest(), values,
                                 ("selected_pdf_full_ocr", "ocr_estimate_not_verified_transcription"))
+        if self.page_range is not None and self.reader.pdf_range_read is not None:
+            if path.suffix.casefold() != ".pdf":
+                raise FileObservationError("invalid_pdf_text_range")
+            first, last = checked_pdf_page_range(*self.page_range)
+            budget = 2 * 1024 * 1024
+            raw = read_selected_bytes(self.source, byte_budget=budget)
+            pages = self.reader.pdf_range_read(raw, first, last)
+            if (type(pages) is not tuple or len(pages) != last - first + 1
+                    or any(page is not None and (not valid_text_preview(page) or not page.strip())
+                           for page in pages)):
+                raise FileObservationError("pdf_text_range_incomplete")
+            if read_selected_bytes(self.source, byte_budget=budget) != raw:
+                raise FileObservationError("selection_changed")
+            values = tuple(SourceValue(f"page:{i}", page or "", "error" if page is None else "text")
+                           for i, page in enumerate(pages, first))
+            return DocumentRead(self.source, sha256(raw).hexdigest(), values, ("selected_pdf_text_range",))
         if self.whole_pdf:
             if path.suffix.casefold() != ".pdf" or self.reader.pdf_folder_index is None:
                 raise FileObservationError("pdf_text_summary_unavailable")
@@ -349,7 +369,10 @@ class SelectedStructuredPreview:
         values = self.observe().values
         if self.page_range is not None:
             head = f"PDF metin d\u00f6k\u00fcm\u00fc: {display_name(self.source.path.name)} (OCR yok, model yok)"
-            result = "\n\n".join((head, *(f"Sayfa {item.location[5:]}: {item.text}" for item in values)))
+            unavailable = "[Metin okunamad\u0131]"
+            result = "\n\n".join((head, *(f"Sayfa {item.location[5:]}: "
+                                          f"{unavailable if item.kind == 'error' else item.text}"
+                                          for item in values)))
         else:
             result = "\n".join(f"{item.location}: {item.text}" for item in values)
         if not valid_text_preview(result):
