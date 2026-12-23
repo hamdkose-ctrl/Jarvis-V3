@@ -50,7 +50,7 @@ class ReadyBundleTests(TestCase):
         entries["src/jarvis/brain.py"] = b"host only"
         selected = _guest_source_archive_entries(entries)
         self.assertEqual(set(selected), set(GUEST_SOURCE_FILES))
-        self.assertIn(prefix + "workbook_worker.py", selected)
+        self.assertIn("src/jarvis/document_runtime/workbook_worker.py", selected)
         self.assertIn("src/jarvis/document_runtime/sandbox_ocr_package.py", selected)
         self.assertIn("src/jarvis/structured_documents.py", selected)
         del entries["src/jarvis/document_runtime/wasm_preview_child.cjs"]

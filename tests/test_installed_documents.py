@@ -60,7 +60,7 @@ class InstalledDocumentsTests(TestCase):
         with TemporaryDirectory() as scratch:
             root = Path(scratch).resolve()
             source = root / "prepared"
-            member = "source/scripts/document_preparation/workbook_worker.py"
+            member = "source/src/jarvis/document_runtime/workbook_worker.py"
             payload = source / "guest" / member
             payload.parent.mkdir(parents=True)
             good = b"good"
