@@ -28,11 +28,12 @@ from .research_sources import render_sources
 from .youtube import canonical_video_url
 from .paths import ProfilePaths, development_profile
 from .memory import HistoryTurn, Memory
-from .brain import BrainContractError, decide as brain_decide, recall_allowed, task_preview
+from .brain import BrainContractError, decide as brain_decide, task_preview
 from .datapolicy import contains_secret
-from .context import MAX_HISTORY, build_context, with_recall
+from .context import with_recall
+from .text_session_context import background_history, pending_deliveries, prepare_turn_context
 from .document_session import (
-    attached_text_context, present_attached_text, present_csv_save, present_document_export, present_document_transfer, present_selected_document,
+    present_attached_text, present_csv_save, present_document_export, present_document_transfer, present_selected_document,
     present_file_move, present_document_draft,
 )
 from .capability import EffectKind, ValueKind
@@ -285,18 +286,6 @@ def run_local_control(profile, started, proposal):
     return 0 if receipt else 1
 
 
-def background_history(core, conversation_id, history):
-    """Read-only projection: Core still owns execution, results and delivery."""
-    turns = {turn.request.request_id: turn for turn in history}
-    results = {}
-    for state in core.presented_plan_results(conversation_id, turns):
-        request_id = state.last_request_id or state.original_request_id
-        message = describe_resolution(GoalResolution(state=state))
-        if not (turns[request_id].reply or "").startswith(message):
-            results.setdefault(request_id, []).append(message)
-    return {request_id: tuple(messages) for request_id, messages in results.items()}
-
-
 def desktop_history(history, pending_results, delivered=None):
     # A foreground reply may be in Memory before the first render. Let the
     # pending Core delivery recheck its output and own that one display.
@@ -494,19 +483,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
             replace(item, adapter=item.adapter.with_admission(plans.acquire_model_load))
             if isinstance(item.adapter, LlamaCppAdapter) else item for item in hub.bindings))
     on_working = None if desktop is None else desktop.working
-    pending = goal_core.pending_results(conversation_id)
-    # Core keeps its goal and receipt, but forgotten turns cannot receive a plan result.
-    if conversation_id is None:
-        visible_pending = tuple(state for state in pending if
-                                desktop is None and state.task_shape is TaskShape.DIRECT)
-    else:
-        surviving_requests = memory.existing_turn_ids(conversation_id, tuple(
-            state.last_request_id or state.original_request_id for state in pending
-            if state.task_shape is not TaskShape.DIRECT))
-        visible_pending = tuple(state for state in pending if state.task_shape is TaskShape.DIRECT
-                                or (state.last_request_id or state.original_request_id) in surviving_requests)
-    pending_results = tuple((state, goal_core.delivery(state, workers=registered_workers))
-                            for state in visible_pending)
+    pending_results = pending_deliveries(goal_core, memory, conversation_id, registered_workers,
+                                         connected_desktop=desktop is not None)
     if desktop is not None:
         history = () if conversation_id is None else memory.history(conversation_id)
         delivered = background_history(goal_core, conversation_id, history) if history else {}
@@ -723,48 +701,10 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         publish_direct(log, request, proposal, catalog, request_origin, received)
                     continue
                 recorded = None
-                cards, more, questions, goal_store_failed = (), False, (), False
-                goal_observation = None
-                if route is not None and not attached:
-                    try:
-                        # Reconcile a committed Core answer before the model sees the old question.
-                        pending = memory.open_question(conversation_id)
-                        while pending is not None:
-                            committed = goal_core.committed_source_answer(
-                                conversation_id, pending.request_id, request, origin=request_origin)
-                            if committed is None:
-                                break
-                            memory.answer_question(conversation_id, pending.request_id,
-                                                   answered_by=committed.source_answered_by)
-                            pending = memory.open_question(conversation_id)
-                        goal_observation = goal_core.observe(conversation_id, request, origin=request_origin)
-                        cards, more, questions = (goal_observation.cards, goal_observation.more,
-                                                  goal_observation.questions)
-                    except GoalStorageError:
-                        cards, more, questions = (), False, ()
-                        goal_store_failed = True
-                # GoalCore already checked this request's owner, profile and conversation.
-                # Observe only its returned versioned cards/questions before Context checks them.
-                goal_origin = replace(request_origin, available_references=tuple(dict.fromkeys(
-                    request_origin.available_references + tuple(item.reference for item in cards + questions))))
-                # Memory supplies one atomic snapshot of the observed conversation sources.
-                if attached:
-                    context = attached_text_context(conversation_id, request)
-                else:
-                    context = build_context(memory, conversation_id, request, origin=goal_origin,
-                                            history_limit=MAX_HISTORY, observe_outputs=True,
-                                            goal_cards=cards, goal_questions=questions, more_goal_cards=more)
-                if not attached and recall_allowed(route, allow_remote_recall, allow_alternative) and not goal_store_failed:
-                    try:
-                        delivered = background_history(goal_core, conversation_id, context.history[-MAX_HISTORY:])
-                    except GoalStorageError:
-                        delivered = {}
-                    results = tuple((source_id, message) for source_id, items in delivered.items()
-                                    for message in items if not contains_secret(message))[-MAX_HISTORY:]
-                    context = replace(context, background_results=results)
+                context, goal_origin, goal_store_failed, goal_observation = prepare_turn_context(
+                    memory, goal_core, conversation_id, request, request_origin, route=route, attached=attached,
+                    allow_remote_recall=allow_remote_recall, allow_alternative=allow_alternative)
                 request = context.request
-                goal_origin = replace(goal_origin, available_references=tuple(dict.fromkeys(
-                    goal_origin.available_references + context.available_references)))
                 # Windows writes remain on the local text surface for this release.
                 local_text = request.source is RequestSource.TEXT and (interactive or desktop is not None)
                 ingress = Instruction(request, local_direct=True) if local_text else None
