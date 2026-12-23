@@ -12,6 +12,8 @@
 
 ## Aktif kart — 15 Dosya ve belge uzmanı (23 Aralık 2026, ana dal pilotu)
 
+- **23 Aralik, temizlik sirasi 2/4 (inceleme; merge bekliyor):** Windows Sandbox calistiricisi, eski paketlere donus, ikinci PDF baglantisi, kalici OCR arama kaydi ve OCR ozeti kaldirildi. Korumali tek AppContainer/WASM okuyucusu, dosya kimligi ve paket dogrulamasi korundu. Eski profil dosyalari silinmedi. Is PC kabul ayri; konu girmeden genel ozet ayri acik is. PR ve Actions yok. 3/4 ve 4/4 yapilmadi.
+
 - **23 Aralik, temizlik sirasi 1/4:** Metinli PDF'nin tamamindan kaynak ve sayfa gosteren ozet ile secili PDF aday aramasina mevcut korumali okuyucuyu bagla. Taranmis PDF OCR ozeti istenmiyor; OCR aramasi korunur. Ev PC menusu ve kaynak denetimi. Siradaki onaya bagli adimlar: 2) Sandbox yolu/eski paket/ikinci baglanti; 3) urun kodunu src'ye tasima, ZIP'ten kod calistirmayi bitirme (guvenlik korunur); 4) deneysel ayarlar. Kullanici inceleme dalina ve ana dala almayi onayladi. PR ve Actions yok.
 - **1/4 yerel kanit:** Ev PC'de Sandbox acmadan normal menude 200 metin sayfasi okundu; odakli kaynakli alinti ve PDF aday aramasi sayfa 200 metnini gosterdi. Ayri acik is: Konu yazmadan genel PDF ozeti. Yerel model bu denemede dogrulanabilir alinti vermedi; genel ozet kabul edilmedi. 128 odakli test gecti. Taranmis PDF OCR ozeti ve kalici OCR indeksi kapsam disi; normal OCR taramasi duruyor. Kaldirma baslamadi.
 - **23 Aralik, yerel tasima 3/3:** Mevcut PDF surum karsilastirmasina ayni korumali metin okuyucusunu bagla. Odakli karsilastirma ve odaksiz metin farki ayni raporu kullanir; eksik metinde tam karsilastirma iddiasi yok. Yerel test: 200 sayfali iki yapay surumde son sayfa farki ve eksik metin. Ayni inceleme dalina; PR, Actions ve merge yok.

@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 # The profile cannot substitute the pinned offline bridge or guest.
-BRIDGE_SHA256 = "140c60caa0dc717722ff7bec389331621f8f9bc734b94ae1b0f7deec31aab4e7"
+BRIDGE_SHA256 = "4a37a508cabfb72b31623e00815bdeea0a73918f5f2887ea898a820c6e890fc5"
 GUEST_SHA256 = "65c2a05b66b44ae7bbceb762ae8834049ea6476417ba7dca350ebb681f542ea3"
 SELECTED_XLSX_SHA256 = "e0ba69748ce97ff694ef6053ecdc26b8e9bae20a944176a15526dc6f5c3558dc"
 BRIDGE_FILES = (

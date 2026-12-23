@@ -81,6 +81,7 @@ def isolated_selected_reader(guest, *, xlsx_module=None):
 _WRITE_PDF_TABLE = """
 import json
 from pathlib import Path
+import sys
 
 source = Path(sys.argv[1])
 sys.path[:0] = [str(source / "src"), str(source / "scripts/document_preparation")]
