@@ -112,3 +112,25 @@ class ReadyBundleTests(TestCase):
                 with self.assertRaises(FileObservationError):
                     build(rejected, office_wasm=engine)
                 self.assertFalse(rejected.exists())
+
+
+    def test_source_archive_is_byte_identical_with_windows_autocrlf_enabled(self):
+        from subprocess import check_output, run
+        from prepare_document_bundle import _source_files
+
+        with TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve()
+            run(["git", "init", "-q"], cwd=repo, check=True)
+            run(["git", "config", "core.autocrlf", "true"], cwd=repo, check=True)
+            name = "scripts/document_preparation/engine.py"
+            (repo / name).parent.mkdir(parents=True)
+            (repo / "src").mkdir()
+            (repo / "src/placeholder.py").write_bytes(b"x = 1\n")
+            (repo / name).write_bytes(b"line = 1\n")
+            run(["git", "add", "--", "src", "scripts"], cwd=repo, check=True, capture_output=True)
+            run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                 "-c", "commit.gpgSign=false", "commit", "-qm", "Test source"],
+                cwd=repo, check=True, capture_output=True)
+            rev = check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+            blob = check_output(["git", "show", rev + ":" + name], cwd=repo)
+            self.assertEqual(_source_files(repo, rev)[name], blob)

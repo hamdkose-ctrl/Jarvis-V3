@@ -82,7 +82,9 @@ def _write_source(stream, entries):
 def _source_files(repo, revision):
     if not re.fullmatch(r"[a-f0-9]{40}", revision):
         raise ValueError("full_source_revision_required")
-    result = subprocess.run(["git", "archive", "--format=zip", revision, "src", "scripts/document_preparation"],
+    # Component pins refer to the committed bytes, not to Windows checkout line endings.
+    result = subprocess.run(["git", "-c", "core.autocrlf=false", "-c", "core.eol=lf",
+                             "archive", "--format=zip", revision, "src", "scripts/document_preparation"],
                             cwd=repo, capture_output=True, check=True)
     with ZipFile(BytesIO(result.stdout)) as source:
         return {item.filename: source.read(item) for item in source.infolist()
