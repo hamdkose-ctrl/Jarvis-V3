@@ -361,6 +361,7 @@ class ConversationView:
                  folder_pdf_index=True,
                  draft_text_query=None,
                  csv_combine=None, workbook_compare=None, compare_revisions=None, pdf_revision_overview=False,
+                 pdf_summary_ocr=True,
                  select_document_export=None, save_document_export=None, search_workbooks=None, draft_workbook_search=None):
         import tkinter as tk
         from tkinter import ttk
@@ -498,12 +499,13 @@ class ConversationView:
                                 ttk.Label(frame, wraplength=360,
                                           text="En fazla 200 sayfa ve 2 MiB. OCR yap\u0131lmaz. "
                                                "Tek sayfa se\u00e7mek i\u00e7in i\u015fareti kald\u0131r.").pack(anchor="w")
-                                ttk.Checkbutton(frame, text="Taranm\u0131\u015f PDF: yerel OCR ile odakl\u0131 \u00f6zet",
-                                                variable=dialog.scan,
-                                                command=lambda: dialog.whole.set(False) if dialog.scan.get() else None).pack(anchor="w")
-                                ttk.Label(frame, wraplength=360,
-                                          text="OCR i\u00e7in odak gerekli. En fazla 200 sayfa ve 16 MiB. "
-                                               "Tarama birka\u00e7 dakika s\u00fcrebilir.").pack(anchor="w")
+                                if pdf_summary_ocr:
+                                    ttk.Checkbutton(frame, text="Taranm\u0131\u015f PDF: yerel OCR ile odakl\u0131 \u00f6zet",
+                                                    variable=dialog.scan,
+                                                    command=lambda: dialog.whole.set(False) if dialog.scan.get() else None).pack(anchor="w")
+                                    ttk.Label(frame, wraplength=360,
+                                              text="OCR i\u00e7in odak gerekli. En fazla 200 sayfa ve 16 MiB. "
+                                                   "Tarama birka\u00e7 dakika s\u00fcrebilir.").pack(anchor="w")
                             ttk.Label(frame, text="Odak ifadesi (iste\u011fe ba\u011fl\u0131)").pack(anchor="w")
                             if draft:
                                 ttk.Label(frame, wraplength=360,

@@ -365,6 +365,9 @@ class DesktopSession:
         return self._submit_document_read(path, READ_SELECTED_TEXT,
                                           lambda chosen: reader.select_pdf_range(chosen, first, last))
 
+    def _complete_pdf_lines(self):
+        return self._folder_pdf_lines or getattr(self._structured_preview, "pdf_folder_index", None)
+
     def _submit_document_summary(self, path, *, focus="", whole_pdf=False, scan_pdf=False):
         reader = self._structured_preview
         if type(focus) is not str or len(focus) > 500 or (focus and not focus.isprintable()):
@@ -379,6 +382,8 @@ class DesktopSession:
                 return False
             return self._submit_pdf_scan(path, lambda chosen, stop, progress: SelectedSummaryPreview(
                 reader.select_summary(chosen, ocr_focus=focus, cancelled=stop, progress=progress), focus.strip()))
+        if whole_pdf and self._folder_pdf_lines is not None:
+            reader = replace(reader, pdf_folder_index=self._complete_pdf_lines())
         return self._submit_document_read(path, READ_SELECTED_TEXT,
                                           lambda chosen: SelectedSummaryPreview(
                                               reader.select_summary(chosen, whole_pdf=whole_pdf), focus.strip()))
@@ -387,7 +392,7 @@ class DesktopSession:
         reader = self._structured_preview
         if reader is not None and self._folder_pdf_search is not None:
             reader = replace(reader, pdf_folder_search=self._folder_pdf_search,
-                             pdf_folder_index=self._folder_pdf_lines)
+                             pdf_folder_index=self._complete_pdf_lines())
         return self._submit_document_read((old, new), READ_SELECTED_TEXT,
                                           lambda paths: select_revision_comparison(paths, focus, reader=reader))
 
@@ -398,7 +403,7 @@ class DesktopSession:
         return self._submit_document_read(path, READ_SELECTED_TEXT, lambda chosen: reader.select_pdf(chosen, query))
 
     def _submit_pdf_passages(self, path, phrases, *, required=()):
-        read_pages = getattr(self._structured_preview, "pdf_folder_index", None)
+        read_pages = self._complete_pdf_lines()
         if not callable(read_pages):
             return False
         return self._submit_document_read(path, READ_SELECTED_TEXT, lambda chosen: select_pdf_passage_search(
@@ -923,7 +928,7 @@ class DesktopSession:
             reader = self._structured_preview
             suffixes = tuple(suffix for suffix in ('.pdf', '.docx', '.xlsx')
                              if reader is not None and reader.supports('fixture' + suffix))
-            pdf_revision_overview = callable(self._folder_pdf_lines or getattr(reader, "pdf_folder_index", None))
+            complete_pdf = callable(self._complete_pdf_lines())
             self.view = ConversationView(
                 self.root, profile_id=self._text_origin.profile_id, session_id=self._text_origin.session_id,
                 submit=self._submit, control=self._control, return_to_notepad=self._return_to_notepad,
@@ -937,14 +942,15 @@ class DesktopSession:
                 pdf_table_export=self._pdf_table_converter is not None,
                 pdf_docx_export=self._pdf_docx_converter is not None,
                 compare_revisions=(self._submit_revision_comparison if
-                                   ".docx" in suffixes or pdf_revision_overview or
+                                   ".docx" in suffixes or complete_pdf or
                                    callable(self._folder_pdf_search or getattr(reader, "pdf_folder_search", None)) else None),
-                pdf_revision_overview=pdf_revision_overview,
+                pdf_revision_overview=complete_pdf,
                 summarize_document=(self._submit_document_summary if
                                     any(suffix in (".pdf", ".docx") for suffix in suffixes) else None),
                 read_pdf_text_range=(self._submit_pdf_text_range if self._pdf_text_range_available(reader)
                                      and ".pdf" in suffixes else None),
-                search_pdf_passages=(self._submit_pdf_passages if callable(getattr(reader, "pdf_folder_index", None))
+                pdf_summary_ocr=callable(getattr(reader, "pdf_summary_ocr", None)),
+                search_pdf_passages=(self._submit_pdf_passages if complete_pdf
                                      and ".pdf" in suffixes else None),
                 search_selected_pdf=(self._submit_pdf_search if reader is not None and reader.pdf_search is not None
                                      and '.pdf' in suffixes else None),

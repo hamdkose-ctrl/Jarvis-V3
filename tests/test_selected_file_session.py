@@ -22,6 +22,23 @@ from jarvis.paths import ProfilePaths
 
 class SelectedFileSessionTests(unittest.TestCase):
 
+    def test_whole_pdf_summary_and_passages_share_existing_lightweight_reader(self):
+        from jarvis.file_documents import LocalStructuredPreview
+
+        lines = Mock(return_value=("first section", "Keep a 15 cm overlap."))
+        reader = LocalStructuredPreview(Mock())
+        desktop = DesktopSession(Mock(), structured_preview=reader, folder_pdf_lines=lines)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory).resolve() / "sample.pdf"
+            path.write_bytes(b"GENERATED")
+            with patch.object(desktop, "_submit_document_read", side_effect=lambda path, _, select: select(path)):
+                summary = desktop._submit_document_summary(path, focus="overlap", whole_pdf=True)
+                passage = desktop._submit_pdf_passages(path, ("15 cm overlap",))
+            self.assertEqual([v.location for v in summary.selection.observe().values], ["page:1", "page:2"])
+            self.assertIn("Sayfa 2: Keep a 15 cm overlap.", passage.read())
+        self.assertEqual(lines.call_count, 2)
+        reader.decode.assert_not_called()
+
     def test_pdf_revision_uses_existing_lightweight_reader_without_enabling_other_tools(self):
         from jarvis.file_documents import LocalStructuredPreview, PdfTextMatches, SourceValue
 
