@@ -550,12 +550,26 @@ def isolated_pdf_table(guest, expected_digest, xlsx_module, data, page, table):
 
 def protected_selected_decode(node, assets, *, profile, staging, guest_assets=None):
     """Send only selected reads or a single PDF raster to the pinned worker."""
-    from wasm_preview_session import DOCX_LOCATION, _preview_rows, pdf_range_text
+    from wasm_preview_session import (DOCX_LOCATION, _preview_rows, parse_pdf_alternatives_result,
+                                      parse_pdf_index_result, parse_pdf_search_result, pdf_index_rows,
+                                      pdf_range_text, pdf_search_alternatives_rows, pdf_search_rows)
 
     if not profile or staging is None:
         raise DocumentIsolationUnavailable("selected_preview_isolation_required")
 
     def decode(suffix, data, coordinates, location):
+        if suffix == ".pdf" and ("query" in coordinates or "pdf_index" in coordinates):
+            reader = dict(appcontainer_profile=profile, approved_root=staging)
+            if location is None and coordinates == {"pdf_index": True} and coordinates["pdf_index"] is True:
+                return parse_pdf_index_result(*pdf_index_rows(node, assets, data, **reader))
+            if location is not None or set(coordinates) != {"query", "native_only"} or coordinates["native_only"] is not True:
+                raise FileObservationError("invalid_pdf_folder_request")
+            query = coordinates["query"]
+            if isinstance(query, tuple):
+                rows, flags = pdf_search_alternatives_rows(node, assets, data, query, **reader)
+                return parse_pdf_alternatives_result(rows, flags, query)
+            rows, flags = pdf_search_rows(node, assets, data, query, **reader)
+            return parse_pdf_search_result(rows, flags, query)
         if suffix == ".pdf" and "text_range" in coordinates:
             pages = coordinates["text_range"]
             if (set(coordinates) != {"text_range"} or location is not None

@@ -63,6 +63,13 @@ def document_desktop(cli, package, *, expected_digest, editable_pdf=False, offic
                                      ".pdf", data, {"text_range": (first, last)}, None),
                                  pdf_raster=partial(selected_pdf_raster, select_decode),
                                  image_pdf=partial(selected_image_pdf, select_decode))
+
+                def folder_search(data, query):
+                    return select_decode(".pdf", data, {"query": query, "native_only": True}, None)
+
+                def folder_lines(data):
+                    return select_decode(".pdf", data, {"pdf_index": True}, None)
+
                 def word(data):
                     return select_decode(".pdf", data, {"pdf_docx": True}, None)
 
@@ -70,6 +77,7 @@ def document_desktop(cli, package, *, expected_digest, editable_pdf=False, offic
                                             office_wasm_assets, suffix) for suffix in FILTERS}
                           if office_wasm_assets is not None else None)
                 return DesktopSession(root, structured_preview=reader, experimental_exports=True,
+                                      folder_pdf_search=folder_search, folder_pdf_lines=folder_lines,
                                       **({"office_pdf_converters": office} if office is not None else {}),
                                       experimental_pdf_png=True, experimental_image_pdf=True,
                                       workbook_report_decoder=partial(isolated_workbook_cells, package, expected_digest),

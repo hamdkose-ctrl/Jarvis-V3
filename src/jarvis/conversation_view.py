@@ -17,7 +17,7 @@ def inventory_matches(names, query):
     return tuple((index, name) for index, name in enumerate(names) if needle in local_search_key(name))
 
 
-def choose_folder_search_options(parent, *, pdf=False, phrases=(), word=False):
+def choose_folder_search_options(parent, *, pdf=False, phrases=(), word=False, pdf_index=True):
     from tkinter import BooleanVar, StringVar, messagebox, simpledialog, ttk
 
     both_formats = "PDF ve Word"
@@ -99,6 +99,10 @@ def choose_folder_search_options(parent, *, pdf=False, phrases=(), word=False):
             options = dict(suffix=suffix, modified_from=start or None, modified_to=end or None)
             mode = self.index.current()
             if mode == 1:
+                if not pdf_index and (suffix == ".pdf" or suffix == DOCUMENT_SEARCH_FORMATS):
+                    messagebox.showwarning("Yerel indeks",
+                                           "Bu PDF araması için Normal arama seç.", parent=self)
+                    return False
                 if suffix not in (*DOCUMENT_SEARCH_FORMATS, DOCUMENT_SEARCH_FORMATS):
                     messagebox.showwarning("Yerel indeks", "İndeksli arama için PDF, DOCX veya ikisini birlikte seç.", parent=self)
                     return False
@@ -354,6 +358,7 @@ class ConversationView:
                  select_rename_file=None, rename_selected_file=None, select_move_file=None,
                  select_move_destination=None, move_selected_file=None, undo_move=None, quarantine_selected_file=None,
                  watch_selected_folder=None, csv_compare=None, search_folder_content=None, folder_pdf_search=False, folder_word_search=False,
+                 folder_pdf_index=True,
                  draft_text_query=None,
                  csv_combine=None, workbook_compare=None, compare_revisions=None, pdf_revision_overview=False,
                  select_document_export=None, save_document_export=None, search_workbooks=None, draft_workbook_search=None):
@@ -979,7 +984,8 @@ class ConversationView:
                 if not path:
                     return
                 options = choose_folder_search_options(
-                    self.frame, pdf=folder_pdf_search, phrases=self._text_query_draft, word=folder_word_search)
+                    self.frame, pdf=folder_pdf_search, phrases=self._text_query_draft, word=folder_word_search,
+                    **({"pdf_index": False} if not folder_pdf_index else {}))
                 if options is not None:
                     query, filters = options
                     if search_folder_content(path, query, **filters):

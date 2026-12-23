@@ -119,9 +119,12 @@ class DesktopTargetControl:
 class DesktopSession:
     def __init__(self, root, *, structured_preview: LocalStructuredPreview | None = None,
                  workbook_report_decoder=None, experimental_exports=False, experimental_pdf_png=False,
-                 experimental_image_pdf=False, office_pdf_converters=None, pdf_table_converter=None, pdf_docx_converter=None):
+                 experimental_image_pdf=False, office_pdf_converters=None, pdf_table_converter=None, pdf_docx_converter=None,
+                 folder_pdf_search=None, folder_pdf_lines=None):
         self.root = root
         self._structured_preview = structured_preview
+        self._folder_pdf_search = folder_pdf_search
+        self._folder_pdf_lines = folder_pdf_lines
         self._experimental_exports = experimental_exports is True
         self._document_export_enabled = self._experimental_exports or csv_workbook_available()
         self._workbook_report_decoder = workbook_report_decoder
@@ -444,12 +447,17 @@ class DesktopSession:
     def _submit_folder_search(self, path, query, *, suffix=None, modified_from=None, modified_to=None,
                               alternative_phrases=(), index_mode=None, required_phrase=""):
         def select(chosen):
+            if (self._folder_pdf_search is not None and index_mode == "use"
+                    and (suffix == ".pdf" or isinstance(suffix, tuple) and ".pdf" in suffix)):
+                raise FileObservationError("folder_pdf_index_unavailable")
             return select_folder_search(chosen, query, suffix=suffix,
                                         modified_from=modified_from, modified_to=modified_to,
-                                        pdf_search=getattr(self._structured_preview, "pdf_folder_search", None),
+                                        pdf_search=self._folder_pdf_search or
+                                        getattr(self._structured_preview, "pdf_folder_search", None),
                                         alternative_phrases=alternative_phrases, required_phrase=required_phrase,
                                         word_reader=self._structured_preview, index_mode=index_mode,
-                                        pdf_index_read=getattr(self._structured_preview, "pdf_folder_index", None))
+                                        pdf_index_read=self._folder_pdf_lines or
+                                        getattr(self._structured_preview, "pdf_folder_index", None))
 
         if not self._submit_document_read(path, SEARCH_FOLDER_CONTENT, select):
             return False
@@ -481,8 +489,13 @@ class DesktopSession:
         if not selection.preview_available:
             return False
         if isinstance(selection.match, PdfMatch):
+            reader = self._structured_preview
+            page_read = getattr(reader, "pdf_page_read", None)
+            if self._folder_pdf_search is not None:
+                def page_read(data, page):
+                    return reader.pdf_range_read(data, page, page)[0]
             selection = replace(selection,
-                                pdf_page_read=getattr(self._structured_preview, "pdf_page_read", None),
+                                pdf_page_read=page_read,
                                 pdf_page_index=getattr(self._structured_preview, "pdf_folder_index", None))
         return self._submit_control(READ_SELECTED_TEXT, lambda request: DesktopDocumentRead(request, selection))
 
@@ -953,7 +966,8 @@ class DesktopSession:
                 undo_move=self._undo_selected_move, quarantine_selected_file=self._submit_selected_quarantine,
                 watch_selected_folder=self._submit_folder_watch,
                 search_folder_content=self._submit_folder_search,
-                folder_pdf_search=callable(getattr(reader, "pdf_folder_search", None)),
+                folder_pdf_search=callable(self._folder_pdf_search or getattr(reader, "pdf_folder_search", None)),
+                **({"folder_pdf_index": False} if self._folder_pdf_search is not None else {}),
                 folder_word_search=".docx" in suffixes,
                 draft_text_query=(self._submit_text_query_draft
                                  if (".docx" in suffixes or callable(getattr(reader, "pdf_folder_search", None)))
