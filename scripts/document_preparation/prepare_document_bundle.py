@@ -24,7 +24,7 @@ GUEST_SOURCE_FILES = (
         "file_changes", "file_documents", "image_pdf", "ocr_evidence", "pdf_raster",
         "structured_documents", "windows_file_effects", "windows_file_notification", "workbook_conversion",
     )),
-    "scripts/document_preparation/probe_codec.py",
+    "scripts/document_preparation/workbook_worker.py",
     *(f"src/jarvis/document_runtime/{name}" for name in (
         "__init__.py", "codec_protocol.py", "image_pdf_component.py", "office_pdf_component.py",
         "pdf_editable_docx_codec.py", "pdf_fixture_search_ocr.py", "prepare_wasm_readers.py",

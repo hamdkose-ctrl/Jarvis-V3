@@ -48,7 +48,7 @@ def _stage_verified_package(package, staged, expected_digest, *, builder_base=Fa
     except OSError as exc:
         raise FileObservationError("sandbox_fixture_package_unavailable") from exc
     snapshot = json.dumps(sorted(rows), separators=(",", ":")).encode("ascii")
-    workbook_entry = "source.zip" if builder_base else "source/scripts/document_preparation/probe_codec.py"
+    workbook_entry = "source.zip" if builder_base else "source/scripts/document_preparation/workbook_worker.py"
     if (not any(name == workbook_entry for name, _, _ in rows)
             or sha256(snapshot).hexdigest() != expected_digest):
         raise FileObservationError("sandbox_fixture_package_mismatch")

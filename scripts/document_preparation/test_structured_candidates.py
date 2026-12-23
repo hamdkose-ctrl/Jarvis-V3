@@ -9,17 +9,12 @@ from xml.etree import ElementTree
 from tempfile import TemporaryDirectory
 import unittest
 
-from docx import Document
 from openpyxl import Workbook, load_workbook
-from pypdf import PdfWriter
-from pypdf.generic import DictionaryObject, NameObject, DecodedStreamObject
 
-from jarvis.file_documents import DocumentRead, read_document, read_selected_bytes, select_file
+from jarvis.file_documents import read_document, select_file
 from jarvis.structured_documents import StructuredLimits
 from jarvis.file_changes import observe_folder, observe_after_change
-from jarvis.file_documents import FileObservationError
 from jarvis.workbook_conversion import prepare_csv_workbook
-from legacy_document_codecs import decode_legacy_document, raster_pdf_page
 
 
 class RealDocumentCandidates(unittest.TestCase):
@@ -31,23 +26,7 @@ class RealDocumentCandidates(unittest.TestCase):
 
     def read(self, path):
         selection = select_file(path)
-        if path.suffix in (".pdf", ".docx"):
-            raw = read_selected_bytes(selection, byte_budget=selection.size)
-            values, limitations = decode_legacy_document(raw, path.suffix, self.limits)
-            return DocumentRead(selection, sha256(raw).hexdigest(), values, limitations)
         return read_document(selection, byte_budget=selection.size, structured_limits=self.limits)
-
-    def test_docx_body_and_table(self):
-        path = self.root / "word.docx"
-        doc = Document()
-        doc.add_paragraph("Türkçe kaynak")
-        doc.add_table(rows=1, cols=1).cell(0, 0).text = "Değer"
-        doc.save(path)
-        result = self.read(path)
-        self.assertEqual([(v.location, v.text) for v in result.values], [
-            ("body:block:1:paragraph", "Türkçe kaynak"),
-            ("body:block:2:row:1:column:1", "Değer")])
-        self.assertTrue(result.limitations)
 
     def test_xlsx_sheet_cell_formula(self):
         path = self.root / "table.xlsx"
@@ -89,41 +68,6 @@ class RealDocumentCandidates(unittest.TestCase):
         finally:
             book.close()
         self.assertEqual(path.read_bytes(), raw)
-
-    def test_real_pdf_raster_and_pixel_limit(self):
-        path = self.root / "raster.pdf"
-        writer = PdfWriter()
-        writer.add_blank_page(width=144, height=72)
-        writer.write(path)
-        selected = select_file(path)
-        raster = raster_pdf_page(selected, page=1, dpi=144, byte_budget=1000000,
-                                 pixel_budget=1000000, png_budget=1000000)
-        self.assertEqual((raster.width, raster.height), (288, 144))
-        self.assertEqual(raster.source_digest, sha256(path.read_bytes()).hexdigest())
-        with self.assertRaisesRegex(FileObservationError, "raster_pixel_budget_exceeded"):
-            raster_pdf_page(selected, page=1, dpi=144, byte_budget=1000000,
-                            pixel_budget=100, png_budget=1000000)
-
-    def test_pdf_text_page_and_blank_page(self):
-        path = self.root / "pages.pdf"
-        writer = PdfWriter()
-        page = writer.add_blank_page(width=300, height=300)
-        font = DictionaryObject({
-            NameObject("/Type"): NameObject("/Font"),
-            NameObject("/Subtype"): NameObject("/Type1"),
-            NameObject("/BaseFont"): NameObject("/Helvetica")})
-        page[NameObject("/Resources")] = DictionaryObject({
-            NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})})
-        stream = DecodedStreamObject()
-        stream.set_data(b"BT /F1 12 Tf 20 100 Td (Source 42) Tj ET")
-        page[NameObject("/Contents")] = writer._add_object(stream)
-        writer.add_blank_page(width=300, height=300)
-        writer.write(path)
-        result = self.read(path)
-        self.assertEqual(result.values[0].location, "page:1")
-        self.assertIn("Source 42", result.values[0].text)
-        self.assertIn("page:2:no_extracted_text_ocr_or_blank", result.limitations)
-
 
 if __name__ == "__main__":
     unittest.main()

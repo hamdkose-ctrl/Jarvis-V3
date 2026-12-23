@@ -123,7 +123,7 @@ def isolated_workbook_cells(guest, expected_digest, data):
                 out.write(data)
             with (workspace / "request.json").open("x", encoding="utf-8") as out:
                 json.dump(request, out)
-            script = runtime / "verified/source/scripts/document_preparation/probe_codec.py"
+            script = runtime / "verified/source/scripts/document_preparation/workbook_worker.py"
             args = ("-I", "-B", str(script), "--child", str(workspace))
             if run_job(runtime / "verified/py/python.exe", args, cwd=workspace,
                        memory_bytes=512 * 1024 * 1024, timeout_ms=5000,
