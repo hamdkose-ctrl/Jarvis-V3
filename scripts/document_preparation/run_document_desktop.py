@@ -54,8 +54,12 @@ def document_desktop(cli, package, *, expected_digest, editable_pdf=False, offic
                                  pdf_search=fast, pdf_full_search=full, ocr_index_available=False,
                                  pdf_raster=partial(selected_pdf_raster, select_decode),
                                  image_pdf=partial(selected_image_pdf, select_decode))
+                def word(data):
+                    return select_decode(".pdf", data, {"pdf_docx": True}, None)
+
                 return DesktopSession(root, structured_preview=reader, experimental_exports=True,
-                                      experimental_pdf_png=True, experimental_image_pdf=True).run(session)
+                                      experimental_pdf_png=True, experimental_image_pdf=True,
+                                      **({"pdf_docx_converter": word} if editable_pdf is True else {})).run(session)
             reader = stack.enter_context(lazy_sandbox_fixture_preview(
                 cli, package, expected_digest=expected_digest, choose_target=choose,
                 selected_decode=select_decode if selected_xlsx is not None else None,

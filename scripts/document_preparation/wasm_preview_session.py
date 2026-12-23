@@ -281,13 +281,18 @@ def pdf_ocr_rasters(lab, data, *, full=False):
 
 def pdf_export_geometry(lab, data, selected):
     """Collect source-bound glyphs and paths using the existing verified PDF reader."""
+    lab = Path(lab)
+    node, assets = _fixture_runtime(lab / "bin/node.exe", lab / "assets")
+    return verified_pdf_geometry(node, assets, data, selected, profile="Jarvis.Readers.Fixture",
+                                 approved=lab / "approved")
+
+
+def verified_pdf_geometry(node, assets, data, selected, *, profile, approved):
     if (type(data) is not bytes or not 8 <= len(data) <= PDF_SEARCH_INPUT_BUDGET
             or not data.startswith(b"%PDF-") or type(selected) is not int or not 0 <= selected <= PDF_SEARCH_PAGE_LIMIT):
         raise FileObservationError("invalid_pdf_export_input")
-    lab = Path(lab)
-    node, assets = _fixture_runtime(lab / "bin/node.exe", lab / "assets")
-    with _preview_reader(node, assets, "pdf", data, appcontainer_profile="Jarvis.Readers.Fixture",
-                         approved_root=lab / "approved") as (read, _, _):
+    with _preview_reader(node, assets, "pdf", data, appcontainer_profile=profile,
+                         approved_root=approved) as (read, _, _):
         return read((str(selected),), geometry=True)
 
 

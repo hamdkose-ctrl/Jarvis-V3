@@ -16,7 +16,7 @@ from jarvis.file_documents import FileObservationError, read_selected_bytes
 from jarvis.structured_documents import StructuredLimits, _office_preflight
 from jarvis.windows_file_effects import observe_read_candidate
 from probe_staging import staging_directory
-from wasm_preview_session import PDF_SEARCH_PAGE_LIMIT, pdf_export_geometry
+from wasm_preview_session import PDF_SEARCH_PAGE_LIMIT, pdf_export_geometry, verified_pdf_geometry
 from windows_job_probe import run_job
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
@@ -285,18 +285,17 @@ def _verify_word(data, expected):
         raise ValueError("Word readback differs")
 
 
-def _write_word(lab,blocks):
-    library=read_selected_bytes(observe_read_candidate(lab/"assets"/WRITER),byte_budget=WRITER_BYTES)
+def _write_word(node, library_path, blocks, *, profile, approved):
+    library=read_selected_bytes(observe_read_candidate(library_path),byte_budget=WRITER_BYTES)
     if len(library)!=WRITER_BYTES or digest(library)!=WRITER_SHA:
         raise FileObservationError("unverified_word_writer")
-    profile="Jarvis.Readers.Fixture"
-    with staging_directory(profile,lab/"approved") as root:
+    with staging_directory(profile,approved) as root:
         lib,layout,out=(root/name for name in (WRITER,"layout.json","result.docx"))
         lib.write_bytes(library)
         layout.write_text(json.dumps(blocks,ensure_ascii=False),encoding="utf-8")
         args=("--permission",*(f"--allow-fs-read={path}" for path in (lib,layout)),
               f"--allow-fs-write={out}","-e",WORD_WRITER,"--",WRITER_SHA)
-        if run_job(lab/"bin/node.exe",args,cwd=root,memory_bytes=192*1024*1024,timeout_ms=8000,
+        if run_job(node,args,cwd=root,memory_bytes=192*1024*1024,timeout_ms=8000,
                    appcontainer_profile=profile,fresh_environment=True)!=0:
             raise FileObservationError("word_writer_failed")
         payload=read_selected_bytes(observe_read_candidate(out),byte_budget=EXPORT_MAX_BYTES)
@@ -307,13 +306,29 @@ def _write_word(lab,blocks):
 def convert_pdf_export(lab,data,*,table=None):
     selected,index=table if table is not None else (0,0)
     layout=pdf_export_geometry(lab,data,selected)
+    pages = _checked_pages(layout, selected)
+    if selected:
+        return _write_workbook(_table_grid(pages[0],index),selected,index)
+    return _write_word(lab/"bin/node.exe", lab/"assets"/WRITER, _word_blocks(pages),
+                       profile="Jarvis.Readers.Fixture", approved=lab/"approved")
+
+
+def convert_verified_pdf_docx(node, assets, guest_assets, data, *, profile, approved):
+    layout = verified_pdf_geometry(node, assets, data, 0, profile=profile, approved=approved)
+    return _write_word(node, guest_assets / WRITER, _word_blocks(_checked_pages(layout, 0)),
+                       profile=profile, approved=approved)
+
+
+def _checked_pages(layout, selected):
     total,pages=layout["total"],layout["pages"]
     if (type(total) is not int or not max(1,selected)<=total<=(PDF_SEARCH_PAGE_LIMIT if selected else 10)
             or type(pages) is not list
             or [page["page"] for page in pages]!=([selected] if selected else list(range(1,total+1)))):
         raise ValueError("incomplete PDF layout")
-    if selected:
-        return _write_workbook(_table_grid(pages[0],index),selected,index)
+    return pages
+
+
+def _word_blocks(pages):
     blocks=[]
     for page in pages:
         if blocks:
@@ -323,4 +338,4 @@ def convert_pdf_export(lab,data,*,table=None):
                   for k,v in blocks if k!="break")
     if text_size>30_000 or len(blocks)>1024 or sum(k=="table" for k,_ in blocks)>24:
         raise ValueError("Word reconstruction budget")
-    return _write_word(lab,tuple(blocks))
+    return tuple(blocks)

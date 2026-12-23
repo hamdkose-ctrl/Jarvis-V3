@@ -437,14 +437,14 @@ def isolated_selected_reader(guest, *, xlsx_module=None):
         with temporary_reader_scope(lambda target: stage_selected_preview_runtime(guest, target, xlsx_module=xlsx_module)) as scope:
             runtime, workspace, profile = scope
             yield protected_selected_decode(runtime / "node.exe", runtime, profile=profile, staging=workspace,
-                                           image_library=Path(guest) / "assets/jimp-browser.mjs")
+                                           guest_assets=Path(guest) / "assets")
     except FileObservationError:
         raise
     except (OSError, ValueError) as exc:
         raise DocumentIsolationUnavailable("selected_preview_isolation_unavailable") from exc
 
 
-def protected_selected_decode(node, assets, *, profile, staging, image_library=None):
+def protected_selected_decode(node, assets, *, profile, staging, guest_assets=None):
     """Send only selected reads or a single PDF raster to the pinned worker."""
     from wasm_preview_session import DOCX_LOCATION, _preview_rows
 
@@ -457,13 +457,26 @@ def protected_selected_decode(node, assets, *, profile, staging, image_library=N
             from windows_job_probe import JobFailure
 
             if (set(coordinates) != {"image_pdf"} or coordinates["image_pdf"] is not True
-                    or location is not None or image_library is None):
+                    or location is not None or guest_assets is None):
                 raise FileObservationError("invalid_image_pdf_request")
             try:
-                return convert_verified_image(node, assets, image_library, data, suffix,
+                return convert_verified_image(node, assets, guest_assets / "jimp-browser.mjs", data, suffix,
                                               profile=profile, approved=staging)
             except (OSError, ValueError, JobFailure, ProbeProtocolError) as exc:
                 raise FileObservationError("image_pdf_conversion_failed") from exc
+        if suffix == ".pdf" and "pdf_docx" in coordinates:
+            from pdf_editable_docx_codec import convert_verified_pdf_docx
+            from windows_job_probe import JobFailure
+
+            if (set(coordinates) != {"pdf_docx"} or coordinates["pdf_docx"] is not True
+                    or location is not None or guest_assets is None):
+                raise FileObservationError("invalid_pdf_docx_request")
+            try:
+                payload = convert_verified_pdf_docx(node, assets, guest_assets, data,
+                                                     profile=profile, approved=staging)
+                return PdfEditableDocx(digest(data), payload)
+            except (OSError, ValueError, JobFailure, ProbeProtocolError) as exc:
+                raise FileObservationError("pdf_docx_conversion_failed") from exc
         if suffix == ".pdf" and "raster_page" in coordinates:
             page = coordinates["raster_page"]
             if (set(coordinates) != {"raster_page"} or location is not None

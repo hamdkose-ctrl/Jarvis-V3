@@ -196,3 +196,21 @@ class DocumentDesktopEntryTests(TestCase):
                 self.assertEqual(path.read_bytes(), source)
                 transport.assert_called_once_with(".jpg", source, {"image_pdf": True}, None)
                 sandbox.assert_not_called()
+
+    def test_no_sandbox_routes_pdf_word_to_the_protected_converter_when_enabled(self):
+        source = b"%PDF-1.4"
+        transport = Mock()
+        with (patch("run_document_desktop.isolated_selected_reader") as reader,
+              patch("run_document_desktop.lazy_sandbox_fixture_preview") as sandbox,
+              patch("jarvis.desktop_session.DesktopSession") as desktop):
+            reader.return_value.__enter__.return_value = transport
+
+            def run(_session):
+                return desktop.call_args.kwargs["pdf_docx_converter"](source)
+
+            desktop.return_value.run.side_effect = run
+            result = document_desktop(None, "C:/package", expected_digest="a" * 64,
+                                      editable_pdf=True, selected_xlsx="C:/package/xlsx.wasm")(Mock(), Mock())
+            self.assertIs(result, transport.return_value)
+            transport.assert_called_once_with(".pdf", source, {"pdf_docx": True}, None)
+            sandbox.assert_not_called()
