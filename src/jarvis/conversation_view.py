@@ -373,6 +373,7 @@ class ConversationView:
                 or csv_save is not None or select_rename_file is not None
                 or csv_compare is not None or csv_combine is not None or workbook_compare is not None
                 or compare_revisions is not None or search_pdf_passages is not None
+                or search_workbooks is not None
                 or (select_document_export is not None and save_document_export is not None)):
             documents = ttk.Frame(self.frame)
             documents.grid(row=8, column=0, sticky="w", pady=(6, 0))
