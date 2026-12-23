@@ -241,3 +241,18 @@ class DocumentDesktopEntryTests(TestCase):
             self.assertIs(result, cells.return_value)
             cells.assert_called_once_with(Path("C:/package"), "a" * 64, source)
             sandbox.assert_not_called()
+
+    def test_verified_wasm_converter_uses_normal_office_menu_on_windows_10(self):
+        sentinel = b"%PDF-1.7, checked"
+        with (patch("run_document_desktop.render_wasm_office", create=True, return_value=sentinel) as render,
+              patch("run_document_desktop.lazy_sandbox_fixture_preview") as sandbox,
+              patch("jarvis.desktop_session.DesktopSession") as desktop):
+            document_desktop(None, "C:/package", expected_digest="a" * 64,
+                             selected_xlsx="C:/package/xlsx.wasm",
+                             office_wasm_assets="C:/tested/office-wasm")(Mock(), Mock())
+            converters = desktop.call_args.kwargs["office_pdf_converters"]
+            self.assertEqual(set(converters), {".docx", ".xlsx"})
+            for suffix, convert in converters.items():
+                self.assertEqual(convert(b"source"), sentinel)
+                self.assertEqual(render.call_args.args[-2:], (suffix, b"source"))
+            sandbox.assert_not_called()

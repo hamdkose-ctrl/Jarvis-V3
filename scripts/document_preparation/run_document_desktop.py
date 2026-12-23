@@ -5,6 +5,7 @@ from functools import partial
 from pathlib import Path
 import re
 
+from office_pdf_component import FILTERS, render_wasm_office
 from sandbox_fixture_lifecycle import lazy_sandbox_fixture_preview
 from sandbox_preview_bridge import (fixture_preview, isolated_pdf_table, isolated_selected_reader, isolated_workbook_cells,
                                     selected_image_pdf,
@@ -12,7 +13,7 @@ from sandbox_preview_bridge import (fixture_preview, isolated_pdf_table, isolate
 
 
 def document_desktop(cli, package, *, expected_digest, editable_pdf=False, office_archive=None,
-                     selected_xlsx=None):
+                     selected_xlsx=None, office_wasm_assets=None):
     cli = Path(cli) if cli is not None else None
     package = Path(package)
     if ((cli is not None and (not cli.is_absolute() or cli.name.casefold() != "wsb.exe"))
@@ -25,6 +26,11 @@ def document_desktop(cli, package, *, expected_digest, editable_pdf=False, offic
             raise ValueError("explicit_office_archive_required")
     if selected_xlsx is not None and not Path(selected_xlsx).is_absolute():
         raise ValueError("explicit_xlsx_preview_asset_required")
+
+    if office_wasm_assets is not None:
+        office_wasm_assets = Path(office_wasm_assets)
+        if not office_wasm_assets.is_absolute():
+            raise ValueError("explicit_office_wasm_assets_required")
 
     def run(root, session):
         from jarvis.desktop_session import DesktopSession
@@ -58,7 +64,11 @@ def document_desktop(cli, package, *, expected_digest, editable_pdf=False, offic
                 def word(data):
                     return select_decode(".pdf", data, {"pdf_docx": True}, None)
 
+                office = ({suffix: partial(render_wasm_office, package, selected_xlsx,
+                                            office_wasm_assets, suffix) for suffix in FILTERS}
+                          if office_wasm_assets is not None else None)
                 return DesktopSession(root, structured_preview=reader, experimental_exports=True,
+                                      **({"office_pdf_converters": office} if office is not None else {}),
                                       experimental_pdf_png=True, experimental_image_pdf=True,
                                       workbook_report_decoder=partial(isolated_workbook_cells, package, expected_digest),
                                       **({"pdf_docx_converter": word,

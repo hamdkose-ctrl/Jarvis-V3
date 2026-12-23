@@ -157,3 +157,60 @@ def render_office(lab, suffix, raw):
             raise FileObservationError("office_pdf_output_invalid")
         office_pdf_page_count(lab, payload)
         return payload
+
+
+def _installed_chromium():
+    from ctypes import WinDLL, create_unicode_buffer
+
+    shell = WinDLL("shell32")
+    # Machine-installed binaries only, never PATH/cwd or the user profile.
+    for folder_id, path in ((0x26, ("Google", "Chrome", "Application", "chrome.exe")),
+                            (0x2A, ("Microsoft", "Edge", "Application", "msedge.exe"))):
+        folder = create_unicode_buffer(260)
+        if shell.SHGetFolderPathW(None, folder_id, None, 0, folder) != 0:
+            continue
+        candidate = Path(folder.value).joinpath(*path)
+        try:
+            approved_directory(candidate.parent)
+            info = candidate.lstat()
+            if S_ISREG(info.st_mode) and not getattr(info, "st_file_attributes", 0) & 0x400:
+                return candidate
+        except OSError:
+            continue
+    raise FileObservationError("office_wasm_browser_unavailable")
+
+
+def render_wasm_office(guest, xlsx, engine, suffix, raw):
+    """Validate Office input, then run one sealed-profile browser job and reopen its PDF."""
+    from json import dumps
+
+    from jarvis.windows_file_effects import observe_read_candidate, read_selected_bytes
+    from probe_staging import temporary_reader_scope
+    from wasm_preview_session import stage_selected_preview_runtime, verified_pdf_page_count
+    from windows_job_probe import JobFailure, run_job
+
+    _preflight(raw, suffix)
+    try:
+        browser = _installed_chromium()
+        driver = Path(__file__).with_name("office_wasm_driver.cjs").resolve(strict=True)
+        with (verified_wasm_office_assets(engine) as assets,
+              temporary_reader_scope(lambda target: stage_selected_preview_runtime(
+                  guest, target, xlsx_module=xlsx)) as (runtime, workspace, profile)):
+            (workspace / "input.bin").write_bytes(raw)
+            args = (str(driver), str(browser), str(assets), suffix,
+                    dumps(tuple(WASM_OFFICE_ASSETS)), str(OFFICE_PDF_MAX_BYTES))
+            if run_job(runtime / "node.exe", args, cwd=workspace, timeout_ms=55000,
+                       memory_bytes=2560 * 1024**2, fresh_environment=True, process_limit=24):
+                raise FileObservationError("office_wasm_conversion_failed")
+            result = read_selected_bytes(observe_read_candidate(workspace / "result.pdf"),
+                                         byte_budget=OFFICE_PDF_MAX_BYTES)
+            if (not result.startswith(b"%PDF-")
+                    or read_selected_bytes(observe_read_candidate(workspace / "input.bin"),
+                                           byte_budget=OFFICE_PDF_SOURCE_MAX_BYTES) != raw):
+                raise FileObservationError("office_pdf_output_invalid")
+            verified_pdf_page_count(runtime / "node.exe", runtime, result, profile=profile, approved=workspace)
+            return result
+    except FileObservationError:
+        raise
+    except (OSError, ValueError, JobFailure) as exc:
+        raise FileObservationError("office_wasm_conversion_failed") from exc

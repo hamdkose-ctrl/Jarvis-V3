@@ -5,6 +5,7 @@ from importlib import import_module
 from io import BytesIO
 import os
 from pathlib import Path
+from shutil import copytree
 from stat import S_ISDIR, S_ISREG
 import sys
 from tempfile import TemporaryDirectory
@@ -16,7 +17,8 @@ RASTER_BRIDGE_SHA256 = 'f9ee09c71a7fed8d7ac1ca9b7edaa0543c9a51d74cae80f6a474d458
 IMAGE_BRIDGE_SHA256 = 'dc8d5056725f5da0d7359d0fc738a49f32519cd11ee2c8919a3673efaf14da85'
 DOCX_BRIDGE_SHA256 = '15ea16df80cf4ed9e909fd843fe170abd6e6d41e66375760ddc417fca3bb2a23'
 TABLE_BRIDGE_SHA256 = '49e8f89235518855c4856ed112786bd0f73f76b33661ec5788012bffcc212bee'
-BRIDGE_SHA256 = '3ac8592ab55e210eaa505932add5751d619b71669b9b1aa2bb11b7ca9862f8f8'
+CSV_BRIDGE_SHA256 = '3ac8592ab55e210eaa505932add5751d619b71669b9b1aa2bb11b7ca9862f8f8'
+BRIDGE_SHA256 = "c53c6b7f0945c217678c4fdf9b093581a2dc482f3ba8926acd5a899d51e2dc13"
 GUEST_SHA256 = "65c2a05b66b44ae7bbceb762ae8834049ea6476417ba7dca350ebb681f542ea3"
 PREVIOUS_BRIDGE_SHA256 = "e6f6b50e67fb90efe671ea6e2ae17a9fe10254f6331ebe3082fb6d3b4f793b72"
 SELECTED_XLSX_SHA256 = "e0ba69748ce97ff694ef6053ecdc26b8e9bae20a944176a15526dc6f5c3558dc"
@@ -33,7 +35,8 @@ PREVIEW_BRIDGE_FILES = (*LEGACY_BRIDGE_FILES, "wasm_preview_child.cjs", "probe_p
                         "probe_docx_wasm.cjs", "probe_xlsx_wasm.cjs")
 OCR_BRIDGE_FILES = (*PREVIEW_BRIDGE_FILES, "pdf_fixture_search_ocr.py", "sandbox_ocr_package.py")
 IMAGE_BRIDGE_FILES = (*OCR_BRIDGE_FILES, "image_pdf_component.py")
-BRIDGE_FILES = (*IMAGE_BRIDGE_FILES, "pdf_editable_docx_codec.py")
+CSV_BRIDGE_FILES = (*IMAGE_BRIDGE_FILES, "pdf_editable_docx_codec.py")
+BRIDGE_FILES = (*CSV_BRIDGE_FILES, "office_wasm_driver.cjs")
 
 
 def _sandbox_cli():
@@ -118,8 +121,9 @@ def _verified_bridge(slot):
     expected = {PREVIOUS_BRIDGE_SHA256: LEGACY_BRIDGE_FILES,
                 PREVIEW_BRIDGE_SHA256: PREVIEW_BRIDGE_FILES, OCR_BRIDGE_SHA256: OCR_BRIDGE_FILES,
                 RASTER_BRIDGE_SHA256: OCR_BRIDGE_FILES,
-                IMAGE_BRIDGE_SHA256: IMAGE_BRIDGE_FILES, DOCX_BRIDGE_SHA256: BRIDGE_FILES,
-                TABLE_BRIDGE_SHA256: BRIDGE_FILES, BRIDGE_SHA256: BRIDGE_FILES}.get(pin)
+                IMAGE_BRIDGE_SHA256: IMAGE_BRIDGE_FILES, DOCX_BRIDGE_SHA256: CSV_BRIDGE_FILES,
+                TABLE_BRIDGE_SHA256: CSV_BRIDGE_FILES, CSV_BRIDGE_SHA256: CSV_BRIDGE_FILES,
+                BRIDGE_SHA256: BRIDGE_FILES}.get(pin)
     if len(data) > 128 * 1024 or expected is None:
         return None
     with ZipFile(BytesIO(data)) as archive:
@@ -176,13 +180,18 @@ def installed_document_runner(slot, *, office_fallback=None):
     if (cli is None and selected is None) or any(Path(name).stem in sys.modules for name in files if name.endswith(".py")):
         return None
 
+    wasm = slot / "office-wasm"
+    use_wasm = cli is None and "office_wasm_driver.cjs" in files and wasm.is_dir()
+
     def run(root, session):
         with TemporaryDirectory(prefix="Jarvis-DocumentBridge-") as directory:
             with _loaded_bridge(files, directory) as module_names:
                 runner = import_module("run_document_desktop").document_desktop(
                     cli, slot / "guest", expected_digest=GUEST_SHA256, editable_pdf=True,
                     **({"selected_xlsx": slot / "preview-xlsx.wasm"} if selected is not None else {}),
-                    **(_optional_office(slot, office_fallback) if "office_pdf_component" in module_names else {}),
+                    **({"office_wasm_assets": wasm} if use_wasm else {}),
+                    **(_optional_office(slot, office_fallback)
+                       if cli is not None and "office_pdf_component" in module_names else {}),
                 )
                 return runner(root, session)
 
@@ -202,7 +211,7 @@ def profile_document_runner(profile_root):
         current.lstat()
     except FileNotFoundError:
         # Keep verified old installations usable until the new package is installed.
-        for pin in (TABLE_BRIDGE_SHA256, DOCX_BRIDGE_SHA256, IMAGE_BRIDGE_SHA256, RASTER_BRIDGE_SHA256, OCR_BRIDGE_SHA256,
+        for pin in (CSV_BRIDGE_SHA256, TABLE_BRIDGE_SHA256, DOCX_BRIDGE_SHA256, IMAGE_BRIDGE_SHA256, RASTER_BRIDGE_SHA256, OCR_BRIDGE_SHA256,
                     PREVIEW_BRIDGE_SHA256, PREVIOUS_BRIDGE_SHA256):
             previous = sha256(bytes.fromhex(pin + GUEST_SHA256)).hexdigest()
             old = profile_root / f"documents-{previous[:24]}"
@@ -241,6 +250,16 @@ def install_document_package(source, destination):
             # Use the exact same verifier as the first protected document read.
             import_module("sandbox_fixture_lifecycle")._stage_verified_package(
                 source / "guest", staged / "guest", GUEST_SHA256)
+            if "office_wasm_driver.cjs" in files:
+                engine = source / "office-wasm"
+                try:
+                    engine.lstat()
+                except FileNotFoundError:
+                    pass
+                else:
+                    office = import_module("office_pdf_component")
+                    with office.verified_wasm_office_assets(engine) as verified:
+                        copytree(verified, staged / "office-wasm")
         if selected is not None:
             (staged / "preview-xlsx.wasm").write_bytes(selected)
         (staged / "bridge.zip").write_bytes(data)
