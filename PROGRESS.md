@@ -29,7 +29,9 @@
 - Ekran adayı `ccecfcb` kullanıcı onayıyla ana dalda. PR ve Actions yok.
 - İnceleme commit’i `558f353`: belge indeksinin masaüstü başlatıcısına dolaylı bağı kaldırıldı. Paket kimliğinin tek tanımı mevcut paket doğrulama modülünde; değer, doğrulama kuralları, paket konumu ve SQLite kapsamı değişmedi. Statik grafikte 378 bağlantı: indeks → yükleyici kalktı, indeks → doğrulama eklendi.
 - Ev PC: eski sürümün yazdığı geçici SQLite indeksi yeni kodla açıldı. İki gerçek XLSX’ten eşleşmeyen aday tekrar okunmadan elendi; diğerinin `Bakım!B4` hücresi bulundu. Hedefli 93/93, tam yerel paket 963 başarılı / 14 beklenen atlama / 0 hata, model çağrısız komut satırı çıktısı aynı.
-- `conversation_view` → `desktop_session` doğrudan bağlantısı açık. Temiz çözüm tek ekran komut sabitinin sahibini değiştirmek; `desktop_session.py` içinde yalnız tanım/import bağlantısına dokunma izni gerekli. Dört büyük dosya değiştirilmedi, klasörleme başlamadı, yeni commit ana dala alınmadı.
+- İnceleme commit’i `5ee5bb6`: doğrudan geri dönüş de kalktı. Ekran komut sabiti tek tanımla mevcut görünüm sözleşmesine taşındı. `desktop_session.py` yalnız sabit/import değişikliği aldı; diğer üç büyük dosya değişmedi ve klasörleme başlamadı.
+- Statik karşılaştırma: 378 iç import bağlantısı; iki eski bağlantı kalktı, iki doğru yönlü bağlantı geldi. Görünümden masaüstü oturumuna hiçbir doğrudan veya dolaylı yol kalmadı; iki modül artık bir döngüye dahil değil. Yeni döngü yok; bu işle ilgisiz eski döngüler kapsam dışı.
+- Ev PC, önce/sonra gerçek Tk: “Ekranda metin bul” aynı istemi, aynı tipli isteği ve aynı kaynak pencere bağını üretti; iletişim kutusunu ve bekleyen hedefi iptal etmek işlem başlatmadı. Bu karşılaştırma OCR’ı yeniden çalıştırmadı. Normal pencere piksel piksel aynı. Nihai tam yerel paket: 977 koştu, 963 geçti, 14 beklenen atlama, 0 hata. Ana dal onayı bekleniyor; PR veya Actions yok.
 
 ## Açık hata: Yazılı sohbetin devamı kişisel hafıza sorgusuyla karışıyor
 
