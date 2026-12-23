@@ -362,8 +362,8 @@ class ConversationView:
                  draft_text_query=None,
                  csv_combine=None, workbook_compare=None, compare_revisions=None, pdf_revision_overview=False,
                  select_document_export=None, save_document_export=None, search_workbooks=None, draft_workbook_search=None):
-        import tkinter as tk
         from tkinter import ttk
+
         self.binding = ViewBinding(profile_id, session_id)
         self._submit, self._control, self._save_new_text = submit, control, save_new_text
         controls = self._build_conversation(parent, return_to_notepad, open_saved_notepad, save_new_text)
@@ -388,174 +388,13 @@ class ConversationView:
                                     pdf_png_export, image_pdf_export, office_pdf_suffixes, pdf_table_export,
                                     pdf_docx_export, select_document_export, save_document_export)
         self._build_report_save(documents, csv_save)
-        relocation_patterns = " ".join("*" + suffix for suffix in sorted(RELOCATION_SUFFIXES))
-        self.rename_file = None
-        if select_rename_file is not None and rename_selected_file is not None:
-            from tkinter import filedialog, simpledialog
-
-            def choose_rename():
-                path = filedialog.askopenfilename(parent=self.frame, title="Yeniden adlandırılacak belgeyi seç",
-                                                  filetypes=[("Belgeler", relocation_patterns)])
-                if not path:
-                    return
-                selected = select_rename_file(path)
-                if selected is None:
-                    return
-                new_name = simpledialog.askstring("Dosyayı yeniden adlandır",
-                    f"{selected.path.name} → aynı klasörde yeni ad (uzantıyı koru):",
-                    parent=self.frame, initialvalue=selected.path.name)
-                rename_selected_file(selected, new_name)
-
-            self.rename_file = ttk.Button(documents, text="Yeniden adlandır", command=choose_rename)
-            self.rename_file.pack(side="left", padx=(0, 6))
-            self.rename_file.state(["disabled"])
-        self.move_file = self.undo_move = self.quarantine_file = None
-        self._move_undo_available = False
-        if all(callback is not None for callback in (
-                select_move_file, select_move_destination, move_selected_file, undo_move)):
-            from tkinter import filedialog, messagebox
-
-            def choose_relocation(submit, *, title, destination_title, explanation=""):
-                path = filedialog.askopenfilename(parent=self.frame, title=title,
-                                                  filetypes=[("Belgeler", relocation_patterns)])
-                source = select_move_file(path) if path else None
-                if source is None:
-                    return
-                path = filedialog.askdirectory(parent=self.frame, title=destination_title, mustexist=True)
-                folder = select_move_destination(source, path) if path else None
-                if folder is not None and messagebox.askokcancel(
-                        title, f"{source.path}\n→ {folder.path / source.path.name}{explanation}", parent=self.frame):
-                    submit(source, folder)
-                else:
-                    submit(source, None)
-
-            relocation = ttk.Frame(self.frame)
-            relocation.grid(row=10, column=0, sticky="w", pady=(4, 0))
-            self.move_file = ttk.Button(
-                relocation, text="Belge taşı", state="disabled",
-                command=lambda: choose_relocation(
-                    move_selected_file, title="Taşınacak belgeyi seç", destination_title="Hedef klasörü seç"))
-            self.move_file.pack(side="left", padx=(0, 6))
-            if quarantine_selected_file is not None:
-                self.quarantine_file = ttk.Button(
-                    relocation, text="Belgeyi ayır (silmeden)", state="disabled",
-                    command=lambda: choose_relocation(
-                        quarantine_selected_file, title="Ayrılacak belgeyi seç",
-                        destination_title="Ayırma klasörünü seç",
-                        explanation="\nDosya silinmez. Son işlem bu oturumda geri alınabilir."))
-                self.quarantine_file.pack(side="left", padx=(0, 6))
-            self.undo_move = ttk.Button(relocation, text="Son dosya işlemini geri al", command=undo_move, state="disabled")
-            self.undo_move.pack(side="left")
-        self.last_output = None
-        self._last_output_available = False
-        if preview_last_output is not None:
-            self.last_output = ttk.Button(documents, text="Son çıktıyı oku", command=preview_last_output)
-            self.last_output.pack(side="left", padx=(0, 6))
-            self.last_output.state(["disabled"])
-        self.attachment = None
-        self._has_text_attachment = False
-        if attach_text_file is not None and clear_text_attachment is not None:
-            from tkinter import filedialog
-
-            def toggle_attachment():
-                if self._has_text_attachment:
-                    clear_text_attachment()
-                    return
-                path = filedialog.askopenfilename(
-                    parent=self.frame, title="Sonraki yazılı isteğe yerel metin ekle",
-                    filetypes=[("Metin dosyaları", "*.txt *.md *.csv")],
-                )
-                if path:
-                    attach_text_file(path)
-
-            self.attachment = ttk.Button(documents, text="İsteğe metin ekle", command=toggle_attachment,
-                                         state="disabled")
-            self.attachment.pack(side="left", padx=(0, 6))
-        self.watch_folder = None
-        if watch_selected_folder is not None:
-            from tkinter import filedialog
-
-            def choose_watch_folder():
-                path = filedialog.askdirectory(parent=self.frame, title="Bir kez izlenecek klasörü seç", mustexist=True)
-                if path:
-                    watch_selected_folder(path)
-
-            self.watch_folder = ttk.Button(documents, text="Klasörü bir kez izle", command=choose_watch_folder,
-                                          state="disabled")
-            self.watch_folder.pack(side="left", padx=(0, 6))
-        self.selected_folder = None
-        if list_selected_folder is not None:
-            from tkinter import filedialog
-
-            def choose_folder():
-                path = filedialog.askdirectory(parent=self.frame, title="Envanteri çıkarılacak klasörü seç", mustexist=True)
-                if path:
-                    list_selected_folder(path)
-
-            self.selected_folder = ttk.Button(documents, text="Klasörü listele", command=choose_folder)
-            self.selected_folder.pack(side="left", padx=(0, 6))
-            self.selected_folder.state(["disabled"])
-            search_inventory = ttk.Frame(self.frame)
-            search_inventory.grid(row=9, column=0, sticky="w", pady=(4, 0))
-            ttk.Label(search_inventory, text="Dosya adı ara").pack(side="left", padx=(0, 6))
-            self.inventory_query = tk.StringVar(master=self.frame)
-            self.inventory_search = ttk.Entry(search_inventory, width=19, textvariable=self.inventory_query,
-                                              state="disabled")
-            self.inventory_search.pack(side="left", padx=(0, 6))
-            self.inventory_choice = ttk.Combobox(search_inventory, width=26, state="disabled")
-            self.inventory_choice.pack(side="left", padx=(0, 6))
-            self.inventory_choice.bind("<<ComboboxSelected>>", lambda _: self._sync_inventory_controls())
-            self.inventory_open = ttk.Button(search_inventory, text="Seçileni oku", state="disabled")
-            self.inventory_open.pack(side="left", padx=(0, 6))
-            self.inventory_count = ttk.Label(search_inventory)
-            self.inventory_count.pack(side="left")
-            self.inventory_query.trace_add("write", lambda *_: self._filter_inventory())
-        self.content_search = self.text_query_draft_button = self.english_pdf_draft_button = None
-        self._text_query_draft = ()
-        if search_folder_content is not None and self.selected_folder is not None:
-            def choose_content_search():
-                path = filedialog.askdirectory(parent=self.frame, title="İçeriği yerelde aranacak klasörü seç",
-                                               mustexist=True)
-                if not path:
-                    return
-                options = choose_folder_search_options(
-                    self.frame, pdf=folder_pdf_search, phrases=self._text_query_draft, word=folder_word_search,
-                    **({"pdf_index": False} if not folder_pdf_index else {}))
-                if options is not None:
-                    query, filters = options
-                    if search_folder_content(path, query, **filters):
-                        self.offer_text_query_draft(None)
-
-            self.content_search = ttk.Button(search_inventory, text="Dosya içeriği ara",
-                                             command=choose_content_search, state="disabled")
-            self.content_search.pack(side="left", padx=6)
-            if (folder_pdf_search or folder_word_search) and draft_text_query is not None:
-                from tkinter import messagebox, simpledialog
-
-                def ask_document_draft(*, english_passages=False):
-                    text = simpledialog.askstring(
-                        "Belge arama s\u00f6z\u00fc \u00f6ner (Gemini)",
-                        "Yaln\u0131zca buraya yazd\u0131\u011f\u0131n soru Gemini\u2019ye g\u00f6nderilir. "
-                        "Klas\u00f6r ve belge g\u00f6nderilmez. \u00d6zel bilgi yazma.",
-                        parent=self.frame)
-                    if text and text.strip():
-                        options = {"english_passages": True} if english_passages else {}
-                        if draft_text_query(text, **options):
-                            self.offer_text_query_draft(None)
-                        else:
-                            messagebox.showwarning("Belge arama s\u00f6z\u00fc", "K\u0131sa ve gizli bilgi i\u00e7ermeyen bir soru yaz.",
-                                                   parent=self.frame)
-
-                draft_controls = ttk.Frame(self.frame)
-                draft_controls.grid(row=11, column=0, sticky="w", pady=(4, 0))
-                self.text_query_draft_button = ttk.Button(
-                    draft_controls, text="Belge arama s\u00f6z\u00fc \u00f6ner (Gemini)", command=ask_document_draft, state="disabled")
-                self.text_query_draft_button.pack(side="left", padx=(0, 6))
-                if search_pdf_passages is not None:
-                    self.english_pdf_draft_button = ttk.Button(
-                        draft_controls, text="\u0130ngilizce PDF arama tasla\u011f\u0131 (Gemini)", state="disabled",
-                        command=lambda: ask_document_draft(english_passages=True))
-                    self.english_pdf_draft_button.pack(side="left")
+        self._build_relocation(documents, select_rename_file, rename_selected_file, select_move_file,
+                               select_move_destination, move_selected_file, undo_move, quarantine_selected_file)
+        self._build_local_sources(documents, preview_last_output, attach_text_file, clear_text_attachment,
+                                  watch_selected_folder)
+        search_inventory = self._build_folder_inventory(documents, list_selected_folder)
+        self._build_folder_search(search_inventory, search_folder_content, folder_pdf_search, folder_word_search,
+                                  folder_pdf_index, draft_text_query, search_pdf_passages)
         self._inventory_names = ()
         self._inventory_supported = ()
         self._inventory_rows = ()
@@ -1120,6 +959,196 @@ class ConversationView:
             self.csv_save = ttk.Button(documents, text="Raporu kaydet", command=choose_csv_output)
             self.csv_save.pack(side="left", padx=(0, 6))
             self.csv_save.state(["disabled"])
+
+    def _build_relocation(self, documents, select_rename_file, rename_selected_file, select_move_file,
+                          select_move_destination, move_selected_file, undo_move, quarantine_selected_file):
+        from tkinter import ttk
+
+        relocation_patterns = " ".join("*" + suffix for suffix in sorted(RELOCATION_SUFFIXES))
+        self.rename_file = None
+        if select_rename_file is not None and rename_selected_file is not None:
+            from tkinter import filedialog, simpledialog
+
+            def choose_rename():
+                path = filedialog.askopenfilename(parent=self.frame, title="Yeniden adlandırılacak belgeyi seç",
+                                                  filetypes=[("Belgeler", relocation_patterns)])
+                if not path:
+                    return
+                selected = select_rename_file(path)
+                if selected is None:
+                    return
+                new_name = simpledialog.askstring("Dosyayı yeniden adlandır",
+                    f"{selected.path.name} → aynı klasörde yeni ad (uzantıyı koru):",
+                    parent=self.frame, initialvalue=selected.path.name)
+                rename_selected_file(selected, new_name)
+
+            self.rename_file = ttk.Button(documents, text="Yeniden adlandır", command=choose_rename)
+            self.rename_file.pack(side="left", padx=(0, 6))
+            self.rename_file.state(["disabled"])
+        self.move_file = self.undo_move = self.quarantine_file = None
+        self._move_undo_available = False
+        if all(callback is not None for callback in (
+                select_move_file, select_move_destination, move_selected_file, undo_move)):
+            from tkinter import filedialog, messagebox
+
+            def choose_relocation(submit, *, title, destination_title, explanation=""):
+                path = filedialog.askopenfilename(parent=self.frame, title=title,
+                                                  filetypes=[("Belgeler", relocation_patterns)])
+                source = select_move_file(path) if path else None
+                if source is None:
+                    return
+                path = filedialog.askdirectory(parent=self.frame, title=destination_title, mustexist=True)
+                folder = select_move_destination(source, path) if path else None
+                if folder is not None and messagebox.askokcancel(
+                        title, f"{source.path}\n→ {folder.path / source.path.name}{explanation}", parent=self.frame):
+                    submit(source, folder)
+                else:
+                    submit(source, None)
+
+            relocation = ttk.Frame(self.frame)
+            relocation.grid(row=10, column=0, sticky="w", pady=(4, 0))
+            self.move_file = ttk.Button(
+                relocation, text="Belge taşı", state="disabled",
+                command=lambda: choose_relocation(
+                    move_selected_file, title="Taşınacak belgeyi seç", destination_title="Hedef klasörü seç"))
+            self.move_file.pack(side="left", padx=(0, 6))
+            if quarantine_selected_file is not None:
+                self.quarantine_file = ttk.Button(
+                    relocation, text="Belgeyi ayır (silmeden)", state="disabled",
+                    command=lambda: choose_relocation(
+                        quarantine_selected_file, title="Ayrılacak belgeyi seç",
+                        destination_title="Ayırma klasörünü seç",
+                        explanation="\nDosya silinmez. Son işlem bu oturumda geri alınabilir."))
+                self.quarantine_file.pack(side="left", padx=(0, 6))
+            self.undo_move = ttk.Button(relocation, text="Son dosya işlemini geri al", command=undo_move, state="disabled")
+            self.undo_move.pack(side="left")
+
+    def _build_local_sources(self, documents, preview_last_output, attach_text_file, clear_text_attachment,
+                             watch_selected_folder):
+        from tkinter import ttk
+
+        self.last_output = None
+        self._last_output_available = False
+        if preview_last_output is not None:
+            self.last_output = ttk.Button(documents, text="Son çıktıyı oku", command=preview_last_output)
+            self.last_output.pack(side="left", padx=(0, 6))
+            self.last_output.state(["disabled"])
+        self.attachment = None
+        self._has_text_attachment = False
+        if attach_text_file is not None and clear_text_attachment is not None:
+            from tkinter import filedialog
+
+            def toggle_attachment():
+                if self._has_text_attachment:
+                    clear_text_attachment()
+                    return
+                path = filedialog.askopenfilename(
+                    parent=self.frame, title="Sonraki yazılı isteğe yerel metin ekle",
+                    filetypes=[("Metin dosyaları", "*.txt *.md *.csv")],
+                )
+                if path:
+                    attach_text_file(path)
+
+            self.attachment = ttk.Button(documents, text="İsteğe metin ekle", command=toggle_attachment,
+                                         state="disabled")
+            self.attachment.pack(side="left", padx=(0, 6))
+        self.watch_folder = None
+        if watch_selected_folder is not None:
+            from tkinter import filedialog
+
+            def choose_watch_folder():
+                path = filedialog.askdirectory(parent=self.frame, title="Bir kez izlenecek klasörü seç", mustexist=True)
+                if path:
+                    watch_selected_folder(path)
+
+            self.watch_folder = ttk.Button(documents, text="Klasörü bir kez izle", command=choose_watch_folder,
+                                          state="disabled")
+            self.watch_folder.pack(side="left", padx=(0, 6))
+
+    def _build_folder_inventory(self, documents, list_selected_folder):
+        import tkinter as tk
+        from tkinter import ttk
+
+        search_inventory = None
+        self.selected_folder = None
+        if list_selected_folder is not None:
+            from tkinter import filedialog
+
+            def choose_folder():
+                path = filedialog.askdirectory(parent=self.frame, title="Envanteri çıkarılacak klasörü seç", mustexist=True)
+                if path:
+                    list_selected_folder(path)
+
+            self.selected_folder = ttk.Button(documents, text="Klasörü listele", command=choose_folder)
+            self.selected_folder.pack(side="left", padx=(0, 6))
+            self.selected_folder.state(["disabled"])
+            search_inventory = ttk.Frame(self.frame)
+            search_inventory.grid(row=9, column=0, sticky="w", pady=(4, 0))
+            ttk.Label(search_inventory, text="Dosya adı ara").pack(side="left", padx=(0, 6))
+            self.inventory_query = tk.StringVar(master=self.frame)
+            self.inventory_search = ttk.Entry(search_inventory, width=19, textvariable=self.inventory_query,
+                                              state="disabled")
+            self.inventory_search.pack(side="left", padx=(0, 6))
+            self.inventory_choice = ttk.Combobox(search_inventory, width=26, state="disabled")
+            self.inventory_choice.pack(side="left", padx=(0, 6))
+            self.inventory_choice.bind("<<ComboboxSelected>>", lambda _: self._sync_inventory_controls())
+            self.inventory_open = ttk.Button(search_inventory, text="Seçileni oku", state="disabled")
+            self.inventory_open.pack(side="left", padx=(0, 6))
+            self.inventory_count = ttk.Label(search_inventory)
+            self.inventory_count.pack(side="left")
+            self.inventory_query.trace_add("write", lambda *_: self._filter_inventory())
+        return search_inventory
+
+    def _build_folder_search(self, search_inventory, search_folder_content, folder_pdf_search, folder_word_search,
+                             folder_pdf_index, draft_text_query, search_pdf_passages):
+        from tkinter import filedialog, ttk
+
+        self.content_search = self.text_query_draft_button = self.english_pdf_draft_button = None
+        self._text_query_draft = ()
+        if search_folder_content is not None and self.selected_folder is not None:
+            def choose_content_search():
+                path = filedialog.askdirectory(parent=self.frame, title="İçeriği yerelde aranacak klasörü seç",
+                                               mustexist=True)
+                if not path:
+                    return
+                options = choose_folder_search_options(
+                    self.frame, pdf=folder_pdf_search, phrases=self._text_query_draft, word=folder_word_search,
+                    **({"pdf_index": False} if not folder_pdf_index else {}))
+                if options is not None:
+                    query, filters = options
+                    if search_folder_content(path, query, **filters):
+                        self.offer_text_query_draft(None)
+
+            self.content_search = ttk.Button(search_inventory, text="Dosya içeriği ara",
+                                             command=choose_content_search, state="disabled")
+            self.content_search.pack(side="left", padx=6)
+            if (folder_pdf_search or folder_word_search) and draft_text_query is not None:
+                from tkinter import messagebox, simpledialog
+
+                def ask_document_draft(*, english_passages=False):
+                    text = simpledialog.askstring(
+                        "Belge arama s\u00f6z\u00fc \u00f6ner (Gemini)",
+                        "Yaln\u0131zca buraya yazd\u0131\u011f\u0131n soru Gemini\u2019ye g\u00f6nderilir. "
+                        "Klas\u00f6r ve belge g\u00f6nderilmez. \u00d6zel bilgi yazma.",
+                        parent=self.frame)
+                    if text and text.strip():
+                        options = {"english_passages": True} if english_passages else {}
+                        if draft_text_query(text, **options):
+                            self.offer_text_query_draft(None)
+                        else:
+                            messagebox.showwarning("Belge arama s\u00f6z\u00fc", "K\u0131sa ve gizli bilgi i\u00e7ermeyen bir soru yaz.",
+                                                   parent=self.frame)
+
+                draft_controls = ttk.Frame(self.frame)
+                draft_controls.grid(row=11, column=0, sticky="w", pady=(4, 0))
+                self.text_query_draft_button = ttk.Button(
+                    draft_controls, text="Belge arama s\u00f6z\u00fc \u00f6ner (Gemini)", command=ask_document_draft, state="disabled")
+                self.text_query_draft_button.pack(side="left", padx=(0, 6))
+                if search_pdf_passages is not None:
+                    self.english_pdf_draft_button = ttk.Button(
+                        draft_controls, text="\u0130ngilizce PDF arama tasla\u011f\u0131 (Gemini)", state="disabled",
+                        command=lambda: ask_document_draft(english_passages=True))
+                    self.english_pdf_draft_button.pack(side="left")
 
     def _send(self, event=None):
         if self.binding.snapshot is None:
