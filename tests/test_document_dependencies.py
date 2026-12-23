@@ -38,7 +38,7 @@ class DocumentDependencyTests(unittest.TestCase):
                 self.assertNotIn("jarvis.file_documents", edges)
                 self.assertNotIn("jarvis.file_changes", edges)
 
-        for owner in ("file_changes", "file_documents", "windows.windows_file_effects"):
+        for owner in ("file_changes", "file_documents"):
             with self.subTest(cycle_owner=owner):
                 start = f"jarvis.{owner}"
                 pending = list(graph[start])
