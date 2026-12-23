@@ -707,7 +707,7 @@ class SelectedFileSessionTests(unittest.TestCase):
             with self.subTest(suffix=suffix):
                 path = f"private-fixture{suffix}"
                 session.notice.reset_mock()
-                with patch("jarvis.windows_file_effects.observe_read_candidate") as observe:
+                with patch("jarvis.windows_file_handles.observe_read_candidate") as observe:
                     self.assertFalse(session._submit_selected_file(path))
                 observe.assert_not_called()
                 self.assertTrue(session._requests.empty())
@@ -1107,7 +1107,7 @@ class SelectedFileSessionTests(unittest.TestCase):
 
     def test_relocation_rejects_non_document_types_before_observation(self):
         session = DesktopSession(Mock())
-        with patch("jarvis.windows_file_effects.observe_read_candidate") as observe:
+        with patch("jarvis.windows_file_handles.observe_read_candidate") as observe:
             self.assertIsNone(session._select_relocation_file("program.exe"))
         observe.assert_not_called()
         self.assertFalse(session._undo_selected_move())

@@ -69,7 +69,7 @@ def select_relocation_source(path):
     if path.suffix.casefold() not in RELOCATION_SUFFIXES:
         raise FileObservationError("unsupported_move_format")
     if sys.platform == "win32":
-        from .windows_file_effects import observe_read_candidate
+        from .windows_file_handles import observe_read_candidate
         return observe_read_candidate(path)
     return select_file(path)
 
@@ -253,8 +253,9 @@ def _read_listed_document(selection, *, byte_budget):
     if selection.file.path.parent != selection.folder.path:
         raise FileObservationError("listed_file_outside_folder")
     if sys.platform == "win32":
-        from .windows_file_effects import read_listed_text
-        return read_listed_text(selection, byte_budget=byte_budget)
+        from .windows_file_handles import hold_selected_folder
+        with hold_selected_folder(selection.folder):
+            return read_text_preview(selection.file, byte_budget=byte_budget)
     if observe_folder(selection.folder.path) != selection.folder:
         raise FileObservationError("selected_folder_changed")
     text = read_text_preview(selection.file, byte_budget=byte_budget)
@@ -271,8 +272,9 @@ def _read_listed_binary(selection, *, suffix, byte_budget):
     if selection.file.path.parent != selection.folder.path or selection.file.path.suffix.casefold() != suffix:
         raise FileObservationError("listed_file_outside_folder")
     if sys.platform == "win32":
-        from .windows_file_effects import read_listed_bytes
-        return read_listed_bytes(selection, byte_budget=byte_budget)
+        from .windows_file_handles import hold_selected_folder
+        with hold_selected_folder(selection.folder):
+            return read_selected_bytes(selection.file, byte_budget=byte_budget)
     if observe_folder(selection.folder.path) != selection.folder:
         raise FileObservationError("selected_folder_changed")
     raw = read_selected_bytes(selection.file, byte_budget=byte_budget)
@@ -283,7 +285,7 @@ def _read_listed_binary(selection, *, suffix, byte_budget):
 
 def select_folder_preview(path):
     if sys.platform == "win32":
-        from .windows_file_effects import observe_inventory_folder
+        from .windows_file_handles import observe_inventory_folder
         return observe_inventory_folder(Path(path))
     return observe_folder(path)
 
@@ -384,8 +386,9 @@ def _folder_formats(suffix):
 
 def _selected_folder_inventory(folder):
     if sys.platform == "win32":
-        from .windows_file_effects import read_folder_inventory
-        return read_folder_inventory(folder)
+        from .windows_file_handles import hold_selected_folder
+        with hold_selected_folder(folder):
+            return checked_folder_inventory(folder)
     return checked_folder_inventory(folder)
 
 

@@ -12,7 +12,7 @@ from jarvis.document_conversion import EXPORT_MAX_BYTES, PDF_PNG_SOURCE_MAX_BYTE
 from jarvis.file_documents import DocumentIsolationUnavailable, LocalStructuredPreview, SourceValue, read_selected_bytes
 from jarvis.file_identity import FileObservationError
 from jarvis.image_pdf import IMAGE_INPUT_MAX_BYTES, IMAGE_SUFFIXES
-from jarvis.windows_file_effects import observe_read_candidate
+from jarvis.windows_file_handles import observe_read_candidate
 
 INPUT_LIMIT = 64 * 1024
 OUTPUT_LIMIT = 16 * 1024

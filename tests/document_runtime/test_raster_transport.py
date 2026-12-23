@@ -42,7 +42,7 @@ class RasterTransportTests(unittest.TestCase):
         from unittest.mock import patch
 
         from jarvis.file_identity import FileObservationError
-        from jarvis.windows_file_effects import observe_read_candidate
+        from jarvis.windows_file_handles import observe_read_candidate
         from jarvis.document_runtime.wasm_preview_session import render_pdf_fixture
 
         with TemporaryDirectory() as folder:

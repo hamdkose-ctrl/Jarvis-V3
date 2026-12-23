@@ -15,7 +15,7 @@ from jarvis.document_conversion import EXPORT_MAX_BYTES
 from jarvis.file_documents import read_selected_bytes
 from jarvis.file_identity import FileObservationError
 from jarvis.structured_documents import StructuredLimits, _office_preflight
-from jarvis.windows_file_effects import observe_read_candidate
+from jarvis.windows_file_handles import observe_read_candidate
 from jarvis.document_runtime.isolated_workspace import staging_directory
 from jarvis.document_runtime.wasm_preview_session import PDF_SEARCH_PAGE_LIMIT, pdf_export_geometry, verified_pdf_geometry
 from jarvis.document_runtime.windows_job import run_job

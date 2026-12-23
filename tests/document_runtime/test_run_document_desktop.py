@@ -55,7 +55,7 @@ class DocumentDesktopEntryTests(TestCase):
 
     def test_no_sandbox_can_export_a_selected_pdf_page_without_enabling_office_conversion(self):
         from tempfile import TemporaryDirectory
-        from jarvis.windows_file_effects import observe_read_candidate
+        from jarvis.windows_file_handles import observe_read_candidate
 
         source = b"%PDF-1.4"
         png = b"synthetic worker output"
@@ -87,7 +87,7 @@ class DocumentDesktopEntryTests(TestCase):
 
     def test_no_sandbox_exports_only_selected_image_through_protected_decoder(self):
         from tempfile import TemporaryDirectory
-        from jarvis.windows_file_effects import observe_read_candidate
+        from jarvis.windows_file_handles import observe_read_candidate
 
         source = b"selected image"
         artifact = object()

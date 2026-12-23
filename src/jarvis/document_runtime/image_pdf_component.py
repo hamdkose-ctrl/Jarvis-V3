@@ -8,7 +8,7 @@ from jarvis.file_documents import read_selected_bytes
 from jarvis.file_identity import FileObservationError
 from jarvis.image_pdf import (IMAGE_INPUT_MAX_BYTES, IMAGE_PDF_MAX_PIXELS, IMAGE_SUFFIXES,
                               image_pdf_from_rgba)
-from jarvis.windows_file_effects import observe_read_candidate
+from jarvis.windows_file_handles import observe_read_candidate
 from jarvis.document_runtime.wasm_preview_session import verified_pdf_page_count
 
 JIMP_SHA256 = "cb87454cffa89417a4720604e7b5c4406feff79d5910f2d02b9101bf5653061e"

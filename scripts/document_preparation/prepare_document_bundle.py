@@ -22,7 +22,7 @@ GUEST_SOURCE_FILES = (
     *(f"src/jarvis/{name}.py" for name in (
         "__init__", "document_analysis", "document_conversion", "document_report",
         "file_changes", "file_documents", "file_identity", "image_pdf", "ocr_evidence", "pdf_raster",
-        "structured_documents", "windows_file_effects", "windows_file_notification", "workbook_conversion",
+        "structured_documents", "windows_file_effects", "windows_file_handles", "windows_file_notification", "workbook_conversion",
     )),
     "src/jarvis/document_runtime/workbook_worker.py",
     *(f"src/jarvis/document_runtime/{name}" for name in (

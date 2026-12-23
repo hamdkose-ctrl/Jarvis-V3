@@ -30,7 +30,7 @@ def read_staged_input(root, name, *, expected_bytes):
         return data
     # The parent created and checked this private directory. Open just that
     # directory, not denied ancestors; keep its handle across the leaf read.
-    from jarvis.windows_file_effects import _native, _id, _relative, _read_chunks
+    from jarvis.windows_file_handles import _native, _id, _relative, _read_chunks
     api, nt = _native()
     directory = api.CreateFileW(str(root), 0xA0, 3, None, 3, 0x02200000, None)
     if directory in (None, C.c_void_p(-1).value):

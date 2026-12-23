@@ -64,7 +64,7 @@ def select_text_preview(path):
     if path.suffix.lower() not in TEXT_PREVIEW_SUFFIXES:
         raise FileObservationError("unsupported_preview_format")
     if sys.platform == "win32":
-        from .windows_file_effects import observe_read_candidate
+        from .windows_file_handles import observe_read_candidate
         return observe_read_candidate(path)
     return select_file(path)
 
@@ -146,7 +146,7 @@ class LocalStructuredPreview:
         if not self.supports(path):
             raise FileObservationError("unsupported_preview_format")
         if sys.platform == "win32":
-            from .windows_file_effects import observe_read_candidate
+            from .windows_file_handles import observe_read_candidate
             source = observe_read_candidate(path)
         else:
             source = select_file(path)
@@ -345,7 +345,7 @@ def read_selected_bytes(selection, *, byte_budget):
         if sys.platform == "win32":
             # Same native handle traversal and identity check as file effects.
             # Import lazily: the native adapter also uses these domain types.
-            from .windows_file_effects import read_candidate
+            from .windows_file_handles import read_candidate
             return read_candidate(selection)
         if _observe(selection.path) != selection:
             raise FileObservationError("selection_changed")

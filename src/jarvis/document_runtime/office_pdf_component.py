@@ -123,7 +123,7 @@ def render_wasm_office(guest, xlsx, engine, suffix, raw):
     from json import dumps
 
     from jarvis.file_documents import read_selected_bytes
-    from jarvis.windows_file_effects import observe_read_candidate
+    from jarvis.windows_file_handles import observe_read_candidate
     from jarvis.document_runtime.isolated_workspace import temporary_reader_scope
     from jarvis.document_runtime.wasm_preview_session import stage_selected_preview_runtime, verified_pdf_page_count
     from jarvis.document_runtime.windows_job import JobFailure, run_job

@@ -21,7 +21,7 @@ from jarvis.file_documents import (LocalStructuredPreview, PdfTextMatches as Pdf
                                    checked_pdf_index_pages, checked_pdf_page_range, read_selected_bytes)
 from jarvis.file_identity import FileObservationError, SelectedFile
 from jarvis.structured_documents import StructuredLimits, _office_preflight
-from jarvis.windows_file_effects import observe_read_candidate
+from jarvis.windows_file_handles import observe_read_candidate
 
 
 HERE = Path(__file__).resolve().parent

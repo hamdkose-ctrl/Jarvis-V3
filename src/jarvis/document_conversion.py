@@ -80,7 +80,7 @@ class SelectedWorkbookCsv:
 
 
 def select_workbook_csv(path, sheet, *, decode):
-    from .windows_file_effects import observe_read_candidate
+    from .windows_file_handles import observe_read_candidate
 
     return SelectedWorkbookCsv(observe_read_candidate(Path(path)), sheet, decode)
 
@@ -98,7 +98,7 @@ class SelectedPdfPng:
 
 
 def select_pdf_png(path, page, *, render):
-    from .windows_file_effects import observe_read_candidate
+    from .windows_file_handles import observe_read_candidate
 
     return SelectedPdfPng(observe_read_candidate(Path(path)), page, render)
 
@@ -115,7 +115,7 @@ class SelectedImagePdf:
 
 
 def select_image_pdf(path, *, convert):
-    from .windows_file_effects import observe_read_candidate
+    from .windows_file_handles import observe_read_candidate
 
     return SelectedImagePdf(observe_read_candidate(Path(path)), convert)
 
@@ -132,7 +132,7 @@ class SelectedOfficePdf:
 
 
 def select_office_pdf(path, *, convert):
-    from .windows_file_effects import observe_read_candidate
+    from .windows_file_handles import observe_read_candidate
 
     return SelectedOfficePdf(observe_read_candidate(Path(path)), convert)
 
@@ -164,7 +164,7 @@ class SelectedPdfTableXlsx:
 
 
 def select_pdf_table_xlsx(path, page, table, *, convert):
-    from .windows_file_effects import observe_read_candidate
+    from .windows_file_handles import observe_read_candidate
 
     return SelectedPdfTableXlsx(observe_read_candidate(Path(path)), page, table, convert)
 
@@ -187,7 +187,7 @@ class SelectedPdfDocx:
 
 
 def select_pdf_docx(path, *, convert):
-    from .windows_file_effects import observe_read_candidate
+    from .windows_file_handles import observe_read_candidate
 
     return SelectedPdfDocx(observe_read_candidate(Path(path)), convert)
 

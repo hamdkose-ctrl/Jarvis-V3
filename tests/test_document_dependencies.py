@@ -37,3 +37,15 @@ class DocumentDependencyTests(unittest.TestCase):
                 self.assertIn("jarvis.file_identity", edges)
                 self.assertNotIn("jarvis.file_documents", edges)
                 self.assertNotIn("jarvis.file_changes", edges)
+
+        for owner in ("file_changes", "file_documents", "windows_file_effects"):
+            with self.subTest(cycle_owner=owner):
+                start = f"jarvis.{owner}"
+                pending = list(graph[start])
+                seen = set()
+                while pending:
+                    target = pending.pop()
+                    self.assertNotEqual(start, target, f"Import cycle returns to {start}")
+                    if target not in seen:
+                        seen.add(target)
+                        pending.extend(graph[target])

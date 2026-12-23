@@ -81,7 +81,7 @@ def select_workbook_comparison(paths, sheet, key_column, value_column, *, decode
 
 def _observe_report_sources(paths):
     if sys.platform == "win32":
-        from .windows_file_effects import observe_read_candidate
+        from .windows_file_handles import observe_read_candidate
         observe = observe_read_candidate
     else:
         observe = select_file
