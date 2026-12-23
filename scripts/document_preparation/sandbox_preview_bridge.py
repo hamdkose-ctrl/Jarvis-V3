@@ -480,11 +480,14 @@ def isolated_pdf_table(guest, expected_digest, xlsx_module, data, page, table):
         # This archive is part of the exact verified guest digest, not a user document.
         with ZipFile(snapshot / "source.zip") as archive:
             archive.extractall(target / "source")
-        stage_selected_preview_runtime(snapshot, target, xlsx_module=xlsx_module)
+        preview = target / "preview"
+        preview.mkdir()
+        stage_selected_preview_runtime(snapshot, preview, xlsx_module=xlsx_module)
 
     try:
         with temporary_reader_scope(stage) as (runtime, workspace, profile):
-            layout = verified_pdf_geometry(runtime / "node.exe", runtime, data, page,
+            preview = runtime / "preview"
+            layout = verified_pdf_geometry(preview / "node.exe", preview, data, page,
                                            profile=profile, approved=workspace)
             grid = _table_grid(_checked_pages(layout, page)[0], table)
             with staging_directory(profile, workspace) as writable:
