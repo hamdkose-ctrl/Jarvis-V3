@@ -539,7 +539,6 @@ REQUIRED_TESTS = frozenset({
     "test_paths.ProfilePathsTests.test_development_and_test_roots_are_separate_without_side_effects",
     "test_paths.ProfilePathsTests.test_missing_local_app_data_fails_explicitly",
     "test_paths.ProfilePathsTests.test_relative_profile_root_is_rejected",
-    "test_validation_policy.AcceptancePolicyTests.test_missing_or_skipped_csv_export_checks_cannot_pass_windows_acceptance",
     "test_validation_policy.AcceptancePolicyTests.test_expected_platform_skip_only",
     "test_validation_policy.AcceptancePolicyTests.test_empty_missing_or_unrun_suite_cannot_pass",
     "test_validation_policy.AcceptancePolicyTests.test_failed_and_expected_failure_cannot_pass",

@@ -9,8 +9,6 @@ from .request import ContextReference, require_references, require_text, require
 
 class CandidateKind(StrEnum):
     SELECTED_FILE = "selected_file"
-    SELECTED_CSV_SET = "selected_csv_set"
-    SELECTED_FOLDER = "selected_folder"
     LAST_OUTPUT = "last_output"
     PERSON = "person"
     APPLICATION = "application"
