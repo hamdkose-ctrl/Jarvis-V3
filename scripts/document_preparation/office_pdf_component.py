@@ -1,4 +1,5 @@
 """Optional pinned Office-to-PDF tool for the offline developer Sandbox."""
+from contextlib import contextmanager
 from hashlib import file_digest, sha256
 from io import BytesIO
 from pathlib import Path
@@ -45,6 +46,37 @@ def _checked_copy(source, destination, expected, limit, *, exact_size=None):
             output.write(block)
     if h.hexdigest() != expected:
         raise FileObservationError("office_component_mismatch")
+
+
+# Exact bytes of the upstream browser engine used in the Windows 10 trial.
+# The data and WASM files are pinned as delivered (Brotli encoded). Do not
+# refresh from a floating URL at runtime or trust digests supplied by the user.
+WASM_OFFICE_ASSETS = {
+    "soffice.js": (858124, "5143e5354f470b87f86ba272bcfef857bd13e6f07b59666e48a7ccb89643cd77"),
+    "soffice.wasm": (36279250, "a11808aaba3c9a4412a865bde645247fd9d0b262b5baa0680a9fced29a8656e4"),
+    "soffice.data": (15891013, "9d3c1cf3c904ce570905052ba6844f3383fde93ad1267b65a3ae4b236db2fd05"),
+    "soffice.data.js.metadata": (215180, "5d9d909d0b9b38443c0f19704032d0fc12d654f6c9c24c2c3b237739c4848ae3"),
+    "assets/vendor/zetajs/zetaHelper.js": (9207, "c07abdbc0d210ac803823d002520fac20d34ff18f20cbd5a78d203b5c9901a96"),
+    "assets/vendor/zetajs/zeta.js": (42946, "b70ee7022908822c512535bbf43c4e44c297acc364e7542abba0d3071f5f9bfd"),
+}
+
+
+@contextmanager
+def verified_wasm_office_assets(source):
+    """Stage only the fixed engine files; expose nothing until every byte checks."""
+    with TemporaryDirectory(prefix="Jarvis-Office-WASM-") as directory:
+        staged = Path(directory)
+        try:
+            source = approved_directory(source)
+            for name, (size, digest) in WASM_OFFICE_ASSETS.items():
+                leaf = source / name
+                approved_directory(leaf.parent)
+                target = staged / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                _checked_copy(leaf, target, digest, size, exact_size=size)
+        except (OSError, ValueError) as exc:
+            raise FileObservationError("office_wasm_unavailable") from exc
+        yield staged
 
 
 def stage_office(archive, destination):
