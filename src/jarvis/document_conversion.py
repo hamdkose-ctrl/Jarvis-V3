@@ -385,7 +385,7 @@ def prepare_image_pdf_export(observation, destination, *, folder=None):
 
 def save_selected_export(binding, *, admit):
     """Only a still-verified source and the exact admitted output can be saved."""
-    from .windows_file_effects import execute_candidate
+    from jarvis.windows.windows_file_effects import execute_candidate
 
     if not isinstance(binding, PreparedDocumentExport) or not callable(admit):
         raise FileObservationError("document_export_binding_required")

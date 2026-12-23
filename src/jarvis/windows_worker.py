@@ -546,7 +546,7 @@ class WindowsWorker:
                 elif key in (MOVE_SELECTED_FILE, QUARANTINE_SELECTED_FILE, RENAME_SELECTED_FILE, RESTORE_SELECTED_MOVE):
                     from hashlib import sha256
                     from .file_changes import ChangeKind, FILE_MOVE_MAX_BYTES, SelectedFileMove
-                    from .windows_file_effects import execute_candidate
+                    from jarvis.windows.windows_file_effects import execute_candidate
                     with self._document_lock:
                         binding = self._document_inputs.get((request, None, None, request.request_id))
                     if (not isinstance(binding, SelectedFileMove) or value != request.request_id

@@ -6,7 +6,7 @@ import unittest
 
 from jarvis.file_identity import FileObservationError, observe_folder
 from jarvis.documents.file_events import snapshot, reconcile, ChangeType
-from jarvis.windows_file_notification import (
+from jarvis.windows.windows_file_notification import (
     DirectorySignal, WindowsDirectoryNotification, _completion_signal)
 
 

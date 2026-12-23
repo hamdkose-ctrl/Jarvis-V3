@@ -16,7 +16,7 @@ from jarvis.document_report import (
     CsvReportRead, prepare_report_output, read_csv_report_preview, read_saved_csv_report,
     report_output_matches, save_csv_report, select_csv_report, select_csv_report_destination,
 )
-from jarvis.windows_file_effects import execute_candidate, EffectUncertain
+from jarvis.windows.windows_file_effects import execute_candidate, EffectUncertain
 
 
 @unittest.skipUnless(sys.platform == "win32", "real Windows file effect")

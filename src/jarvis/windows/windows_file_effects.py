@@ -9,9 +9,9 @@ from ctypes import wintypes as W
 from contextlib import ExitStack
 from hashlib import sha256
 
-from .file_changes import ChangeInput, ChangeKind, observe_after_change, validate_before_change
-from .file_identity import FileObservationError, select_file
-from .windows_file_handles import _IoStatus, _directory, _id, _native, _read_chunks, _relative
+from jarvis.file_changes import ChangeInput, ChangeKind, observe_after_change, validate_before_change
+from jarvis.file_identity import FileObservationError, select_file
+from jarvis.windows_file_handles import _IoStatus, _directory, _id, _native, _read_chunks, _relative
 
 
 class EffectUncertain(FileObservationError):

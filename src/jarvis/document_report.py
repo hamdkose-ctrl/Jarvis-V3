@@ -730,7 +730,7 @@ def _comparison_preview(report, source_number):
 
 def save_csv_report(binding, *, admit):
     """Revalidate the exact preview then create and reopen, through native file effects."""
-    from .windows_file_effects import EffectUncertain, execute_candidate
+    from jarvis.windows.windows_file_effects import EffectUncertain, execute_candidate
 
     if not isinstance(binding, CsvReportSave):
         raise FileObservationError("csv_report_destination_required")

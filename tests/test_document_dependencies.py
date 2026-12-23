@@ -31,14 +31,14 @@ class DocumentDependencyTests(unittest.TestCase):
 
         self.assertIn("jarvis.file_identity", graph)
         self.assertEqual([], graph["jarvis.file_identity"])
-        for owner in ("document_index", "document_runtime.package_verification", "windows_file_notification"):
+        for owner in ("document_index", "document_runtime.package_verification", "windows.windows_file_notification"):
             with self.subTest(owner=owner):
                 edges = graph[f"jarvis.{owner}"]
                 self.assertIn("jarvis.file_identity", edges)
                 self.assertNotIn("jarvis.file_documents", edges)
                 self.assertNotIn("jarvis.file_changes", edges)
 
-        for owner in ("file_changes", "file_documents", "windows_file_effects"):
+        for owner in ("file_changes", "file_documents", "windows.windows_file_effects"):
             with self.subTest(cycle_owner=owner):
                 start = f"jarvis.{owner}"
                 pending = list(graph[start])

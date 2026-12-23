@@ -22,8 +22,11 @@ GUEST_SOURCE_FILES = (
     *(f"src/jarvis/{name}.py" for name in (
         "__init__", "document_conversion", "document_report",
         "file_changes", "file_documents", "file_identity", "ocr_evidence",
-        "windows_file_effects", "windows_file_handles", "windows_file_notification", "workbook_conversion",
+        "windows_file_handles", "workbook_conversion",
     )),
+    "src/jarvis/windows/__init__.py",
+    "src/jarvis/windows/windows_file_effects.py",
+    "src/jarvis/windows/windows_file_notification.py",
     "src/jarvis/documents/__init__.py",
     "src/jarvis/documents/document_analysis.py",
     "src/jarvis/documents/image_pdf.py",

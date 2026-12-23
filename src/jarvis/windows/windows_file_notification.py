@@ -11,7 +11,7 @@ from enum import StrEnum
 from time import monotonic
 import sys
 
-from .file_identity import FileObservationError, FolderIdentity, observe_folder
+from jarvis.file_identity import FileObservationError, FolderIdentity, observe_folder
 
 
 class DirectorySignal(StrEnum):

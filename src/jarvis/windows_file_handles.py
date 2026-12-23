@@ -5,7 +5,7 @@ from contextlib import ExitStack, contextmanager
 import sys
 
 from .file_identity import FileObservationError, _validate_name, observe_folder, select_file
-from .windows_file_notification import _FileId, _Attributes
+from jarvis.windows.windows_file_notification import _FileId, _Attributes
 
 
 

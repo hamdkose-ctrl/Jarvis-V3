@@ -99,7 +99,7 @@ class FolderWatchRead:
 
 def read_folder_watch(request):
     """One explicit Windows observation, not a background job or event history."""
-    from jarvis.windows_file_notification import DirectorySignal, WindowsDirectoryNotification
+    from jarvis.windows.windows_file_notification import DirectorySignal, WindowsDirectoryNotification
 
     if not isinstance(request, FolderWatchRead) or request.cancelled():
         raise FileObservationError("watch_selection_required")
