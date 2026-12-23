@@ -4,7 +4,6 @@ from collections import deque
 from concurrent.futures import Future
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
-from pathlib import Path
 from queue import Queue, SimpleQueue
 from threading import Event, Lock, RLock, Thread
 from uuid import uuid4
@@ -12,22 +11,11 @@ from uuid import uuid4
 from .conversation_view import (
     FIND_VISIBLE_TEXT, Activity, Control, ConversationView, Message, Snapshot, Speaker, choose_new_text_path,
 )
-from .file_changes import (FOLDER_PREVIEW_MAX_ENTRIES, FolderContentSearch, ListedFile, PdfMatch,
-                           select_folder_preview, select_folder_search)
-from .file_identity import FileObservationError, FolderIdentity, SelectedFile
-from .file_documents import (LocalStructuredPreview, SelectedPdfSearch, SelectedStructuredPreview, SelectedSummaryPreview,
-                             select_text_preview)
-from .document_discovery import select_pdf_passage_search
-from .document_report import (CsvOperation, CsvReportInput, CsvReportSave, SavedCsvReport, select_csv_report,
-                              select_csv_report_destination, select_revision_comparison, select_workbook_comparison, select_workbook_search,
-                              SelectedWorkbookSearch, WorkbookReportInput)
 from .request import Request, RequestSource, UIInput
 from .datapolicy import contains_secret
 from .windows_device import Window
 from .windows_worker import (FOREGROUND_FORM, FOREGROUND_SELECT, MENU_EXPAND, OPEN_SAVED_NOTEPAD, READ_CALCULATOR_RESULT,
-                             READ_CSV_REPORT, READ_FOLDER_INVENTORY, READ_SELECTED_TEXT,
-                             SAVE_CSV_REPORT, SAVE_NEW_TEXT,
-                             SEARCH_FOLDER_CONTENT, WINDOW_ACTIVATE, SavedTextPreview)
+                             SAVE_NEW_TEXT, WINDOW_ACTIVATE)
 from .voice_input import VoiceInputError, capture, open_microphone
 
 
@@ -58,27 +46,12 @@ class DesktopCalculatorRead:
     request: Request
 
 
-@dataclass(frozen=True)
-class DesktopDocumentDraft:
-    request: Request
-    text: str = field(repr=False)
-    english_passages: bool = False
-
-
-@dataclass(frozen=True)
-class DesktopDocumentRead:
-    request: Request
-    selection: (SelectedFile | FolderIdentity | ListedFile | SavedTextPreview | CsvReportInput
-                | FolderContentSearch | SavedCsvReport | SelectedPdfSearch | SelectedSummaryPreview | SelectedWorkbookSearch) = field(repr=False)
 
 
 
 
-@dataclass(frozen=True)
-class DesktopCsvSave:
-    request: Request
-    binding: CsvReportSave = field(repr=False)
-    ticket: object = field(repr=False)
+
+
 
 
 
@@ -95,11 +68,8 @@ class DesktopTargetControl:
 
 
 class DesktopSession:
-    def __init__(self, root, *, structured_preview: LocalStructuredPreview | None = None,
-                 workbook_report_decoder=None):
+    def __init__(self, root):
         self.root = root
-        self._structured_preview = structured_preview
-        self._workbook_report_decoder = workbook_report_decoder if callable(workbook_report_decoder) else None
         self._requests = Queue()
         self._events = SimpleQueue()
         self._after_render = deque()
@@ -110,7 +80,6 @@ class DesktopSession:
         self._confirmation_lock = Lock()
         self._confirmation = None
         self._capture_stop = self._capture_ready = self._capture_thread = None
-        self._pdf_scan_stop = None
         self._capture_priority = None
         self._busy = False
         self._status = ""
@@ -119,12 +88,8 @@ class DesktopSession:
         self._revision = 0
         self._previous = None
         self._saved_text = None
-        self._last_saved_output = None
-        self._csv_preview = None
         self._saved_open_requested = False
         self._document_ticket = None
-        self._folder_ticket = None
-        self._folder_entries = ()
         self._target_stop = self._target_choice = None
         self._chat_target_request = None
         self._voice_origin = self._text_origin = None
@@ -211,242 +176,6 @@ class DesktopSession:
     def calculator_result(self, result):
         self._events.put(("calculator_result", result))
 
-    def _submit_selected_file(self, path):
-        reader = self._structured_preview
-        observe = reader.select if path and reader is not None and reader.supports(path) else select_text_preview
-        return self._submit_document_read(path, READ_SELECTED_TEXT, observe)
-
-    @staticmethod
-    def _pdf_text_range_available(reader):
-        return any(callable(getattr(reader, name, None)) for name in ("pdf_range_read", "pdf_folder_index"))
-
-    def _submit_pdf_text_range(self, path, first, last):
-        reader = self._structured_preview
-        if self._pdf_text_range_available(reader) is False:
-            return False
-        return self._submit_document_read(path, READ_SELECTED_TEXT,
-                                          lambda chosen: reader.select_pdf_range(chosen, first, last))
-
-    def _complete_pdf_lines(self):
-        return getattr(self._structured_preview, "pdf_folder_index", None)
-
-    def _submit_document_summary(self, path, *, focus="", whole_pdf=False):
-        reader = self._structured_preview
-        if type(focus) is not str or len(focus) > 500 or (focus and not focus.isprintable()):
-            self.notice("Özet konusunu en fazla 500 karakter ve tek satır olarak yaz.")
-            return False
-        if (not path or reader is None or not reader.supports(path)
-                or Path(path).suffix.casefold() not in (".pdf", ".docx")):
-            return False
-        return self._submit_document_read(path, READ_SELECTED_TEXT,
-                                          lambda chosen: SelectedSummaryPreview(
-                                              reader.select_summary(chosen, whole_pdf=whole_pdf), focus.strip()))
-
-    def _submit_revision_comparison(self, old, new, focus):
-        reader = self._structured_preview
-        return self._submit_document_read((old, new), READ_SELECTED_TEXT,
-                                          lambda paths: select_revision_comparison(paths, focus, reader=reader))
-
-    def _submit_pdf_search(self, path, query):
-        reader = self._structured_preview
-        if reader is None or reader.pdf_search is None or not path or Path(path).suffix.casefold() != ".pdf":
-            return False
-        return self._submit_document_read(path, READ_SELECTED_TEXT, lambda chosen: reader.select_pdf(chosen, query))
-
-    def _submit_pdf_passages(self, path, phrases, *, required=()):
-        read_pages = self._complete_pdf_lines()
-        if not callable(read_pages):
-            return False
-        return self._submit_document_read(path, READ_SELECTED_TEXT, lambda chosen: select_pdf_passage_search(
-            chosen, phrases, required=required, read_pages=read_pages))
-
-    def _submit_pdf_full_search(self, path, query):
-        reader = self._structured_preview
-        if (self._pdf_scan_stop is not None or reader is None or reader.pdf_full_search is None
-                or not path or Path(path).suffix.casefold() != ".pdf"):
-            return False
-        return self._submit_pdf_scan(path, lambda chosen, stop, progress:
-                                     reader.select_pdf_full(chosen, query, stop, progress))
-
-    def _submit_pdf_scan(self, path, select):
-        if self._pdf_scan_stop is not None:
-            return False
-        stop = Event()
-
-        def progress(done, total):
-            self._events.put(("pdf_scan_progress", (stop, done, total)))
-
-        started = self._submit_document_read(
-            path, READ_SELECTED_TEXT,
-            lambda chosen: select(chosen, stop.is_set, progress))
-        if started:
-            self._pdf_scan_stop = stop
-            self._status = "Tam tarama hazırlanıyor."
-            self.view.pdf_full_stop.state(["!disabled"])
-        return started
-
-    def _finish_pdf_scan(self):
-        if self._pdf_scan_stop is not None:
-            self._pdf_scan_stop = None
-            if self.view is not None and self.view.pdf_full_stop is not None:
-                self.view.pdf_full_stop.state(["disabled"])
-
-    def _stop_pdf_full_search(self):
-        if self._pdf_scan_stop is not None:
-            self._pdf_scan_stop.set()
-            self._status = "Tarama durduruluyor; mevcut sayfa tamamlanıyor."
-            self.view.pdf_full_stop.state(["disabled"])
-
-    def _submit_selected_folder(self, path):
-        if not path or self._closed.is_set() or self._busy or self._capture_stop is not None:
-            return False
-        self._show_inventory_files(())
-        return self._submit_document_read(path, READ_FOLDER_INVENTORY, select_folder_preview)
-
-    def _submit_folder_search(self, path, query, *, suffix=None, modified_from=None, modified_to=None,
-                              alternative_phrases=(), index_mode=None, required_phrase=""):
-        def select(chosen):
-            if (index_mode == "use"
-                    and (suffix == ".pdf" or isinstance(suffix, tuple) and ".pdf" in suffix)):
-                raise FileObservationError("folder_pdf_index_unavailable")
-            return select_folder_search(chosen, query, suffix=suffix,
-                                        modified_from=modified_from, modified_to=modified_to,
-                                        pdf_search=getattr(self._structured_preview, "pdf_folder_search", None),
-                                        alternative_phrases=alternative_phrases, required_phrase=required_phrase,
-                                        word_reader=self._structured_preview, index_mode=index_mode,
-                                        pdf_index_read=getattr(self._structured_preview, "pdf_folder_index", None))
-
-        if not self._submit_document_read(path, SEARCH_FOLDER_CONTENT, select):
-            return False
-        self._show_inventory_files(())
-        return True
-
-    def folder_search_result(self, text, *, entries=()):
-        self._events.put(("folder_search_result", (text, entries)))
-
-    def _show_inventory_files(self, entries):
-        self._folder_ticket = ticket = object() if entries else None
-        self._folder_entries = entries
-        if self.view is not None:
-            self.view.offer_inventory_files(tuple(entry.inventory_label for entry in entries),
-                                            tuple(entry.preview_available for entry in entries),
-                                            lambda index: self._submit_inventory_row(ticket, index))
-
-    def _submit_inventory_row(self, ticket, index):
-        if (ticket is None or self._folder_ticket is not ticket or type(index) is not int
-                or not 0 <= index < len(self._folder_entries)):
-            return False
-        selection = self._folder_entries[index]
-        if not selection.preview_available:
-            return False
-        if isinstance(selection.match, PdfMatch):
-            reader = self._structured_preview
-            page_read = getattr(reader, "pdf_page_read", None)
-            selection = replace(selection,
-                                pdf_page_read=page_read,
-                                pdf_page_index=getattr(self._structured_preview, "pdf_folder_index", None))
-        return self._submit_control(READ_SELECTED_TEXT, lambda request: DesktopDocumentRead(request, selection))
-
-    def _submit_document_read(self, path, operation, observe):
-        if not path or self._closed.is_set() or self._busy or self._capture_stop is not None:
-            return False
-        try:
-            selection = observe(path)
-        except FileObservationError as exc:
-            if operation == READ_SELECTED_TEXT and exc.args == ("unsupported_preview_format",):
-                self.notice("Bu dosya türü okunmadı. Yerel önizleme için TXT, MD veya CSV seç.")
-            else:
-                self.notice("Seçilen hedef doğrulanamadı veya desteklenmiyor.")
-            return False
-        return self._submit_control(operation, lambda request: DesktopDocumentRead(request, selection))
-
-    def _submit_csv_report(self, paths, group_column, amount_column):
-        return self._submit_csv_analysis(paths, group_column, amount_column, operation=CsvOperation.GROUP)
-
-    def _submit_csv_comparison(self, paths, key_column, value_column):
-        return self._submit_csv_analysis(paths, key_column, value_column, operation=CsvOperation.COMPARE)
-
-    def _submit_workbook_draft(self, text):
-        if (self._workbook_report_decoder is None or type(text) is not str
-                or not 1 <= len(text.strip()) <= 500 or not text.isprintable() or contains_secret(text)):
-            return False
-        return self._submit_control("document.workbook_filter_draft",
-                                    lambda request: DesktopDocumentDraft(request, text.strip()))
-
-    def _submit_text_query_draft(self, text, *, english_passages=False):
-        reader = self._structured_preview
-        if (not (callable(getattr(reader, "pdf_folder_search", None))
-                 or (reader is not None and reader.supports("document.docx"))) or type(text) is not str
-                or not 1 <= len(text.strip()) <= 500 or not text.isprintable() or contains_secret(text)):
-            return False
-        return self._submit_control("document.text_query_draft",
-                                    lambda request: DesktopDocumentDraft(request, text.strip(), english_passages))
-
-    def text_query_draft_result(self, draft):
-        self._events.put(("text_query_draft_result", draft))
-
-    def workbook_draft_result(self, draft):
-        self._events.put(("workbook_draft_result", draft))
-
-    def _submit_workbook_search(self, paths, query, *, row_filter=None, index_mode=None):
-        if self._workbook_report_decoder is None:
-            return False
-        return self._submit_document_read(paths, READ_SELECTED_TEXT, lambda chosen: select_workbook_search(
-            chosen, query, decode=self._workbook_report_decoder, row_filter=row_filter, index_mode=index_mode))
-
-    def _submit_workbook_comparison(self, paths, sheet, key_column, value_column):
-        decode = self._workbook_report_decoder
-        if decode is None:
-            return False
-        return self._submit_report_analysis(paths, lambda items: select_workbook_comparison(
-            items, sheet, key_column, value_column, decode=decode))
-
-    def _submit_csv_combine(self, paths):
-        return self._submit_csv_analysis(paths, "", "", operation=CsvOperation.COMBINE)
-
-    def _clear_csv_preview(self):
-        self._csv_preview = None
-        if self.view is not None:
-            self.view.offer_csv_save(False)
-
-    def _submit_csv_analysis(self, paths, first, second, *, operation):
-        return self._submit_report_analysis(paths, lambda items: select_csv_report(items, first, second,
-                                                                                    operation=operation))
-
-    def _submit_report_analysis(self, paths, observe):
-        if not paths or self._closed.is_set() or self._busy or self._capture_stop is not None:
-            return False
-        self._clear_csv_preview()
-        return self._submit_document_read(paths, READ_CSV_REPORT, observe)
-
-
-
-    def _submit_csv_save(self, path):
-        if not path or self._csv_preview is None or not self.local_effect_allowed():
-            return False
-        try:
-            binding = select_csv_report_destination(path, self._csv_preview)
-        except FileObservationError:
-            self.notice("Raporun hedefi doğrulanamadı.")
-            return False
-        if self._submit_control(SAVE_CSV_REPORT, lambda request: DesktopCsvSave(
-                request, binding, self.track_document_transfer())):
-            self._clear_csv_preview()
-            return True
-        return False
-
-    def csv_report_result(self, text, *, preview=None):
-        self._events.put(("csv_report_result", (text, preview)))
-
-    def document_summary_result(self, text):
-        self._events.put(("document_summary_result", text))
-
-    def selected_file_result(self, text):
-        self._events.put(("selected_file_result", text))
-
-    def selected_folder_result(self, text, *, entries=()):
-        self._events.put(("selected_folder_result", (text, entries)))
-
     def _save_new_text(self, path, text):
         if not path or not text.strip() or len(text) > 512 or not text.isprintable():
             return False
@@ -463,17 +192,6 @@ class DesktopSession:
             self._events.put(("clear_saved_text", ticket))
             return ticket
 
-    def _preview_last_output(self):
-        with self._confirmation_lock:
-            if self._last_saved_output is None:
-                return False
-            selection = self._last_saved_output
-            return self._submit_control(READ_SELECTED_TEXT, lambda request: DesktopDocumentRead(request, selection))
-
-
-    def verified_report_output(self, saved, *, ticket):
-        self._events.put(("verified_output", (saved, ticket)))
-
     def saved_text(self, path, text, identity, *, verify_only=False, ticket=None):
         self._events.put(("saved_text", ((path, text, identity), verify_only, ticket)))
 
@@ -484,11 +202,8 @@ class DesktopSession:
             self._document_ticket = None
             self._saved_text = saved
             self._saved_open_requested = verify_only
-            if saved is not None and not verify_only:
-                self._last_saved_output = SavedTextPreview(*saved)
         if self.view is not None:
             self.view.offer_saved_text(saved is not None, verify_only=verify_only)
-            self.view.offer_last_output(self._last_saved_output is not None)
         if verify_only:
             self._status = "Dosya kaydedildi. A\u00e7\u0131k sekmeyi dosyay\u0131 yeniden a\u00e7madan do\u011frulayabilirsin."
 
@@ -659,8 +374,6 @@ class DesktopSession:
 
     def close(self):
         self._closed.set()
-        if self._pdf_scan_stop is not None:
-            self._pdf_scan_stop.set()
         if self._target_stop is not None:
             self._target_stop.set()
         with self._confirmation_lock:
@@ -683,47 +396,13 @@ class DesktopSession:
     def _consume(self, code, value):
         if code == "ready":
             self._text_origin, self._voice_origin, self._output, self._microphone, history = value
-            reader = self._structured_preview
-            suffixes = tuple(suffix for suffix in ('.pdf', '.docx', '.xlsx')
-                             if reader is not None and reader.supports('fixture' + suffix))
-            complete_pdf = callable(self._complete_pdf_lines())
             self.view = ConversationView(
                 self.root, profile_id=self._text_origin.profile_id, session_id=self._text_origin.session_id,
                 submit=self._submit, control=self._control, return_to_notepad=self._return_to_notepad,
                 save_new_text=self._save_new_text, read_calculator_result=self._read_calculator_result,
-                read_selected_file=self._submit_selected_file, list_selected_folder=self._submit_selected_folder,
-                structured_file_suffixes=suffixes,
-                compare_revisions=(self._submit_revision_comparison if
-                                   ".docx" in suffixes or complete_pdf or
-                                   callable(getattr(reader, "pdf_folder_search", None)) else None),
-                pdf_revision_overview=complete_pdf,
-                summarize_document=(self._submit_document_summary if
-                                    any(suffix in (".pdf", ".docx") for suffix in suffixes) else None),
-                read_pdf_text_range=(self._submit_pdf_text_range if self._pdf_text_range_available(reader)
-                                     and ".pdf" in suffixes else None),
-                search_pdf_passages=(self._submit_pdf_passages if complete_pdf
-                                     and ".pdf" in suffixes else None),
-                search_selected_pdf=(self._submit_pdf_search if reader is not None and reader.pdf_search is not None
-                                     and '.pdf' in suffixes else None),
-                full_search_selected_pdf=(self._submit_pdf_full_search if reader is not None and
-                                          reader.pdf_full_search is not None and '.pdf' in suffixes else None),
-                stop_full_pdf_search=self._stop_pdf_full_search,
-                open_saved_notepad=self._open_saved_notepad, preview_last_output=self._preview_last_output,
+                open_saved_notepad=self._open_saved_notepad,
                 inspect_target=self._inspect_target, confirm_target=self._confirm_target,
-                cancel_target=self._cancel_target, csv_report=self._submit_csv_report,
-                csv_save=self._submit_csv_save, csv_compare=self._submit_csv_comparison,
-                csv_combine=self._submit_csv_combine,
-                search_workbooks=(self._submit_workbook_search if self._workbook_report_decoder is not None else None),
-                draft_workbook_search=(self._submit_workbook_draft if self._workbook_report_decoder is not None else None),
-                workbook_compare=(self._submit_workbook_comparison if self._workbook_report_decoder is not None
-                                  else None),
-                search_folder_content=self._submit_folder_search,
-                folder_pdf_search=callable(getattr(reader, "pdf_folder_search", None)),
-                folder_pdf_index=False,
-                folder_word_search=".docx" in suffixes,
-                draft_text_query=(self._submit_text_query_draft
-                                 if (".docx" in suffixes or callable(getattr(reader, "pdf_folder_search", None)))
-                                 else None),
+                cancel_target=self._cancel_target,
             )
             self.view.frame.pack(fill="both", expand=True)
             for turn in history:
@@ -736,14 +415,6 @@ class DesktopSession:
                 current = self._document_ticket is value
             if current and not self._closed.is_set() and self.view is not None:
                 self.view.offer_saved_text(False, verify_only=False)
-        elif code == "verified_output":
-            saved, ticket = value
-            with self._confirmation_lock:
-                accepted = (ticket is not None and self._document_ticket is ticket and not self._closed.is_set())
-                if accepted:
-                    self._last_saved_output = saved
-            if accepted and self.view is not None:
-                self.view.offer_last_output(True)
         elif code == "saved_text":
             if not self._closed.is_set():
                 saved, verify_only, ticket = value
@@ -776,71 +447,6 @@ class DesktopSession:
                 self.view.offer_calculator_result(value)
                 self._status = ("Hesap Makinesi sonucu do\u011frulanamad\u0131." if value is None
                                 else "Hesap sonucu al\u0131nd\u0131. Hen\u00fcz kaydedilmedi.")
-        elif code == "text_query_draft_result":
-            self._busy = False
-            if not self._closed.is_set() and self.view is not None:
-                self.view.offer_text_query_draft(value)
-                if value:
-                    self._messages.append(Message(Speaker.JARVIS, "Arama s\u00f6z\u00fc \u00f6nerileri: " + " / ".join(value)))
-                    self._status = "Bir \u00f6neriyi belge aramas\u0131 veya PDF aday aramas\u0131nda kullanabilirsin. Belge hen\u00fcz a\u00e7\u0131lmad\u0131."
-                else:
-                    self._status = "\u00d6neri al\u0131namad\u0131. Dosya i\u00e7eri\u011fi ara ile metni elle girebilirsin."
-        elif code == "workbook_draft_result":
-            self._busy = False
-            if self.view is not None and not self._closed.is_set():
-                self.view.offer_workbook_draft(value)
-                self._status = ("Filtre taslağı hazır. Klasörde Excel ara ile kontrol edip uygulayabilirsin."
-                                if value is not None else "Taslak çıkmadı. İsteği netleştir veya sütunları elle gir.")
-        elif code == "document_summary_result":
-            self._finish_pdf_scan()
-            self._busy = False
-            if not self._closed.is_set():
-                self._status = ("Kaynaklı özet alınamadı. Yerel model veya doğrulanmış alıntı bulunamadı."
-                                if value is None else "Özet yalnız bu oturumda gösteriliyor.")
-                if value is not None:
-                    self._messages.append(Message(Speaker.JARVIS, value))
-        elif code == "pdf_scan_progress":
-            token, done, total = value
-            if token is self._pdf_scan_stop and not token.is_set():
-                self._status = f"Tam tarama: {done}/{total} sayfa okundu."
-        elif code in ("selected_file_result", "selected_folder_result"):
-            folder = code == "selected_folder_result"
-            if not folder:
-                self._finish_pdf_scan()
-            self._busy = False
-            if not self._closed.is_set():
-                if folder:
-                    value, entries = value
-                    self._show_inventory_files(entries if value is not None else ())
-                if value is None:
-                    self._status = (f"Klasör doğrulanamadı veya {FOLDER_PREVIEW_MAX_ENTRIES} öğe sınırı aşıldı." if folder else
-                                    "Seçilen dosya okunamadı. Dosya değişmiş, büyük veya biçimi desteklenmiyor olabilir.")
-                else:
-                    self._status = "Sonuç yalnızca bu oturumda, yerelde gösteriliyor."
-                    header = "Yerel klasör envanteri" if folder else "Yerel dosya önizlemesi"
-                    self._messages.append(Message(Speaker.JARVIS, header + "\n" + value))
-        elif code == "folder_search_result":
-            self._busy = False
-            value, entries = value
-            if not self._closed.is_set():
-                self._show_inventory_files(entries if value is not None else ())
-                self._status = ("Klasör içeriği aranamadı. Klasör değişmiş veya öğe sınırı aşılmış olabilir."
-                                if value is None else "Arama sonucu yalnızca bu oturumda gösteriliyor.")
-                if value is not None:
-                    self._messages.append(Message(Speaker.JARVIS, "Yerel klasör içerik araması\n" + value))
-        elif code == "csv_report_result":
-            self._busy = False
-            value, preview = value
-            if not self._closed.is_set():
-                self._csv_preview = preview
-                if self.view is not None:
-                    self.view.offer_csv_save(preview is not None)
-                self._status = ("Rapor doğrulanamadı." if value is None else
-                                "Yerel önizleme hazır. Dosyaya kaydedilmedi.")
-                if value is not None:
-                    title = "Excel raporu" if (preview is not None and
-                                               isinstance(preview.selection, WorkbookReportInput)) else "CSV raporu"
-                    self._messages.append(Message(Speaker.JARVIS, title + " önizlemesi\n" + value))
         elif code == "result":
             self._messages.append(Message(Speaker.JARVIS, value))
         elif code == "after_render":

@@ -36,10 +36,6 @@ from jarvis.sessions.text_session_context import (
 from jarvis.sessions.text_session_output import announce_session, close_session, offer_calculator_recheck, publish_reply
 from jarvis.sessions.text_session_request import decide_session_turn, handle_reflex
 from jarvis.sessions.text_session_goals import prepare_resolved_goal, resolve_turn_goal
-from jarvis.documents.document_session import (
-    present_csv_save, present_selected_document,
-    present_document_draft,
-)
 from .capability import EffectKind, ValueKind
 from .core import Authorization, Instruction, Mismatch, Receipt, Refusal, Refused, TrustedScope, describe as core_describe
 from .core_goals import (
@@ -51,8 +47,8 @@ from .planning import PlanProposal, PlanStep, StepInput
 from .device_resources import WindowsResourceProbe
 from .scheduler import SchedulerSession
 from .conversation_view import FIND_VISIBLE_TEXT
-from .desktop_session import (DesktopCalculatorRead, DesktopCsvSave, DesktopNewText, DesktopSavedNotepad, DesktopDocumentRead,
-                              DesktopTargetControl, DesktopWindowReturn, DesktopDocumentDraft)
+from .desktop_session import (DesktopCalculatorRead, DesktopNewText, DesktopSavedNotepad,
+                              DesktopTargetControl, DesktopWindowReturn)
 from .windows_device import WindowsDevice
 from .windows_worker import (CALCULATOR_DOCUMENT_SCOPE, FOREGROUND_FORM, FOREGROUND_INVOKE, FOREGROUND_SELECT, FOREGROUND_WRITE,
                              FORM_PREVIEW, MENU_EXPAND, MENU_PREVIEW,
@@ -444,13 +440,6 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
             pass
         request_status("Dosya i\u015flemi ba\u015flat\u0131lamad\u0131.")
 
-    def report_selected_read(received, decision, action_catalog, local_scope, *, instruction=None):
-        problems = []
-        _, receipt, _ = report_core_verdict(
-            log, decision, action_catalog, local_scope, received, instruction=instruction,
-            workers=worker.registry, verifiers=worker.verifiers, on_working=on_working, on_problem=problems.append)
-        return receipt, problems[0] if problems else None
-
     def show_notice(message, state=None):
         print("JARVIS: " + message, flush=True)
         if desktop is not None:
@@ -503,8 +492,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 captured = type(item) is FinalSpeech and voice_model_dir is not None
                 desktop_control = desktop is not None and type(item) in (
                     DesktopCalculatorRead, DesktopNewText, DesktopSavedNotepad,
-                    DesktopDocumentRead, DesktopCsvSave, DesktopTargetControl,
-                    DesktopWindowReturn, DesktopDocumentDraft)
+                    DesktopTargetControl, DesktopWindowReturn)
                 if desktop_control and type(item) is DesktopTargetControl and item.target is None:
                     try:
                         operation = item.request.ui.action_id
@@ -578,19 +566,6 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     continue
                 if desktop_control:
                     record(log, session_id, "request.received", "ok", received, request=request)
-                    if type(item) is DesktopCsvSave:
-                        present_csv_save(item, desktop=desktop, worker=worker,
-                                         publish=lambda request, proposal, catalog, **options:
-                                         publish_direct(log, request, proposal, catalog, ui_origin, received, **options))
-                        continue
-                    if type(item) is DesktopDocumentDraft:
-                        present_document_draft(item, desktop=desktop, hub=hub, route=route, profile=profile)
-                        continue
-                    if type(item) is DesktopDocumentRead:
-                        present_selected_document(item, desktop=desktop, worker=worker, scope=scope,
-                                                  report=partial(report_selected_read, received),
-                                                  hub=hub, route=route, profile=profile)
-                        continue
                     if type(item) is DesktopCalculatorRead:
                         proposal = control_proposal(READ_CALCULATOR_RESULT, "calculator")
                         _, receipt, _ = report_core_verdict(
