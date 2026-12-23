@@ -438,9 +438,8 @@ class WindowsWorker:
             if key in _DOCUMENT_READS:
                 kind, read, _ = _DOCUMENT_READS[key]
                 request = authorization.request
-                attached_text = request.source is RequestSource.TEXT and key == READ_SELECTED_TEXT
                 explicit_control = request.ui is not None and request.ui.action_id == key
-                if (not (explicit_control or attached_text) or authorization.correlation is not None
+                if (not explicit_control or authorization.correlation is not None
                         or value != ContextReference(kind.value, request.request_id)
                         or cancelled.is_set()):
                     return failure("windows_typed_control_required")
