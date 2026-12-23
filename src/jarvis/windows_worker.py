@@ -17,7 +17,6 @@ from .file_identity import FileObservationError
 from .file_changes import ContentIdentity
 from .document_conversion import (DocumentExportSelection, prepare_selected_export,
                                   read_saved_document_export, save_selected_export)
-from jarvis.documents.file_events import read_folder_watch
 from .document_report import SelectedRevisionComparison, SelectedWorkbookSearch, CsvReportSave, SavedCsvReport, read_csv_report_preview, read_saved_csv_report, save_csv_report
 from .catalog import Catalog, CatalogEntry
 from .core import Authorization, Instruction, effect_target
@@ -54,15 +53,13 @@ READ_CALCULATOR_RESULT = "pc.read_calculator_result"
 READ_SELECTED_TEXT = "documents.read_selected_text"
 READ_FOLDER_INVENTORY = "documents.read_folder_inventory"
 SEARCH_FOLDER_CONTENT = "documents.search_folder_content"
-WATCH_SELECTED_FOLDER = "documents.watch_selected_folder"
 READ_CSV_REPORT = "documents.read_csv_report"
 SAVE_CSV_REPORT = "documents.save_csv_report"
 SAVE_DOCUMENT_EXPORT = "documents.save_document_export"
 _DOCUMENT_READS = {READ_SELECTED_TEXT: (CandidateKind.SELECTED_FILE, read_document_preview, valid_text_preview),
                    READ_FOLDER_INVENTORY: (CandidateKind.SELECTED_FOLDER, read_folder_preview, valid_folder_preview),
                    SEARCH_FOLDER_CONTENT: (CandidateKind.SELECTED_FOLDER, read_folder_search, valid_folder_preview),
-                   READ_CSV_REPORT: (CandidateKind.SELECTED_CSV_SET, read_csv_report_preview, valid_text_preview),
-                   WATCH_SELECTED_FOLDER: (CandidateKind.SELECTED_FOLDER, read_folder_watch, valid_folder_preview)}
+                   READ_CSV_REPORT: (CandidateKind.SELECTED_CSV_SET, read_csv_report_preview, valid_text_preview)}
 CALCULATOR_DOCUMENT_SCOPE = "calculator_document"
 INVOKE_CALCULATOR_DIGIT = "pc.invoke_calculator_digit"
 _VERIFY_PACKAGED_FOREGROUND = "pc.verify_foreground_app"
@@ -177,7 +174,6 @@ _CAPABILITIES = (
       for key, summary in ((READ_SELECTED_TEXT, "Local preview of explicitly selected text"),
                            (READ_FOLDER_INVENTORY, "Local inventory of one explicitly selected folder"),
                            (SEARCH_FOLDER_CONTENT, "Local content search in one explicitly selected folder"),
-                           (WATCH_SELECTED_FOLDER, "Wait once for a local selected folder change"),
                            (READ_CSV_REPORT, "Local report preview for explicitly selected CSV files"))),
     _capability("clock.read", "Yerel saat (zone=local)", _ZONE, ValueKind.TEXT, EffectKind.READ_ONLY),
     _capability("date.read", "Yerel tarih (zone=local)", _ZONE, ValueKind.TEXT, EffectKind.READ_ONLY),

@@ -359,7 +359,7 @@ class ConversationView:
                  csv_save: Callable[[str], bool] | None = None,
                  select_rename_file=None, rename_selected_file=None, select_move_file=None,
                  select_move_destination=None, move_selected_file=None, undo_move=None, quarantine_selected_file=None,
-                 watch_selected_folder=None, csv_compare=None, search_folder_content=None, folder_pdf_search=False, folder_word_search=False,
+                 csv_compare=None, search_folder_content=None, folder_pdf_search=False, folder_word_search=False,
                  folder_pdf_index=True,
                  draft_text_query=None,
                  csv_combine=None, workbook_compare=None, compare_revisions=None, pdf_revision_overview=False,
@@ -393,7 +393,7 @@ class ConversationView:
         self._build_report_save(documents, csv_save)
         self._build_relocation(documents, select_rename_file, rename_selected_file, select_move_file,
                                select_move_destination, move_selected_file, undo_move, quarantine_selected_file)
-        self._build_local_sources(documents, preview_last_output, watch_selected_folder)
+        self._build_local_sources(documents, preview_last_output)
         search_inventory = self._build_folder_inventory(documents, list_selected_folder)
         self._build_folder_search(search_inventory, search_folder_content, folder_pdf_search, folder_word_search,
                                   folder_pdf_index, draft_text_query, search_pdf_passages)
@@ -1025,7 +1025,7 @@ class ConversationView:
             self.undo_move = ttk.Button(relocation, text="Son dosya işlemini geri al", command=undo_move, state="disabled")
             self.undo_move.pack(side="left")
 
-    def _build_local_sources(self, documents, preview_last_output, watch_selected_folder):
+    def _build_local_sources(self, documents, preview_last_output):
         from tkinter import ttk
 
         self.last_output = None
@@ -1034,19 +1034,6 @@ class ConversationView:
             self.last_output = ttk.Button(documents, text="Son çıktıyı oku", command=preview_last_output)
             self.last_output.pack(side="left", padx=(0, 6))
             self.last_output.state(["disabled"])
-        self.watch_folder = None
-        if watch_selected_folder is not None:
-            from tkinter import filedialog
-
-            def choose_watch_folder():
-                path = filedialog.askdirectory(parent=self.frame, title="Bir kez izlenecek klasörü seç", mustexist=True)
-                if path:
-                    watch_selected_folder(path)
-
-            self.watch_folder = ttk.Button(documents, text="Klasörü bir kez izle", command=choose_watch_folder,
-                                          state="disabled")
-            self.watch_folder.pack(side="left", padx=(0, 6))
-
     def _build_folder_inventory(self, documents, list_selected_folder):
         import tkinter as tk
         from tkinter import ttk
@@ -1376,8 +1363,6 @@ class ConversationView:
             self.csv_save.state(availability if self._csv_save_available else ["disabled"])
         if self.last_output is not None:
             self.last_output.state(availability if self._last_output_available else ["disabled"])
-        if self.watch_folder is not None:
-            self.watch_folder.state(availability)
         if self.content_search is not None:
             self.content_search.state(availability)
         if self.selected_folder is not None:

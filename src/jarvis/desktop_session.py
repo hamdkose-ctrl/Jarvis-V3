@@ -33,7 +33,7 @@ from .windows_device import Window
 from .windows_worker import (FOREGROUND_FORM, FOREGROUND_SELECT, MENU_EXPAND, OPEN_SAVED_NOTEPAD, READ_CALCULATOR_RESULT,
                              MOVE_SELECTED_FILE, QUARANTINE_SELECTED_FILE, READ_CSV_REPORT, READ_FOLDER_INVENTORY, READ_SELECTED_TEXT,
                              RENAME_SELECTED_FILE, RESTORE_SELECTED_MOVE, SAVE_CSV_REPORT, SAVE_DOCUMENT_EXPORT, SAVE_NEW_TEXT,
-                             SEARCH_FOLDER_CONTENT, WATCH_SELECTED_FOLDER, WINDOW_ACTIVATE, SavedTextPreview)
+                             SEARCH_FOLDER_CONTENT, WINDOW_ACTIVATE, SavedTextPreview)
 from .voice_input import VoiceInputError, capture, open_microphone
 from .workbook_conversion import csv_workbook_available
 
@@ -431,12 +431,6 @@ class DesktopSession:
 
     def folder_search_result(self, text, *, entries=()):
         self._events.put(("folder_search_result", (text, entries)))
-
-    def _submit_folder_watch(self, path):
-        return self._submit_document_read(path, WATCH_SELECTED_FOLDER, select_folder_preview)
-
-    def folder_watch_result(self, text):
-        self._events.put(("folder_watch_result", text))
 
     def _show_inventory_files(self, entries):
         self._folder_ticket = ticket = object() if entries else None
@@ -923,7 +917,6 @@ class DesktopSession:
                 rename_selected_file=self._submit_selected_rename, select_move_file=self._select_relocation_file,
                 select_move_destination=self._select_move_destination, move_selected_file=self._submit_selected_move,
                 undo_move=self._undo_selected_move, quarantine_selected_file=self._submit_selected_quarantine,
-                watch_selected_folder=self._submit_folder_watch,
                 search_folder_content=self._submit_folder_search,
                 folder_pdf_search=callable(getattr(reader, "pdf_folder_search", None)),
                 folder_pdf_index=False,
@@ -1030,13 +1023,6 @@ class DesktopSession:
                     self._status = "Sonuç yalnızca bu oturumda, yerelde gösteriliyor."
                     header = "Yerel klasör envanteri" if folder else "Yerel dosya önizlemesi"
                     self._messages.append(Message(Speaker.JARVIS, header + "\n" + value))
-        elif code == "folder_watch_result":
-            self._busy = False
-            if not self._closed.is_set():
-                self._status = ("Klasör değişikliği doğrulanamadı." if value is None else
-                                "Klasör sonucu yalnızca bu oturumda gösteriliyor.")
-                if value is not None:
-                    self._messages.append(Message(Speaker.JARVIS, "Yerel klasör izleme\n" + value))
         elif code == "folder_search_result":
             self._busy = False
             value, entries = value

@@ -13,12 +13,11 @@ from jarvis.file_documents import (DOCUMENT_ISOLATION_UNAVAILABLE,
 from jarvis.file_identity import FileObservationError
 from jarvis.document_discovery import draft_document_search_phrases, draft_workbook_filter, literal_focus_excerpts, search_candidates, summarize_local_document
 from jarvis.providers.provider import ModelAccess, ModelClass, ModelRoute, ProviderError
-from jarvis.documents.file_events import FolderWatchRead
 from jarvis.document_report import CsvReportRead, SelectedWorkbookSearch, WorkbookReportInput
 from jarvis.request import ContextReference
 from jarvis.windows_worker import (READ_CSV_REPORT, READ_FOLDER_INVENTORY, READ_SELECTED_TEXT,
                              MOVE_SELECTED_FILE, QUARANTINE_SELECTED_FILE, RESTORE_SELECTED_MOVE, RENAME_SELECTED_FILE, SAVE_CSV_REPORT, SAVE_DOCUMENT_EXPORT,
-                             SEARCH_FOLDER_CONTENT, WATCH_SELECTED_FOLDER)
+                             SEARCH_FOLDER_CONTENT)
 
 
 def _read_preview(request, selection, ref, scope, worker, report, decision, catalog, *, instruction=None):
@@ -148,9 +147,6 @@ def present_selected_document(item, *, desktop, worker, scope, report,
                 return
             # Only the active, trusted local session supplies the index destination.
             selection.index_path = profile.data_dir / "document-index.sqlite3"
-    elif mode == WATCH_SELECTED_FOLDER:
-        kind = CandidateKind.SELECTED_FOLDER
-        selection = FolderWatchRead(item.selection, lambda: not desktop.local_effect_allowed())
     elif mode == READ_CSV_REPORT:
         kind = CandidateKind.SELECTED_CSV_SET
         selection = CsvReportRead(item.selection)
@@ -191,8 +187,6 @@ def present_selected_document(item, *, desktop, worker, scope, report,
                                      entries=() if receipt is None else selection.entries)
         if receipt is None and problem == DOCUMENT_ISOLATION_UNAVAILABLE:
             desktop.notice("A\u011f yal\u0131t\u0131m\u0131 do\u011frulanamad\u0131; klas\u00f6rdeki PDF aramas\u0131 durduruldu.")
-    elif mode == WATCH_SELECTED_FOLDER:
-        desktop.folder_watch_result(None if receipt is None else receipt.observed)
     elif receipt is None:
         desktop.selected_folder_result(None)
     else:
