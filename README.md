@@ -47,7 +47,7 @@ Tek kaynak paketi `src/jarvis`. Giriş, ortak sözleşmeler ve korunan çekirdek
 & .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Bu komut temel test keşfidir; belge ve ses alt paketleri ayrı koşulur. Belge geliştirici araçları ve fixture koşulları [hazırlık kılavuzunda](scripts/document_preparation/README.md). Olağan PR doğrulaması, tam PR SHA’sı ve `validation.exit_code=0` gerektiren **Windows acceptance** akışıdır. Yetkili yerel eşdeğer: `python -I scripts/validate_windows.py --repo . --sha <exact-sha> --uv <absolute-uv-exe>`. Yerel test, CI ve gerçek cihaz kabulü ayrı kanıtlardır.
+Bu komut temel test keşfidir; ses alt paketi ayrı koşulur. Eski Aşama 15 paketi inceleme dalında kaldırılıyor. Durum ve tarihî kanıtlar PROGRESS.md’de. Olağan PR doğrulaması, tam PR SHA’sı ve `validation.exit_code=0` gerektiren **Windows acceptance** akışıdır. Yetkili yerel eşdeğer: `python -I scripts/validate_windows.py --repo . --sha <exact-sha> --uv <absolute-uv-exe>`. Yerel test, CI ve gerçek cihaz kabulü ayrı kanıtlardır.
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): sahiplik ve güvenlik sınırları.
 - [ROADMAP.md](ROADMAP.md): aşamalar ve koşullu araştırma.

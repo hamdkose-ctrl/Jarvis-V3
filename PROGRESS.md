@@ -10,6 +10,12 @@
 
 [ROADMAP.md](ROADMAP.md) iş sırasının, [ARCHITECTURE.md](ARCHITECTURE.md) sahiplik ve güvenliğin, [AGENTS.md](AGENTS.md) çalışma usulünün kaynağıdır. Bu dosya canlı durum ve kanıt dizinidir; tarihî kayıtlardaki “açık”, “incelemede” ve ölçüm ifadeleri yazıldıkları SHA’ya aittir.
 
+## Aşama 15: eski uygulamanın kaldırılması (incelemede)
+
+23 Aralık kararı: 15.1–15.5 bütünüyle çekilecek. Yeni geliştirme başlamadı. Yerel geri dönüş etiketi `rollback/stage15-before-removal-20261223` → `022b337`. Aşağıdaki geçmiş kabul kayıtları eski sürümlere aittir ve değiştirilmedi.
+
+Belge paket hazırlığı, ilgili paket testleri, özel CI adımı ve yalnız eski belge yeteneğine ait Brain talimatı çıkarıldı. Brain grubu Windows'ta 29/29 geçti. Ürün girişleri, çalışma zamanı ve bağımlılık temizliği, tam regresyon ve bağımsız kapanış henüz doğrulanmadı. Otomatik denetimin durdurduğu toplu ekran düzenlemesi uygulanmadı.
+
 ## Temizlik: baştan sona
 
 Denetim aralığı `64b9869..8845b8d` (51 commit; `03a17a3` ile başlayan temizlik). Yalnız bu kayıt ve README güncellendi; **ürün kodu, Brain ve dört büyük dosya bu kapanışta değiştirilmedi.**
