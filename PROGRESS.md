@@ -16,6 +16,14 @@
 - Kalan bölüm ekran ve tarayıcı komutlarını mevcut onay, yürütme ve doğrulanmış sonuç teslimine bağlıyor. Sırf 80 satıra yaklaşmak için bu akışı parçalara bölmek takibi zorlaştırır ve onayın veya sonucun yanlış sırada işlenmesi riskini artırır.
 - İleride bu bölüme iş düşerse önce onay/ret, iptal ve sonucun tek kez teslimi için mevcut davranışı testle sabitle. Sonra yalnız dokunulan işin sorumluluğunu mevcut sahibine taşı; Core, Scheduler, Worker sırası ve ekran mesajları değişmesin. Temiz bir ayrım yoksa zorlamadan nedenini yaz ve onay al.
 
+## Mimari düzen: Pencere kurulumu (23 Aralık 2026)
+
+- İnceleme adayı `6f05bdc`. Dört ayırma commit’i (`add85d5`, `39fdb17`, `f622544`, `a5a1abd`): kurucu 708 → 69 satır, en uzun yeni yardımcı 76 satır. Dosya 1.315 → 1.423 satır, +203/−95; 16 yardımcı, imza/çağrı ve yerel importlar. Excel düzeltmesiyle kurucu 70, dosya 1.424 satır; ürün kodu +1, regresyon testi +25. Her yardımcı tek noktada çağrılıyor; önceki 24 yöntemin yapısı ve 378 iç import bağlantısı değişmedi.
+- Bulgu ve düzeltme: Yalnız Excel araması seçiliyken belge çerçevesi kurulmadığı için iki düğme Tk köküne bağlanıyordu. Mevcut belge çerçevesi artık bu ayarda da kuruluyor. Yeni test önce doğru sebeple başarısız oldu, sonra geçti.
+- Ev PC: Gerçek Tk düğmelerine otomatik fare olayı gönderildi; yerel sentetik XLSX için dosya ve klasör araması `Bakım!B4` sonucunu buldu. Dosya/klasör seçimi testte sağlandı; arama ve iptal pencereleri gerçekti. İptal çağrı üretmedi; XLSX değişmedi. Aynı Excel çözümleyicisiyle denendi; korumalı paket işçisi bu özel denemede yeniden sınanmadı. Normal pencerenin 1100×650 ekran görüntüleri piksel piksel aynı; 44 düğme ve 24 Tab durağı korundu. Yerel paket: 977 koştu, 963 geçti, 14 beklenen atlama, 0 hata. PR/Actions yok.
+- Önceden var olan döngü: `conversation_view` → `desktop_session` doğrudan ve `file_changes` → `document_index` → `installed_documents` → `document_runtime.run_document_desktop` üzerinden dolaylı geri dönüş var. Statik incelemede ekran komut kimliğini mevcut görünüm sözleşmesine, paket kimliğini mevcut doğrulama bileşenine almak iki geri dönüşü de kesiyor. Yeni modül veya uyumluluk katmanı gerekmez; paket kimliği ve indeks kapsamı değişmemeli. Bu düzenleme uygulanmadı.
+- Ana dal onayı bekleniyor; diğer dört büyük parça değiştirilmedi, klasörleme başlamadı.
+
 ## Açık hata: Yazılı sohbetin devamı kişisel hafıza sorgusuyla karışıyor
 
 - Ev PC, yerel Qwen 7B, komut penceresi, `a81fd72`. İlk soru: “Bir örnek düşün: Mira'nın kutusu kehribar renginde. Kutunun rengi ne? Yalnız rengi yaz.” Yanıt: “Kutunun rengi kehribar.”
