@@ -436,14 +436,15 @@ def isolated_selected_reader(guest, *, xlsx_module=None):
     try:
         with temporary_reader_scope(lambda target: stage_selected_preview_runtime(guest, target, xlsx_module=xlsx_module)) as scope:
             runtime, workspace, profile = scope
-            yield protected_selected_decode(runtime / "node.exe", runtime, profile=profile, staging=workspace)
+            yield protected_selected_decode(runtime / "node.exe", runtime, profile=profile, staging=workspace,
+                                           image_library=Path(guest) / "assets/jimp-browser.mjs")
     except FileObservationError:
         raise
     except (OSError, ValueError) as exc:
         raise DocumentIsolationUnavailable("selected_preview_isolation_unavailable") from exc
 
 
-def protected_selected_decode(node, assets, *, profile, staging):
+def protected_selected_decode(node, assets, *, profile, staging, image_library=None):
     """Send only selected reads or a single PDF raster to the pinned worker."""
     from wasm_preview_session import DOCX_LOCATION, _preview_rows
 
@@ -451,6 +452,18 @@ def protected_selected_decode(node, assets, *, profile, staging):
         raise DocumentIsolationUnavailable("selected_preview_isolation_required")
 
     def decode(suffix, data, coordinates, location):
+        if suffix in IMAGE_SUFFIXES and "image_pdf" in coordinates:
+            from image_pdf_component import convert_verified_image
+            from windows_job_probe import JobFailure
+
+            if (set(coordinates) != {"image_pdf"} or coordinates["image_pdf"] is not True
+                    or location is not None or image_library is None):
+                raise FileObservationError("invalid_image_pdf_request")
+            try:
+                return convert_verified_image(node, assets, image_library, data, suffix,
+                                              profile=profile, approved=staging)
+            except (OSError, ValueError, JobFailure, ProbeProtocolError) as exc:
+                raise FileObservationError("image_pdf_conversion_failed") from exc
         if suffix == ".pdf" and "raster_page" in coordinates:
             page = coordinates["raster_page"]
             if (set(coordinates) != {"raster_page"} or location is not None
@@ -505,6 +518,15 @@ def selected_pdf_raster(decode, selection, page):
         raise FileObservationError("selection_changed")
     return PageRaster(selection, digest(data), page, width, height, png)
 
+
+def selected_image_pdf(decode, selection):
+    from jarvis.image_pdf import ObservedImagePdf
+
+    data = read_selected_bytes(selection, byte_budget=IMAGE_INPUT_MAX_BYTES)
+    output = decode(selection.path.suffix.casefold(), data, {"image_pdf": True}, None)
+    if read_selected_bytes(selection, byte_budget=IMAGE_INPUT_MAX_BYTES) != data:
+        raise FileObservationError("selection_changed")
+    return ObservedImagePdf(selection, output)
 
 def fixture_preview(choose_target, decode, *, selected_decode=None):
     """Keep the selected read distinct from OCR, indexing and conversion."""
@@ -633,15 +655,6 @@ def fixture_preview(choose_target, decode, *, selected_decode=None):
     def workbook_cells(data):
         return decode(".xlsx", data, {"workbook_cells": True}, None)
 
-    def image_pdf(selection):
-        from jarvis.image_pdf import ObservedImagePdf
-
-        data = read_selected_bytes(selection, byte_budget=IMAGE_INPUT_MAX_BYTES)
-        output = decode(selection.path.suffix.casefold(), data, {"image_pdf": True}, None)
-        if read_selected_bytes(selection, byte_budget=IMAGE_INPUT_MAX_BYTES) != data:
-            raise FileObservationError("selection_changed")
-        return ObservedImagePdf(selection, output)
-
     def pdf_docx(data):
         return decode(".pdf", data, {"pdf_docx": True}, None)
 
@@ -656,7 +669,7 @@ def fixture_preview(choose_target, decode, *, selected_decode=None):
                                      selected, query, full=True, cancelled=stop, progress=progress, **options),
                                  pdf_folder_search=folder_pdf_search, pdf_folder_index=folder_pdf_index,
                                  pdf_summary_ocr=pdf_summary_ocr, pdf_page_read=pdf_page_read, workbook_cells=workbook_cells,
-                                 pdf_raster=partial(selected_pdf_raster, decode), image_pdf=image_pdf,
+                                 pdf_raster=partial(selected_pdf_raster, decode), image_pdf=partial(selected_image_pdf, decode),
                                  pdf_docx=pdf_docx, pdf_table=pdf_table,
                                  office_pdf={suffix: office_converter(suffix) for suffix in OFFICE_PDF_SUFFIXES})
 

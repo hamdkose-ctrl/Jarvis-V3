@@ -8,7 +8,7 @@ from jarvis.file_documents import FileObservationError, read_selected_bytes
 from jarvis.image_pdf import (IMAGE_INPUT_MAX_BYTES, IMAGE_PDF_MAX_PIXELS, IMAGE_SUFFIXES,
                               image_pdf_from_rgba)
 from jarvis.windows_file_effects import observe_read_candidate
-from wasm_preview_session import office_pdf_page_count
+from wasm_preview_session import verified_pdf_page_count
 
 JIMP_SHA256 = "cb87454cffa89417a4720604e7b5c4406feff79d5910f2d02b9101bf5653061e"
 JIMP_BYTES = 731728
@@ -67,9 +67,15 @@ def validate_image_input(data, suffix):
 
 
 def convert_image_pdf(lab, data, suffix):
+    return convert_verified_image(
+        lab / "bin/node.exe", lab / "assets", lab / "assets/jimp-browser.mjs", data, suffix,
+        profile="Jarvis.Readers.Fixture", approved=lab / "approved",
+    )
+
+
+def convert_verified_image(node, assets, library_path, data, suffix, *, profile, approved):
     dimensions = validate_image_input(data, suffix)
-    profile, approved = "Jarvis.Readers.Fixture", lab / "approved"
-    library = read_selected_bytes(observe_read_candidate(lab / "assets/jimp-browser.mjs"),
+    library = read_selected_bytes(observe_read_candidate(library_path),
                                   byte_budget=JIMP_BYTES)
     if len(library) != JIMP_BYTES or digest(library) != JIMP_SHA256:
         raise FileObservationError("unverified_image_decoder")
@@ -83,7 +89,7 @@ def convert_image_pdf(lab, data, suffix):
                  *(f"--allow-fs-write={p}" for p in (pixels, shape)),
                  "--input-type=module", "-e", DECODE, "--", JIMP_SHA256, str(JIMP_BYTES),
                  str(IMAGE_PDF_MAX_PIXELS), str(IMAGE_INPUT_MAX_BYTES))
-        if run_job(lab / "bin/node.exe", flags, cwd=root, memory_bytes=192 * 1024 * 1024,
+        if run_job(node, flags, cwd=root, memory_bytes=192 * 1024 * 1024,
                    timeout_ms=7500, fresh_environment=True, appcontainer_profile=profile) != 0:
             raise FileObservationError("image_pdf_conversion_failed")
         info = json.loads(read_selected_bytes(observe_read_candidate(shape), byte_budget=128))
@@ -95,6 +101,6 @@ def convert_image_pdf(lab, data, suffix):
             raise FileObservationError("invalid_decoded_image")
         rgba = read_selected_bytes(observe_read_candidate(pixels), byte_budget=4 * width * height)
     result = image_pdf_from_rgba(data, width, height, rgba)
-    if office_pdf_page_count(lab, result.pdf) != 1:
+    if verified_pdf_page_count(node, assets, result.pdf, profile=profile, approved=approved) != 1:
         raise FileObservationError("image_pdf_reopen_mismatch")
     return result

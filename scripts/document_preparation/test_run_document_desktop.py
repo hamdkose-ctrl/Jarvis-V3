@@ -135,7 +135,7 @@ class DocumentDesktopEntryTests(TestCase):
         with self.assertRaises(ValueError):
             document_desktop(Path("C:/wsb.exe"), Path("C:/package"), expected_digest="")
 
-    def test_no_sandbox_can_export_a_selected_pdf_page_without_enabling_other_conversions(self):
+    def test_no_sandbox_can_export_a_selected_pdf_page_without_enabling_office_conversion(self):
         from tempfile import TemporaryDirectory
         from jarvis.windows_file_effects import observe_read_candidate
 
@@ -157,7 +157,6 @@ class DocumentDesktopEntryTests(TestCase):
                 def run(_session):
                     options = desktop.call_args.kwargs
                     self.assertTrue(options.get("experimental_pdf_png"))
-                    self.assertFalse(options.get("experimental_image_pdf", False))
                     self.assertIsNone(options.get("office_pdf_converters"))
                     return options["structured_preview"].pdf_raster(observe_read_candidate(path), 2)
 
@@ -168,4 +167,32 @@ class DocumentDesktopEntryTests(TestCase):
                 self.assertEqual(path.read_bytes(), source)
                 render.assert_called_once_with("node.exe", scratch, "pdf", source, ("2", "page"),
                                                raster=True, appcontainer_profile=profile, approved_root=scratch)
+                sandbox.assert_not_called()
+
+    def test_no_sandbox_exports_only_selected_image_through_protected_decoder(self):
+        from tempfile import TemporaryDirectory
+        from jarvis.windows_file_effects import observe_read_candidate
+
+        source = b"selected image"
+        artifact = object()
+        with TemporaryDirectory() as scratch:
+            path = Path(scratch).resolve() / "selected.jpg"
+            path.write_bytes(source)
+            transport = Mock(return_value=artifact)
+            with (patch("run_document_desktop.isolated_selected_reader") as reader,
+                  patch("run_document_desktop.lazy_sandbox_fixture_preview") as sandbox,
+                  patch("jarvis.desktop_session.DesktopSession") as desktop):
+                reader.return_value.__enter__.return_value = transport
+
+                def run(_session):
+                    options = desktop.call_args.kwargs
+                    self.assertTrue(options.get("experimental_image_pdf"))
+                    return options["structured_preview"].image_pdf(observe_read_candidate(path))
+
+                desktop.return_value.run.side_effect = run
+                result = document_desktop(None, "C:/package", expected_digest="a" * 64,
+                                          selected_xlsx="C:/package/xlsx.wasm")(Mock(), Mock())
+                self.assertIs(result.artifact, artifact)
+                self.assertEqual(path.read_bytes(), source)
+                transport.assert_called_once_with(".jpg", source, {"image_pdf": True}, None)
                 sandbox.assert_not_called()

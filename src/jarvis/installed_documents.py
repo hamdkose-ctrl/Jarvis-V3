@@ -12,6 +12,7 @@ from zipfile import ZipFile
 
 # The profile cannot substitute the pinned offline bridge or guest.
 OCR_BRIDGE_SHA256 = 'e2f65d875035b425169ddad6244af497df8ee0e2b5fa3b77f2296f2c5c18f1fe'
+RASTER_BRIDGE_SHA256 = 'f9ee09c71a7fed8d7ac1ca9b7edaa0543c9a51d74cae80f6a474d4582828c3bc'
 BRIDGE_SHA256 = 'f9ee09c71a7fed8d7ac1ca9b7edaa0543c9a51d74cae80f6a474d4582828c3bc'
 GUEST_SHA256 = "65c2a05b66b44ae7bbceb762ae8834049ea6476417ba7dca350ebb681f542ea3"
 PREVIOUS_BRIDGE_SHA256 = "e6f6b50e67fb90efe671ea6e2ae17a9fe10254f6331ebe3082fb6d3b4f793b72"
@@ -27,7 +28,8 @@ LEGACY_BRIDGE_FILES = (
 PREVIEW_BRIDGE_SHA256 = "9e4c6d9894ded1a7347a4f88029ebf6aeda3e1755e2b8aa9dc0a732a624efccf"
 PREVIEW_BRIDGE_FILES = (*LEGACY_BRIDGE_FILES, "wasm_preview_child.cjs", "probe_pdfium_wasm.cjs",
                         "probe_docx_wasm.cjs", "probe_xlsx_wasm.cjs")
-BRIDGE_FILES = (*PREVIEW_BRIDGE_FILES, "pdf_fixture_search_ocr.py", "sandbox_ocr_package.py")
+OCR_BRIDGE_FILES = (*PREVIEW_BRIDGE_FILES, "pdf_fixture_search_ocr.py", "sandbox_ocr_package.py")
+BRIDGE_FILES = (*OCR_BRIDGE_FILES, "image_pdf_component.py")
 
 
 def _sandbox_cli():
@@ -110,7 +112,8 @@ def _verified_bridge(slot):
         return None
     pin = sha256(data).hexdigest()
     expected = {PREVIOUS_BRIDGE_SHA256: LEGACY_BRIDGE_FILES,
-                PREVIEW_BRIDGE_SHA256: PREVIEW_BRIDGE_FILES, OCR_BRIDGE_SHA256: BRIDGE_FILES,
+                PREVIEW_BRIDGE_SHA256: PREVIEW_BRIDGE_FILES, OCR_BRIDGE_SHA256: OCR_BRIDGE_FILES,
+                RASTER_BRIDGE_SHA256: OCR_BRIDGE_FILES,
                 BRIDGE_SHA256: BRIDGE_FILES}.get(pin)
     if len(data) > 128 * 1024 or expected is None:
         return None

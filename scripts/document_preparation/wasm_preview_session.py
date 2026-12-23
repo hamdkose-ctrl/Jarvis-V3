@@ -293,13 +293,16 @@ def pdf_export_geometry(lab, data, selected):
 
 def office_pdf_page_count(lab, data):
     """Reopen a generated Office PDF in the existing pinned, bounded reader."""
-    if type(data) is not bytes or not 16 <= len(data) <= OFFICE_PDF_MAX_BYTES:
-        raise FileObservationError("office_pdf_output_invalid")
     lab = Path(lab)
     node, assets = _fixture_runtime(lab / "bin/node.exe", lab / "assets")
+    return verified_pdf_page_count(node, assets, data, profile="Jarvis.Readers.Fixture", approved=lab / "approved")
+
+
+def verified_pdf_page_count(node, assets, data, *, profile, approved):
+    if type(data) is not bytes or not 16 <= len(data) <= OFFICE_PDF_MAX_BYTES:
+        raise FileObservationError("office_pdf_output_invalid")
     rows, flags = _preview_rows(node, assets, "pdf", data, ("pages",),
-                               appcontainer_profile="Jarvis.Readers.Fixture",
-                               approved_root=lab / "approved")
+                               appcontainer_profile=profile, approved_root=approved)
     if (flags or len(rows) != 1 or rows[0]["location"] != "document:pages" or rows[0]["kind"] != "text"
             or not re.fullmatch(r"[1-9][0-9]{0,2}", rows[0]["text"])
             or int(rows[0]["text"]) > PDF_SEARCH_PAGE_LIMIT):
