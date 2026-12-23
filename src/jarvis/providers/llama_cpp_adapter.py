@@ -15,8 +15,8 @@ import struct
 import subprocess
 from time import monotonic
 
-from .provider import ModelAccess, ModelUsage, OutputMode, ProviderError, ProviderProblem, validated_reply
-from .provider_http import local_engine_health
+from jarvis.providers.provider import ModelAccess, ModelUsage, OutputMode, ProviderError, ProviderProblem, validated_reply
+from jarvis.providers.provider_http import local_engine_health
 
 _MIB = 1 << 20
 _BUILD = "aa16847d7"

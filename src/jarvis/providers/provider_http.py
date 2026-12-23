@@ -13,8 +13,8 @@ import socket
 import subprocess
 from urllib.parse import urlsplit
 
-from .provider import ProviderError, ProviderProblem
-from .public_network import resolve_public_address
+from jarvis.providers.provider import ProviderError, ProviderProblem
+from jarvis.public_network import resolve_public_address
 
 
 def valid_bearer(value: str) -> bool:

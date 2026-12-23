@@ -2,11 +2,11 @@
 
 import asyncio
 
-from .provider import (
+from jarvis.providers.provider import (
     MessageRole, ModelAccess, ModelCall, ModelReply, ModelRoute, ModelUsage, OutputMode,
     ProviderError, ProviderProblem, validated_reply,
 )
-from .provider_http import post_json, valid_bearer
+from jarvis.providers.provider_http import post_json, valid_bearer
 
 
 class GeminiAdapter:

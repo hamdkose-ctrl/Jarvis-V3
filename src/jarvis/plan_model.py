@@ -8,7 +8,7 @@ import json
 
 from .capability import Support
 from .decision import BrainDecision, DecisionKind, GoalRelation, TaskShape
-from .provider import ModelCall, ModelClass, ModelMessage, MessageRole, OutputMode
+from jarvis.providers.provider import ModelCall, ModelClass, ModelMessage, MessageRole, OutputMode
 from .runtime import GoalLifecycle
 from .wire import decode_plan_proposal
 

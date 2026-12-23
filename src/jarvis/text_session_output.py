@@ -2,7 +2,7 @@
 from dataclasses import replace
 from datetime import datetime, timezone
 
-from .provider import ModelAccess
+from jarvis.providers.provider import ModelAccess
 from .request import RequestSource
 
 

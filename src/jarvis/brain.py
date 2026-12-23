@@ -17,7 +17,7 @@ from .context import (ConversationContext, RECALL_SELECTED_LIMIT, SHORT_FIELD_LI
 from .decision import BrainDecision, DecisionKind, MemoryTarget
 from .level_evidence import level_device_label, level_slot_answer
 from .paths import ProfilePaths
-from .provider import (MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage,
+from jarvis.providers.provider import (MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage,
                        OutputMode, ProviderError, ProviderHub)
 from .wire import decode_brain_decision
 

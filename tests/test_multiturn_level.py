@@ -13,7 +13,7 @@ from jarvis.__main__ import text_session
 from jarvis.brain import BrainTurn, system_prompt
 from jarvis.decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, LocalEffect, TaskShape
 from jarvis.paths import ProfilePaths
-from jarvis.provider import ModelAccess, ModelRoute
+from jarvis.providers.provider import ModelAccess, ModelRoute
 from jarvis.windows_device import Level
 
 

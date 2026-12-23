@@ -18,7 +18,7 @@ from jarvis.core_goals import GoalCore, GoalState, GoalStep
 from jarvis.capability import ArgumentSpec, Capability, CapabilityHub, EffectKind, Support, ValueKind
 from jarvis.catalog import Catalog, CatalogEntry
 from jarvis.paths import ProfilePaths
-from jarvis.provider import ModelAccess, ModelRoute
+from jarvis.providers.provider import ModelAccess, ModelRoute
 from jarvis.worker import WorkerResult
 from jarvis.decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape
 from jarvis.planning import PlanProposal, PlanStep, StepInput

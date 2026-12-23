@@ -45,7 +45,7 @@ class CatalogTests(unittest.TestCase):
         from pathlib import Path
         from tempfile import TemporaryDirectory
         from jarvis.paths import ProfilePaths
-        from jarvis.provider_catalog import provider_hub
+        from jarvis.providers.provider_catalog import provider_hub
         providers = provider_hub()
         with TemporaryDirectory() as directory:
             profile = ProfilePaths(Path(directory) / "profile")

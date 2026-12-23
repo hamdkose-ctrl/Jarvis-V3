@@ -20,14 +20,14 @@ from jarvis.device_resources import ResourceSnapshot
 from jarvis.scheduler import SchedulerSession
 from unittest.mock import AsyncMock, Mock, patch
 
-from jarvis.llama_cpp_adapter import LlamaCppAdapter, LocalModel, LocalSelection, _owns_loopback, memory_demand
-from jarvis.provider import MessageRole, ModelCall, ModelMessage, OutputMode, ProviderError, ProviderProblem
-from jarvis.provider_catalog import provider_hub
+from jarvis.providers.llama_cpp_adapter import LlamaCppAdapter, LocalModel, LocalSelection, _owns_loopback, memory_demand
+from jarvis.providers.provider import MessageRole, ModelCall, ModelMessage, OutputMode, ProviderError, ProviderProblem
+from jarvis.providers.provider_catalog import provider_hub
 
 
 class LocalEngineTests(unittest.IsolatedAsyncioTestCase):
     def test_installed_inventory_uses_gguf_and_ollama_manifest_without_download(self):
-        from jarvis.llama_cpp_adapter import discover_local_models
+        from jarvis.providers.llama_cpp_adapter import discover_local_models
         with tempfile.TemporaryDirectory() as root:
             home = Path(root)
             lm = home / ".lmstudio" / "models"
@@ -59,15 +59,15 @@ class LocalEngineTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(preferred), 3)
 
     def test_select_fitting_model_uses_measured_capacity_and_cpu_when_needed(self):
-        from jarvis.llama_cpp_adapter import LocalModel, select_local_model
+        from jarvis.providers.llama_cpp_adapter import LocalModel, select_local_model
         larger = LocalModel("large", self.model.with_name("large.gguf"), 200)
         smaller = LocalModel("small", self.model.with_name("small.gguf"), 100)
         def measure(candidate, *, cpu_only, cpu_threads, deadline):
             if candidate == larger:
                 return (900, 0 if cpu_only else 900)
             return (300, 0 if cpu_only else 300)
-        with patch("jarvis.llama_cpp_adapter.discover_local_models", return_value=(larger, smaller)), \
-                patch("jarvis.llama_cpp_adapter.measure_candidate", side_effect=measure):
+        with patch("jarvis.providers.llama_cpp_adapter.discover_local_models", return_value=(larger, smaller)), \
+                patch("jarvis.providers.llama_cpp_adapter.measure_candidate", side_effect=measure):
             result = select_local_model(ResourceSnapshot(500, 3000, 500, 500))
             self.assertEqual(result.model, smaller)
             self.assertFalse(result.cpu_only)
@@ -119,7 +119,7 @@ class LocalEngineTests(unittest.IsolatedAsyncioTestCase):
 
     @unittest.skipUnless(os.name == "nt", "Windows TCP owner table")
     def test_established_connection_checks_exact_server_and_client_ports(self):
-        from jarvis.llama_cpp_adapter import _owns_loopback
+        from jarvis.providers.llama_cpp_adapter import _owns_loopback
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             listener.listen()
@@ -133,12 +133,12 @@ class LocalEngineTests(unittest.IsolatedAsyncioTestCase):
                     self.assertFalse(_owns_loopback(server_port, 0, client_port))
 
     def test_connected_owner_mismatch_sends_neither_key_nor_body(self):
-        from jarvis.llama_cpp_adapter import _post_owned
+        from jarvis.providers.llama_cpp_adapter import _post_owned
         connection = Mock()
         connection.sock.getsockname.return_value = ("127.0.0.1", 12345)
         connection.sock.getpeername.return_value = ("127.0.0.1", 12346)
-        with patch("jarvis.llama_cpp_adapter.http.client.HTTPConnection", return_value=connection), patch(
-                "jarvis.llama_cpp_adapter._owns_loopback", return_value=False) as owner:
+        with patch("jarvis.providers.llama_cpp_adapter.http.client.HTTPConnection", return_value=connection), patch(
+                "jarvis.providers.llama_cpp_adapter._owns_loopback", return_value=False) as owner:
             with self.assertRaises(ProviderError):
                 _post_owned(Mock(pid=77, poll=Mock(return_value=None)), 12346, {"synthetic": True}, "a" * 64)
         owner.assert_called_once_with(12346, 77, 12345)
@@ -147,7 +147,7 @@ class LocalEngineTests(unittest.IsolatedAsyncioTestCase):
         connection.close.assert_called_once()
 
     def test_owned_socket_disappears_without_reconnecting(self):
-        from jarvis.llama_cpp_adapter import _post_owned
+        from jarvis.providers.llama_cpp_adapter import _post_owned
         connection = Mock()
         connection.sock.getsockname.return_value = ("127.0.0.1", 12345)
         connection.sock.getpeername.return_value = ("127.0.0.1", 12346)
@@ -155,8 +155,8 @@ class LocalEngineTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(connection.auto_open)
             raise http.client.NotConnected()
         connection.request.side_effect = closed
-        with patch("jarvis.llama_cpp_adapter.http.client.HTTPConnection", return_value=connection), patch(
-                "jarvis.llama_cpp_adapter._owns_loopback", return_value=True):
+        with patch("jarvis.providers.llama_cpp_adapter.http.client.HTTPConnection", return_value=connection), patch(
+                "jarvis.providers.llama_cpp_adapter._owns_loopback", return_value=True):
             with self.assertRaises(ProviderError):
                 _post_owned(Mock(pid=77, poll=Mock(return_value=None)), 12346, {"synthetic": True}, "a" * 64)
         connection.connect.assert_called_once()
@@ -187,7 +187,7 @@ class LocalEngineTests(unittest.IsolatedAsyncioTestCase):
         self.process = Mock(pid=123)
         self.context = self.enterContext(ExitStack())
         def fake(name, replacement):
-            return self.context.enter_context(patch("jarvis.llama_cpp_adapter." + name, replacement))
+            return self.context.enter_context(patch("jarvis.providers.llama_cpp_adapter." + name, replacement))
         fake("_runtime", Mock(return_value=(Path("fit"), Path("server"), self.model, {})))
         self.measure = fake("_measure", Mock(return_value=((stat.st_size, stat.st_mtime_ns), (120, 100))))
         self.spawn = fake("subprocess.Popen", Mock(return_value=self.process))

@@ -12,11 +12,11 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Callable, Protocol
 
-from .credentials import CredentialError, ProfileSecrets
-from .datapolicy import contains_secret
-from .paths import ProfilePaths
-from .request import Request, require_text
-from .runtime import Correlation, EventStatus, ModelDiagnostic, ModelUsage, RuntimeEvent, RuntimeProblem
+from jarvis.credentials import CredentialError, ProfileSecrets
+from jarvis.datapolicy import contains_secret
+from jarvis.paths import ProfilePaths
+from jarvis.request import Request, require_text
+from jarvis.runtime import Correlation, EventStatus, ModelDiagnostic, ModelUsage, RuntimeEvent, RuntimeProblem
 
 
 def remaining_seconds(wait: float) -> int:

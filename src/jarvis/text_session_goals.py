@@ -4,7 +4,7 @@ import asyncio
 from .core_goals import CONTROL_REFERENCES, TERMINAL, BrainFeedback, GoalConflict, GoalResolution, GoalStorageError, describe_resolution
 from .decision import DecisionKind, GoalRelation, TaskShape
 from .plan_model import PlanUnavailable
-from .provider import ProviderError
+from jarvis.providers.provider import ProviderError
 
 
 def resolve_turn_goal(context, decision, request, goal_core, conversation_id, goal_origin,

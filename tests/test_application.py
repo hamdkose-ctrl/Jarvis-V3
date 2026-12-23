@@ -24,7 +24,7 @@ from jarvis.decision import BrainDecision, DecisionKind
 
 from jarvis.memory import Memory
 from jarvis.paths import ProfilePaths
-from jarvis.provider import ModelAccess, ModelRoute
+from jarvis.providers.provider import ModelAccess, ModelRoute
 
 
 @unittest.skipUnless(sys.platform == "win32", "Real Windows application tests")

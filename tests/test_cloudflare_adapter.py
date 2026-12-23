@@ -8,13 +8,13 @@ import unittest
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
-from jarvis.cloudflare_adapter import CloudflareAdapter
+from jarvis.providers.cloudflare_adapter import CloudflareAdapter
 from jarvis.credentials import ProfileSecrets
 from jarvis.paths import ProfilePaths
-from jarvis.provider import (
+from jarvis.providers.provider import (
     MessageRole, ModelCall, ModelClass, ModelMessage, OutputMode, ProviderError, ProviderProblem,
 )
-from jarvis.provider_catalog import provider_hub
+from jarvis.providers.provider_catalog import provider_hub
 from jarvis.request import RequestOrigin, RequestSource
 
 
@@ -40,7 +40,7 @@ class CloudflareAdapterTests(unittest.IsolatedAsyncioTestCase):
             secrets = ProfileSecrets(profile)
             secrets.write("groq", "different-provider-key")
             transport = AsyncMock(return_value=self.response())
-            with patch("jarvis.cloudflare_adapter.post_json", transport):
+            with patch("jarvis.providers.cloudflare_adapter.post_json", transport):
                 kwargs = dict(profile=profile, provider_id="cloudflare", model_id=self.route.model_id)
                 with self.assertRaises(ProviderError) as error:
                     await self.hub.generate(self.call, **kwargs)
@@ -65,7 +65,7 @@ class CloudflareAdapterTests(unittest.IsolatedAsyncioTestCase):
         adapter = CloudflareAdapter()
         call = replace(self.call, output=OutputMode.JSON)
         transport = AsyncMock(return_value=self.response(text='{"ok":true}'))
-        with patch("jarvis.cloudflare_adapter.post_json", transport):
+        with patch("jarvis.providers.cloudflare_adapter.post_json", transport):
             for credential in ("bad", "../evil:" + self.token, self.account + ":bad\nheader"):
                 with self.assertRaises(ProviderError):
                     await adapter.generate(self.route, call, credential=credential)

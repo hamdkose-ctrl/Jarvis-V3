@@ -25,7 +25,7 @@ from jarvis.decision import ActionProposal, Argument, BrainDecision, DecisionKin
 from jarvis.memory import Memory
 from jarvis.paths import ProfilePaths
 from jarvis.permission import apply
-from jarvis.provider import ModelAccess, ModelRoute
+from jarvis.providers.provider import ModelAccess, ModelRoute
 from jarvis.request import ContextReference, RequestOrigin, RequestSource, UIInput
 from jarvis.runtime import EffectState, GoalLifecycle, ResultStatus, WorkerResult
 from jarvis.wire import decode_brain_decision, encode_message

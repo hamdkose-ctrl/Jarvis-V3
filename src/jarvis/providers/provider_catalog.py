@@ -1,10 +1,10 @@
 """Developer-owned model catalog; registration does not imply live availability."""
 
-from .cloudflare_adapter import CloudflareAdapter
-from .gemini_adapter import GeminiAdapter
-from .groq_adapter import GroqAdapter
-from .llama_cpp_adapter import LlamaCppAdapter
-from .provider import ModelAccess, ModelClass, ModelRoute, ProviderBinding, ProviderHub
+from jarvis.providers.cloudflare_adapter import CloudflareAdapter
+from jarvis.providers.gemini_adapter import GeminiAdapter
+from jarvis.providers.groq_adapter import GroqAdapter
+from jarvis.providers.llama_cpp_adapter import LlamaCppAdapter
+from jarvis.providers.provider import ModelAccess, ModelClass, ModelRoute, ProviderBinding, ProviderHub
 
 
 def provider_hub(*, local_selection=None, custom_selection=None) -> ProviderHub:

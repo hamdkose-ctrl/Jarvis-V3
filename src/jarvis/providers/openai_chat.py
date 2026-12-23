@@ -1,6 +1,6 @@
 """Common OpenAI-compatible chat wire format, not a provider or routing policy."""
 
-from .provider import ModelCall, ModelRoute, ModelUsage, OutputMode, ProviderError, ProviderProblem, validated_reply
+from jarvis.providers.provider import ModelCall, ModelRoute, ModelUsage, OutputMode, ProviderError, ProviderProblem, validated_reply
 
 
 def chat_payload(route: ModelRoute, call: ModelCall, *, token_field: str) -> dict:

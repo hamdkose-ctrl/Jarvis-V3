@@ -180,7 +180,7 @@ class LocalDocumentSummaryTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         from datetime import datetime, timezone
         from jarvis.paths import ProfilePaths
-        from jarvis.provider import ModelAccess, ModelRoute
+        from jarvis.providers.provider import ModelAccess, ModelRoute
         from jarvis.request import RequestOrigin, RequestSource
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -198,7 +198,7 @@ class LocalDocumentSummaryTests(unittest.IsolatedAsyncioTestCase):
 
     async def summarize(self, reply, *, route=None, registered=None):
         from jarvis.document_discovery import summarize_local_document
-        from jarvis.provider import ModelClass, ModelReply, ProviderBinding, ProviderHub
+        from jarvis.providers.provider import ModelClass, ModelReply, ProviderBinding, ProviderHub
         calls = self.calls
         class Adapter:
             async def generate(self, route, call, *, credential):
@@ -232,7 +232,7 @@ class LocalDocumentSummaryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.summarize('{"matches":[]}')).status, "no_verified_excerpt")
 
     async def test_no_remote_route_or_remote_fallback(self):
-        from jarvis.provider import ModelAccess, ModelRoute
+        from jarvis.providers.provider import ModelAccess, ModelRoute
         remote = ModelRoute(self.route.provider_id, self.route.model_id, ModelAccess.FREE_REMOTE)
         self.assertIsNone(await self.summarize('{"matches":[]}', route=remote, registered=remote))
         self.assertIsNone(await self.summarize('{"matches":[]}', registered=remote))

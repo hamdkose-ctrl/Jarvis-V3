@@ -336,7 +336,7 @@ class SelectedFileSessionTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "win32", "real Windows desktop route")
     def test_workbook_model_draft_cannot_start_a_file_read(self):
-        from jarvis.provider import ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding, ProviderHub
+        from jarvis.providers.provider import ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding, ProviderHub
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -362,7 +362,7 @@ class SelectedFileSessionTests(unittest.TestCase):
 
             session.configure = configure
             with redirect_stdout(StringIO()), patch("jarvis.__main__.brain_decide") as brain, patch(
-                    "jarvis.provider.ProfileSecrets.read", return_value="fixture-key"):
+                    "jarvis.providers.provider.ProfileSecrets.read", return_value="fixture-key"):
                 self.assertEqual(text_session(ProfilePaths(root / "profile"), perf_counter(),
                                               hub=hub, route=route, desktop=session), 0)
             brain.assert_not_called()
@@ -379,7 +379,7 @@ class SelectedFileSessionTests(unittest.TestCase):
     def test_workbook_draft_refuses_unknown_scope_and_local_only_never_calls_remote(self):
         from asyncio import run
         from jarvis.document_discovery import draft_workbook_filter
-        from jarvis.provider import ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding, ProviderHub
+        from jarvis.providers.provider import ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding, ProviderHub
 
         with tempfile.TemporaryDirectory() as directory:
             profile = ProfilePaths(Path(directory).resolve() / "test")
@@ -397,7 +397,7 @@ class SelectedFileSessionTests(unittest.TestCase):
             local = ModelRoute("llama.cpp", "local-fixture", ModelAccess.LOCAL)
             hub = ProviderHub((ProviderBinding(gemini, Adapter(), (ModelClass.BRAIN,)),))
             query = "Bu deponun miktarını bul."
-            with patch("jarvis.provider.ProfileSecrets.read", return_value="fixture-key"):
+            with patch("jarvis.providers.provider.ProfileSecrets.read", return_value="fixture-key"):
                 self.assertIsNone(run(draft_workbook_filter(hub, profile, local, request, query)))
                 self.assertEqual(calls, [])
                 self.assertIsNone(run(draft_workbook_filter(hub, profile, gemini, request, query)))
@@ -407,7 +407,7 @@ class SelectedFileSessionTests(unittest.TestCase):
     def test_excel_relative_month_draft_binds_calendar_year_locally(self):
         from asyncio import run
         from jarvis.document_discovery import draft_workbook_filter
-        from jarvis.provider import ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding, ProviderHub
+        from jarvis.providers.provider import ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding, ProviderHub
 
         with tempfile.TemporaryDirectory() as directory:
             profile = ProfilePaths(Path(directory).resolve() / "test")
@@ -431,7 +431,7 @@ class SelectedFileSessionTests(unittest.TestCase):
             gemini = ModelRoute("gemini", "gemini-3.5-flash-lite", ModelAccess.FREE_REMOTE)
             hub = ProviderHub((ProviderBinding(gemini, Adapter(), (ModelClass.BRAIN,)),))
             query = "Bursa için geçen ayın miktarını bul."
-            with patch("jarvis.provider.ProfileSecrets.read", return_value="fixture-key"):
+            with patch("jarvis.providers.provider.ProfileSecrets.read", return_value="fixture-key"):
                 draft = run(draft_workbook_filter(hub, profile, gemini, request, query))
                 self.assertIsNotNone(draft)
                 self.assertEqual(draft.conditions, (("Şube", "Bursa"), ("Dönem", "2026-12")))
@@ -464,7 +464,7 @@ class SelectedFileSessionTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "win32", "real Windows selected-file identity")
     def test_selected_summary_uses_typed_read_and_local_provider_only(self):
         from jarvis.file_documents import LocalStructuredPreview, SourceValue
-        from jarvis.provider import ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding, ProviderHub
+        from jarvis.providers.provider import ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding, ProviderHub
 
         for access, literal in ((ModelAccess.LOCAL, False), (ModelAccess.FREE_REMOTE, False),
                                 (ModelAccess.LOCAL, True), (ModelAccess.FREE_REMOTE, True)):
@@ -1655,7 +1655,7 @@ class SelectedFileSessionTests(unittest.TestCase):
 
     def test_written_attachment_provides_only_an_opaque_current_reference(self):
         import json
-        from jarvis.provider import ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding, ProviderHub
+        from jarvis.providers.provider import ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding, ProviderHub
 
         for mode in ("valid", "chat", "unreferenced", "wrong_ref", "changed", "replaced_during_model"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
@@ -1724,7 +1724,7 @@ class SelectedFileSessionTests(unittest.TestCase):
     def test_pdf_search_phrase_draft_only_sends_explicit_user_query(self):
         from asyncio import run
         from jarvis.document_discovery import draft_document_search_phrases
-        from jarvis.provider import ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding, ProviderHub
+        from jarvis.providers.provider import ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding, ProviderHub
 
         with tempfile.TemporaryDirectory() as directory:
             profile = ProfilePaths(Path(directory).resolve() / "test")
@@ -1748,7 +1748,7 @@ class SelectedFileSessionTests(unittest.TestCase):
             gemini = ModelRoute("gemini", "gemini-3.5-flash-lite", ModelAccess.FREE_REMOTE)
             local = ModelRoute("llama.cpp", "local-fixture", ModelAccess.LOCAL)
             hub = ProviderHub((ProviderBinding(gemini, Adapter(), (ModelClass.BRAIN,)),))
-            with patch("jarvis.provider.ProfileSecrets.read", return_value="fixture-key"):
+            with patch("jarvis.providers.provider.ProfileSecrets.read", return_value="fixture-key"):
                 self.assertIsNone(run(draft_document_search_phrases(hub, profile, local, request, query)))
                 self.assertIsNone(run(draft_document_search_phrases(hub, profile, gemini, wrong_intent, query)))
                 self.assertIsNone(run(draft_document_search_phrases(hub, profile, gemini, request, "token: test-secret123")))

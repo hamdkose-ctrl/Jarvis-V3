@@ -61,10 +61,10 @@ from .windows_worker import (CALCULATOR_DOCUMENT_SCOPE, FOREGROUND_FORM, FOREGRO
 from .worker import describe as step_describe, execute
 from .permission import apply as permission_apply
 from .credentials import CredentialError, ProfileSecrets
-from .llama_cpp_adapter import LlamaCppAdapter, select_local_model
-from .provider import ModelAccess, ModelClass, ProviderError, ProviderHub
-from .provider_catalog import provider_hub
-from .provider_http import valid_bearer, valid_cloudflare_account
+from jarvis.providers.llama_cpp_adapter import LlamaCppAdapter, select_local_model
+from jarvis.providers.provider import ModelAccess, ModelClass, ProviderError, ProviderHub
+from jarvis.providers.provider_catalog import provider_hub
+from jarvis.providers.provider_http import valid_bearer, valid_cloudflare_account
 from .reflex import propose_reflex
 from .request import ContextReference, RequestOrigin, RequestSource, UIInput
 from .voice_input import (
@@ -993,7 +993,7 @@ def main(*, desktop_runner=None) -> int:
     if sys.platform != "win32":
         print("JARVIS: Bu uygulama Windows gerektiriyor.", file=sys.stderr, flush=True)
         return 1
-    from .custom_provider import FLAGS, GetPassWarning, custom_args, custom_cli
+    from jarvis.providers.custom_provider import FLAGS, GetPassWarning, custom_args, custom_cli
 
     if any(arg.split("=", 1)[0] in FLAGS for arg in sys.argv[1:]):
         args = custom_args(sys.argv[1:])

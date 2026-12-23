@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from jarvis.credentials import CredentialError, ProfileSecrets
 from jarvis.paths import ProfilePaths
-from jarvis.provider import (
+from jarvis.providers.provider import (
     MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage, ModelReply, ModelRoute, ModelUsage, OutputMode,
     ProviderBinding, ProviderError, ProviderHub, ProviderProblem,
 )
@@ -75,7 +75,7 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(events[-1].status, EventStatus.OK)
         self.assertIsNone(hub.health(self.other)[0].last_event)
         with patch.object(self.adapter, "generate", new_callable=AsyncMock) as generate, \
-                patch("jarvis.provider.monotonic", return_value=100.0):
+                patch("jarvis.providers.provider.monotonic", return_value=100.0):
             generate.side_effect = ProviderError(ProviderProblem.RATE_LIMITED, retry_after=60)
             with self.assertRaises(ProviderError):
                 await hub.generate(self.call, profile=self.profile, provider_id=local.provider_id,
@@ -89,7 +89,7 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(item.retry_after_s, 60)
             self.assertIsNone(hub.health(self.other)[0].cooldown_problem)
             generate.assert_awaited_once()
-        with patch("jarvis.provider.monotonic", return_value=161.0):
+        with patch("jarvis.providers.provider.monotonic", return_value=161.0):
             first, second = hub.health(self.profile)
             self.assertIsNone(first.retry_after_s)
             self.assertIsNone(second.cooldown_problem)
@@ -178,8 +178,8 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
 
             reply = ModelReply(local.model_id, "ok")
             with patch.object(self.adapter, "generate", new_callable=AsyncMock) as generate, \
-                    patch("jarvis.provider.monotonic", side_effect=lambda: clock[0]), \
-                    patch("jarvis.provider.sleep", side_effect=advance) as wait:
+                    patch("jarvis.providers.provider.monotonic", side_effect=lambda: clock[0]), \
+                    patch("jarvis.providers.provider.sleep", side_effect=advance) as wait:
                 generate.side_effect = [ProviderError(problem), reply]
                 self.assertEqual(await hub.generate(self.call, profile=self.profile,
                     provider_id=local.provider_id, model_id=local.model_id),
@@ -201,7 +201,7 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
                         ProviderProblem.UNAVAILABLE, ProviderProblem.ADAPTER_FAILED):
             hub = ProviderHub((binding,))
             with patch.object(self.adapter, "generate", new_callable=AsyncMock) as generate, \
-                    patch("jarvis.provider.sleep", new_callable=AsyncMock) as wait:
+                    patch("jarvis.providers.provider.sleep", new_callable=AsyncMock) as wait:
                 generate.side_effect = ProviderError(problem)
                 with self.assertRaises(ProviderError) as error:
                     await hub.generate(self.call, profile=self.profile,
@@ -221,8 +221,8 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
             uuid4().hex, datetime.now(timezone.utc), text="other"))
         clock = [100.0]
         with patch.object(self.adapter, "generate", new_callable=AsyncMock) as generate, \
-                patch("jarvis.provider.monotonic", side_effect=lambda: clock[0]), \
-                patch("jarvis.provider.sleep", new_callable=AsyncMock) as wait:
+                patch("jarvis.providers.provider.monotonic", side_effect=lambda: clock[0]), \
+                patch("jarvis.providers.provider.sleep", new_callable=AsyncMock) as wait:
             generate.side_effect = ProviderError(ProviderProblem.RATE_LIMITED, retry_after=120)
             with self.assertRaises(ProviderError) as error:
                 await hub.generate(self.call, profile=self.profile,
@@ -256,7 +256,7 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.Event().wait()
 
         with patch.object(self.adapter, "generate", new_callable=AsyncMock) as generate, \
-                patch("jarvis.provider.sleep", side_effect=pause):
+                patch("jarvis.providers.provider.sleep", side_effect=pause):
             generate.side_effect = ProviderError(ProviderProblem.TRANSIENT)
             task = asyncio.create_task(hub.generate(self.call, profile=self.profile,
                 provider_id=local.provider_id, model_id=local.model_id))
@@ -324,8 +324,8 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(other_adapter.calls, [])
 
     async def test_typed_class_selection_and_unsupported_modalities(self):
-        from jarvis.provider_catalog import provider_hub
-        from jarvis.llama_cpp_adapter import LocalModel, LocalSelection
+        from jarvis.providers.provider_catalog import provider_hub
+        from jarvis.providers.llama_cpp_adapter import LocalModel, LocalSelection
         model = self.profile.root.parent / "installed.gguf"
         model.write_bytes(b"GGUF-fixture")
         hub = provider_hub(local_selection=LocalSelection(
@@ -373,8 +373,8 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
             hub.route_for(ModelClass.CODE, provider_id="groq")
 
     async def test_catalog_gemini_fallback_and_local_failure_do_not_cross_privacy_boundary(self):
-        from jarvis.provider_catalog import provider_hub
-        from jarvis.llama_cpp_adapter import LocalModel, LocalSelection
+        from jarvis.providers.provider_catalog import provider_hub
+        from jarvis.providers.llama_cpp_adapter import LocalModel, LocalSelection
         model = self.profile.root.parent / "installed.gguf"
         model.write_bytes(b"GGUF-fixture")
         hub = provider_hub(local_selection=LocalSelection(
@@ -523,7 +523,7 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
     def test_retry_seconds_survive_binary_rounding_not_rounding_up(self):
         # (now + 120.0) - now is not exactly 120.0 for every monotonic value;
         # a plain ceil used to report 121 seconds. The conversion must stay stable.
-        from jarvis.provider import remaining_seconds
+        from jarvis.providers.provider import remaining_seconds
         self.assertEqual(remaining_seconds(120.0), 120)
         self.assertEqual(remaining_seconds(120.0000000001), 120)
         self.assertEqual(remaining_seconds(119.9999999999), 120)
@@ -585,7 +585,7 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
             return real_timeout(0.05 if seconds == 100 else seconds)
 
         with patch.object(self.adapter, "generate", side_effect=pending), \
-                patch("jarvis.provider.asyncio.timeout", side_effect=short_timeout):
+                patch("jarvis.providers.provider.asyncio.timeout", side_effect=short_timeout):
             with self.assertRaises(ProviderError) as error:
                 await hub.generate(self.call, **kwargs)
             self.assertIs(error.exception.problem, ProviderProblem.TIMEOUT)

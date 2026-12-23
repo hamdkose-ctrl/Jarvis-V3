@@ -3,7 +3,7 @@ import asyncio
 
 from .brain import BrainContractError
 from .context import with_recall
-from .provider import ProviderError, ProviderProblem
+from jarvis.providers.provider import ProviderError, ProviderProblem
 
 
 def handle_reflex(request, *, attached, log, session_id, received, catalog, request_origin,

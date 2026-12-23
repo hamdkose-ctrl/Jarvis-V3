@@ -19,7 +19,7 @@ from jarvis.credentials import ProfileSecrets
 from jarvis.desktop_session import DesktopSession
 from jarvis.memory import Memory
 from jarvis.paths import ProfilePaths
-from jarvis.provider import (ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding,
+from jarvis.providers.provider import (ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding,
                              ProviderError, ProviderHub, ProviderProblem)
 from jarvis.request import RequestOrigin, RequestSource
 from jarvis.windows_worker import FOREGROUND_FORM, FOREGROUND_SELECT, MENU_EXPAND
@@ -65,7 +65,7 @@ class PersonalLaunchTests(unittest.TestCase):
                     "--allow-remote-recall")
 
     def test_local_only_selects_local_without_egress_or_fallback(self):
-        from jarvis.llama_cpp_adapter import LocalModel, LocalSelection
+        from jarvis.providers.llama_cpp_adapter import LocalModel, LocalSelection
         with tempfile.TemporaryDirectory() as root:
             model = Path(root) / "installed.gguf"
             model.write_bytes(b"GGUF-fixture")

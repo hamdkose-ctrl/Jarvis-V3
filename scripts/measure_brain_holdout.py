@@ -20,8 +20,8 @@ from jarvis.catalog import Catalog, CatalogEntry
 from jarvis.context import build_context
 from jarvis.memory import Memory
 from jarvis.paths import ProfilePaths, development_profile
-from jarvis.provider import ModelClass, ProviderError
-from jarvis.provider_catalog import provider_hub
+from jarvis.providers.provider import ModelClass, ProviderError
+from jarvis.providers.provider_catalog import provider_hub
 from jarvis.request import RequestOrigin, RequestSource
 
 REPO = Path(__file__).resolve().parents[1]

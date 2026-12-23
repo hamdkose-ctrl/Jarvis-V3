@@ -2,12 +2,12 @@
 
 import asyncio
 
-from .provider import (
+from jarvis.providers.provider import (
     ModelAccess, ModelCall, ModelReply, ModelRoute,
     ProviderError, ProviderProblem,
 )
-from .provider_http import post_json, valid_bearer
-from .openai_chat import chat_payload, chat_reply
+from jarvis.providers.provider_http import post_json, valid_bearer
+from jarvis.providers.openai_chat import chat_payload, chat_reply
 
 
 class GroqAdapter:

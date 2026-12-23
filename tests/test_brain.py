@@ -19,7 +19,7 @@ from jarvis.decision import BrainDecision, DecisionKind, GoalRelation, TaskShape
 from jarvis.core_goals import GoalCore
 from jarvis.memory import Memory
 from jarvis.paths import ProfilePaths
-from jarvis.provider import (ModelAccess, ModelClass, ModelReply, ModelRoute, OutputMode,
+from jarvis.providers.provider import (ModelAccess, ModelClass, ModelReply, ModelRoute, OutputMode,
                              ProviderBinding, ProviderError, ProviderHub, ProviderProblem)
 from jarvis.request import RequestOrigin, RequestSource
 

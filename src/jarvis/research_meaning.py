@@ -3,7 +3,7 @@
 import json
 
 from .datapolicy import DataSource, Payload, evaluate
-from .provider import (MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage,
+from jarvis.providers.provider import (MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage,
                        ModelRoute, OutputMode, ProviderError)
 from .request import RequestSource
 from .research_sources import decode_sources

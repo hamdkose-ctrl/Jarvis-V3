@@ -14,7 +14,7 @@ from .file_documents import (DOCUMENT_ISOLATION_UNAVAILABLE,
                              SelectedStructuredPreview, SelectedSummaryPreview, display_name)
 from .file_identity import FileObservationError
 from .document_discovery import draft_document_search_phrases, draft_workbook_filter, literal_focus_excerpts, search_candidates, summarize_local_document
-from .provider import ModelAccess, ModelClass, ModelRoute, ProviderError
+from jarvis.providers.provider import ModelAccess, ModelClass, ModelRoute, ProviderError
 from .file_events import FolderWatchRead
 from .document_report import CsvReportRead, SelectedWorkbookSearch, WorkbookReportInput
 from .request import ContextReference

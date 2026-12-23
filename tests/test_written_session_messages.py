@@ -11,7 +11,7 @@ import sys
 from jarvis.__main__ import text_session
 from jarvis.memory import Memory
 from jarvis.paths import ProfilePaths
-from jarvis.provider import ModelAccess, ModelRoute, ProviderError, ProviderProblem
+from jarvis.providers.provider import ModelAccess, ModelRoute, ProviderError, ProviderProblem
 
 
 @skipUnless(sys.platform == "win32", "Real Windows written session")

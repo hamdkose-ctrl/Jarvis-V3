@@ -2,9 +2,9 @@
 
 import asyncio
 
-from .provider import ModelAccess, ModelCall, ModelReply, ModelRoute, ProviderError, ProviderProblem
-from .provider_http import post_json, valid_bearer, valid_cloudflare_account
-from .openai_chat import chat_payload, chat_reply
+from jarvis.providers.provider import ModelAccess, ModelCall, ModelReply, ModelRoute, ProviderError, ProviderProblem
+from jarvis.providers.provider_http import post_json, valid_bearer, valid_cloudflare_account
+from jarvis.providers.openai_chat import chat_payload, chat_reply
 
 
 class CloudflareAdapter:

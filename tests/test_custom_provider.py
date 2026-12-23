@@ -12,12 +12,12 @@ from uuid import uuid4
 from unittest.mock import AsyncMock, Mock, patch
 
 from jarvis.__main__ import main
-from jarvis.custom_provider import CustomAPI, custom_args
+from jarvis.providers.custom_provider import CustomAPI, custom_args
 from jarvis.paths import ProfilePaths
-from jarvis.provider import (MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage,
+from jarvis.providers.provider import (MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage,
                              OutputMode, ProviderError, ProviderProblem)
-from jarvis.provider_catalog import provider_hub
-from jarvis.provider_http import post_json
+from jarvis.providers.provider_catalog import provider_hub
+from jarvis.providers.provider_http import post_json
 from jarvis.request import RequestOrigin, RequestSource
 
 URL = "https://api.example.com/v1"
@@ -75,7 +75,7 @@ class CustomProviderTests(unittest.IsolatedAsyncioTestCase):
                 with (self.subTest(rows=rows), patch.dict("os.environ", {"SystemRoot": root}),
                       patch("subprocess.CREATE_NO_WINDOW", 0, create=True),
                       patch("socket.getaddrinfo", return_value=rows),
-                      patch("jarvis.provider_http.asyncio.create_subprocess_exec",
+                      patch("jarvis.providers.provider_http.asyncio.create_subprocess_exec",
                             AsyncMock(return_value=process)) as launch):
                     with self.assertRaises(ProviderError) as rejected:
                         await post_json(self.config.endpoint, {}, timeout=3, credential=KEY)
@@ -95,7 +95,7 @@ class CustomProviderTests(unittest.IsolatedAsyncioTestCase):
                 with (self.subTest(ip=ip), patch.dict("os.environ", {"SystemRoot": root}),
                       patch("subprocess.CREATE_NO_WINDOW", 0, create=True),
                       patch("socket.getaddrinfo", return_value=rows) as dns,
-                      patch("jarvis.provider_http.asyncio.create_subprocess_exec",
+                      patch("jarvis.providers.provider_http.asyncio.create_subprocess_exec",
                             AsyncMock(return_value=process)) as launch):
                     await post_json(self.config.endpoint, {}, timeout=3, credential=KEY)
                     self.assertIn(f"api.example.com:443:{pin}", launch.await_args.args)
@@ -116,8 +116,8 @@ class CustomProviderTests(unittest.IsolatedAsyncioTestCase):
         from dataclasses import replace
         response = {"model": self.config.model, "choices": [
             {"finish_reason": "stop", "message": {"role": "assistant", "content": KEY}}]}
-        with patch("jarvis.provider.ProfileSecrets") as vault, patch(
-                "jarvis.custom_provider.post_json", AsyncMock(return_value=response)) as post:
+        with patch("jarvis.providers.provider.ProfileSecrets") as vault, patch(
+                "jarvis.providers.custom_provider.post_json", AsyncMock(return_value=response)) as post:
             vault.return_value.read.return_value = self.config.encode()
             with self.assertRaises(ProviderError):
                 await self.generate()
@@ -134,8 +134,8 @@ class CustomProviderTests(unittest.IsolatedAsyncioTestCase):
         call = replace(self.call, task_class=ModelClass.BRAIN, output=OutputMode.JSON)
         response = {"model": config.model, "choices": [{"finish_reason": "stop",
                     "message": {"role": "assistant", "content": '{"reply":"\\u0073' + KEY[1:] + '"}'}}]}
-        with patch("jarvis.provider.ProfileSecrets") as vault, patch(
-                "jarvis.custom_provider.post_json", AsyncMock(return_value=response)) as post:
+        with patch("jarvis.providers.provider.ProfileSecrets") as vault, patch(
+                "jarvis.providers.custom_provider.post_json", AsyncMock(return_value=response)) as post:
             vault.return_value.read.return_value = config.encode()
             with self.assertRaises(ProviderError) as rejected:
                 await provider_hub(custom_selection=config).generate(call, profile=self.profile,
@@ -151,8 +151,8 @@ class CustomProviderTests(unittest.IsolatedAsyncioTestCase):
         self.hub = provider_hub(custom_selection=self.config)
         response = {"model": self.config.model, "choices": [
             {"finish_reason": "stop", "message": {"role": "assistant", "content": "answer"}}]}
-        with patch("jarvis.provider.ProfileSecrets") as vault, patch(
-                "jarvis.custom_provider.post_json", AsyncMock(return_value=response)) as post:
+        with patch("jarvis.providers.provider.ProfileSecrets") as vault, patch(
+                "jarvis.providers.custom_provider.post_json", AsyncMock(return_value=response)) as post:
             vault.return_value.read.return_value = self.config.encode()
             await self.generate()
         self.assertEqual(post.await_args.args[1]["max_completion_tokens"], 2048)
@@ -161,8 +161,8 @@ class CustomProviderTests(unittest.IsolatedAsyncioTestCase):
     async def test_custom_matches_address_model_and_role(self):
         response = {"model": self.config.model, "choices": [
             {"finish_reason": "stop", "message": {"role": "assistant", "content": "sample answer"}}]}
-        with patch("jarvis.provider.ProfileSecrets") as vault, patch(
-                "jarvis.custom_provider.post_json", AsyncMock(return_value=response)) as post:
+        with patch("jarvis.providers.provider.ProfileSecrets") as vault, patch(
+                "jarvis.providers.custom_provider.post_json", AsyncMock(return_value=response)) as post:
             vault.return_value.read.return_value = self.config.encode()
             result = await self.generate()
         self.assertEqual(result.text, "sample answer")
@@ -173,8 +173,8 @@ class CustomProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(post.await_args.kwargs["credential"], KEY)
 
     async def test_paid_temporary_error_never_retries_or_falls_back(self):
-        with patch("jarvis.provider.ProfileSecrets") as vault, patch(
-                "jarvis.custom_provider.post_json",
+        with patch("jarvis.providers.provider.ProfileSecrets") as vault, patch(
+                "jarvis.providers.custom_provider.post_json",
                 AsyncMock(side_effect=ProviderError(ProviderProblem.TRANSIENT))) as post:
             vault.return_value.read.return_value = self.config.encode()
             with self.assertRaises(ProviderError):
@@ -190,7 +190,7 @@ class CustomProviderTests(unittest.IsolatedAsyncioTestCase):
             b"HTTP/1.1 302 Found\r\nLocation: https://other.example/\r\n\r\n{}\n302", None))
         with patch("socket.getaddrinfo", return_value=[
                 (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("8.8.8.8", 443))]) as dns, patch(
-                "jarvis.provider_http.asyncio.create_subprocess_exec",
+                "jarvis.providers.provider_http.asyncio.create_subprocess_exec",
                 AsyncMock(return_value=proc)) as launch:
             with self.assertRaises(ProviderError):
                 await post_json(self.config.endpoint, {"model": self.config.model}, timeout=1, credential=KEY)
@@ -206,8 +206,8 @@ class CustomProviderTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_replaced_credential_cannot_leak_to_previous_endpoint(self):
         changed = CustomAPI(self.role, "https://other.example/v1", self.config.model, "another-key")
-        with patch("jarvis.provider.ProfileSecrets") as vault, patch(
-                "jarvis.custom_provider.post_json", AsyncMock()) as post:
+        with patch("jarvis.providers.provider.ProfileSecrets") as vault, patch(
+                "jarvis.providers.custom_provider.post_json", AsyncMock()) as post:
             vault.return_value.read.return_value = changed.encode()
             with self.assertRaises(ProviderError):
                 await self.generate()
@@ -226,8 +226,8 @@ class CustomCLITests(unittest.TestCase):
 
             stdout, stderr = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr), patch(
-                    "jarvis.custom_provider.getpass", return_value=KEY), patch(
-                    "jarvis.custom_provider.post_json", AsyncMock()) as post:
+                    "jarvis.providers.custom_provider.getpass", return_value=KEY), patch(
+                    "jarvis.providers.custom_provider.post_json", AsyncMock()) as post:
                 self.assertEqual(invoke(["--configure-custom-api", "brain", "--api-base", URL,
                                          "--model", "example-model"]), 0)
                 self.assertEqual(invoke(["--list-custom-apis"]), 0)

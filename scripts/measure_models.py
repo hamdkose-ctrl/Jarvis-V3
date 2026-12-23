@@ -11,10 +11,10 @@ from uuid import uuid4
 
 from jarvis.__main__ import profile_owner, ProfileInUse
 from jarvis.paths import development_profile
-from jarvis.provider import (
+from jarvis.providers.provider import (
     MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage, OutputMode, ProviderError,
 )
-from jarvis.provider_catalog import provider_hub
+from jarvis.providers.provider_catalog import provider_hub
 from jarvis.request import RequestOrigin, RequestSource
 
 

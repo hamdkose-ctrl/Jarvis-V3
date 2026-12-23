@@ -12,14 +12,14 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 from jarvis.credentials import ProfileSecrets
-from jarvis.groq_adapter import GroqAdapter
+from jarvis.providers.groq_adapter import GroqAdapter
 from jarvis.paths import ProfilePaths
-from jarvis.provider import (
+from jarvis.providers.provider import (
     MessageRole, ModelCall, ModelMessage, ModelAccess, OutputMode,
     ProviderError, ProviderProblem,
 )
-from jarvis.provider_catalog import provider_hub
-from jarvis.provider_http import post_json, retry_after_seconds, split_http_response
+from jarvis.providers.provider_catalog import provider_hub
+from jarvis.providers.provider_http import post_json, retry_after_seconds, split_http_response
 from jarvis.request import RequestOrigin, RequestSource
 
 
@@ -43,8 +43,8 @@ class GroqAdapterTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as directory:
             profile = ProfilePaths(Path(directory) / "default")
             transport = AsyncMock(return_value=self.response())
-            with patch("jarvis.groq_adapter.post_json", transport), patch(
-                    "jarvis.llama_cpp_adapter._request_owned", new_callable=AsyncMock) as local:
+            with patch("jarvis.providers.groq_adapter.post_json", transport), patch(
+                    "jarvis.providers.llama_cpp_adapter._request_owned", new_callable=AsyncMock) as local:
                 with self.assertRaises(ProviderError) as error:
                     await self.hub.generate(self.call, profile=profile, provider_id="groq",
                                             model_id=self.route.model_id)
@@ -66,7 +66,7 @@ class GroqAdapterTests(unittest.IsolatedAsyncioTestCase):
         adapter = GroqAdapter()
         call = replace(self.call, output=OutputMode.JSON)
         transport = AsyncMock(return_value=self.response(content='{"yanit":"merhaba"}'))
-        with patch("jarvis.groq_adapter.post_json", transport):
+        with patch("jarvis.providers.groq_adapter.post_json", transport):
             reply = await adapter.generate(self.route, call, credential=self.secret)
             self.assertEqual(json.loads(reply.text), {"yanit": "merhaba"})
             self.assertEqual(transport.await_args.args[1]["response_format"], {"type": "json_object"})
@@ -94,7 +94,7 @@ class GroqAdapterTests(unittest.IsolatedAsyncioTestCase):
         payload = {"message": self.call.request.text}
         child = Child(b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{"ok":true}\n200')
         launch = AsyncMock(return_value=child)
-        with patch("jarvis.provider_http.asyncio.create_subprocess_exec", launch):
+        with patch("jarvis.providers.provider_http.asyncio.create_subprocess_exec", launch):
             self.assertEqual(await post_json("https://api.groq.com/openai/v1/chat/completions",
                                            payload, timeout=10, credential=self.secret), {"ok": True})
             args = launch.await_args.args
@@ -165,7 +165,7 @@ class GroqAdapterTests(unittest.IsolatedAsyncioTestCase):
             split_http_response(raw, b"200")
 
     async def test_openai_reported_token_counts(self):
-        from jarvis.openai_chat import chat_reply
+        from jarvis.providers.openai_chat import chat_reply
         response = self.response()
         response["usage"] = {"prompt_tokens": 30, "completion_tokens": 15,
                              "total_tokens": 45, "completion_tokens_details": {"reasoning_tokens": 5}}

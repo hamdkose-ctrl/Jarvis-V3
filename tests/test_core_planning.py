@@ -22,7 +22,7 @@ from jarvis.decision import ActionProposal, Argument, BrainDecision, DecisionKin
 from jarvis.paths import ProfilePaths
 from jarvis.planning import PlanProposal, PlanStep, StepInput
 from jarvis.plan_model import PlanUnavailable, propose_plan
-from jarvis.provider import (ModelAccess, ModelRoute, ModelReply, OutputMode, ModelClass,
+from jarvis.providers.provider import (ModelAccess, ModelRoute, ModelReply, OutputMode, ModelClass,
                              ProviderBinding, ProviderHub)
 from jarvis.memory import Memory
 from jarvis.wire import encode_message

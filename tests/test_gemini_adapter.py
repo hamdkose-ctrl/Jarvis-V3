@@ -9,12 +9,12 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 from jarvis.credentials import ProfileSecrets
-from jarvis.gemini_adapter import GeminiAdapter
+from jarvis.providers.gemini_adapter import GeminiAdapter
 from jarvis.paths import ProfilePaths
-from jarvis.provider import (
+from jarvis.providers.provider import (
     MessageRole, ModelCall, ModelMessage, OutputMode, ProviderError, ProviderProblem,
 )
-from jarvis.provider_catalog import provider_hub
+from jarvis.providers.provider_catalog import provider_hub
 from jarvis.request import RequestOrigin, RequestSource
 
 
@@ -38,8 +38,8 @@ class GeminiAdapterTests(unittest.IsolatedAsyncioTestCase):
             profile = ProfilePaths(Path(directory) / "default")
             ProfileSecrets(profile).write("groq", "different-provider-key")
             transport = AsyncMock(return_value=self.response())
-            with patch("jarvis.gemini_adapter.post_json", transport), patch(
-                    "jarvis.groq_adapter.post_json", new_callable=AsyncMock) as groq:
+            with patch("jarvis.providers.gemini_adapter.post_json", transport), patch(
+                    "jarvis.providers.groq_adapter.post_json", new_callable=AsyncMock) as groq:
                 with self.assertRaises(ProviderError) as error:
                     await self.hub.generate(self.call, profile=profile,
                         provider_id="gemini", model_id=self.route.model_id)
@@ -62,7 +62,7 @@ class GeminiAdapterTests(unittest.IsolatedAsyncioTestCase):
         adapter = GeminiAdapter()
         transport = AsyncMock(return_value=self.response(parts=[
             {"text": "hidden", "thought": True}, {"text": '{"ok":'}, {"text": 'true}'}]))
-        with patch("jarvis.gemini_adapter.post_json", transport):
+        with patch("jarvis.providers.gemini_adapter.post_json", transport):
             reply = await adapter.generate(self.route, call, credential=self.secret)
             self.assertEqual(reply.text, '{"ok":true}')
             self.assertEqual(transport.await_args.args[1]["generationConfig"]["responseMimeType"],
@@ -81,7 +81,7 @@ class GeminiAdapterTests(unittest.IsolatedAsyncioTestCase):
         response = self.response()
         response["usageMetadata"] = {"promptTokenCount": 10, "candidatesTokenCount": 7,
                                      "thoughtsTokenCount": 20, "totalTokenCount": 37}
-        with patch("jarvis.gemini_adapter.post_json", new_callable=AsyncMock) as transport:
+        with patch("jarvis.providers.gemini_adapter.post_json", new_callable=AsyncMock) as transport:
             transport.return_value = response
             reply = await GeminiAdapter().generate(self.route, self.call, credential=self.secret)
             self.assertEqual(reply.usage.fields(), {"input_tokens": 10, "output_tokens": 7,

@@ -9,7 +9,7 @@ from .candidates import Candidate, CandidateKind
 from .request import require_text
 from .retrieval import literal_contains
 from .paths import ProfilePaths
-from .provider import ModelHealth, ProviderHub
+from jarvis.providers.provider import ModelHealth, ProviderHub
 
 if TYPE_CHECKING:
     from .core import Instruction

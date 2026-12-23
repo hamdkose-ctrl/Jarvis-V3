@@ -22,8 +22,8 @@ from jarvis.decision import DecisionKind, GoalRelation, TaskShape
 from jarvis.memory import Memory
 from jarvis.paths import ProfilePaths, development_profile
 from jarvis.plan_model import PlanUnavailable, propose_plan
-from jarvis.provider import ModelClass, ProviderError
-from jarvis.provider_catalog import provider_hub
+from jarvis.providers.provider import ModelClass, ProviderError
+from jarvis.providers.provider_catalog import provider_hub
 from jarvis.request import ContextReference, RequestOrigin, RequestSource
 from jarvis.runtime import Correlation, EffectState, ResultStatus
 from jarvis.scheduler import CanonicalScheduler, ready_candidates

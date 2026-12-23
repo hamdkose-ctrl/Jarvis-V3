@@ -11,16 +11,16 @@ import sys
 from uuid import uuid4
 import warnings
 
-from .brain import BrainContractError, decide
-from .capability import CapabilityHub
-from .catalog import Catalog
-from .context import ConversationContext
-from .credentials import ProfileSecrets
-from .openai_chat import chat_payload, chat_reply
-from .provider import (MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage,
+from jarvis.brain import BrainContractError, decide
+from jarvis.capability import CapabilityHub
+from jarvis.catalog import Catalog
+from jarvis.context import ConversationContext
+from jarvis.credentials import ProfileSecrets
+from jarvis.providers.openai_chat import chat_payload, chat_reply
+from jarvis.providers.provider import (MessageRole, ModelAccess, ModelCall, ModelClass, ModelMessage,
                        ModelRoute, OutputMode, ProviderError, ProviderProblem)
-from .provider_http import CustomChatEndpoint, post_json, valid_bearer
-from .request import RequestOrigin, RequestSource
+from jarvis.providers.provider_http import CustomChatEndpoint, post_json, valid_bearer
+from jarvis.request import RequestOrigin, RequestSource
 
 ROLES = tuple(role for role in ModelClass if role not in (ModelClass.VISION, ModelClass.EMBEDDING))
 FLAGS = ("--configure-custom-api", "--list-custom-apis", "--remove-custom-api", "--use-custom-api")
@@ -117,7 +117,7 @@ def custom_args(argv):
 
 
 def custom_cli(profile, args):
-    from .provider_catalog import provider_hub
+    from jarvis.providers.provider_catalog import provider_hub
 
     secrets = ProfileSecrets(profile)
     if args.show:

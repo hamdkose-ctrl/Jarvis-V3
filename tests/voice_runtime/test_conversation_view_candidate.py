@@ -215,7 +215,7 @@ class DesktopFlowTests(unittest.TestCase):
         from types import SimpleNamespace
         from unittest.mock import patch
         from jarvis.__main__ import text_session
-        from jarvis.provider import ModelAccess, ModelRoute
+        from jarvis.providers.provider import ModelAccess, ModelRoute
         from jarvis.brain import BrainTurn
         from jarvis.decision import (
             ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape,
@@ -305,7 +305,7 @@ class DesktopFlowTests(unittest.TestCase):
         from types import SimpleNamespace
         from unittest.mock import patch
         from jarvis.__main__ import text_session
-        from jarvis.provider import ModelAccess, ModelRoute
+        from jarvis.providers.provider import ModelAccess, ModelRoute
         from jarvis.brain import BrainTurn
         from jarvis.decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape
         from jarvis.desktop_session import DesktopSession
