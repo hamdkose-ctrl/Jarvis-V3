@@ -10,6 +10,12 @@
 | Kabulü tamamlanan son aşama | 14 — Web, YouTube, araştırma ve analiz (14.1–14.4) |
 | Aktif kabul | 15: Belge pilotu ve temizlik tamamlandı; genel dağıtım ve aşağıdaki işlevler açık. |
 
+## Mimari düzen: Yazılı oturum
+
+- Ana dalda `b07904d`: `text_session` 822 satırdan 640 satıra indi. Bağlam, yanıt teslimi, model çağrısı ve hedef hazırlığı mevcut ayrı modüllere alındı.
+- Kalan bölüm ekran ve tarayıcı komutlarını mevcut onay, yürütme ve doğrulanmış sonuç teslimine bağlıyor. Sırf 80 satıra yaklaşmak için bu akışı parçalara bölmek takibi zorlaştırır ve onayın veya sonucun yanlış sırada işlenmesi riskini artırır.
+- İleride bu bölüme iş düşerse önce onay/ret, iptal ve sonucun tek kez teslimi için mevcut davranışı testle sabitle. Sonra yalnız dokunulan işin sorumluluğunu mevcut sahibine taşı; Core, Scheduler, Worker sırası ve ekran mesajları değişmesin. Temiz bir ayrım yoksa zorlamadan nedenini yaz ve onay al.
+
 ## Açık hata: Yazılı sohbetin devamı kişisel hafıza sorgusuyla karışıyor
 
 - Ev PC, yerel Qwen 7B, komut penceresi, `a81fd72`. İlk soru: “Bir örnek düşün: Mira'nın kutusu kehribar renginde. Kutunun rengi ne? Yalnız rengi yaz.” Yanıt: “Kutunun rengi kehribar.”
