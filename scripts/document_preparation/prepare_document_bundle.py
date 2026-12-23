@@ -5,6 +5,7 @@ from io import BytesIO
 import json
 from ntpath import isreserved
 from pathlib import Path, PurePosixPath
+from shutil import copytree
 import re
 from stat import S_IFMT, S_IFREG, S_ISREG
 import subprocess
@@ -182,7 +183,7 @@ def prepare_bundle(base, wheelhouse, ocr, word, repo, revision, destination):
     return fingerprint
 
 
-def prepare_installed_bundle(guest, xlsx_release, repo, revision, destination):
+def prepare_installed_bundle(guest, xlsx_release, repo, revision, destination, *, office_wasm=None):
     """Assemble one pinned install source; leave the existing guest bytes unchanged."""
     from jarvis.installed_documents import BRIDGE_SHA256, GUEST_SHA256
     from prepare_wasm_readers import ASSETS, _verified_members
@@ -211,6 +212,10 @@ def prepare_installed_bundle(guest, xlsx_release, repo, revision, destination):
         notices.mkdir()
         (notices / "xlsx-LICENSE.txt").write_bytes(license_text)
         (notices / "xlsx-THIRD-PARTY-NOTICES.md").write_bytes(third_party)
+        if office_wasm is not None:
+            from office_pdf_component import verified_wasm_office_assets
+            with verified_wasm_office_assets(Path(office_wasm).absolute()) as assets:
+                copytree(assets, staged / "office-wasm")
         staged.rename(destination)
     return sha256(bridge).hexdigest()
 
@@ -222,6 +227,8 @@ def main():
     mode.add_argument("--installed-bundle", action="store_true")
     parser.add_argument("--guest", type=Path)
     parser.add_argument("--xlsx-release", type=Path)
+    parser.add_argument("--office-wasm", type=Path,
+                        help="Optional local, pinned Office WASM engine directory for an installed bundle")
     for key in ("repo", "destination"):
         parser.add_argument("--" + key, type=Path, required=True)
     for key in ("base", "wheelhouse", "ocr", "word"):
@@ -232,10 +239,11 @@ def main():
     if args.installed_bundle:
         if args.guest is None or args.xlsx_release is None or any(x is not None for x in guest_paths):
             parser.error("--installed-bundle requires --guest and --xlsx-release only for components")
-        print(prepare_installed_bundle(args.guest, args.xlsx_release, args.repo, args.revision, args.destination))
+        print(prepare_installed_bundle(args.guest, args.xlsx_release, args.repo, args.revision,
+                                       args.destination, office_wasm=args.office_wasm))
         return
-    if args.guest is not None or args.xlsx_release is not None:
-        parser.error("--guest and --xlsx-release require --installed-bundle")
+    if any(x is not None for x in (args.guest, args.xlsx_release, args.office_wasm)):
+        parser.error("--guest, --xlsx-release and --office-wasm require --installed-bundle")
     if args.host_bridge:
         if any(path is not None for path in guest_paths):
             parser.error("--host-bridge does not accept guest component paths")
