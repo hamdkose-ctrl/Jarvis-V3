@@ -15,9 +15,10 @@ class DocumentDesktopEntryTests(TestCase):
         reader.workbook_cells = Mock()
 
         @contextmanager
-        def lazy(actual_cli, actual_package, *, expected_digest, choose_target):
+        def lazy(actual_cli, actual_package, *, expected_digest, choose_target, selected_decode):
             self.assertEqual((actual_cli, actual_package, expected_digest), (cli, package, fingerprint))
             self.assertTrue(callable(choose_target))
+            self.assertIsNone(selected_decode)
             events.append("reader")
             try:
                 yield reader
@@ -133,3 +134,38 @@ class DocumentDesktopEntryTests(TestCase):
     def test_unpinned_request_is_rejected_before_desktop(self):
         with self.assertRaises(ValueError):
             document_desktop(Path("C:/wsb.exe"), Path("C:/package"), expected_digest="")
+
+    def test_no_sandbox_can_export_a_selected_pdf_page_without_enabling_other_conversions(self):
+        from tempfile import TemporaryDirectory
+        from jarvis.windows_file_effects import observe_read_candidate
+
+        source = b"%PDF-1.4"
+        png = b"synthetic worker output"
+        with TemporaryDirectory() as scratch:
+            path = Path(scratch).resolve() / "selected.pdf"
+            path.write_bytes(source)
+            with (patch("wasm_preview_session._preview_rows", return_value=(2, 3, png)) as render,
+                  patch("run_document_desktop.isolated_selected_reader") as context,
+                  patch("run_document_desktop.lazy_sandbox_fixture_preview") as sandbox,
+                  patch("jarvis.desktop_session.DesktopSession") as desktop):
+                from sandbox_preview_bridge import protected_selected_decode
+
+                profile = "Jarvis.Test"
+                context.return_value.__enter__.return_value = protected_selected_decode(
+                    "node.exe", scratch, profile=profile, staging=scratch,
+                )
+                def run(_session):
+                    options = desktop.call_args.kwargs
+                    self.assertTrue(options.get("experimental_pdf_png"))
+                    self.assertFalse(options.get("experimental_image_pdf", False))
+                    self.assertIsNone(options.get("office_pdf_converters"))
+                    return options["structured_preview"].pdf_raster(observe_read_candidate(path), 2)
+
+                desktop.return_value.run.side_effect = run
+                raster = document_desktop(None, "C:/package", expected_digest="a" * 64,
+                                          selected_xlsx="C:/package/xlsx.wasm")(Mock(), Mock())
+                self.assertEqual((raster.page, raster.width, raster.height, raster.png), (2, 2, 3, png))
+                self.assertEqual(path.read_bytes(), source)
+                render.assert_called_once_with("node.exe", scratch, "pdf", source, ("2", "page"),
+                                               raster=True, appcontainer_profile=profile, approved_root=scratch)
+                sandbox.assert_not_called()

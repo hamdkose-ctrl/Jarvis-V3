@@ -1,11 +1,12 @@
 """Bind a verified document package to the existing desktop session."""
 from contextlib import ExitStack
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 import re
 
 from sandbox_fixture_lifecycle import lazy_sandbox_fixture_preview
-from sandbox_preview_bridge import fixture_preview, isolated_selected_reader, tk_fixture_target
+from sandbox_preview_bridge import fixture_preview, isolated_selected_reader, selected_pdf_raster, tk_fixture_target
 
 
 def document_desktop(cli, package, *, expected_digest, editable_pdf=False, office_archive=None,
@@ -49,8 +50,10 @@ def document_desktop(cli, package, *, expected_digest, editable_pdf=False, offic
                                                   full=True, cancelled=cancelled, progress=progress, **options)
 
                 reader = replace(fixture_preview(choose, None, selected_decode=select_decode),
-                                 pdf_search=fast, pdf_full_search=full, ocr_index_available=False)
-                return DesktopSession(root, structured_preview=reader).run(session)
+                                 pdf_search=fast, pdf_full_search=full, ocr_index_available=False,
+                                 pdf_raster=partial(selected_pdf_raster, select_decode))
+                return DesktopSession(root, structured_preview=reader, experimental_exports=True,
+                                      experimental_pdf_png=True).run(session)
             reader = stack.enter_context(lazy_sandbox_fixture_preview(
                 cli, package, expected_digest=expected_digest, choose_target=choose,
                 selected_decode=select_decode if selected_xlsx is not None else None,

@@ -6,6 +6,7 @@ integration, session provisioning, or unprotected fallback lives here.
 from base64 import b64encode
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
+from functools import partial
 import json
 from pathlib import Path
 import re
@@ -443,13 +444,24 @@ def isolated_selected_reader(guest, *, xlsx_module=None):
 
 
 def protected_selected_decode(node, assets, *, profile, staging):
-    """Adapt only one selected page, Word body or Excel cell to the pinned worker."""
+    """Send only selected reads or a single PDF raster to the pinned worker."""
     from wasm_preview_session import DOCX_LOCATION, _preview_rows
 
     if not profile or staging is None:
         raise DocumentIsolationUnavailable("selected_preview_isolation_required")
 
     def decode(suffix, data, coordinates, location):
+        if suffix == ".pdf" and "raster_page" in coordinates:
+            page = coordinates["raster_page"]
+            if (set(coordinates) != {"raster_page"} or location is not None
+                    or type(page) is not int or not 1 <= page <= 100
+                    or type(data) is not bytes or not 1 <= len(data) <= PDF_PNG_SOURCE_MAX_BYTES):
+                raise FileObservationError("invalid_pdf_raster_request")
+            try:
+                return _preview_rows(node, assets, "pdf", data, (str(page), "page"), raster=True,
+                                     appcontainer_profile=profile, approved_root=staging)
+            except ProbeProtocolError as exc:
+                raise FileObservationError("pdf_raster_failed") from exc
         if type(data) is not bytes or not 1 <= len(data) <= INPUT_LIMIT:
             raise FileObservationError("invalid_preview_input")
         if suffix == ".pdf":
@@ -482,6 +494,16 @@ def protected_selected_decode(node, assets, *, profile, staging):
         return tuple(SourceValue(**row) for row in rows)
 
     return decode
+
+
+def selected_pdf_raster(decode, selection, page):
+    from jarvis.pdf_raster import PageRaster
+
+    data = read_selected_bytes(selection, byte_budget=PDF_PNG_SOURCE_MAX_BYTES)
+    width, height, png = decode(".pdf", data, {"raster_page": page}, None)
+    if read_selected_bytes(selection, byte_budget=PDF_PNG_SOURCE_MAX_BYTES) != data:
+        raise FileObservationError("selection_changed")
+    return PageRaster(selection, digest(data), page, width, height, png)
 
 
 def fixture_preview(choose_target, decode, *, selected_decode=None):
@@ -611,15 +633,6 @@ def fixture_preview(choose_target, decode, *, selected_decode=None):
     def workbook_cells(data):
         return decode(".xlsx", data, {"workbook_cells": True}, None)
 
-    def raster(selection, page):
-        from jarvis.pdf_raster import PageRaster
-
-        data = read_selected_bytes(selection, byte_budget=PDF_PNG_SOURCE_MAX_BYTES)
-        w, h, png = decode(".pdf", data, {"raster_page": page}, None)
-        if read_selected_bytes(selection, byte_budget=PDF_PNG_SOURCE_MAX_BYTES) != data:
-            raise FileObservationError("selection_changed")
-        return PageRaster(selection, digest(data), page, w, h, png)
-
     def image_pdf(selection):
         from jarvis.image_pdf import ObservedImagePdf
 
@@ -643,7 +656,7 @@ def fixture_preview(choose_target, decode, *, selected_decode=None):
                                      selected, query, full=True, cancelled=stop, progress=progress, **options),
                                  pdf_folder_search=folder_pdf_search, pdf_folder_index=folder_pdf_index,
                                  pdf_summary_ocr=pdf_summary_ocr, pdf_page_read=pdf_page_read, workbook_cells=workbook_cells,
-                                 pdf_raster=raster, image_pdf=image_pdf,
+                                 pdf_raster=partial(selected_pdf_raster, decode), image_pdf=image_pdf,
                                  pdf_docx=pdf_docx, pdf_table=pdf_table,
                                  office_pdf={suffix: office_converter(suffix) for suffix in OFFICE_PDF_SUFFIXES})
 
