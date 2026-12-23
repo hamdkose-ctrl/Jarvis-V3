@@ -2,7 +2,7 @@
 
 Windows için Türkçe, ses ve yazı destekli kişisel asistan. Tek Brain isteği yorumlar; Core yetkiyi doğrular, Scheduler işi yönetir, Worker gerçek işlemi yapar. Başarı ancak doğrulanmış sonuçla bildirilir.
 
-**Durum:** 14. aşamanın 14.1–14.4 kapsamı kabul edildi. 15. aşamanın belge pilotu ve temizlik ana dalda; genel dağıtım ve tam ürün kabulü açık. 16. aşama ana dalda başlatılmadı. Güncel kanıt ve açık işler [PROGRESS.md](PROGRESS.md) dosyasında.
+**Durum:** 14. aşamanın 14.1–14.4 kapsamı kabul edildi. Eski Aşama 15 belge pilotu bu inceleme dalından kaldırıldı; tarihî pilot ana dalda değişmedi. Aşama 15’in yeni uygulaması başlamadı. 16. aşama ana dalda başlatılmadı. Güncel kanıt ve açık işler [PROGRESS.md](PROGRESS.md) dosyasında.
 
 ## Geliştirme ve açılış
 
@@ -31,13 +31,13 @@ if ($LASTEXITCODE -ne 0) { throw 'Locked environment setup failed' }
 
 ## Kaynak düzeni ve test
 
-Tek kaynak paketi `src/jarvis`. Giriş, ortak sözleşmeler ve korunan çekirdek dosyaları kökte. İşlevler `analysis`, `documents`, `providers`, `recall`, `sessions`, `voice`, `web` ve `windows` dizinlerinde gruplanır. `document_runtime` korumalı okuyucu ve dönüştürücü paketidir. Bu dizinler ikinci bir görev, güvenlik veya yürütme katmanı değildir.
+Tek kaynak paketi `src/jarvis`. Giriş, ortak sözleşmeler ve korunan çekirdek dosyaları kökte. İşlevler `analysis`, `providers`, `recall`, `sessions`, `voice`, `web` ve `windows` dizinlerinde gruplanır. Bu dizinler ikinci bir görev, güvenlik veya yürütme katmanı değildir.
 
 ```powershell
 & .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Bu komut temel test keşfidir; ses alt paketi ayrı koşulur. Eski Aşama 15 paketi inceleme dalında kaldırılıyor. Durum ve tarihî kanıtlar PROGRESS.md’de. Olağan PR doğrulaması, tam PR SHA’sı ve `validation.exit_code=0` gerektiren **Windows acceptance** akışıdır. Yetkili yerel eşdeğer: `python -I scripts/validate_windows.py --repo . --sha <exact-sha> --uv <absolute-uv-exe>`. Yerel test, CI ve gerçek cihaz kabulü ayrı kanıtlardır.
+Bu komut temel test keşfidir; ses alt paketi ayrı koşulur. Eski belge paketi bu dalda kurulmaz. Durum ve tarihî kanıtlar PROGRESS.md’de. Olağan PR doğrulaması, tam PR SHA’sı ve `validation.exit_code=0` gerektiren **Windows acceptance** akışıdır. Yetkili yerel eşdeğer: `python -I scripts/validate_windows.py --repo . --sha <exact-sha> --uv <absolute-uv-exe>`. Yerel test, CI ve gerçek cihaz kabulü ayrı kanıtlardır.
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): sahiplik ve güvenlik sınırları.
 - [ROADMAP.md](ROADMAP.md): aşamalar ve koşullu araştırma.
