@@ -40,7 +40,7 @@ Denetim aralığı `64b9869..8845b8d` (51 commit; `03a17a3` ile başlayan temizl
 
 | Yol haritası | Kayıt ve karar |
 |---|---|
-| **03.1 / 12.2 — Yazılı bağlam ve kişisel hafıza** | `a81fd72`, ev PC yerel Qwen 7B: “Mira’nın kutusu kehribar” örneğinden sonra “Az önceki örnekte kutunun rengi neydi?” sorusuna “Bu soruyu yanıtlayacak bir kayıt bulamadım” döndü. Beklenen “kehribar”. İki sürümde de konuşma bağlamı taşındı; canlı kararın hafıza işareti kaydedilmedi. Hata açık; kök neden kesin değil. |
+| **03.1 / 12.2 — Yazılı bağlam ve kaynak seçimi** | **Açık araştırma, çalışma duraklatıldı.** Ana dal ve mevcut Brain / Memory / Core / görev bazlı router olduğu gibi kalır. `a81fd72` ilk belirti; karşılaştırmalar `379623a` (talimat), `cf9f38b` (ayrık seçim), `9ce105a` + `dc88288` (rol mesajı) ve `bf9f0ae` + `2d6b492` (kaynak doğrulama). Dört yerel aday ve sonuç kayıtları korunur; hiçbiri birleştirilmez veya kabul sayılmaz. Gemini ana Brain; yerel model zorunlu değil, otomatik ücretli geçiş yok. |
 | **11 / 19.2 / 21.6 — D11-03** | Arka plan sonucunun sesli okunması açık; yazılı, tek teslim yolu korunuyor. Yerel “Dur”, yankı/dolgu karşıtları, kısa Türkçe komutlar, gerçek cihazda ilk hece ve gecikme kabulü 21.6; eski Ses Final RC deneyini kabul sayma. |
 | **13.5 / 21 — Ekran OCR** | `screen_ocr ↔ windows_device` döngüsü mevcut; statik bağımlılık gerçek hata kanıtı değildir. Yeni cihaz ve gerçek OCR testi açık. Belge OCR’dan ayrı. |
 | **15.1 / 15.2 — Belge kalitesi** | Serbest Türkçe soruda doğru İngilizce teknik maddenin ilk sıraya gelmesi, konu verilmeden güvenilir genel PDF özeti ve teknik çeviri kabul edilmedi. Kaynaklı/odaklı özet bunların yerine geçmez. Önceki OMÜ PDF karşı örneğinde okuyucu uyumsuzluğu yeniden doğrulanmadı. |

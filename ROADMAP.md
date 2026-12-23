@@ -384,6 +384,8 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. 21.6 deney hedefleri: konuşma bit
 - Tek sistemde kişisel (tercihler), olay (geçmiş konuşma/görev), bilgi (kaynaklı gerçekler), deneyim (başarı/hata/ders) kategorileri. Dört ayrı motor değil. 03'teki retrieval mekanizması ve varsa embedding adaptörü yeniden kullanılır; ilgili bağlam, düzeltme/unutma, kaynak ve profil izolasyonu doğrulanır.
 - Reflexion, ExpeL ve Harness² geliştirici kontrollü deney adayları. Doğrulanmış sonuçtan ders çıkarma, tek hatadan genelleme yok; ders yetki vermez, kaynak kodunu, güvenliği veya model ağırlığını kendiliğinden değiştirmez. Eski V2 modülleri ve son 12 mesaj/ilk beş karakter/20 aday–6500 karakter gibi tarihsel sınırlamalar yeni tasarım gereksinimi değildir; bağlamın kalitesi, maliyeti ve izolasyonu sıfırdan ölçülür.
 
+**23 Aralık 2026 — 03.1 / 12.2 açık araştırma, duraklatıldı:** Aktif sohbet ile kalıcı kaynağın güvenilir ayrımı dört adayla kabul edilmedi. Ana dal ve görev bazlı yönlendirme korunur; Gemini ana Brain, yerel model isteğe bağlıdır ve otomatik ücretli geçiş yoktur. Aday ve ölçüm bağlantıları PROGRESS kaydında; bu açık bulgu kapanmış sayılmaz.
+
 **Gerçek kabul:** Aynı profil tercihi ve kaynaklı bilgi doğru zamanda hatırlanır; yanlış bilgi düzelir, silinmiş kaynak ve diğer profil getirilmez; açık görev yanlış hatıra ile değiştirilmez.
 
 **Kanıt / SHA:** #31 aday `20e9e7f`, ana dal `1215719`, [Windows #49661573595](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/49661573595). #43 aday `f56ac90`, ana dal `05b3861`, [Windows #49664152289](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/49664152289). Davranış ve 12.4 deney sınırları PROGRESS.md’de.
