@@ -12,8 +12,8 @@ import subprocess
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-from jarvis.document_runtime.probe_staging import approved_directory
-from jarvis.document_runtime.sandbox_fixture_lifecycle import _stage_verified_package
+from jarvis.document_runtime.isolated_workspace import approved_directory
+from jarvis.document_runtime.package_verification import _stage_verified_package
 from jarvis.document_runtime.wasm_preview_session import DOCX_WASM_SHA256
 
 HERE = Path(__file__).resolve().parent
@@ -28,9 +28,9 @@ GUEST_SOURCE_FILES = (
     *(f"src/jarvis/document_runtime/{name}" for name in (
         "__init__.py", "codec_protocol.py", "image_pdf_component.py", "office_pdf_component.py",
         "pdf_editable_docx_codec.py", "pdf_fixture_search_ocr.py", "prepare_wasm_readers.py",
-        "probe_staging.py", "sandbox_ocr_package.py", "sandbox_preview_bridge.py",
-        "wasm_preview_session.py", "windows_job_probe.py", "probe_docx_wasm.cjs",
-        "probe_pdfium_wasm.cjs", "probe_xlsx_wasm.cjs", "wasm_preview_child.cjs",
+        "isolated_workspace.py", "ocr_runtime.py", "protected_document_reader.py",
+        "wasm_preview_session.py", "windows_job.py", "docx_wasm_reader.cjs",
+        "pdfium_wasm_reader.cjs", "xlsx_wasm_reader.cjs", "wasm_preview_child.cjs",
     )),
 )
 
@@ -148,7 +148,7 @@ def prepare_bundle(base, wheelhouse, ocr, word, repo, revision, destination):
         for name, expected in pins["ocr"].items():
             with (stage / "assets" / name).open("xb") as stream:
                 stream.write(_checked_file(ocr / name, expected))
-        from jarvis.document_runtime.sandbox_ocr_package import prepare_fixture_ocr
+        from jarvis.document_runtime.ocr_runtime import prepare_fixture_ocr
         prepare_fixture_ocr(stage / "assets")
         (stage / "assets" / "ocr-fixture.zip").unlink()
         for name, data in sorted(entries.items()):

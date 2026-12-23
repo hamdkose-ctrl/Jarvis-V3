@@ -33,7 +33,7 @@ class PdfEditableGuardTests(unittest.TestCase):
 
     def test_selected_table_budget_is_still_bounded(self):
         from jarvis.file_documents import FileObservationError
-        from jarvis.document_runtime.sandbox_preview_bridge import isolated_pdf_table
+        from jarvis.document_runtime.protected_document_reader import isolated_pdf_table
         for target in ([201, 1], [200, 17], [True, 1]):
             with self.assertRaises(FileObservationError):
                 isolated_pdf_table(None, "", None, b"fixture", *target)

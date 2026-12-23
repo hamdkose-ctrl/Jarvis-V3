@@ -23,7 +23,7 @@ from jarvis.worker import WorkerResult
 from jarvis.decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape
 from jarvis.planning import PlanProposal, PlanStep, StepInput
 from jarvis.request import ContextReference, RequestOrigin, RequestSource
-from jarvis.resource_probe import (ResourceSnapshot, WindowsResourceProbe, NvidiaResourceProbe,
+from jarvis.device_resources import (ResourceSnapshot, WindowsResourceProbe, NvidiaResourceProbe,
                                    _available_cpu, _NvmlMemory, _NvmlUtilization)
 from jarvis.runtime import Correlation, EffectState, GoalIdentity, GoalLifecycle, ResultStatus
 from jarvis.scheduler import (

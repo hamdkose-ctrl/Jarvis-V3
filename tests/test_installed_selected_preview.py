@@ -14,7 +14,7 @@ class InstalledSelectedPreviewTests(TestCase):
         (self.source / "guest").mkdir(parents=True)
         self.enterContext(patch("jarvis.document_runtime.run_document_desktop.document_desktop",
                                 side_effect=lambda guest, **options: lambda root, session: (guest, options)))
-        self.enterContext(patch("jarvis.document_runtime.sandbox_fixture_lifecycle._stage_verified_package",
+        self.enterContext(patch("jarvis.document_runtime.package_verification._stage_verified_package",
                                 side_effect=lambda source, guest, expected: guest.mkdir()))
         self.enterContext(patch.object(product, "SELECTED_XLSX_SHA256", sha256(b"reader xlsx").hexdigest(), create=True))
         self.asset = self.source / "preview-xlsx.wasm"

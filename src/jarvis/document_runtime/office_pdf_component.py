@@ -11,7 +11,7 @@ from zipfile import ZipFile
 from jarvis.document_conversion import OFFICE_PDF_MAX_BYTES, OFFICE_PDF_SOURCE_MAX_BYTES
 from jarvis.file_documents import FileObservationError
 from jarvis.structured_documents import StructuredLimits, _office_preflight
-from jarvis.document_runtime.probe_staging import approved_directory
+from jarvis.document_runtime.isolated_workspace import approved_directory
 
 FILTERS = {".docx": "writer_pdf_Export", ".xlsx": "calc_pdf_Export"}
 
@@ -124,9 +124,9 @@ def render_wasm_office(guest, xlsx, engine, suffix, raw):
 
     from jarvis.file_documents import read_selected_bytes
     from jarvis.windows_file_effects import observe_read_candidate
-    from jarvis.document_runtime.probe_staging import temporary_reader_scope
+    from jarvis.document_runtime.isolated_workspace import temporary_reader_scope
     from jarvis.document_runtime.wasm_preview_session import stage_selected_preview_runtime, verified_pdf_page_count
-    from jarvis.document_runtime.windows_job_probe import JobFailure, run_job
+    from jarvis.document_runtime.windows_job import JobFailure, run_job
 
     _preflight(raw, suffix)
     try:

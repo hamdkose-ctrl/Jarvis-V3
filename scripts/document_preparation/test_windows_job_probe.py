@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from jarvis.document_runtime.windows_job_probe import _limits, run_job, JobFailure
+from jarvis.document_runtime.windows_job import _limits, run_job, JobFailure
 
 
 class JobProbeTests(unittest.TestCase):

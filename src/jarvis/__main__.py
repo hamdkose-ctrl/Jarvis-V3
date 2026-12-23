@@ -44,7 +44,7 @@ from .core_goals import (
 from .decision import ActionProposal, Argument, BrainDecision, DecisionKind, GoalRelation, TaskShape
 from .plan_model import PlanUnavailable, propose_plan
 from .planning import PlanProposal, PlanStep, StepInput
-from .resource_probe import WindowsResourceProbe
+from .device_resources import WindowsResourceProbe
 from .scheduler import SchedulerSession
 from .desktop_session import (DesktopAttachedText, DesktopCalculatorRead, DesktopCsvSave, DesktopDocumentExport, DesktopNewText, DesktopSavedNotepad, DesktopDocumentRead,
                               DesktopFileMove, DesktopTargetControl, DesktopWindowReturn, DesktopDocumentDraft, FIND_VISIBLE_TEXT)

@@ -1,6 +1,6 @@
 """Portable checks for the explicit AppContainer launch configuration."""
 import unittest
-from jarvis.document_runtime.windows_job_probe import _profile_name, _minimal_environment, JobFailure
+from jarvis.document_runtime.windows_job import _profile_name, _minimal_environment, JobFailure
 
 
 class AppContainerConfigurationTests(unittest.TestCase):

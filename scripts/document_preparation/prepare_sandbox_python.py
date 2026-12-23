@@ -7,7 +7,7 @@ from pathlib import Path
 from stat import S_IFMT, S_IFREG, S_ISREG
 from zipfile import ZipFile
 
-from jarvis.document_runtime.probe_staging import approved_directory
+from jarvis.document_runtime.isolated_workspace import approved_directory
 
 
 # python.org release 3.14.11, Windows embeddable package (x86-64).

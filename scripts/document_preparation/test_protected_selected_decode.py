@@ -2,7 +2,7 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from jarvis.file_documents import DocumentIsolationUnavailable, FileObservationError, SourceValue
-from jarvis.document_runtime.sandbox_preview_bridge import protected_selected_decode
+from jarvis.document_runtime.protected_document_reader import protected_selected_decode
 
 
 class ProtectedSelectedDecodeTests(TestCase):

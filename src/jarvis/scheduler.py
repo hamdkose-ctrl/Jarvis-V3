@@ -364,7 +364,7 @@ class CanonicalScheduler:
     async def capacity_now(self, *, model_load=False):
         if self._resource_probe is None:
             return ()
-        from .resource_probe import ResourceSnapshot
+        from .device_resources import ResourceSnapshot
 
         async def sample():
             observation = await asyncio.to_thread(self._resource_probe.sample)

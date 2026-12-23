@@ -65,7 +65,7 @@ class DocumentDesktopEntryTests(TestCase):
             with (patch("jarvis.document_runtime.wasm_preview_session._preview_rows", return_value=(2, 3, png)) as render,
                   patch("jarvis.document_runtime.run_document_desktop.isolated_selected_reader") as context,
                   patch("jarvis.desktop_session.DesktopSession") as desktop):
-                from jarvis.document_runtime.sandbox_preview_bridge import protected_selected_decode
+                from jarvis.document_runtime.protected_document_reader import protected_selected_decode
 
                 profile = "Jarvis.Test"
                 context.return_value.__enter__.return_value = protected_selected_decode(

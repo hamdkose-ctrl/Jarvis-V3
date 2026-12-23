@@ -16,7 +16,7 @@ from uuid import uuid4
 from jarvis.core_goals import GoalCore
 from jarvis.paths import ProfilePaths
 from jarvis.request import RequestOrigin, RequestSource
-from jarvis.resource_probe import ResourceSnapshot
+from jarvis.device_resources import ResourceSnapshot
 from jarvis.scheduler import SchedulerSession
 from unittest.mock import AsyncMock, Mock, patch
 

@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import sys
 import unittest
 
-from jarvis.document_runtime.probe_staging import approved_directory, fixture_directory, staging_directory
+from jarvis.document_runtime.isolated_workspace import approved_directory, fixture_directory, staging_directory
 
 
 class ProbeStagingTests(unittest.TestCase):
@@ -54,7 +54,7 @@ class ProbeStagingTests(unittest.TestCase):
 class StagedInputBoundaryTests(unittest.TestCase):
     def test_only_the_fixture_working_directory_and_exact_input_leaf_can_be_read(self):
         import os
-        from jarvis.document_runtime.probe_staging import read_staged_input
+        from jarvis.document_runtime.isolated_workspace import read_staged_input
 
         with TemporaryDirectory() as parent:
             root = Path(parent).resolve()

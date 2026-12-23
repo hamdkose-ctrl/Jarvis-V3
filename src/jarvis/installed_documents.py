@@ -6,7 +6,7 @@ from stat import S_ISDIR, S_ISREG
 import sys
 from tempfile import TemporaryDirectory
 
-GUEST_SHA256 = "041e33c1a6cdad9d1df27167151377a4e4c7e3fc3b5da078313702c4d560cc11"
+GUEST_SHA256 = "3b46335bd925b9e670b4a951152fe5cce02b713d49e94e51fd740778748be95c"
 SELECTED_XLSX_SHA256 = "e0ba69748ce97ff694ef6053ecdc26b8e9bae20a944176a15526dc6f5c3558dc"
 
 def _plain(path, predicate):
@@ -87,7 +87,7 @@ def install_document_package(source, destination):
         raise ValueError("documents_already_installed")
     if not _asset_layout(source):
         raise ValueError("document_package_layout_mismatch")
-    from .document_runtime.sandbox_fixture_lifecycle import _stage_verified_package
+    from .document_runtime.package_verification import _stage_verified_package
 
     selected = _selected_preview_asset(source)
     if selected is None:

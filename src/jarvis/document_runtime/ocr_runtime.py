@@ -213,8 +213,8 @@ def observe_raster_ocr(node, workspace, profile, prepared, raster):
     from jarvis.file_documents import read_selected_bytes
     from jarvis.pdf_raster import bind_page_ocr
     from jarvis.windows_file_effects import observe_read_candidate
-    from jarvis.document_runtime.probe_staging import staging_directory
-    from jarvis.document_runtime.windows_job_probe import JobFailure, run_job
+    from jarvis.document_runtime.isolated_workspace import staging_directory
+    from jarvis.document_runtime.windows_job import JobFailure, run_job
 
 
     try:

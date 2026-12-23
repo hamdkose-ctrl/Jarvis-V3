@@ -64,7 +64,7 @@ class SelectedDocumentPreview(LocalStructuredPreview):
 
 @contextmanager
 def isolated_selected_reader(guest, *, xlsx_module=None):
-    from jarvis.document_runtime.probe_staging import temporary_reader_scope
+    from jarvis.document_runtime.isolated_workspace import temporary_reader_scope
     from jarvis.document_runtime.wasm_preview_session import stage_selected_preview_runtime
 
     try:
@@ -95,7 +95,7 @@ with open("result.xlsx", "xb") as stream:
 
 
 def _stage_verified_workbook_runtime(guest, expected_digest, target):
-    from jarvis.document_runtime.sandbox_fixture_lifecycle import _stage_verified_package
+    from jarvis.document_runtime.package_verification import _stage_verified_package
 
     snapshot = target / "verified"
     _stage_verified_package(guest, snapshot, expected_digest)
@@ -103,8 +103,8 @@ def _stage_verified_workbook_runtime(guest, expected_digest, target):
 
 
 def isolated_workbook_cells(guest, expected_digest, data):
-    from jarvis.document_runtime.probe_staging import temporary_reader_scope
-    from jarvis.document_runtime.windows_job_probe import JobFailure, run_job
+    from jarvis.document_runtime.isolated_workspace import temporary_reader_scope
+    from jarvis.document_runtime.windows_job import JobFailure, run_job
 
     if type(data) is not bytes or not 1 <= len(data) <= INPUT_LIMIT:
         raise FileObservationError("invalid_workbook_input")
@@ -141,9 +141,9 @@ def isolated_workbook_cells(guest, expected_digest, data):
 def isolated_pdf_table(guest, expected_digest, xlsx_module, data, page, table):
     """Feed only checked cell text to the verified bundled writer in a second bounded job."""
     from jarvis.document_runtime.pdf_editable_docx_codec import _checked_pages, _table_grid
-    from jarvis.document_runtime.probe_staging import staging_directory, temporary_reader_scope
+    from jarvis.document_runtime.isolated_workspace import staging_directory, temporary_reader_scope
     from jarvis.document_runtime.wasm_preview_session import stage_selected_preview_runtime, verified_pdf_geometry
-    from jarvis.document_runtime.windows_job_probe import JobFailure, run_job
+    from jarvis.document_runtime.windows_job import JobFailure, run_job
 
     if (type(page) is not int or not 1 <= page <= PDF_SEARCH_PAGE_LIMIT
             or type(table) is not int or not 1 <= table <= 16):
@@ -208,7 +208,7 @@ def protected_selected_decode(node, assets, *, profile, staging, guest_assets=No
             return pdf_range_text(node, assets, data, *pages, profile=profile, approved=staging)
         if suffix in IMAGE_SUFFIXES and "image_pdf" in coordinates:
             from jarvis.document_runtime.image_pdf_component import convert_verified_image
-            from jarvis.document_runtime.windows_job_probe import JobFailure
+            from jarvis.document_runtime.windows_job import JobFailure
 
             if (set(coordinates) != {"image_pdf"} or coordinates["image_pdf"] is not True
                     or location is not None or guest_assets is None):
@@ -220,7 +220,7 @@ def protected_selected_decode(node, assets, *, profile, staging, guest_assets=No
                 raise FileObservationError("image_pdf_conversion_failed") from exc
         if suffix == ".pdf" and "pdf_docx" in coordinates:
             from jarvis.document_runtime.pdf_editable_docx_codec import convert_verified_pdf_docx
-            from jarvis.document_runtime.windows_job_probe import JobFailure
+            from jarvis.document_runtime.windows_job import JobFailure
 
             if (set(coordinates) != {"pdf_docx"} or coordinates["pdf_docx"] is not True
                     or location is not None or guest_assets is None):

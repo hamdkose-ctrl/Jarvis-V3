@@ -11,8 +11,8 @@ import re
 
 from jarvis.document_runtime.codec_protocol import ProbeProtocolError, decode_raster_response, decode_response, digest
 from jarvis.document_runtime.prepare_wasm_readers import ASSETS
-from jarvis.document_runtime.probe_staging import approved_directory, isolation_root, staging_directory
-from jarvis.document_runtime.windows_job_probe import JobFailure, run_job
+from jarvis.document_runtime.isolated_workspace import approved_directory, isolation_root, staging_directory
+from jarvis.document_runtime.windows_job import JobFailure, run_job
 
 from jarvis.document_conversion import OFFICE_PDF_MAX_BYTES, PDF_PNG_MAX_BYTES, PDF_PNG_MAX_PIXELS
 from jarvis.pdf_raster import PageRaster
@@ -57,7 +57,7 @@ def _verified_module(root, kind):
 
 
 NODE_SHA256 = "f5109dc868ec38703ad8f305e0aceece717cb60d4889873f434017af4e96cccb"
-READER_BUNDLE_SHA256 = "b52a30824ad2859f05d9f100bdbc28a97cc6caa257c103c3431b0a5e2d02787d"
+READER_BUNDLE_SHA256 = "51c57eede77764346dc65d2b64bec945b3045850deba4d98d7e97456fd7535f8"
 READER_BOOTSTRAP = r"""
 const fs = require('node:fs'), crypto = require('node:crypto'), vm = require('node:vm');
 if (!process.permission || process.permission.has('net')) process.exit(21);
@@ -99,9 +99,9 @@ def _verified_reader_bundle():
     """Deterministically assemble only the fixed, reviewed fixture source modules."""
     modules = (
         ("main", "wasm_preview_child.cjs"),
-        ("./probe_pdfium_wasm.cjs", "probe_pdfium_wasm.cjs"),
-        ("./probe_xlsx_wasm.cjs", "probe_xlsx_wasm.cjs"),
-        ("./probe_docx_wasm.cjs", "probe_docx_wasm.cjs"),
+        ("./pdfium_wasm_reader.cjs", "pdfium_wasm_reader.cjs"),
+        ("./xlsx_wasm_reader.cjs", "xlsx_wasm_reader.cjs"),
+        ("./docx_wasm_reader.cjs", "docx_wasm_reader.cjs"),
     )
     bundle = ("module.exports = {" + ",".join(
         json.dumps(key) + ": function(require,module,exports){\n"

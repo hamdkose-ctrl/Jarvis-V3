@@ -10,7 +10,7 @@ from unittest.mock import patch
 from jarvis.file_documents import FileObservationError
 from jarvis.document_runtime import wasm_preview_session as preview
 
-from jarvis.document_runtime.windows_job_probe import run_job
+from jarvis.document_runtime.windows_job import run_job
 
 
 class NodePreviewPermissionsTests(unittest.TestCase):

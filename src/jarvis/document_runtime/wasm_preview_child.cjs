@@ -45,7 +45,7 @@ function main([kind, ...selector]) {
   const raster = kind === 'pdf-render' || kind === 'pdf-render-full';
   const counting = kind === 'pdf' && selector.length === 1 && selector[0] === 'pages';
   const geometry = kind === 'pdf-geometry' && selector.length === 1;
-  const pdf = (kind === 'pdf' || searching || indexing || raster || geometry) ? require('./probe_pdfium_wasm.cjs') : null;
+  const pdf = (kind === 'pdf' || searching || indexing || raster || geometry) ? require('./pdfium_wasm_reader.cjs') : null;
   const document = boundedRead('input.bin', searching || indexing || raster || counting || geometry
     ? ((full || kind === 'pdf-render-full') ? pdf.PDF_FULL_OCR_INPUT_BUDGET : pdf.PDF_SEARCH_INPUT_BUDGET) : 65536);
   if (geometry) {
@@ -98,7 +98,7 @@ function main([kind, ...selector]) {
     rows = [{location: 'page:' + result.page, text: result.text, kind: 'text'}];
     if (result.text.length === 0) limitations.push('pdf_selected_page_no_text');
   } else if (kind === 'xlsx' && selector.length === 5) {
-    const {readWorkbookCells} = require('./probe_xlsx_wasm.cjs');
+    const {readWorkbookCells} = require('./xlsx_wasm_reader.cjs');
     const [sheet, firstRow, firstColumn, lastRow, lastColumn] = selector;
     const result = readWorkbookCells(boundedRead('xlsx.wasm', 8 * 1024 * 1024), document, sheet, {
       firstRow: Number(firstRow), firstColumn: Number(firstColumn), lastRow: Number(lastRow),
@@ -116,7 +116,7 @@ function main([kind, ...selector]) {
         text: String(value), kind: formula ? 'formula' : typeof value === 'string' ? 'text' : typeof value});
     }
   } else if (kind === 'docx' && selector.length === 0) {
-    const {readWordBody} = require('./probe_docx_wasm.cjs');
+    const {readWordBody} = require('./docx_wasm_reader.cjs');
     rows = readWordBody(boundedRead('docx.wasm', 8 * 1024 * 1024), document);
     limitations.push('docx_body_paragraphs_and_tables_only');
   } else {
