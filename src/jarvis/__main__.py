@@ -35,7 +35,7 @@ from jarvis.sessions.text_session_context import (
     resolve_turn_reference, result_request_id,
 )
 from jarvis.sessions.text_session_output import announce_session, close_session, offer_calculator_recheck, publish_reply
-from jarvis.sessions.text_session_desktop import handle_desktop_observation
+from jarvis.sessions.text_session_desktop import handle_desktop_control, handle_desktop_observation
 from jarvis.sessions.text_session_request import decide_session_turn, handle_reflex
 from jarvis.sessions.text_session_goals import prepare_resolved_goal, resolve_turn_goal
 from .capability import EffectKind, ValueKind
@@ -51,10 +51,10 @@ from .scheduler import SchedulerSession
 from .desktop_session import (DesktopCalculatorRead, DesktopNewText, DesktopSavedNotepad,
                               DesktopTargetControl, DesktopWindowReturn)
 from .windows_device import WindowsDevice
-from .windows_worker import (CALCULATOR_DOCUMENT_SCOPE, DESKTOP_RESOURCE_OPERATIONS, FOREGROUND_FORM, FOREGROUND_INVOKE, FOREGROUND_SELECT, FOREGROUND_WRITE,
+from .windows_worker import (CALCULATOR_DOCUMENT_SCOPE, DESKTOP_RESOURCE_OPERATIONS, FOREGROUND_FORM, FOREGROUND_INVOKE, FOREGROUND_WRITE,
                              FORM_PREVIEW, MENU_EXPAND, MENU_PREVIEW,
                              INVOKE_CALCULATOR_DIGIT, OPEN_SAVED_NOTEPAD, READ_CALCULATOR_RESULT, SAVE_NEW_TEXT, SWITCH_FOCUS_REQUIRED,
-                             VERIFY_CALCULATOR_DISPLAY, VERIFY_TEXT_FILE, WINDOW_ACTIVATE, WindowsWorker)
+                             VERIFY_CALCULATOR_DISPLAY, VERIFY_TEXT_FILE, WindowsWorker)
 from .worker import describe as step_describe, execute
 from .permission import apply as permission_apply
 from .credentials import CredentialError, ProfileSecrets
@@ -509,59 +509,10 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     continue
                 if desktop_control:
                     record(log, session_id, "request.received", "ok", received, request=request)
-                    if type(item) is DesktopCalculatorRead:
-                        proposal = control_proposal(READ_CALCULATOR_RESULT, "calculator")
-                        _, receipt, _ = report_core_verdict(
-                            log, Instruction(request, proposal), worker.typed_catalog, scope, received,
-                            workers=worker.registry, verifiers=worker.verifiers, on_working=on_working,
-                            can_apply=desktop.local_effect_allowed, plans=plans)
-                        desktop.calculator_result(None if receipt is None else receipt.observed)
-                        continue
-                    if type(item) is DesktopTargetControl:
-                        try:
-                            worker.device.wait_for_desktop_handoff(item.source_window, item.stop, expected=item.target)
-                            operation = request.ui.action_id
-                            if operation == FOREGROUND_FORM:
-                                first_text, second_text = item.texts
-                                proposal = ActionProposal(operation, (Argument(
-                                    worker.typed_catalog.hub.get(operation).arguments[0].name, item.binding),
-                                    Argument("text", first_text), Argument("second_text", second_text)))
-                            else:
-                                proposal = control_proposal(operation, item.binding)
-                        except (OSError, ValueError):
-                            desktop.request_status("Aynı pencere doğrulanamadı. İşlem yapılmadı.")
-                        else:
-                            publish_direct(
-                                log, request, proposal, worker.typed_catalog, ui_origin, received, speak=False,
-                                can_apply=lambda: not item.stop.is_set() and desktop.local_effect_allowed(),
-                                success={MENU_EXPAND: "Menü açıldı ve doğrulandı.",
-                                         FOREGROUND_SELECT: "Arama sonucu seçildi ve doğrulandı.",
-                                         FOREGROUND_FORM: "İki alan dolduruldu ve doğrulandı."}[operation])
-                        finally:
-                            desktop.target_finished(item.stop)
-                        continue
-                    if type(item) is DesktopNewText:
-                        proposal = ActionProposal(
-                            SAVE_NEW_TEXT, (Argument("path", item.path), Argument("text", item.text)))
-                        success = "Yeni metin dosyası kaydedildi ve doğrulandı."
-                    elif type(item) is DesktopSavedNotepad:
-                        proposal = ActionProposal(
-                            OPEN_SAVED_NOTEPAD, (Argument("path", item.path), Argument("text", item.text),
-                                                 Argument("saved_identity", item.saved_identity)))
-                        desktop.notice("Açılan sekmenin üstünde imleci tut: Jarvis tam yolu doğrulayacak.")
-                        success = "Not Defteri’nde doğru dosyanın açıldığı doğrulandı."
-                    else:
-                        try:
-                            binding = worker.device.notepad_return_binding(item.source_window)
-                        except OSError:
-                            publish(request, "Not Defteri\u2019ne d\u00f6n\u00fclemedi. Jarvis \u00f6ndeyken yaln\u0131zca bir Not Defteri penceresi a\u00e7\u0131k olmal\u0131.", speak=False)
-                            continue
-                        proposal = control_proposal(WINDOW_ACTIVATE, binding)
-                        success = "Not Defteri \u00f6ne getirildi."
-                    verified = publish_direct(log, request, proposal, worker.typed_catalog, ui_origin, received,
-                                              speak=False, can_apply=desktop.local_effect_allowed, success=success)
-                    if verified is not None and type(item) is DesktopNewText:
-                        desktop.saved_text(item.path, item.text, verified.observed)
+                    handle_desktop_control(
+                        item, request, desktop=desktop, worker=worker, scope=scope, ui_origin=ui_origin,
+                        received=received, log=log, on_working=on_working, plans=plans, report=report_core_verdict,
+                        control_proposal=control_proposal, publish_direct=publish_direct, publish=publish)
                     continue
                 if handle_reflex(
                         request, log=log, session_id=session_id, received=received,

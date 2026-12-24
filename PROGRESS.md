@@ -68,6 +68,8 @@ Bu bölüm eski pilotun temizliğini ve o tarihteki kabulü anlatır; bu sürüm
 | **21.4–21.6 — Pencere ve ses** | Dar pencerede sağ düğmeler kesiliyor (21.5). Tk kapanış zamanlayıcısı uyarısı tabanda ve adayda görüldü; son genel koşuda görülmedi, düzeltilmiş sayılmadı (21.4/21.6). Masaüstü/ses prototipleri saklı; V3 kabulü değil. |
 | **Kullanıcı kararıyla kapsam dışı** | Taranmış PDF’den OCR **özeti** ve kalıcı OCR arama kaydı geri getirilmeyecek. Eski belge OCR yolu kaldırıldı; Aşama 13 ekran OCR’ı ayrı ve korunuyor. Yeni motor, ikinci okuyucu, Sandbox geri dönüşü, ikinci görev/izin yolu veya yeni özellik bu kapanışın işi değil. |
 
+**24 Aralık — Oturum girişinden masaüstü komutlarını ayırma (yerel inceleme, taban `546525a`):** Kayıt öncesi gözlem ve kayıt sonrası yürütme ayrı değişikliklerle mevcut çağrı sırasından taşındı. Core, Scheduler, metin/ses yolları, kullanıcı mesajları ve onay/iptal kararı değiştirilmedi. `__main__.py` 1263 → 1157, `text_session` 612 → 506 satır; masaüstü işleyicisi 133 satır. Yerel Windows Python 3.14.11: 682 başarılı, 1 atlama. Komut satırında saat/tarih; gerçek Jarvis ekranında kayıt penceresinden vazgeçme, sentetik dosyayı kaydetme ve içeriğini geri okuma, ekran hedefini onaydan önce iptal etme ve oturumu kapatma doğrulandı. Not Defteri deneme sekmesi açıldı ancak tam yol doğrulaması tamamlanmadığından Jarvis sonucu kabul etmedi ve işlemi tekrarlamadı; kabul sayılmaz. Çalışan mikrofon ve başka cihaz bu adımda denenmedi. Ana dal onayı bekleniyor; hedef/zamanlayıcı döngüsüne dokunulmadı.
+
 Madde listesi yeni bir yol haritası veya başlama talimatı değildir. Sonraki geliştirme ayrı kullanıcı kararıyla başlar.
 
 ## Tarihî kayıt: kaldırılan belge pilotunda açık kalanlar
