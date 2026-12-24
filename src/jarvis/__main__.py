@@ -450,7 +450,10 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
             show_notice(message)
             goal_core.presented(result)
         else:
-            desktop.result(desktop_result(goal_core, memory, result, message))
+            item = desktop_result(goal_core, memory, result, message)
+            if item.visible():
+                print("JARVIS: " + message, flush=True)
+                desktop.result(item)
 
     execution_catalog = worker.desktop_plan_catalog if desktop_brain_catalog is not None else catalog
     plans = SchedulerSession(goal_core, catalog=execution_catalog, workers=registered_workers,
