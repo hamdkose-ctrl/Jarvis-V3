@@ -72,6 +72,8 @@ Bu bölüm eski pilotun temizliğini ve o tarihteki kabulü anlatır; bu sürüm
 
 Madde listesi yeni bir yol haritası veya başlama talimatı değildir. Sonraki geliştirme ayrı kullanıcı kararıyla başlar.
 
+**12.2 unutma adayı (yerel inceleme):** Mevcut `--delete-knowledge` komutu kayıt sürümü ve açıkça seçilen sohbet kimliğiyle çalışır. Kaydın kaynağı yalnız kayıtlı sohbet/istek kimliğiyle eşleşirse kapsama girer; metin aranmaz. Sohbet kimliği ve mesaj sayısı gösterilir, ikinci satırda “evet” olmadan silme yapılmaz. Kapsam değişirse veya seçilmeyen bir sohbet cevabı, bağlı işlem geri bildirimi ya da korunacak yerel kayıt etkilenirse işlem durur ve değişiklik uygulanmaz. Görevler, belgeler, diğer kayıtlar ve sohbet kimlikleri korunur. Başka sohbetlerdeki bağımsız kopyalar kalabilir. Bu yalnız mevcut yerel komut akışıdır; yeni sohbet, ses veya model yolu yok. Ana dal onayı bekleniyor. Windows Python 3.14.11: 691 başarılı, 1 beklenen platform atlaması. 9 yeni sentetik test; gerçek yerel CLI, kapsam önizlemesi/onay, vazgeçme/boş girdi, işlem içi kesinti (benzetim), yeniden açılış, eski bağlamın ve geç yanıtın reddi, görev/belge/diğer kayıtların korunması. Fiziksel cihaz verisi ve canlı model kullanılmadı.
+
 ## 00-14 açık listesi
 
 24 Aralık 2026. Durum tabanı: `6737d2f`. “Kullanıma engel” yalnız belirtilen iş için geçerli; tüm Jarvis için değil. Yeni iş başlatma talimatı değildir.

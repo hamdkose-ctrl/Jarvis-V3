@@ -18,6 +18,24 @@ from jarvis.request import (
 
 
 @dataclass(frozen=True, slots=True)
+class KnowledgeForget:
+    key: str = field(repr=False)
+    version: int
+    selected: str
+    # Pin exact requests and reply timestamps, not only the displayed counts.
+    turns: tuple[tuple[str, tuple[tuple[str, str | None], ...]], ...] = field(repr=False)
+
+    @property
+    def conversations(self) -> tuple[tuple[str, int], ...]:
+        return tuple((cid, len(rows) + sum(reply_at is not None for _, reply_at in rows))
+                     for cid, rows in self.turns)
+
+
+class _ForgetScopeConflict(Exception):
+    """Preserving an unselected conversation or another record requires stopping."""
+
+
+@dataclass(frozen=True, slots=True)
 class HistoryTurn:
     request: Request = field(repr=False)
     reply: str | None = field(default=None, repr=False)
@@ -393,7 +411,7 @@ class Memory:
         return validated
 
     @staticmethod
-    def _invalidate_replies(db, kind, source_ids):
+    def _invalidate_replies(db, kind, source_ids, *, only_in=None):
         # Follow only actual response dependencies. A historical user statement
         # is not its assistant reply and does not inherit the reply's sources.
         pending = [(kind, str(source_id)) for source_id in source_ids]
@@ -404,10 +422,12 @@ class Memory:
                 continue
             visited.add(edge)
             dependents = db.execute(
-                "SELECT source.request_id, source.is_original, turn.original_reply "
+                "SELECT source.request_id, source.is_original, turn.original_reply, turn.conversation_id "
                 "FROM reply_sources source JOIN turns turn ON turn.request_id=source.request_id "
                 "WHERE source.kind=? AND source.source_id=?", edge).fetchall()
-            for request_id, is_original, original in dependents:
+            for request_id, is_original, original, conversation_id in dependents:
+                if only_in is not None and conversation_id not in only_in:
+                    raise _ForgetScopeConflict
                 pending.append(("reply", request_id))
                 if not is_original and original is not None:
                     # Only the answer authored with broad recall is invalid.
@@ -680,6 +700,64 @@ class Memory:
         with self._transaction() as db:
             return tuple(self._knowledge(row) for row in db.execute(
                 "SELECT * FROM knowledge ORDER BY updated_at DESC, key LIMIT ?", (limit,)))
+
+    @staticmethod
+    def _knowledge_forget(db, key, version, selected):
+        Memory._conversation(db, selected)
+        fact = db.execute("SELECT source FROM knowledge WHERE key=? AND version=?", (key, version)).fetchone()
+        if fact is None:
+            return None
+        source = tuple(row[0] for row in db.execute(
+            "SELECT id FROM conversations WHERE id=? UNION "
+            "SELECT conversation_id FROM turns WHERE request_id=?", (fact[0], fact[0])
+        ))
+        if len(source) > 1:
+            raise ValueError("ambiguous source identity")
+        targets = tuple(dict.fromkeys((*source, selected)))
+        turns = tuple((cid, tuple(map(tuple, db.execute(
+            "SELECT request_id, reply_at FROM turns WHERE conversation_id=? ORDER BY sequence", (cid,)
+        )))) for cid in targets)
+        return KnowledgeForget(key, version, selected, turns)
+
+    def preview_knowledge_forget(self, key: str, *, expected_version: int,
+                                 conversation_id: str) -> KnowledgeForget | None:
+        require_text(key, "knowledge key")
+        if type(expected_version) is not int or expected_version < 1:
+            raise ValueError("invalid expected knowledge version")
+        with self._transaction() as db:
+            return self._knowledge_forget(db, key, expected_version, conversation_id)
+
+    def apply_knowledge_forget(self, plan: KnowledgeForget) -> bool:
+        """Clear only the confirmed transcript scope, or roll back all writes."""
+        if not isinstance(plan, KnowledgeForget):
+            raise ValueError("invalid forget plan")
+        try:
+            with self._transaction(write=True) as db:
+                if self._knowledge_forget(db, plan.key, plan.version, plan.selected) != plan:
+                    return False
+                conversations = frozenset(cid for cid, _ in plan.turns)
+                scope = json.dumps(tuple(conversations))
+                if db.execute(
+                    "SELECT 1 FROM experiences e JOIN turns t ON t.request_id=e.execution_request_id "
+                    "WHERE t.conversation_id IN (SELECT value FROM json_each(?)) "
+                    "UNION ALL SELECT 1 FROM knowledge k JOIN turns t ON t.request_id=k.source "
+                    "JOIN conversations c ON c.id=t.conversation_id "
+                    "WHERE c.local_only=1 AND k.version<>? "
+                    "AND c.id IN (SELECT value FROM json_each(?)) LIMIT 1",
+                    (scope, plan.version, scope),
+                ).fetchone() is not None:
+                    return False
+                db.execute("DELETE FROM knowledge WHERE key=? AND version=?", (plan.key, plan.version))
+                self._invalidate_replies(db, "knowledge", (plan.version,), only_in=conversations)
+                events = tuple(request for _, rows in plan.turns for request, _ in rows)
+                for kind in ("event", "recall", "reply"):
+                    self._invalidate_replies(db, kind, events, only_in=conversations)
+                for cid in conversations:
+                    db.execute("DELETE FROM questions WHERE conversation_id=?", (cid,))
+                    db.execute("DELETE FROM turns WHERE conversation_id=?", (cid,))
+                return True
+        except _ForgetScopeConflict:
+            return False
 
     def delete_knowledge(self, key: str, *, expected_version: int) -> bool:
         require_text(key, "knowledge key")

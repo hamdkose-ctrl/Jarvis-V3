@@ -906,7 +906,7 @@ def main() -> int:
     memory_action.add_argument("--set-knowledge", action="store_true",
                                help="stdin JSON: key, value, source, expected_version (düzeltmede).")
     memory_action.add_argument("--delete-knowledge", action="store_true",
-                               help="stdin JSON: key, expected_version.")
+                               help="stdin JSON: key, expected_version, conversation_id; sonra onay.")
     memory_action.add_argument("--forget-knowledge-source", action="store_true",
                                help="stdin JSON: source. Bu kaynaktan türetilen bilgileri sil.")
     memory_action.add_argument("--control", nargs=2, metavar=("YETENEK", "DEGER"),
@@ -1110,12 +1110,9 @@ def main() -> int:
                         entry = memory.set_knowledge(**data, updated_at=datetime.now(timezone.utc))
                         print(f"JARVIS: Bilgi kaydedildi. Sürüm: {entry.version}")
                     elif args.delete_knowledge:
-                        if set(data) != {"key", "expected_version"}:
-                            raise ValueError("invalid knowledge fields")
-                        if not memory.delete_knowledge(**data):
-                            print("JARVIS: Bilgi bulunamadı veya sürüm değişti.", file=sys.stderr)
-                            return 1
-                        print("JARVIS: Bilgi silindi.")
+                        from .recall.forget_prompt import confirm_knowledge_forget
+
+                        return confirm_knowledge_forget(memory, data, input_stream=sys.stdin, output=sys.stdout)
                     else:
                         if set(data) != {"source"}:
                             raise ValueError("invalid source fields")
