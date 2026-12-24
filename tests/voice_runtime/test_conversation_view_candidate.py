@@ -84,30 +84,6 @@ class TkViewTests(unittest.TestCase):
         self.assertEqual(self.sent, [])
         self.assertEqual(self.controls, [])
 
-    def test_excel_only_search_buttons_belong_to_the_view(self):
-        from unittest.mock import patch
-
-        searches = []
-        self.view.frame.destroy()
-        self.view = ConversationView(self.root, profile_id='p', session_id='s',
-                                     submit=self.sent.append, control=self.controls.append,
-                                     search_workbooks=lambda *args, **kwargs: searches.append((args, kwargs)))
-        self.view.frame.pack()
-        self.view.render(snapshot())
-        files, folder = self.view.workbook_search, self.view.workbook_folder_search
-        self.assertIs(files.master.master, self.view.frame)
-        self.assertIs(folder.master, files.master)
-        self.assertFalse(files.instate(["disabled"]))
-        self.assertFalse(folder.instate(["disabled"]))
-        with patch("tkinter.filedialog.askopenfilenames", return_value=("fixture.xlsx",)), \
-                patch("tkinter.simpledialog.askstring", return_value="kehribar"):
-            files.invoke()
-        with patch("tkinter.filedialog.askdirectory", return_value="fixture"), \
-                patch("jarvis.conversation_view.choose_workbook_folder_options",
-                      return_value=("kehribar", None)):
-            folder.invoke()
-        self.assertEqual(searches, [((("fixture.xlsx",), "kehribar"), {}),
-                                    (("fixture", "kehribar"), {"row_filter": None})])
 
     def test_submission_no_fake_reply_and_rejected_draft_retained(self):
         self.view.render(snapshot())

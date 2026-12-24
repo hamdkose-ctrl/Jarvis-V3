@@ -1,18 +1,37 @@
 # JARVIS — İlerleme ve devir
 
-**23 Aralık 2026.** Temizlik kapsamı denetlendi; `8845b8d` ana dalda. PR açılmadı, bu SHA için GitHub Actions koşusu yok. Bu kapanış belgesi inceleme dalında; ana dala alma ve yeni iş için kullanıcı onayı beklenir.
+**24 Aralık 2026.** Bu kod tabanı eski Aşama 15 uygulamasını içermez. Bağımsız denetimde onaylanan temizlik tamamlandı; yeni Aşama 15 geliştirmesi başlamadı.
 
 | Durum | Kapsam |
 |---|---|
 | Son kabul edilen aşama | **14.1–14.4** (14.5 zamanlı dış kaynak takibi → 17.4). |
-| Ana dalda | **15 belge pilotu ve temizlik.** Tam belge/ürün kabulü değil. |
-| Sıradaki aşama | **16 ana dalda başlamadı.** `codex/stage16-gmail-readonly` üzerindeki `b994847` ayrı hazırlık; canlı hesap/gönderim kabulü yok. Bu kapanışta başlanmadı. |
+| Eski Aşama 15 | **15.1–15.5 pilot uygulaması kaldırıldı.** Geçmiş pilot ölçümleri ve kabul kayıtları aşağıda saklanıyor. |
+| Sıradaki aşama | **Yeni Aşama 15 başlamadı; Aşama 16 ana dala alınmadı.** `codex/stage16-gmail-readonly` üzerindeki `b994847` ayrı hazırlık; canlı hesap/gönderim kabulü yok. |
 
 [ROADMAP.md](ROADMAP.md) iş sırasının, [ARCHITECTURE.md](ARCHITECTURE.md) sahiplik ve güvenliğin, [AGENTS.md](AGENTS.md) çalışma usulünün kaynağıdır. Bu dosya canlı durum ve kanıt dizinidir; tarihî kayıtlardaki “açık”, “incelemede” ve ölçüm ifadeleri yazıldıkları SHA’ya aittir.
 
-## Temizlik: baştan sona
+## Aşama 15: eski uygulamanın kaldırılması
 
-Denetim aralığı `64b9869..8845b8d` (51 commit; `03a17a3` ile başlayan temizlik). Yalnız bu kayıt ve README güncellendi; **ürün kodu, Brain ve dört büyük dosya bu kapanışta değiştirilmedi.**
+15.1–15.5 eski uygulaması bu sürümden kaldırıldı. Yeni geliştirme başlamadı. Geri dönüş etiketi `rollback/stage15-before-removal-20261223` → `022b337`. Aşağıdaki geçmiş kayıtlar ve `a113038`, `6f1ae1e`, `d2b908f` korundu.
+
+| Yerel kod adımı | Commit ve doğrulama |
+|---|---|
+| Eski paket hazırlığı, metin eki, klasör izleme ve PDF OCR girişleri | Önceki ara kayıt `25aeabd`; 114 odaklı Windows testi. |
+| Aşama 15 belge taşıma, karantina, yeniden adlandırma ve geri alma bağlantıları | `c1e3d2c`; 152 odaklı Windows testi. |
+| Bağlantısı kesilmiş PDF/Word/Excel, WASM ve yalıtılmış belge işçileri | `2f38a1f`; 12 belge testi ve 1 bağımlılık testi. |
+| Dönüşüm menüsü ve oturumu; kalan eski okuma/arama/rapor menüleri ve Worker yetkileri | `d1fdd66`, `a3a67c6`, `b919d9e`; sırasıyla 152, 151 ve 151 odaklı test. İlk denetim eski belge oturumu silmesini durdurdu; Not Defteri yeniden doğrulamasının artık `text_session_output.py` içinde çalıştığı çağrı ve Windows testleriyle doğrulandıktan sonra yalnız ölü oturum dosyası çıkarıldı. |
+| Bağlantısız dönüşüm, keşif, karşılaştırma, rapor, belge OCR ve eski dosya altyapısı | `c94e6c1`, `f576cc4`, `040620a`, `0da3e98`, `c90c7a5`. Eski dosya modülleri yüklenemezken 233 Windows senaryosu (232 başarılı, 1 beklenen atlama); ortak güvenli yeniden adlandırma 2/2; son okuyucu silme sonrası 151 odaklı test. |
+| Eski ek bağımlılıklar, kullanılmayan aday türleri ve zorunlu test listesinde kalan eski kayıt | `97f5cc6`, `1026e08`. Sabit uv 0.13.13 ile çevrimdışı kilit doğrulaması ve ayrı geçici ortama temiz kurulum geçti. Worker kataloğunda belge yeteneği, temiz ortamda openpyxl veya defusedxml yok. |
+
+**Önceki yerel koşu, `1026e08` (Python 3.14.7):** Yerel Windows, CPython 3.14.7 x64: 676 genel senaryoda 675 başarılı, 1 Windows’ta beklenen platform atlaması; 61 ses çalışma testi ve keşif dışında ayrı yürütülen 7 ses istek sınırı testi başarılı. Toplam **743 başarılı, 1 beklenen atlama, 0 hata**. Zorunlu 520 test adı keşfedildi; eksik 0. GitHub Actions çalıştırılmadı. Bu koşu, sabit 3.14.11 doğrulaması değildir. Fiziksel ses/ayrı iş PC kabulü bu kaldırma turunda yapılmadı.
+
+**Bağımsız denetim, `669f900`:** PC’de zaten kurulu CPython 3.14.11 x64 ve uv 0.13.13 ile çevrimdışı resmî Windows doğrulayıcısı 8/8 adımda geçti; 675 genel test başarılı, 1 beklenen atlama. Aynı sürümde 61 ses ve 7 ses istek sınırı testi de geçti. Bu, yukarıdaki 3.14.7 koşusundan ayrı kanıttır. Denetim eski `on_problem` geri bildiriminin tek çağıranının silindiğini saptadı; bu düzeltmede kullanılmayan parametre ve koşul çıkarıldı. Başka aktif belge yolu bulunmadı. Ana dal tabanına göre 97 dosya silindi; tam liste için `git diff --name-status --diff-filter=D 022b337 1026e08`. Core, Scheduler, Memory, WindowsDevice ve ekran OCR koduna dokunulmadı. Brain’de yalnız önceki açık onayla eski ek talimatı çıkarıldı. Dosya kimliği, yetki kontrolü, üzerine yazmayan metin yeniden adlandırma ve Hesap Makinesi → Not Defteri’nin salt okunur yeniden kontrolü korunuyor. Yerel geçmiş ve kullanıcı verileri silinmedi. PR ve birleştirme yok.
+
+**Son doğrulama, `aa14ef2`:** CPython 3.14.11 x64 ve uv 0.13.13 ile çevrimdışı resmî Windows doğrulayıcısı 8/8 adımda geçti (46,6 sn): 675 başarılı, 1 beklenen atlama, 0 hata. Aynı Python ile 61 ek ses testi ve 7 ses istek sınırı testi geçti. Ölü kod ve kapsam karşılaştırması yalnız onaylı parametre ve koşulun silindiğini doğruladı; yeni kod veya mükerrer yol yok. Fiziksel ses ve ayrı iş PC kabulü bu turda yapılmadı. Bu yerel koşu sırasında PR, Actions, push veya merge yoktu.
+
+## Tarihî kayıt: kaldırma öncesi temizlik
+
+Bu bölüm eski pilotun temizliğini ve o tarihteki kabulü anlatır; bu sürümde eski belge işçisi yoktur. Denetim aralığı `64b9869..8845b8d` (51 commit; `03a17a3` ile başlayan temizlik). Yalnız bu kayıt ve README güncellendi; **ürün kodu, Brain ve dört büyük dosya bu kapanışta değiştirilmedi.**
 
 | İş | Sonuç ve dayanak |
 |---|---|
@@ -43,16 +62,23 @@ Denetim aralığı `64b9869..8845b8d` (51 commit; `03a17a3` ile başlayan temizl
 | **03.1 / 12.2 — Yazılı bağlam ve kaynak seçimi** | **Açık araştırma, çalışma duraklatıldı.** Ana dal ve mevcut Brain / Memory / Core / görev bazlı router olduğu gibi kalır. `a81fd72` ilk belirti; karşılaştırmalar `379623a` (talimat), `cf9f38b` (ayrık seçim), `9ce105a` + `dc88288` (rol mesajı) ve `bf9f0ae` + `2d6b492` (kaynak doğrulama). Dört yerel aday ve sonuç kayıtları korunur; hiçbiri birleştirilmez veya kabul sayılmaz. Gemini ana Brain; yerel model zorunlu değil, otomatik ücretli geçiş yok. |
 | **11 / 19.2 / 21.6 — D11-03** | Arka plan sonucunun sesli okunması açık; yazılı, tek teslim yolu korunuyor. Yerel “Dur”, yankı/dolgu karşıtları, kısa Türkçe komutlar, gerçek cihazda ilk hece ve gecikme kabulü 21.6; eski Ses Final RC deneyini kabul sayma. |
 | **13.5 / 21 — Ekran OCR** | `screen_ocr ↔ windows_device` döngüsü mevcut; statik bağımlılık gerçek hata kanıtı değildir. Yeni cihaz ve gerçek OCR testi açık. Belge OCR’dan ayrı. |
+| **17–20 — D05-04 Core ve Scheduler** | `core_goals ↔ device_resources ↔ scheduler` grubu mevcut; ayrı yetki veya durum otoritesi yok. İlgili aşamada tek GoalState, gerçek kaynak rezervi, iptal ve eski sonuç reddi korunarak ele alınır. |
+| **21.4–21.6 — Pencere ve ses** | Dar pencerede sağ düğmeler kesiliyor (21.5). Tk kapanış zamanlayıcısı uyarısı tabanda ve adayda görüldü; son genel koşuda görülmedi, düzeltilmiş sayılmadı (21.4/21.6). Masaüstü/ses prototipleri saklı; V3 kabulü değil. |
+| **Kullanıcı kararıyla kapsam dışı** | Taranmış PDF’den OCR **özeti** ve kalıcı OCR arama kaydı geri getirilmeyecek. Eski belge OCR yolu kaldırıldı; Aşama 13 ekran OCR’ı ayrı ve korunuyor. Yeni motor, ikinci okuyucu, Sandbox geri dönüşü, ikinci görev/izin yolu veya yeni özellik bu kapanışın işi değil. |
+
+Madde listesi yeni bir yol haritası veya başlama talimatı değildir. Sonraki geliştirme ayrı kullanıcı kararıyla başlar.
+
+## Tarihî kayıt: kaldırılan belge pilotunda açık kalanlar
+
+Aşağıdaki satırlar kaldırma öncesi pilotu anlatır. Aktif dosya, güncel kabul veya uygulama taahhüdü değildir. Yol haritasındaki bağımsız aşama kayıtları korunur.
+
+| Yol haritası | Eski pilot kaydı |
+|---|---|
 | **15.1 / 15.2 — Belge kalitesi** | Serbest Türkçe soruda doğru İngilizce teknik maddenin ilk sıraya gelmesi, konu verilmeden güvenilir genel PDF özeti ve teknik çeviri kabul edilmedi. Kaynaklı/odaklı özet bunların yerine geçmez. Önceki OMÜ PDF karşı örneğinde okuyucu uyumsuzluğu yeniden doğrulanmadı. |
 | **15.2 / 29.2–29.3 — Dağıtım ve cihaz kabulü** | Güncel adayın normal iş PC menüsü, canlı 200 sayfa OCR/Durdur, Edge, diğer ve düşük kapasiteli cihazlar, genel kurulum/güncelleme ve gerçek dağıtım açık. Opsiyonel Office WASM’ın tam kaynak eşlemesi ve üçüncü taraf bildirimleri doğrulanmadı; ikili dosyalar yeniden dağıtılmadı. Word WASM test derlemesi npm baytlarıyla aynı değil; kaynak/lisans izi saklı, test pini dağıtım onayı değil. |
 | **15.2 / 29.6 — Geliştirici doğrulaması** | `scripts/document_preparation` altında dört fixture test dosyası bilinçli ayrı koşuluyor. 10 varlık-bağımlı senaryo bu tur ölçülmedi; ürün paketiyle karıştırılmasın. Her aşamada ihtiyaç görülen gerçek fixture’la tekrar kanıtlanır. |
 | **15.4 / 29.6 — Aralıklı taşıma/geri alma** | Klasörleme sırasında bir PDF geri alma alt testi bir kez başarısız oldu; önceki sürüm ve aday üçer hedefli tekrarda, aday ayrıca tam pakette geçti. Sebep kanıtlanmadı; test/koruma gevşetilmedi. Yeniden görülürse tanı ve regresyon kaydı alınmalı. |
 | **15.5 / 17.4 / 21.2 — Klasör olayı** | Pilot yerel gözlemi, zamanlı/otomatik klasör işi değildir. Otomatik takip tek Scheduler’da; Dosya Masası tek sohbet/çıktı yolunda ilgili aşamasını bekler. |
-| **17–20 — D05-04 Core ve Scheduler** | `core_goals ↔ device_resources ↔ scheduler` grubu mevcut; ayrı yetki veya durum otoritesi yok. İlgili aşamada tek GoalState, gerçek kaynak rezervi, iptal ve eski sonuç reddi korunarak ele alınır. |
-| **21.4–21.6 — Pencere ve ses** | Dar pencerede sağ düğmeler kesiliyor (21.5). Tk kapanış zamanlayıcısı uyarısı tabanda ve adayda görüldü; son genel koşuda görülmedi, düzeltilmiş sayılmadı (21.4/21.6). Masaüstü/ses prototipleri saklı; V3 kabulü değil. |
-| **Kullanıcı kararıyla kapsam dışı** | Taranmış PDF’den OCR **özeti** ve kalıcı OCR arama kaydı geri getirilmeyecek. Normal OCR duruyor. Yeni motor, ikinci okuyucu, Sandbox geri dönüşü, ikinci görev/izin yolu veya yeni özellik bu kapanışın işi değil. |
-
-Madde listesi yeni bir yol haritası veya başlama talimatı değildir. **Şimdiki tek karar:** bu belge kapanışının ana dala alımı için onay. Sonraki geliştirme ayrı kullanıcı kararıyla.
 
 ## Tarihî kanıt dizini
 

@@ -2,7 +2,7 @@
 
 Windows için Türkçe, ses ve yazı destekli kişisel asistan. Tek Brain isteği yorumlar; Core yetkiyi doğrular, Scheduler işi yönetir, Worker gerçek işlemi yapar. Başarı ancak doğrulanmış sonuçla bildirilir.
 
-**Durum:** 14. aşamanın 14.1–14.4 kapsamı kabul edildi. 15. aşamanın belge pilotu ve temizlik ana dalda; genel dağıtım ve tam ürün kabulü açık. 16. aşama ana dalda başlatılmadı. Güncel kanıt ve açık işler [PROGRESS.md](PROGRESS.md) dosyasında.
+**Durum:** Son kabul edilen kapsam 14.1–14.4’tür. Eski Aşama 15 belge pilotu bu kod tabanından kaldırıldı. Yeni Aşama 15 başlamadı; Aşama 16 ana dala alınmadı. Güncel kanıt ve açık işler [PROGRESS.md](PROGRESS.md) dosyasında.
 
 ## Geliştirme ve açılış
 
@@ -29,25 +29,15 @@ if ($LASTEXITCODE -ne 0) { throw 'Locked environment setup failed' }
 - **Yerel model:** `--local-only` (pencerede `--desktop --local-only`) önceden kurulu, uygun GGUF ve sabit llama.cpp motoruyla çalışır. Aday yoksa buluta geçmez. Özel konuşmayı baştan yerel aç. Motor, seçim ve ortam değişkenleri için [sabitlenmiş ayrıntılar](https://github.com/hamdkose-ctrl/Jarvis-V3/blob/8845b8d30ab4be46ab89d36458a855a76e56a1bd/README.md#isteğe-bağlı-dinamik-yerel-model-windows).
 - **Özel API:** `python -m jarvis --configure-custom-api --help` veya `python -m jarvis --use-custom-api --help`. Açıkça seçilen tek yazılı istek için; ücret doğabilir. Varsayılan akış otomatik olarak ücretli API’ye geçmez.
 
-### Çevrimdışı belge pilotu
-
-Onaylı pakette doğrulanmış `guest` dizini ve `preview-xlsx.wasm` olmalı. Kurulum internetten indirmez, eski kurulumun üzerine yazmaz ve Windows Sandbox açmaz. Ana uygulama kodunu harici ZIP’ten yüklemez. Korumalı belge işçisi dosya doğrulaması, ağ yalıtımı ve işlem sınırlarıyla kalır.
-
-```powershell
-& .\.venv\Scripts\python.exe -m jarvis.documents.installed_documents 'C:\Ornek\JarvisBelgePaketi'
-```
-
-Kurulumdan sonra Jarvis’i yeniden aç. Uyumlu Office motoru olmadan Word/Excel → PDF seçenekleri açılmaz; diğer desteklenen işler sürer. CSV → Excel için `documents` ek bağımlılıkları kullanılır; baştaki sıfırlar ve kaynak dosya korunur, formül çalıştırılmaz. Pilot; güvenilir genel PDF özeti, teknik çeviri veya genel dağıtım garantisi değildir.
-
 ## Kaynak düzeni ve test
 
-Tek kaynak paketi `src/jarvis`. Giriş, ortak sözleşmeler ve korunan çekirdek dosyaları kökte. İşlevler `analysis`, `documents`, `providers`, `recall`, `sessions`, `voice`, `web` ve `windows` dizinlerinde gruplanır. `document_runtime` korumalı okuyucu ve dönüştürücü paketidir. Bu dizinler ikinci bir görev, güvenlik veya yürütme katmanı değildir.
+Tek kaynak paketi `src/jarvis`. Giriş, ortak sözleşmeler ve korunan çekirdek dosyaları kökte. İşlevler `analysis`, `providers`, `recall`, `sessions`, `voice`, `web` ve `windows` dizinlerinde gruplanır. Bu dizinler ikinci bir görev, güvenlik veya yürütme katmanı değildir.
 
 ```powershell
 & .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Bu komut temel test keşfidir; belge ve ses alt paketleri ayrı koşulur. Belge geliştirici araçları ve fixture koşulları [hazırlık kılavuzunda](scripts/document_preparation/README.md). Olağan PR doğrulaması, tam PR SHA’sı ve `validation.exit_code=0` gerektiren **Windows acceptance** akışıdır. Yetkili yerel eşdeğer: `python -I scripts/validate_windows.py --repo . --sha <exact-sha> --uv <absolute-uv-exe>`. Yerel test, CI ve gerçek cihaz kabulü ayrı kanıtlardır.
+Bu komut temel test keşfidir; ses alt paketi ayrı koşulur. Bu sürüm eski belge paketini içermez. Durum ve tarihî kanıtlar PROGRESS.md’de. Olağan PR doğrulaması, tam PR SHA’sı ve `validation.exit_code=0` gerektiren **Windows acceptance** akışıdır. Yetkili yerel eşdeğer: `python -I scripts/validate_windows.py --repo . --sha <exact-sha> --uv <absolute-uv-exe>`. Yerel test, CI ve gerçek cihaz kabulü ayrı kanıtlardır.
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): sahiplik ve güvenlik sınırları.
 - [ROADMAP.md](ROADMAP.md): aşamalar ve koşullu araştırma.

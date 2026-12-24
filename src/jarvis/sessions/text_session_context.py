@@ -7,7 +7,6 @@ from jarvis.recall.context import MAX_HISTORY, build_context
 from jarvis.core_goals import GoalResolution, GoalStorageError, describe_resolution
 from jarvis.datapolicy import contains_secret
 from jarvis.decision import TaskShape
-from jarvis.documents.document_session import attached_text_context
 
 
 def background_history(core, conversation_id, history):
@@ -40,10 +39,10 @@ def pending_deliveries(goal_core, memory, conversation_id, registered_workers, *
 
 
 def prepare_turn_context(memory, goal_core, conversation_id, request, request_origin, *,
-                         route, attached, allow_remote_recall, allow_alternative):
+                         route, allow_remote_recall, allow_alternative):
     cards, more, questions, goal_store_failed = (), False, (), False
     goal_observation = None
-    if route is not None and not attached:
+    if route is not None:
         try:
             # Reconcile a committed Core answer before the model sees the old question.
             pending = memory.open_question(conversation_id)
@@ -66,13 +65,10 @@ def prepare_turn_context(memory, goal_core, conversation_id, request, request_or
     goal_origin = replace(request_origin, available_references=tuple(dict.fromkeys(
         request_origin.available_references + tuple(item.reference for item in cards + questions))))
     # Memory supplies one atomic snapshot of the observed conversation sources.
-    if attached:
-        context = attached_text_context(conversation_id, request)
-    else:
-        context = build_context(memory, conversation_id, request, origin=goal_origin,
-                                history_limit=MAX_HISTORY, observe_outputs=True,
-                                goal_cards=cards, goal_questions=questions, more_goal_cards=more)
-    if not attached and recall_allowed(route, allow_remote_recall, allow_alternative) and not goal_store_failed:
+    context = build_context(memory, conversation_id, request, origin=goal_origin,
+                            history_limit=MAX_HISTORY, observe_outputs=True,
+                            goal_cards=cards, goal_questions=questions, more_goal_cards=more)
+    if recall_allowed(route, allow_remote_recall, allow_alternative) and not goal_store_failed:
         try:
             delivered = background_history(goal_core, conversation_id, context.history[-MAX_HISTORY:])
         except GoalStorageError:

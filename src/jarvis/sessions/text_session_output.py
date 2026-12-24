@@ -2,6 +2,7 @@
 from dataclasses import replace
 from datetime import datetime, timezone
 
+from jarvis.core_goals import GoalLifecycle
 from jarvis.providers.provider import ModelAccess
 from jarvis.request import RequestSource
 
@@ -67,3 +68,10 @@ def close_session(plans, browser_worker, output):
         finally:
             if output is not None:
                 output.stop()
+
+def offer_calculator_recheck(final, *, desktop, path, text, save_id, open_id, ticket):
+    """Offer a read-only recheck when the existing Notepad transfer is uncertain."""
+    saved, opened = final.steps
+    if (saved.step_id == save_id and saved.lifecycle is GoalLifecycle.SUCCEEDED
+            and opened.step_id == open_id and opened.lifecycle is GoalLifecycle.UNKNOWN):
+        desktop.saved_text(path, text, saved.observed, verify_only=True, ticket=ticket)

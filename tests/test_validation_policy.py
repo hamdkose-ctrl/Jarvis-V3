@@ -16,22 +16,6 @@ class AcceptancePolicyTests(unittest.TestCase):
                         "failures": 0, "errors": 0, "expected_failures": 0,
                         "unexpected_successes": 0, "successful": True}
 
-    def test_missing_or_skipped_csv_export_checks_cannot_pass_windows_acceptance(self):
-        ids = (
-            "test_desktop_export.DesktopExportTests.test_explicit_csv_export_uses_bound_source_and_verified_output",
-            "test_desktop_export.DesktopExportTests.test_normal_csv_export_rejects_structured_reader_even_when_injected",
-            "test_export_delivery.ExportDeliveryTests.test_semicolon_csv_preserves_decimal_comma_and_exact_cells",
-            "test_export_delivery.ExportDeliveryTests.test_mixed_irregular_csv_never_guesses_a_delimiter_or_writes",
-        )
-        for test_id in ids:
-            with self.subTest(test=test_id):
-                missing = copy.deepcopy(self.summary)
-                missing["discovered"] = [item for item in missing["discovered"] if item != test_id]
-                missing["ran"] = len(missing["discovered"])
-                self.assertEqual(policy(missing), "missing_or_unrun_tests")
-                skipped = copy.deepcopy(self.summary)
-                skipped["skipped"].append(test_id)
-                self.assertEqual(policy(skipped), "unexpected_skip")
 
     def test_expected_platform_skip_only(self):
         self.assertIsNone(policy(self.summary))

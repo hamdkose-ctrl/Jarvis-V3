@@ -6,11 +6,11 @@ from jarvis.recall.context import with_recall
 from jarvis.providers.provider import ProviderError, ProviderProblem
 
 
-def handle_reflex(request, *, attached, log, session_id, received, catalog, request_origin,
+def handle_reflex(request, *, log, session_id, received, catalog, request_origin,
                   output, desktop, match, now, record, publish, publish_direct):
     # A context-free protocol command cannot consume a pending question.
     reflex_started = now()
-    proposal = None if attached else match(request)
+    proposal = match(request)
     if proposal is not None:
         reflex_finished = now()
         record(log, session_id, "request.received", "ok", received, request=request)
@@ -32,18 +32,18 @@ def handle_reflex(request, *, attached, log, session_id, received, catalog, requ
     return False
 
 
-def decide_session_turn(brain_decide, hub, profile, context, brain_catalog, *, route, attached,
+def decide_session_turn(brain_decide, hub, profile, context, brain_catalog, *, route,
                         allow_alternative, allow_remote_recall, level_experiment, memory,
                         conversation_id, request, local_only, on_event, record, log, session_id,
                         received, request_status):
     try:
         turn = asyncio.run(brain_decide(
             hub, profile, context, brain_catalog, route=route,
-            allow_alternative=allow_alternative, allow_remote_recall=allow_remote_recall and not attached,
-            **({"allow_level_slots": True} if level_experiment and not attached else {}),
-            lookup_record=None if attached else lambda target: memory.match_record(
+            allow_alternative=allow_alternative, allow_remote_recall=allow_remote_recall,
+            **({"allow_level_slots": True} if level_experiment else {}),
+            lookup_record=lambda target: memory.match_record(
                 conversation_id, request, label=target.label, mention=target.mention),
-            load_recall=None if attached else lambda: with_recall(memory, context, include_local_only=local_only),
+            load_recall=lambda: with_recall(memory, context, include_local_only=local_only),
             on_event=on_event))
     except ProviderError as error:
         record(log, session_id, "model.failed", "error", received,
