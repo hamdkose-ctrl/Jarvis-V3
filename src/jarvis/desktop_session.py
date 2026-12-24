@@ -5,7 +5,9 @@ from concurrent.futures import Future
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from queue import Queue, SimpleQueue
+from sqlite3 import Error as SQLiteError
 from threading import Event, Lock, RLock, Thread
+from typing import Callable
 from uuid import uuid4
 
 from .conversation_view import (
@@ -67,12 +69,20 @@ class DesktopTargetControl:
     binding: str = field(default="", repr=False)
 
 
+@dataclass(frozen=True, slots=True)
+class DesktopResult:
+    key: tuple[str, str, str, int]
+    text: str = field(repr=False)
+    after_render: Callable[[], None] | None = field(default=None, repr=False)
+    visible: Callable[[], bool] | None = field(default=None, repr=False)
+
+
 class DesktopSession:
     def __init__(self, root):
         self.root = root
         self._requests = Queue()
         self._events = SimpleQueue()
-        self._after_render = deque()
+        self._after_render = None
         self._refresh_timer = None
         self._messages = deque(maxlen=40)
         self._audio_lock = RLock()
@@ -106,7 +116,12 @@ class DesktopSession:
                 mic = open_microphone(voice_model_dir, microphone)
             except VoiceInputError:
                 self.notice("Mikrofon kullanılamıyor. Yazılı giriş açık.")
-        self._events.put(("ready", (text_origin, voice_origin, output, mic, tuple(history))))
+        self._events.put(("ready", (text_origin, voice_origin, output, mic)))
+        for item in history:
+            if isinstance(item, DesktopResult):
+                self._events.put(("result", item))
+            else:
+                self._events.put(("history", item))
 
     def requests(self):
         while not self._closed.is_set():
@@ -115,8 +130,8 @@ class DesktopSession:
                 return
             yield request
 
-    def reply(self, response, spoken):
-        self._events.put(("reply", response))
+    def reply(self, response, spoken, *, result=None):
+        self._events.put(("reply", response if result is None else result))
         with self._audio_lock:
             if spoken is not None and self._output is not None and not self._closed.is_set():
                 self._output.speak(spoken)
@@ -126,12 +141,9 @@ class DesktopSession:
             if self._output is not None:
                 self._output.set_muted(value)
 
-    def result(self, text):
+    def result(self, result):
         # Background completion never releases a foreground request.
-        self._events.put(("result", text))
-
-    def after_render(self, callback):
-        self._events.put(("after_render", callback))
+        self._events.put(("result", result))
 
     def notice(self, text):
         self._events.put(("notice", text))
@@ -395,7 +407,7 @@ class DesktopSession:
 
     def _consume(self, code, value):
         if code == "ready":
-            self._text_origin, self._voice_origin, self._output, self._microphone, history = value
+            self._text_origin, self._voice_origin, self._output, self._microphone = value
             self.view = ConversationView(
                 self.root, profile_id=self._text_origin.profile_id, session_id=self._text_origin.session_id,
                 submit=self._submit, control=self._control, return_to_notepad=self._return_to_notepad,
@@ -405,11 +417,11 @@ class DesktopSession:
                 cancel_target=self._cancel_target,
             )
             self.view.frame.pack(fill="both", expand=True)
-            for turn in history:
-                if turn.request.text:
-                    self._messages.append(Message(Speaker.USER, turn.request.text))
-                if turn.reply:
-                    self._messages.append(Message(Speaker.JARVIS, turn.reply))
+        elif code == "history":
+            if value.request.text:
+                self._messages.append(Message(Speaker.USER, value.request.text))
+            if value.reply:
+                self._messages.append(Message(Speaker.JARVIS, value.reply))
         elif code == "clear_saved_text":
             with self._confirmation_lock:
                 current = self._document_ticket is value
@@ -447,14 +459,11 @@ class DesktopSession:
                 self.view.offer_calculator_result(value)
                 self._status = ("Hesap Makinesi sonucu do\u011frulanamad\u0131." if value is None
                                 else "Hesap sonucu al\u0131nd\u0131. Hen\u00fcz kaydedilmedi.")
-        elif code == "result":
-            self._messages.append(Message(Speaker.JARVIS, value))
-        elif code == "after_render":
-            self._after_render.append(value)
-        elif code == "reply":
-            self._messages.append(Message(Speaker.JARVIS, value))
-            self._busy = False
-            self._status = ""
+        elif code in ("result", "reply"):
+            self._present_message(value)
+            if code == "reply":
+                self._busy = False
+                self._status = ""
         elif code in ("notice", "request_status"):
             self._status = value
             if code == "request_status":
@@ -495,6 +504,27 @@ class DesktopSession:
         elif code == "audio_done":
             self._audio_busy = False
 
+    def _present_message(self, value):
+        if not isinstance(value, DesktopResult):
+            self._messages.append(Message(Speaker.JARVIS, value))
+            return
+        if value.key[0] != self._text_origin.profile_id:
+            return
+        try:
+            if value.visible is not None and not value.visible():
+                return
+        except (OSError, ValueError, SQLiteError):
+            self.notice("Teslim bilgisi kaydedilemedi. \u0130\u015flem tekrar y\u00fcr\u00fct\u00fclmeyecek.")
+            return
+        row = Message(Speaker.JARVIS, value.text, result_key=value.key)
+        for index, message in enumerate(self._messages):
+            if message.result_key == value.key:
+                self._messages[index] = row
+                break
+        else:
+            self._messages.append(row)
+        self._after_render = value.after_render
+
     def _refresh(self, thread):
         self._refresh_timer = None
         # Render each durable delivery before draining the next one. A full
@@ -530,13 +560,13 @@ class DesktopSession:
                     self._previous = state
                 else:
                     # No delivery ack. The persisted result remains pending.
-                    self._after_render.clear()
-            while self._after_render and not self._closed.is_set():
-                callback = self._after_render.popleft()
+                    self._after_render = None
+            callback, self._after_render = self._after_render, None
+            if callback is not None and not self._closed.is_set():
                 try:
                     callback()
-                except (OSError, ValueError):
-                    self.notice("Teslim bilgisi kaydedilemedi. İşlem tekrar yürütülmeyecek.")
+                except (OSError, ValueError, SQLiteError):
+                    self.notice("Teslim bilgisi kaydedilemedi. \u0130\u015flem tekrar y\u00fcr\u00fct\u00fclmeyecek.")
         if self._closed.is_set() and not thread.is_alive():
             if self.view is None and self.exit_code != 0:
                 from tkinter import messagebox

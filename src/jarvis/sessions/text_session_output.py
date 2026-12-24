@@ -40,19 +40,25 @@ def announce_session(source, route, conversation_id, *, hub, task_class,
 
 
 def publish_reply(memory, conversation_id, request, response, receipt, *,
-                  turn, speak, model_text, model_response_prefix, desktop, output, spoken_response):
+                  turn, speak, model_text, model_response_prefix, desktop, output, spoken_response,
+                  result=None, store_reply=True):
     original = None if turn is None or not model_text else turn.original_reply
     if original is not None:
         original = replace(original, text=model_response_prefix + original.text)
-    memory.record_reply(conversation_id, request.request_id, response,
-                        provider_id=None if turn is None else turn.provider_id,
-                        model_id=None if turn is None else turn.model_id,
-                        memory_sources=turn.memory_sources if turn is not None and model_text else (),
-                        original=original,
-                        created_at=datetime.now(timezone.utc))
+    if store_reply:
+        memory.record_reply(conversation_id, request.request_id, response,
+                            provider_id=None if turn is None else turn.provider_id,
+                            model_id=None if turn is None else turn.model_id,
+                            memory_sources=turn.memory_sources if turn is not None and model_text else (),
+                            original=original,
+                            created_at=datetime.now(timezone.utc))
     print("JARVIS: " + response, flush=True)
     if desktop is not None:
-        desktop.reply(response, spoken_response(response, receipt) if speak else None)
+        spoken = spoken_response(response, receipt) if speak else None
+        if result is None:
+            desktop.reply(response, spoken)
+        else:
+            desktop.reply(response, spoken, result=result)
     elif output is not None and speak:
         output.speak(spoken_response(response, receipt))
 

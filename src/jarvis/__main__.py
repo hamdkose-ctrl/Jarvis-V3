@@ -27,11 +27,12 @@ from jarvis.web.research_meaning import propose_meaning
 from jarvis.web.research_sources import render_sources
 from jarvis.web.youtube import canonical_video_url
 from .paths import ProfilePaths, development_profile
-from jarvis.recall.memory import HistoryTurn, Memory
+from jarvis.recall.memory import Memory
 from .brain import decide as brain_decide, task_preview
 from .datapolicy import contains_secret
 from jarvis.sessions.text_session_context import (
-    background_history, pending_deliveries, prepare_turn_context, resolve_turn_reference,
+    background_history, desktop_result, desktop_transcript, pending_deliveries, prepare_turn_context,
+    resolve_turn_reference, result_request_id,
 )
 from jarvis.sessions.text_session_output import announce_session, close_session, offer_calculator_recheck, publish_reply
 from jarvis.sessions.text_session_request import decide_session_turn, handle_reflex
@@ -301,27 +302,6 @@ def run_local_control(profile, started, proposal):
     return 0 if receipt else 1
 
 
-def desktop_history(history, pending_results, delivered=None):
-    # A foreground reply may be in Memory before the first render. Let the
-    # pending Core delivery recheck its output and own that one display.
-    # An asynchronous plan's earlier preview is a distinct message.
-    pending_replies = {
-        state.last_request_id or state.original_request_id: (state.task_shape, message)
-        for state, message in pending_results
-    }
-
-    def displayed_turn(turn):
-        pending = pending_replies.get(turn.request.request_id)
-        if pending and (pending[0] is TaskShape.DIRECT or pending[1] == turn.reply):
-            return HistoryTurn(turn.request)
-        results = () if delivered is None else delivered.get(turn.request.request_id, ())
-        if not results:
-            return turn
-        text = "\n".join(part for part in (turn.reply, *results) if part)
-        return replace(turn, reply=text, reply_at=turn.reply_at or turn.request.created_at)
-    return tuple(displayed_turn(turn) for turn in history)
-
-
 def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                  allow_alternative=False, task_class=None, conversation_id=None,
                  voice_model_dir=None, microphone=None, speech_model_dir=None, speaker=None,
@@ -377,26 +357,29 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
 
     model_response_prefix = "Model yanıtı, işlem yürütülmedi: "
 
-    def publish(request, response, receipt=None, *, turn=None, speak=True, model_text=False):
+    def publish(request, response, receipt=None, *, turn=None, speak=True, model_text=False, state=None):
+        result = None
+        if (desktop is not None and state is not None and state.steps
+                and state.lifecycle in TERMINAL and state.lifecycle is not GoalLifecycle.CANCELLED
+                and result_request_id(state) == request.request_id):
+            result = desktop_result(goal_core, memory, state, response)
         publish_reply(memory, conversation_id, request, response, receipt, turn=turn, speak=speak,
                       model_text=model_text, model_response_prefix=model_response_prefix, desktop=desktop,
-                      output=output, spoken_response=spoken_response)
+                      output=output, spoken_response=spoken_response, result=result,
+                      store_reply=result is None or state.task_shape is TaskShape.DIRECT)
+        if desktop is None and state is not None and state.lifecycle in TERMINAL:
+            goal_core.presented(state)
 
     def request_status(message):
         print("JARVIS: " + message, flush=True)
         if desktop is not None:
             desktop.request_status(message)
 
-    def acknowledge(state):
-        if desktop is None:
-            goal_core.presented(state)
-        else:
-            desktop.after_render(lambda: goal_core.presented(state))
-
     def present_browser_effect(message, state):
-        desktop.reply(message, None)
-        if state is not None:
-            acknowledge(state)
+        if state is None:
+            desktop.reply(message, None)
+        else:
+            desktop.reply(message, None, result=desktop_result(goal_core, memory, state, message))
 
     def publish_direct(log, request, proposal, direct_catalog, request_origin, received, *, speak=True,
                        can_apply=None, success=None):
@@ -407,9 +390,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
             workers=worker.registry, verifiers=worker.verifiers, on_working=on_working,
             direct=direct, can_apply=can_apply, plans=plans)
         publish(request, success if receipt is not None and success is not None else response,
-                receipt, speak=speak)
-        if recorded is not None:
-            acknowledge(recorded)
+                receipt, speak=speak, state=recorded)
         return receipt
 
     def transfer_calculator_result(decision, receipt, goal_origin):
@@ -455,21 +436,21 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
             pass
         request_status("Dosya i\u015flemi ba\u015flat\u0131lamad\u0131.")
 
-    def show_notice(message, state=None):
+    def show_notice(message):
         print("JARVIS: " + message, flush=True)
         if desktop is not None:
-            if state is None:
-                desktop.notice(message)
-            else:
-                desktop.result(message)
-        if state is not None:
-            acknowledge(state)
+            desktop.notice(message)
 
     def plan_notice(result):
-        if isinstance(result, GoalState):
-            show_notice(goal_core.delivery(result, workers=registered_workers), result)
-        else:
+        if not isinstance(result, GoalState):
             show_notice(result)
+            return
+        message = goal_core.delivery(result, workers=registered_workers)
+        if desktop is None:
+            show_notice(message)
+            goal_core.presented(result)
+        else:
+            desktop.result(desktop_result(goal_core, memory, result, message))
 
     execution_catalog = worker.desktop_plan_catalog if desktop_brain_catalog is not None else catalog
     plans = SchedulerSession(goal_core, catalog=execution_catalog, workers=registered_workers,
@@ -484,9 +465,9 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                          connected_desktop=desktop is not None)
     if desktop is not None:
         history = () if conversation_id is None else memory.history(conversation_id)
-        delivered = background_history(goal_core, conversation_id, history) if history else {}
+        transcript = desktop_transcript(goal_core, memory, conversation_id, history, pending_results, registered_workers)
         desktop.configure(text_origin, voice_origin, output, voice_model_dir, microphone,
-                          desktop_history(history, pending_results, delivered), plans.set_capture_active)
+                          transcript, plans.set_capture_active)
         requests = desktop.requests()
     elif source is RequestSource.VOICE:
         requests = microphone_finals(origin, voice_model_dir, microphone, output=output)
@@ -499,8 +480,10 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                          allow_alternative=allow_alternative, allow_remote_recall=allow_remote_recall,
                          desktop=desktop)
         try:
-            for pending_result, message in pending_results:
-                show_notice(message, pending_result)
+            if desktop is None:
+                for pending_result, message in pending_results:
+                    show_notice(message)
+                    goal_core.presented(pending_result)
             del pending_results
             for item in requests:
                 received = perf_counter()
@@ -695,9 +678,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                 level_card=goal_resolution.state.card)
                         except (GoalConflict, GoalStorageError):
                             response, receipt, completed = "Hedef do\u011frulanamad\u0131; i\u015flem tekrarlanmad\u0131.", None, None
-                        publish(request, response, turn=turn)
-                        if completed is not None:
-                            acknowledge(completed)
+                        publish(request, response, turn=turn, state=completed)
                         continue
                     if goal_resolution.handled:
                         if (goal_resolution.state is not None and source_answer and source_valid
@@ -714,10 +695,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                                received, request=request, goal=state,
                                error_code=None if goal_resolution.feedback is None else
                                "goal." + goal_resolution.feedback.reason)
-                        publish(request, response, turn=turn)
+                        publish(request, response, turn=turn, state=state)
                         if state is not None:
-                            if state.lifecycle in TERMINAL:
-                                acknowledge(state)
                             if state.level_draft is not None:
                                 continue
                             level = plans.volume_to_confirm(state, request) if installed and desktop is not None else None
@@ -913,9 +892,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                     else:
                         response = model_response_prefix + turn.reply_text
                         model_text = True
-                    publish(request, response, receipt, turn=turn, model_text=model_text)
-                    if recorded is not None:
-                        acknowledge(recorded)
+                    publish(request, response, receipt, turn=turn, model_text=model_text, state=recorded)
         except KeyboardInterrupt:
             record(log, session_id, "application.stopped", "cancelled", started)
             print("\nJARVIS: Kapatıldı.", flush=True)

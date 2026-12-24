@@ -4,9 +4,12 @@ from datetime import datetime, timezone
 
 from jarvis.brain import recall_allowed
 from jarvis.recall.context import MAX_HISTORY, build_context
-from jarvis.core_goals import GoalResolution, GoalStorageError, describe_resolution
+from jarvis.core_goals import GoalLifecycle, GoalResolution, GoalStorageError, describe_resolution
 from jarvis.datapolicy import contains_secret
 from jarvis.decision import TaskShape
+from jarvis.desktop_session import DesktopResult
+from jarvis.recall.memory import HistoryTurn
+from jarvis.request import ContextReference
 
 
 def background_history(core, conversation_id, history):
@@ -21,6 +24,58 @@ def background_history(core, conversation_id, history):
     return {request_id: tuple(messages) for request_id, messages in results.items()}
 
 
+def result_request_id(state):
+    return state.last_request_id or state.original_request_id
+
+
+def desktop_result(core, memory, state, text, *, pending=True):
+    request_id = result_request_id(state)
+
+    def visible():
+        return request_id in memory.existing_turn_ids(state.conversation_id, (request_id,))
+
+    def acknowledge():
+        if visible():
+            core.presented(state)
+
+    return DesktopResult((state.identity.profile_id, state.conversation_id,
+                          state.identity.goal_id, state.version), text,
+                         acknowledge if pending else None, visible)
+
+
+def desktop_transcript(core, memory, conversation_id, history, pending, workers):
+    """Rebuild the transcript from surviving turns and their canonical Core results."""
+    if conversation_id is None:
+        return ()
+    by_request = {turn.request.request_id: [] for turn in history}
+    for state in core.presented_plan_results(conversation_id, by_request, include_direct=True):
+        by_request[result_request_id(state)].append((state, None, False))
+    for state, text in pending:
+        by_request.setdefault(result_request_id(state), []).append((state, text, True))
+
+    def project(turn, results):
+        direct = any(state.task_shape is TaskShape.DIRECT for state, _, _ in results)
+        if turn is not None:
+            yield HistoryTurn(turn.request) if direct else turn
+        for state, text, needs_ack in results:
+            # Keep the original foreground wording only when it cannot hide a
+            # Core artifact-version or unknown-effect recheck on reopening.
+            if (state.task_shape is TaskShape.DIRECT and turn is not None and turn.reply
+                    and state.lifecycle is not GoalLifecycle.UNKNOWN
+                    and not any(isinstance(step.observed, ContextReference) for step in state.steps)):
+                text = turn.reply
+            if text is None:
+                text = core.delivery(state, workers=workers)
+            yield desktop_result(core, memory, state, text, pending=needs_ack)
+
+    rows = []
+    for turn in history:
+        rows.extend(project(turn, by_request.pop(turn.request.request_id)))
+    for results in by_request.values():
+        rows.extend(project(None, results))
+    return tuple(rows)
+
+
 def pending_deliveries(goal_core, memory, conversation_id, registered_workers, *, connected_desktop):
     pending = goal_core.pending_results(conversation_id)
     # Core keeps its goal and receipt, but forgotten turns cannot receive a plan result.
@@ -30,9 +85,9 @@ def pending_deliveries(goal_core, memory, conversation_id, registered_workers, *
     else:
         surviving_requests = memory.existing_turn_ids(conversation_id, tuple(
             state.last_request_id or state.original_request_id for state in pending
-            if state.task_shape is not TaskShape.DIRECT))
-        visible_pending = tuple(state for state in pending if state.task_shape is TaskShape.DIRECT
-                                or (state.last_request_id or state.original_request_id) in surviving_requests)
+            if connected_desktop or state.task_shape is not TaskShape.DIRECT))
+        visible_pending = tuple(state for state in pending if (not connected_desktop and state.task_shape is TaskShape.DIRECT)
+                                or result_request_id(state) in surviving_requests)
     pending_results = tuple((state, goal_core.delivery(state, workers=registered_workers))
                             for state in visible_pending)
     return pending_results

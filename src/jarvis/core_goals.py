@@ -1934,7 +1934,7 @@ class GoalCore:
                 continue
         return tuple(matches)
 
-    def presented_plan_results(self, conversation_id, request_ids):
+    def presented_plan_results(self, conversation_id, request_ids, *, include_direct=False):
         """Read the canonical results for surviving turns in this conversation only."""
         require_identifier(conversation_id, "conversation id")
         ids = tuple(dict.fromkeys(request_ids))
@@ -1945,11 +1945,11 @@ class GoalCore:
         with self._transaction() as db:
             rows = db.execute("""SELECT id, conversation, version, state FROM goals
                 WHERE conversation=? AND pending_delivery=0
-                  AND json_extract(state, '$.task_shape') IN ('batch', 'long')
+                  AND (? OR json_extract(state, '$.task_shape') IN ('batch', 'long'))
                   AND json_extract(state, '$.lifecycle') IN ('succeeded', 'partial', 'failed', 'unknown')
                   AND COALESCE(json_extract(state, '$.last_request_id'),
                                json_extract(state, '$.original_request_id')) IN (SELECT value FROM json_each(?))
-                ORDER BY rowid""", (conversation_id, json.dumps(ids)))
+                ORDER BY rowid""", (conversation_id, int(include_direct), json.dumps(ids)))
             return tuple(state for row in rows if (state := self._row(row)).steps)
 
     def pending_results(self, conversation_id=None):

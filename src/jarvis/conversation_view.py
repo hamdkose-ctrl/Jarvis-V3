@@ -44,6 +44,7 @@ class Control(Enum):
 class Message:
     speaker: Speaker
     text: str = field(repr=False)
+    result_key: tuple[str, str, str, int] | None = field(default=None, repr=False)
 
     def __post_init__(self):
         if not isinstance(self.speaker, Speaker) or type(self.text) is not str or not self.text.strip():

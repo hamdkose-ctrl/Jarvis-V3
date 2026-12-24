@@ -16,7 +16,7 @@ from jarvis.__main__ import main, text_session
 from jarvis.conversation_view import Control
 from jarvis.core_goals import GoalCore
 from jarvis.credentials import ProfileSecrets
-from jarvis.desktop_session import DesktopSession
+from jarvis.desktop_session import DesktopResult, DesktopSession
 from jarvis.recall.memory import Memory
 from jarvis.paths import ProfilePaths
 from jarvis.providers.provider import (ModelAccess, ModelClass, ModelReply, ModelRoute, ProviderBinding,
@@ -548,9 +548,9 @@ class DesktopSessionTests(unittest.TestCase):
                 while not desktop._events.empty():
                     kind, value = desktop._events.get_nowait()
                     if kind == "reply":
-                        replies.append(value)
-                    elif kind == "after_render":
-                        acknowledgements.append(value)
+                        replies.append(getattr(value, "text", value))
+                        if hasattr(value, "after_render"):
+                            acknowledgements.append(value.after_render)
                 if verified:
                     goals = GoalCore(profile)
                     self.assertEqual(len(goals.pending_results()), 1)
@@ -722,7 +722,7 @@ class DesktopSessionTests(unittest.TestCase):
                 while not desktop._events.empty():
                     kind, value = desktop._events.get_nowait()
                     if kind == "reply":
-                        replies.append(value)
+                        replies.append(getattr(value, "text", value))
                 self.assertEqual(any("YouTube" in reply and "Oynatma" in reply for reply in replies),
                                  admitted and returned is True)
 
@@ -829,9 +829,9 @@ class DesktopSessionTests(unittest.TestCase):
                 while not desktop._events.empty():
                     kind, value = desktop._events.get_nowait()
                     if kind == "reply":
-                        replies.append(value)
-                    elif kind == "after_render":
-                        acknowledgements.append(value)
+                        replies.append(getattr(value, "text", value))
+                        if hasattr(value, "after_render"):
+                            acknowledgements.append(value.after_render)
                 self.assertEqual(any("Video oynuyor." in reply or "Video duraklat" in reply
                                      or "Video 5 saniye ileri" in reply or "Hiçbir video" in reply for reply in replies),
                                  expected)
@@ -1312,11 +1312,10 @@ class DesktopSessionTests(unittest.TestCase):
                 item = self.ui._requests.get_nowait()
                 return iter((item, item))
 
-            def reply(self, text, spoken):
+            def reply(self, text, spoken, *, result=None):
                 self.replies.append(text)
-
-            def after_render(self, callback):
-                callback()
+                if result is not None:
+                    result.after_render()
 
             working = request_status = Mock()
             def local_effect_allowed(self):
@@ -1371,7 +1370,7 @@ class DesktopSessionTests(unittest.TestCase):
                 desktop._requests.put(None)
 
             desktop.configure = configure
-            desktop.reply = lambda response, spoken: replies.append(response)
+            desktop.reply = lambda response, spoken, **_: replies.append(response)
             with patch("jarvis.__main__.brain_decide") as brain:
                 self.assertEqual(text_session(profile, perf_counter(), hub=None, desktop=desktop,
                                               conversation_id=conversation), 0)
@@ -1468,9 +1467,9 @@ class DesktopSessionTests(unittest.TestCase):
                 desktop.requests = requests
                 reply = desktop.reply
 
-                def capture(response, spoken):
+                def capture(response, spoken, **kwargs):
                     replies.append(response)
-                    reply(response, spoken)
+                    reply(response, spoken, **kwargs)
 
                 desktop.reply = capture
                 with (patch.object(WindowsDevice, "open_saved_notepad", create=True,
@@ -1520,7 +1519,7 @@ class DesktopSessionTests(unittest.TestCase):
                 return verdict
 
             desktop.configure = configure
-            desktop.reply = lambda response, _: responses.append(response)
+            desktop.reply = lambda response, spoken, **_: responses.append(response)
             with patch.object(GoalCore, "admit_direct", close_while_admitted):
                 self.assertEqual(text_session(profile, perf_counter(), hub=None, desktop=desktop,
                                               conversation_id=conversation), 0)
@@ -1709,20 +1708,42 @@ class DesktopSessionTests(unittest.TestCase):
 
         messages = [str(i) for i in range(41)]
         for text in messages:
-            ui.result(text)
-            ui.after_render(lambda text=text: acknowledge(text))
+            ui.result(DesktopResult(("p", "conversation", text, 1), text, lambda text=text: acknowledge(text)))
         thread = Mock()
         for _ in messages:
             ui._refresh(thread)
         self.assertEqual(delivered, messages)
         ui.view.render.side_effect = lambda snapshot: False
-        ui.result("rejected")
-        ui.after_render(lambda: self.fail("no acknowledgement on rejected render"))
+        ui.result(DesktopResult(("p", "conversation", "rejected", 1), "rejected",
+                                lambda: self.fail("no acknowledgement on rejected render")))
         ui._refresh(thread)
         ui.close()
-        ui.result("closed")
-        ui.after_render(lambda: self.fail("no acknowledgement after close"))
+        ui.result(DesktopResult(("p", "conversation", "closed", 1), "closed",
+                                lambda: self.fail("no acknowledgement after close")))
         ui._refresh(thread)
+
+    def test_keyed_result_retry_updates_one_row_and_same_text_other_results_survive(self):
+        from unittest.mock import Mock
+        ui = DesktopSession(Mock())
+        ui.view = Mock()
+        ui.view.render.return_value = True
+        ui._text_origin = RequestOrigin(uuid4().hex, "local", "p", RequestSource.TEXT)
+        a = ("p", "conversation", "goal-a", 1)
+        b = ("p", "conversation", "goal-b", 1)
+        a2 = ("p", "conversation", "goal-a", 2)
+        failed = Mock(side_effect=OSError("ack interrupted"))
+        acknowledged = Mock()
+        ui.result(DesktopResult(a, "same", failed))
+        ui._refresh(Mock())
+        failed.assert_called_once()
+        ui.result(DesktopResult(b, "same", acknowledged))
+        ui.result(DesktopResult(a, "same", acknowledged))
+        ui.result(DesktopResult(a2, "same", acknowledged))
+        for _ in range(3):
+            ui._refresh(Mock())
+        visible = ui.view.render.call_args.args[0].messages
+        self.assertEqual([m.text for m in visible], ["same"] * 3)
+        self.assertEqual(acknowledged.call_count, 3)
 
     def test_desktop_confirmation_previews_exact_volume_and_rejects_close(self):
         ui = DesktopSession(None)
@@ -1832,7 +1853,7 @@ class DesktopSessionTests(unittest.TestCase):
                    return_value=(object(), Audio(), None)), patch(
                        "jarvis.desktop_session.capture", side_effect=held_capture):
             ui.configure(None, None, None, Path("controlled"), None, (), transitions.append)
-            _, (_, _, _, mic, _) = ui._events.get_nowait()
+            _, (_, _, _, mic) = ui._events.get_nowait()
             ui._microphone = mic  # Tk rendering is out of scope; use the real capture controls.
             ui._control(Control.BEGIN_CAPTURE)
             try:
@@ -2234,7 +2255,7 @@ class TextSessionTests(unittest.TestCase):
                 self._submit("Sesi 45 yap")
                 yield self._requests.get_nowait()
 
-            def reply(self, response, spoken):
+            def reply(self, response, spoken, *, result=None):
                 raise KeyboardInterrupt()
 
         self.session("Bir renk söyle\n", {"reply": "Mavi"})
@@ -2252,17 +2273,37 @@ class TextSessionTests(unittest.TestCase):
             self.assertEqual(text_session(self.profile, perf_counter(), hub=None,
                              desktop=desktop, conversation_id=self.conversation), 0)
             self.assertEqual(len(core.pending_results(self.conversation)), 1)
-            with patch("jarvis.desktop_session.ConversationView") as view:
+            with (patch("jarvis.desktop_session.ConversationView") as view,
+                  patch.object(GoalCore, "presented", side_effect=OSError("interrupted after render")) as ack):
                 view.return_value.render.return_value = True
                 desktop._refresh(Mock())
                 snapshot = view.return_value.render.call_args.args[0]
+                ack.assert_called_once()
+            self.assertEqual(len(core.pending_results(self.conversation)), 1)
+            retry = DesktopSession(Mock())
+            retry.requests = lambda: iter(())
+            self.assertEqual(text_session(self.profile, perf_counter(), hub=None, desktop=retry,
+                                          conversation_id=self.conversation), 0)
+            with patch("jarvis.desktop_session.ConversationView") as view:
+                view.return_value.render.return_value = True
+                retry._refresh(Mock())
+                self.assertEqual(view.return_value.render.call_args.args[0].messages, snapshot.messages)
             self.assertEqual([m.text for m in snapshot.messages[:3]],
                              ["Bir renk söyle", history[0].reply, "Sesi 45 yap"])
             self.assertEqual(len(snapshot.messages), 4)
             self.assertIn("45", snapshot.messages[-1].text)
             self.assertFalse(core.pending_results(self.conversation))
             self.assertEqual(self.memory.history(self.conversation), history)
+            later = DesktopSession(Mock())
+            later.requests = lambda: iter(())
+            self.assertEqual(text_session(self.profile, perf_counter(), hub=None, desktop=later,
+                                          conversation_id=self.conversation), 0)
+            with patch("jarvis.desktop_session.ConversationView") as view:
+                view.return_value.render.return_value = True
+                later._refresh(Mock())
+                self.assertEqual(view.return_value.render.call_args.args[0].messages, snapshot.messages)
             instance.write_level.assert_called_once_with("pc.set_volume", "endpoint", 45)
+
 
     def test_forget_keeps_unrelated_chat_and_verified_windows_result(self):
         from jarvis.brain import BrainTurn

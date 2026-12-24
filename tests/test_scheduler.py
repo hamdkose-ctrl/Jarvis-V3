@@ -1737,10 +1737,10 @@ with profile_owner(profile):
         history = Memory(profile).history(self.conv)
         delivered = background_history(reopened, self.conv, history)
         self.assertIn("Doğrulanan sonuç: read_a", delivered[request.request_id][0])
-        from jarvis.__main__ import desktop_history
-        visible, = desktop_history(history, (), delivered)
-        self.assertIn("PLAN_PREVIEW", visible.reply)
-        self.assertEqual(visible.reply.count("Doğrulanan sonuç: read_a"), 1)
+        from jarvis.sessions.text_session_context import desktop_transcript
+        visible, result = desktop_transcript(reopened, memory, self.conv, history, (), self.workers)
+        self.assertEqual(visible.reply, "PLAN_PREVIEW")
+        self.assertEqual(result.text.count("Doğrulanan sonuç: read_a"), 1)
         self.assertEqual(history[0].reply, "PLAN_PREVIEW")
         another = memory.create_conversation(datetime.now(timezone.utc))
         self.assertEqual(background_history(reopened, another, memory.history(another)), {})
@@ -1779,12 +1779,20 @@ with profile_owner(profile):
                     catalog=self.catalog, workers=self.workers, verifiers=self.verifiers), 0)
             return output.getvalue()
 
+        from jarvis.sessions.text_session_context import desktop_transcript, pending_deliveries
+
         forgotten = await complete("read_a")
         other = memory.create_conversation(datetime.now(timezone.utc))
-        self.assertNotIn("Doğrulanan sonuç:", await asyncio.to_thread(reopen, other))
+        self.assertNotIn("Do\u011frulanan sonu\u00e7:", await asyncio.to_thread(reopen, other))
         self.assertIn(forgotten, self.core.pending_results(self.conv))
+        pending = pending_deliveries(self.core, memory, self.conv, self.workers, connected_desktop=True)
+        _, queued = desktop_transcript(self.core, memory, self.conv, memory.history(self.conv), pending, self.workers)
+        self.assertTrue(queued.visible())
         self.assertTrue(memory.forget_conversation(self.conv))
-        self.assertNotIn("Doğrulanan sonuç:", await asyncio.to_thread(reopen, self.conv))
+        self.assertFalse(queued.visible())
+        queued.after_render()
+        self.assertEqual(pending_deliveries(self.core, memory, self.conv, self.workers, connected_desktop=True), ())
+        self.assertNotIn("Do\u011frulanan sonu\u00e7:", await asyncio.to_thread(reopen, self.conv))
         self.assertIn(forgotten, self.core.pending_results(self.conv))
 
         fresh = await complete("read_b")
