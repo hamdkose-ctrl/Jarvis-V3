@@ -985,11 +985,11 @@ class SchedulerSession:
             catalog = replace(catalog, bind_input=bind_input)
 
         def requirements(authorization):
-            from .windows_worker import OPEN_SAVED_NOTEPAD, SAVE_NEW_TEXT
+            from .windows_worker import DESKTOP_RESOURCE_OPERATIONS
             capability = authorization.capability.capability_id
             if capability == "pc.set_volume":
                 return ("windows:output-volume",), ()
-            if capability in (SAVE_NEW_TEXT, OPEN_SAVED_NOTEPAD):
+            if capability in DESKTOP_RESOURCE_OPERATIONS:
                 return _DESKTOP_RESOURCE, ()
             return (), ()
 

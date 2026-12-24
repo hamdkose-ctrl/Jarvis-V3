@@ -1184,6 +1184,43 @@ raise SystemExit(app.main())
                          [f"Saat {int(hour)} {minute}.", turns[1].reply])
         output.stop.assert_called_once_with()
 
+    def test_released_voice_reads_foreground_but_cannot_open_browser(self):
+        from unittest.mock import Mock
+        from jarvis.decision import ActionProposal, Argument, GoalRelation, TaskShape
+        from jarvis.request import RequestSource
+        from jarvis.voice_input import CaptureGate
+        from jarvis.windows_device import WindowsDevice
+
+        def incoming(origin, model_dir, device, *, output):
+            for text in ("Ön plandaki pencerenin kontrollerini say.", "Chrome aç."):
+                gate = CaptureGate()
+                handle = gate.begin(origin.profile_id, origin.session_id)
+                gate.release(handle)
+                yield gate.final(handle, text)
+
+        actions = iter((ActionProposal("pc.read_foreground_controls", (Argument("scope", "foreground"),)),
+                        ActionProposal("pc.open_app", (Argument("app", "chrome"),))))
+
+        async def answer(hub, profile, context, catalog, *, route, **kwargs):
+            self.assertEqual(context.request.source, RequestSource.VOICE)
+            decision = BrainDecision(context.request, DecisionKind.TASK, "test",
+                                     relation=GoalRelation.NEW, task_shape=TaskShape.DIRECT, action=next(actions))
+            return BrainTurn(decision, 5, route.provider_id, route.model_id)
+
+        stdout = StringIO()
+        route = ModelRoute("fixture", "model", ModelAccess.FREE_REMOTE)
+        tree = Mock(complete=True, controls=[object(), Mock(offscreen=False, password=False)])
+        with redirect_stdout(stdout), patch("jarvis.__main__.microphone_finals", new=incoming), \
+                patch("jarvis.__main__.brain_decide", new=answer), \
+                patch.object(WindowsDevice, "observe_foreground_controls", return_value=tree) as observe, \
+                patch.object(WindowsDevice, "launch") as launch:
+            self.assertEqual(text_session(ProfilePaths(self.root), 0, hub=None, route=route,
+                                          voice_model_dir=self.root), 0)
+        observe.assert_called_once()
+        launch.assert_not_called()
+        self.assertIn("pc.read_foreground_controls; gözlenen=1", stdout.getvalue())
+        self.assertIn("Bu işlem için yazılı giriş kullan.", stdout.getvalue())
+
     def test_released_and_raw_voice_cannot_write_windows_state(self):
         from uuid import uuid4
         from jarvis.decision import ActionProposal, Argument, GoalRelation, LocalEffect, TaskShape

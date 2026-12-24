@@ -51,7 +51,7 @@ from .conversation_view import FIND_VISIBLE_TEXT
 from .desktop_session import (DesktopCalculatorRead, DesktopNewText, DesktopSavedNotepad,
                               DesktopTargetControl, DesktopWindowReturn)
 from .windows_device import WindowsDevice
-from .windows_worker import (CALCULATOR_DOCUMENT_SCOPE, DESKTOP_OPERATIONS, FOREGROUND_FORM, FOREGROUND_INVOKE, FOREGROUND_SELECT, FOREGROUND_WRITE,
+from .windows_worker import (CALCULATOR_DOCUMENT_SCOPE, DESKTOP_RESOURCE_OPERATIONS, FOREGROUND_FORM, FOREGROUND_INVOKE, FOREGROUND_SELECT, FOREGROUND_WRITE,
                              FORM_PREVIEW, MENU_EXPAND, MENU_PREVIEW,
                              INVOKE_CALCULATOR_DIGIT, OPEN_SAVED_NOTEPAD, READ_CALCULATOR_RESULT, SAVE_NEW_TEXT, SWITCH_FOCUS_REQUIRED,
                              VERIFY_CALCULATOR_DISPLAY, VERIFY_TEXT_FILE, WINDOW_ACTIVATE, WindowsWorker)
@@ -164,8 +164,7 @@ async def run_windows_step(verdict, workers, verifiers, scope, *, direct=None, r
         return outcome, core.finish_direct(bound, conversation_id, outcome)
 
     try:
-        if (plans is not None and verdict.request.source is not RequestSource.VOICE
-                and verdict.capability.capability_id in DESKTOP_OPERATIONS):
+        if plans is not None and verdict.capability.capability_id in DESKTOP_RESOURCE_OPERATIONS:
             result = await plans.run_desktop(verdict.request, dispatch, can_apply)
             step, state = (stopped, None) if result is None else result
         else:

@@ -762,6 +762,62 @@ with profile_owner(profile):
         request, state = self.plan("fixture.local")
         return request, state
 
+    async def test_voice_foreground_read_waits_behind_planned_desktop_effect(self):
+        from unittest.mock import Mock
+        from jarvis.__main__ import run_windows_step
+        from jarvis.core import Receipt, TrustedScope, authorize
+        from jarvis.windows_device import WindowsDevice
+        from jarvis.windows_worker import WindowsWorker
+
+        request, state = self.local_plan()
+        entered, finish = asyncio.Event(), asyncio.Event()
+        path = self.root / "planned-effect.txt"
+
+        class PlannedDesktop:
+            async def run_guarded(self, auth, admit):
+                assert admit(str(path))
+                entered.set()
+                await finish.wait()
+                path.write_text("saved", encoding="utf-8")
+                result = fixture_result(auth, auth.correlation, "saved")
+                return replace(result, evidence=result.evidence + (effect_target(auth.proposal, str(path)),))
+
+        source = replace(self.origin, source=RequestSource.VOICE)
+        spoken = source.create(uuid4().hex, datetime.now(timezone.utc), text="Ön plandaki pencerenin kontrollerini say.")
+        action = ActionProposal("pc.read_foreground_controls", (Argument("scope", "foreground"),))
+        scope = TrustedScope(spoken.profile_id, spoken.session_id, spoken.owner_id, spoken.request_id)
+        device = Mock(spec=WindowsDevice)
+        device.observe_foreground_controls.return_value = Mock(complete=True, controls=[object()])
+        worker = WindowsWorker(device)
+        decision = BrainDecision(spoken, DecisionKind.TASK, "Count", GoalRelation.NEW,
+                                 task_shape=TaskShape.DIRECT, action=action)
+        verdict = authorize(decision, worker.catalog, scope,
+                            instruction=worker.catalog.bind_input(spoken, action))
+        plan = asyncio.create_task(self.scheduler.run_step(
+            ready_candidates(state)[0], request, self.conv, origin=self.origin, catalog=self.catalog,
+            workers={"fixture.local": PlannedDesktop()}, verifiers={"fixture.local": file_verifier(path)},
+            allow_local_change=True, exclusive=("windows:desktop",)))
+        read = None
+        try:
+            await asyncio.wait_for(entered.wait(), 2)
+            read = asyncio.create_task(run_windows_step(
+                verdict, worker.registry, worker.verifiers, scope,
+                direct=(self.core, self.conv, source), can_apply=lambda: True, plans=self.scheduler))
+            with self.assertRaises(TimeoutError):
+                await asyncio.wait_for(asyncio.shield(read), 0.15)
+            device.observe_foreground_controls.assert_not_called()
+        finally:
+            finish.set()
+            result = await plan
+            if read is not None:
+                receipt, _, _, recorded = await read
+
+        self.assertEqual(result.lifecycle, GoalLifecycle.SUCCEEDED)
+        self.assertIsInstance(receipt, Receipt)
+        self.assertEqual(receipt.observed, 0)
+        self.assertEqual(recorded.lifecycle, GoalLifecycle.SUCCEEDED)
+        device.observe_foreground_controls.assert_called_once()
+
     async def test_contended_short_desktop_shares_plan_reservation(self):
         for short_first in (False, True):
             request, plan = self.plan("read_a")

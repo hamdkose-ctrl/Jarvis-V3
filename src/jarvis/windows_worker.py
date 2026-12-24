@@ -57,6 +57,8 @@ _TYPED_ONLY = _TYPED_OBSERVATIONS | _TYPED_EFFECTS | {VERIFY_TEXT_FILE, VERIFY_C
                                                       _VERIFY_PACKAGED_FOREGROUND, _WINDOW_IDENTIFY, _WINDOW_SWITCH_IDENTIFY,
                                                       READ_CALCULATOR_RESULT, VERIFY_NOTEPAD_TAB_PATH}
 DESKTOP_OPERATIONS = _TYPED_EFFECTS | {"pc.open_app", "pc.close_app", READ_CALCULATOR_RESULT, VERIFY_NOTEPAD_TAB_PATH}
+# Foreground observation shares the in-process resource without changing the native mutex.
+DESKTOP_RESOURCE_OPERATIONS = DESKTOP_OPERATIONS | {_FOREGROUND_READ}
 _READ_ONLY = _TYPED_OBSERVATIONS | {"clock.read", "date.read", _FOREGROUND_READ,
                                     VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY, _VERIFY_PACKAGED_FOREGROUND, _WINDOW_IDENTIFY,
                                     _WINDOW_SWITCH_IDENTIFY, READ_CALCULATOR_RESULT, VERIFY_NOTEPAD_TAB_PATH}
