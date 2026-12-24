@@ -46,6 +46,8 @@
 
 - **Kabul:** Windows 10 ve 11’de, düşük donanımda da, gerçek 150–200 sayfalık Türkçe PDF ile Jarvis sohbet ve menüsünden ilk/son sayfa, tek/çok eşleşme, olmayan terim ve metinsiz sayfa; ayrıca değişen dosyada eski sonuç reddi, alan dışı erişim reddi ve iptalde işçi/geçici kaynakların kapanması. Tam okuma süresi (hedef 5 dk), tepe RAM, geçici disk ve arayüz tepkisi ayrı yazılır. Deney ölçümleri ürün kabulü değildir. Uygulama için kullanıcı onayı beklenir.
 
+**Aşama 15 — İlk PDF kabul kaynakları (24 Aralık, hazırlık):** [MEB Matematik 10 öğretmen kılavuzu](https://ogmmateryal.eba.gov.tr/ogm-arge/yayin/139#page=10) 194 fiziksel sayfa, 27.081.679 bayt, SHA-256 `dd00572f968760ab954b134781dacb7dda27fbc60dcf9d7714e1957fbb9ec00c`. Ayrı Linux hazırlık kontrolünde tüm sayfalardan metin çıktı: olasılık etkinliği PDF s.181/basılı s.180, aynı başlık PDF s.10 içindekilerde de var; uydurma kod bulunmadı. Kabulde iki eşleşmeyi göster ve doğru fiziksel sayfayı aç; basılı numarayı fiziksel sayfayla karıştırma. Yayımlanmış 982 sayfalık FBU şartnamesi tam dosya yük testi için hazır; 150–200 sayfalık tek Türkçe şartname henüz bulunmadı ve eğitim kılavuzu onun yerine sayılmaz. Jarvis/Windows uçtan uca kabulü, ağ yalıtımı ve ürün entegrasyonu açık.
+
 ## Aşama 15: eski uygulamanın kaldırılması
 
 15.1–15.5 eski uygulaması bu sürümden kaldırıldı. Yeni geliştirme başlamadı. Geri dönüş etiketi `rollback/stage15-before-removal-20261223` → `022b337`. Aşağıdaki geçmiş kayıtlar ve `a113038`, `6f1ae1e`, `d2b908f` korundu.
