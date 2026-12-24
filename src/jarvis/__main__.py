@@ -35,6 +35,7 @@ from jarvis.sessions.text_session_context import (
     resolve_turn_reference, result_request_id,
 )
 from jarvis.sessions.text_session_output import announce_session, close_session, offer_calculator_recheck, publish_reply
+from jarvis.sessions.text_session_desktop import handle_desktop_observation
 from jarvis.sessions.text_session_request import decide_session_turn, handle_reflex
 from jarvis.sessions.text_session_goals import prepare_resolved_goal, resolve_turn_goal
 from .capability import EffectKind, ValueKind
@@ -47,7 +48,6 @@ from .plan_model import propose_plan
 from .planning import PlanProposal, PlanStep, StepInput
 from .device_resources import WindowsResourceProbe
 from .scheduler import SchedulerSession
-from .conversation_view import FIND_VISIBLE_TEXT
 from .desktop_session import (DesktopCalculatorRead, DesktopNewText, DesktopSavedNotepad,
                               DesktopTargetControl, DesktopWindowReturn)
 from .windows_device import WindowsDevice
@@ -493,65 +493,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                 desktop_control = desktop is not None and type(item) in (
                     DesktopCalculatorRead, DesktopNewText, DesktopSavedNotepad,
                     DesktopTargetControl, DesktopWindowReturn)
-                if desktop_control and type(item) is DesktopTargetControl and item.target is None:
-                    try:
-                        operation = item.request.ui.action_id
-                        selecting = operation == FOREGROUND_SELECT
-                        observed = worker.device.wait_for_desktop_handoff(
-                            item.source_window, item.stop, explorer_only=selecting)
-                        if operation == FIND_VISIBLE_TEXT:
-                            binding = item.labels[0]
-                        elif operation == FOREGROUND_FORM:
-                            binding = "|".join(worker.device.observe_named_form(observed.identity, item.labels))
-                        else:
-                            bind = worker.device.observe_search_result if selecting else worker.device.observe_named_menu
-                            binding = bind(observed.identity, item.labels[0])
-                    except (OSError, ValueError):
-                        desktop.target_observed(item.stop)
-                    else:
-                        title = " ".join(observed.title.split())[:140] or observed.identity.path.name
-                        choice = (item.request.ui.action_id, observed.identity, binding, item.texts)
-                        if operation == FIND_VISIBLE_TEXT:
-                            preview = "Yerel ekran okuması"
-                        elif operation == FOREGROUND_FORM:
-                            fields = "\n".join(f"{label}: {value}" for label, value
-                                               in zip(item.labels, item.texts, strict=True))
-                            preview = "Formu doldur:\n" + fields
-                        elif operation == MENU_EXPAND:
-                            preview = "Menüyü aç: " + item.labels[0]
-                        else:
-                            preview = " / ".join(item.labels)
-                        desktop.target_observed(item.stop, choice, f"{title} · {preview}")
-                    continue
-                if desktop_control and type(item) is DesktopTargetControl and item.request.ui.action_id == FIND_VISIBLE_TEXT:
-                    if item.stop.is_set():
-                        continue
-                    try:
-                        worker.device.wait_for_desktop_handoff(item.source_window, item.stop, expected=item.target)
-                        source = worker.device.find_visible_text(item.target, item.binding, cancelled=item.stop)
-                        status = {"uia": "Metin erişilebilirlik bilgisinde bulundu.",
-                                  "ocr": "Metin yerel OCR ile bulundu.",
-                                  None: "Aranan satır doğrulanamadı."}[source]
-                        if not item.stop.is_set():
-                            desktop.request_status(status)
-                    except (OSError, ValueError):
-                        if not item.stop.is_set():
-                            desktop.request_status("Ekran güvenli biçimde okunamadı.")
-                    finally:
-                        item.stop.set()
-                        desktop.target_finished(item.stop)
-                    continue
-                if type(item) is DesktopSavedNotepad and item.verify_stop is not None:
-                    desktop.notice("Not Defteri’ndeki açık sekmenin üstünde imleci tut.")
-                    try:
-                        worker.device.verify_open_saved_notepad(
-                            item.path, item.text, cancelled=item.verify_stop, saved_identity=item.saved_identity)
-                    except (OSError, ValueError):
-                        status = "Açık sekmenin tam yolu doğrulanamadı. Dosya tekrar açılmadı."
-                    else:
-                        status = "Açık sekmenin tam yolu doğrulandı. Dosya tekrar açılmadı."
-                    if not item.verify_stop.is_set():
-                        desktop.request_status(status)
+                if handle_desktop_observation(item, desktop_control=desktop_control,
+                                              desktop=desktop, device=worker.device):
                     continue
                 request = (item.request if desktop_control else
                            request_from_final(item, voice_origin) if captured else item)
