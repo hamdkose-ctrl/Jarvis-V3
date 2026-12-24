@@ -72,6 +72,21 @@ Bu bölüm eski pilotun temizliğini ve o tarihteki kabulü anlatır; bu sürüm
 
 Madde listesi yeni bir yol haritası veya başlama talimatı değildir. Sonraki geliştirme ayrı kullanıcı kararıyla başlar.
 
+## 00-14 açık listesi
+
+24 Aralık 2026. Durum tabanı: `6737d2f`. “Kullanıma engel” yalnız belirtilen iş için geçerli; tüm Jarvis için değil. Yeni iş başlatma talimatı değildir.
+
+1. **Unutulan bilginin geri gelmesi — kullanıma engel (kişisel hafıza).** Kaydı silmek, bağlantısız sohbet kopyasını temizlemiyor. Sentetik bilgiyle model girdisinde yeniden görülmesi kanıtlandı; kullanıcıya yayımlandığı kanıtlanmadı. Kişisel veriyle deneme yapılmasın.
+2. **Sohbet devamının hafıza araması sanılması — engel değil.** İki son yöntem ana dala alınmadı. Şimdilik bağlamı soruda yeniden belirt. Aşama 15 öncesi yeniden değerlendirilecek.
+3. **Not Defteri tam yol doğrulaması — kullanıma engel (doğrulanmış açma).** `546525a` ve `42e2089` dosyayı açtı fakat ilk denemede tam yolu doğrulamadı. Elle: geçici TXT kaydet, “Kaydedileni aç”tan sonra imleci sekmede beklet; gerekiyorsa “Açılanı doğrula”yı dene, yeni sekme açılmamalı.
+4. **Fiziksel mikrofon ve sesli durdurma — kullanıma engel (ses kabulü).** Sentetik konuşma metni, gerçek mikrofon yerine geçmez. Elle: kısa komut, Jarvis konuşurken “Dur”, kendi sesiyle yanlış durma ve masaüstü işi çalışırken sesli pencere okumasının sırayı koruması.
+5. **Jarvis ekranından OCR — engel değil.** Cihaz düzeyinde okuma, pencere değişimi ve iptal denendi; Jarvis düğmesinden tam okuma ve başka cihaz doğrulanmadı. Elle: “Ekranda metin bul”, ayrı denemelerde pencere değişimi ve iptal.
+6. **İş PC / Windows 10 kabulü — kullanıma engel (iş PC’de doğrulanmış kullanım).** Güncel sürümde uçtan uca kabul yok. Elle: normal Jarvis ekranında saat/tarih, Hesap Makinesi → Not Defteri ve geçici dosyayla iptal.
+7. **Farklı profillerden eşzamanlı masaüstü işi — engel değil (tek oturum).** Oturumlar arası ortak sıra doğrulanmadı; ikinci iş beklemek yerine reddedilebilir. Şimdilik tek oturum kullan.
+8. **Dar pencere ve aralıklı kapanış uyarısı — engel değil.** Sağ düğmeler kesilebiliyor; kapanış uyarısı düzeltilmiş sayılmadı. Elle: dar ve normal pencerede düğmelere erişim ve normal kapanış.
+9. **Arka plan sonucunu sesli okuma ve zamanlı dış kaynak takibi — engel değil.** Yazılı sonuç var; sesli okuma açık, 14.5 takibi Aşama 17’ye ertelendi.
+10. **Kalan mimari ve performans denetimleri — engel değil.** Hedef/zamanlayıcı döngüsü açık ve çalışması başlatılmadı. 56 maddelik kayıttaki kapasite, tarayıcı, araştırma ve kaynak kullanımı başlıkları güncel sürümde yeniden doğrulanmayı bekliyor; kesin hata ya da tamamlandı sayılmaz.
+
 ## Tarihî kayıt: kaldırılan belge pilotunda açık kalanlar
 
 Aşağıdaki satırlar kaldırma öncesi pilotu anlatır. Aktif dosya, güncel kabul veya uygulama taahhüdü değildir. Yol haritasındaki bağımsız aşama kayıtları korunur.
