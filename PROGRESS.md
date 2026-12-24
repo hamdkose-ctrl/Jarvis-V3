@@ -61,8 +61,6 @@ Bu bölüm eski pilotun temizliğini ve o tarihteki kabulü anlatır; bu sürüm
 |---|---|
 | **03.1 / 12.2 — Yazılı bağlam ve kaynak seçimi** | **Açık araştırma, çalışma duraklatıldı.** Ana dal ve mevcut Brain / Memory / Core / görev bazlı router olduğu gibi kalır. `a81fd72` ilk belirti; karşılaştırmalar `379623a` (talimat), `cf9f38b` (ayrık seçim), `9ce105a` + `dc88288` (rol mesajı) ve `bf9f0ae` + `2d6b492` (kaynak doğrulama). Dört yerel aday ve sonuç kayıtları korunur; hiçbiri birleştirilmez veya kabul sayılmaz. Gemini ana Brain; yerel model zorunlu değil, otomatik ücretli geçiş yok. |
 | **03.1 / 12.2 — Devam sorusu yanlışlıkla hafıza araması oluyor (24 Aralık)** | **Açık. Aşama 15’e başlamadan önce tekrar incelenecek.** Son iki inceleme birleştirilmedi: (1) Sohbet alıntısını yerelde doğrulama (`e3ffe5b`, not `153fa4f`): canlı Gemini 0/3 alıntı verdi ve üç ilk karar biçim denetiminde reddedildi. (2) Kayıt bulunamadığında yalnız yazılı oturumda tek kaynak seçimi (`d34f14c`): bir ham karar biçim denetiminde reddedildi; kontrollü kayıt yok adımından sonra kullanıcı sohbeti seçse de Gemini doğru değeri kalıcı kayıt yanıtı diye işaretledi, Jarvis değeri yayımlamadı. Üçüncü yöntem denenmeyecek. Bağlantısız sohbet kopyasından unutulan bilginin modele dönebilmesi ayrı açık hata (`153fa4f`). |
-| **11 / 19.2 / 21.6 — D11-03** | Arka plan sonucunun sesli okunması açık; yazılı, tek teslim yolu korunuyor. Yerel “Dur”, yankı/dolgu karşıtları, kısa Türkçe komutlar, gerçek cihazda ilk hece ve gecikme kabulü 21.6; eski Ses Final RC deneyini kabul sayma. |
-| **#03 / 21.6 — Fiziksel mikrofon kabulü açık** | `3710400`: Sesli ön plan pencere okumasının masaüstü sırasını beklemesi, mikrofon yerine sentetik son konuşma metniyle Windows'ta doğrulandı. **Fiziksel mikrofonla denenmedi; gerçek ses kabulü açık.** |
 | **13.5 / 21 — Ekran OCR** | Ana dala alınan adayda ters bağımlılık kalktı: mevcut sistem PowerShell çözümleyicisi Windows’tan OCR’a geçiyor; betik, pencere kimliği ve güvenlik kontrolleri aynı. Ev Windows’ta yapay pencerenin piksel metni `ocr` ile bulundu; yardımcı başladıktan sonra gerçek pencere değişimi ve iptal sonuç vermeden durdu, süreç iki durumda da kapandı. Python 3.14.11: 682 başarılı, 1 atlama. Jarvis ekranından elle ekran okuma denenmedi. Başka cihazda denenmedi. Belge OCR’dan ayrı. |
 | **17–20 — D05-04 Core ve Scheduler** | `core_goals ↔ device_resources ↔ scheduler` grubu mevcut; ayrı yetki veya durum otoritesi yok. İlgili aşamada tek GoalState, gerçek kaynak rezervi, iptal ve eski sonuç reddi korunarak ele alınır. |
 | **21.4–21.6 — Pencere ve ses** | Dar pencerede sağ düğmeler kesiliyor (21.5). Tk kapanış zamanlayıcısı uyarısı tabanda ve adayda görüldü; son genel koşuda görülmedi, düzeltilmiş sayılmadı (21.4/21.6). Masaüstü/ses prototipleri saklı; V3 kabulü değil. |
@@ -74,6 +72,8 @@ Madde listesi yeni bir yol haritası veya başlama talimatı değildir. Sonraki 
 
 **12.2 unutma adayı (yerel inceleme):** Mevcut `--delete-knowledge` komutu kayıt sürümü ve açıkça seçilen sohbet kimliğiyle çalışır. Kaydın kaynağı yalnız kayıtlı sohbet/istek kimliğiyle eşleşirse kapsama girer; metin aranmaz. Sohbet kimliği ve mesaj sayısı gösterilir, ikinci satırda “evet” olmadan silme yapılmaz. Kapsam değişirse veya seçilmeyen bir sohbet cevabı, bağlı işlem geri bildirimi ya da korunacak yerel kayıt etkilenirse işlem durur ve değişiklik uygulanmaz. Görevler, belgeler, diğer kayıtlar ve sohbet kimlikleri korunur. Başka sohbetlerdeki bağımsız kopyalar kalabilir. Bu yalnız mevcut yerel komut akışıdır; yeni sohbet, ses veya model yolu yok. 497beeb ana dal için onaylandı. Windows Python 3.14.11: 691 başarılı, 1 beklenen platform atlaması. 9 yeni sentetik test; gerçek yerel CLI, kapsam önizlemesi/onay, vazgeçme/boş girdi, işlem içi kesinti (benzetim), yeniden açılış, eski bağlamın ve geç yanıtın reddi, görev/belge/diğer kayıtların korunması. Fiziksel cihaz verisi ve canlı model kullanılmadı.
 
+**Mimari temizlik kapandı (24 Aralık, ana dal `6245295`).** Kalan bulgular aşağıdaki açık listede; hedef/zamanlayıcı çalışması başlatılmadı. Ev PC ve iş PC’de işlem yapılabildi; bu, güncel sürümün iki cihazda uçtan uca kabul edildiği anlamına gelmez. Ses ayrı çalışmada izlenir; tarihî ses kanıtları korunur. Yeni Aşama 15 başlamadı.
+
 ## 00-14 açık listesi
 
 24 Aralık 2026. Durum tabanı: `6737d2f`. “Kullanıma engel” yalnız belirtilen iş için geçerli; tüm Jarvis için değil. Yeni iş başlatma talimatı değildir.
@@ -82,13 +82,12 @@ Madde listesi yeni bir yol haritası veya başlama talimatı değildir. Sonraki 
    - **Açık (12.2, `497beeb` sonrası):** Onaylı unutma yalnız komut satırından kullanılabilir; Jarvis ekranında yok. Kaynağa göre toplu silme (`--forget-knowledge-source`) aynı kapsam önizlemesi ve onay korumasını almadı. Silme, göreve bağlı korunması gereken kayıt varsa reddedilebilir. Başka sohbetlerdeki bağımsız kopyalar kalabilir.
 2. **Sohbet devamının hafıza araması sanılması — engel değil.** İki son yöntem ana dala alınmadı. Şimdilik bağlamı soruda yeniden belirt. Aşama 15 öncesi yeniden değerlendirilecek.
 3. **Not Defteri tam yol doğrulaması — kullanıma engel (doğrulanmış açma).** `546525a` ve `42e2089` dosyayı açtı fakat ilk denemede tam yolu doğrulamadı. Elle: geçici TXT kaydet, “Kaydedileni aç”tan sonra imleci sekmede beklet; gerekiyorsa “Açılanı doğrula”yı dene, yeni sekme açılmamalı.
-4. **Fiziksel mikrofon ve sesli durdurma — kullanıma engel (ses kabulü).** Sentetik konuşma metni, gerçek mikrofon yerine geçmez. Elle: kısa komut, Jarvis konuşurken “Dur”, kendi sesiyle yanlış durma ve masaüstü işi çalışırken sesli pencere okumasının sırayı koruması.
-5. **Jarvis ekranından OCR — engel değil.** Cihaz düzeyinde okuma, pencere değişimi ve iptal denendi; Jarvis düğmesinden tam okuma ve başka cihaz doğrulanmadı. Elle: “Ekranda metin bul”, ayrı denemelerde pencere değişimi ve iptal.
-6. **İş PC / Windows 10 kabulü — kullanıma engel (iş PC’de doğrulanmış kullanım).** Güncel sürümde uçtan uca kabul yok. Elle: normal Jarvis ekranında saat/tarih, Hesap Makinesi → Not Defteri ve geçici dosyayla iptal.
-7. **Farklı profillerden eşzamanlı masaüstü işi — engel değil (tek oturum).** Oturumlar arası ortak sıra doğrulanmadı; ikinci iş beklemek yerine reddedilebilir. Şimdilik tek oturum kullan.
-8. **Dar pencere ve aralıklı kapanış uyarısı — engel değil.** Sağ düğmeler kesilebiliyor; kapanış uyarısı düzeltilmiş sayılmadı. Elle: dar ve normal pencerede düğmelere erişim ve normal kapanış.
-9. **Arka plan sonucunu sesli okuma ve zamanlı dış kaynak takibi — engel değil.** Yazılı sonuç var; sesli okuma açık, 14.5 takibi Aşama 17’ye ertelendi.
-10. **Kalan mimari ve performans denetimleri — engel değil.** Hedef/zamanlayıcı döngüsü açık ve çalışması başlatılmadı. 56 maddelik kayıttaki kapasite, tarayıcı, araştırma ve kaynak kullanımı başlıkları güncel sürümde yeniden doğrulanmayı bekliyor; kesin hata ya da tamamlandı sayılmaz.
+4. **Jarvis ekranından OCR — engel değil.** Cihaz düzeyinde okuma, pencere değişimi ve iptal denendi; Jarvis düğmesinden tam okuma ve başka cihaz doğrulanmadı. Elle: “Ekranda metin bul”, ayrı denemelerde pencere değişimi ve iptal.
+5. **İş PC / Windows 10 kabulü — kullanıma engel (iş PC’de doğrulanmış kullanım).** Güncel sürümde uçtan uca kabul yok. Elle: normal Jarvis ekranında saat/tarih, Hesap Makinesi → Not Defteri ve geçici dosyayla iptal.
+6. **Farklı profillerden eşzamanlı masaüstü işi — engel değil (tek oturum).** Oturumlar arası ortak sıra doğrulanmadı; ikinci iş beklemek yerine reddedilebilir. Şimdilik tek oturum kullan.
+7. **Dar pencere ve aralıklı kapanış uyarısı — engel değil.** Sağ düğmeler kesilebiliyor; kapanış uyarısı düzeltilmiş sayılmadı. Elle: dar ve normal pencerede düğmelere erişim ve normal kapanış.
+8. **Zamanlı dış kaynak takibi — engel değil.** 14.5 takibi Aşama 17’ye ertelendi.
+9. **Kalan mimari ve performans denetimleri — engel değil.** Hedef/zamanlayıcı döngüsü açık ve çalışması başlatılmadı. 56 maddelik kayıttaki kapasite, tarayıcı, araştırma ve kaynak kullanımı başlıkları güncel sürümde yeniden doğrulanmayı bekliyor; kesin hata ya da tamamlandı sayılmaz.
 
 ## Tarihî kayıt: kaldırılan belge pilotunda açık kalanlar
 
@@ -112,3 +111,10 @@ Aşağıdaki değişmez Git sürümünde önceki **tüm satırlar** korunur: cih
 - [Önceki README ve komut örnekleri](https://github.com/hamdkose-ctrl/Jarvis-V3/blob/8845b8d30ab4be46ab89d36458a855a76e56a1bd/README.md) · [Temizliğin tam commit karşılaştırması](https://github.com/hamdkose-ctrl/Jarvis-V3/compare/64b9869...8845b8d)
 
 **Açık hata (Aşama 14, eski davranış):** Ev Windows PC’de, Python 3.14.11 ve aynı Not Defteri sürümünde, ayrı temiz Jarvis profilleri ve aynı içerikli geçici TXT ile `546525a` ve `42e2089` karşılaştırıldı. İki sürümde de dosya kaydedildi ve Not Defteri’nde doğru içerikle açıldı. İmleç sekme üzerinde bekletilmeden yapılan ilk denemede Jarvis tam yolu doğrulayamadı; “Sonuç kabul edilmedi: etki belirsiz. İşlem tekrarlanmadı.” dedi. Belirti oturum akışı ayrılmadan önce de var. Sekme üzerinde bekleyerek doğrulama ve sonradan “Açılanı doğrula” bu karşılaştırmada denenmedi.
+
+## Ses: tarihsel kabul kaydi (takip ayri)
+
+| Başlık | Tarihî not |
+|---|---|
+| **11 / 19.2 / 21.6 — D11-03** | Arka plan sonucunun sesli okunması açık; yazılı, tek teslim yolu korunuyor. Yerel “Dur”, yankı/dolgu karşıtları, kısa Türkçe komutlar, gerçek cihazda ilk hece ve gecikme kabulü 21.6; eski Ses Final RC deneyini kabul sayma. |
+| **#03 / 21.6 — Fiziksel mikrofon kabulü açık** | `3710400`: Sesli ön plan pencere okumasının masaüstü sırasını beklemesi, mikrofon yerine sentetik son konuşma metniyle Windows'ta doğrulandı. **Fiziksel mikrofonla denenmedi; gerçek ses kabulü açık.** |
