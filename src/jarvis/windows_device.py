@@ -1646,7 +1646,7 @@ class WindowsDevice:
                 raise OSError("visible text window changed")
 
         verify()
-        method = find_visible_line(window, requested, cancelled=cancelled)
+        method = find_visible_line(window, requested, cancelled=cancelled, powershell=_system_powershell)
         verify()
         return method
 

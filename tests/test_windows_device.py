@@ -183,12 +183,11 @@ class VisibleTextTests(unittest.TestCase):
 
         child.communicate.side_effect = interrupted
         window = Window(Path("C:/Windows/notepad.exe"), 21, 42, 99, 8)
-        with (
-            patch("jarvis.windows_device._system_powershell", return_value=Path("powershell.exe")),
-            patch("jarvis.screen_ocr.subprocess.Popen", return_value=child),
-        ):
+        shell = Path("C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe")
+        with patch("jarvis.screen_ocr.subprocess.Popen", return_value=child) as launch:
             with self.assertRaises(OSError):
-                find_visible_line(window, "Test metni", cancelled=cancelled)
+                find_visible_line(window, "Test metni", cancelled=cancelled, powershell=lambda: shell)
+        self.assertEqual(launch.call_args.args[0][0], str(shell))
         child.kill.assert_called_once_with()
         child.wait.assert_called_once_with()
 
@@ -219,4 +218,5 @@ class VisibleTextTests(unittest.TestCase):
             foreground = 42
             with self.assertRaises(OSError):
                 device.find_visible_text(window, "Test metni", cancelled=cancelled)
-            ocr.assert_called_once()
+            ocr.assert_called_once_with(window, "Test metni", cancelled=cancelled,
+                                        powershell=windows_device._system_powershell)

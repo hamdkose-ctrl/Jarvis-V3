@@ -187,9 +187,7 @@ public static class JarvisWindowPixels {
 """
 
 
-def find_visible_line(window, text, *, cancelled):
-    from .windows_device import _system_powershell
-
+def find_visible_line(window, text, *, cancelled, powershell):
     deadline = monotonic() + 12
     payload = json.dumps({"handle": window.handle, "pid": window.pid,
                           "started": window.process_started, "text": text}) + "\n"
@@ -197,7 +195,7 @@ def find_visible_line(window, text, *, cancelled):
         if cancelled.is_set():
             raise OSError("cancelled")
         with subprocess.Popen(
-            [str(_system_powershell()), "-NoProfile", "-NonInteractive", "-Command", _WINDOW_MATCH],
+            [str(powershell()), "-NoProfile", "-NonInteractive", "-Command", _WINDOW_MATCH],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             encoding="utf-8", creationflags=subprocess.CREATE_NO_WINDOW,
         ) as child:
