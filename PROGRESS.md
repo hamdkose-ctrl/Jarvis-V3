@@ -10,6 +10,8 @@
 
 [ROADMAP.md](ROADMAP.md) iş sırasının, [ARCHITECTURE.md](ARCHITECTURE.md) sahiplik ve güvenliğin, [AGENTS.md](AGENTS.md) çalışma usulünün kaynağıdır. Bu dosya canlı durum ve kanıt dizinidir; tarihî kayıtlardaki “açık”, “incelemede” ve ölçüm ifadeleri yazıldıkları SHA’ya aittir.
 
+**Yeni Aşama 15 — PDF okuyucu ön denemesi (24 Aralık, `46972f8` planı):** [pypdfium2 5.16.0](https://pypi.org/project/pypdfium2/5.16.0/), PDFium 161.0.8216.0, Windows x64 wheel SHA-256 `20b6c37a2e88c2f8a446f4c64fa782fb55851202026bff743583be7ea7be47dc`. İki PC’de Python 3.14.11, aynı doğrulanmış wheel, yalnız geçici klasöre `--no-index --no-deps` kurulumu; paket üçüncü taraf bildirimleri içeriyor ve motor V8/XFA bayrağı bildirmedi. 200 sayfalık 12,55 MiB sentetik PDF’de ilk/son sayfa metni ve görüntü boyutu doğrulandı; dosyadan yalnız 246.896 bayt okundu. Tüm 200 sayfanın sentetik metni ev Windows 11’de 18,9 ms / 47,88 MiB tepe çalışma belleği, iş Windows 10’da 25,0 ms / 44,77 MiB; süre tam metin okuma döngüsüne, bellek Python + okuyucu sürecine aittir. Bunlar sıcak işletim sistemi önbelleği ve basit yapay içerik ölçümleridir, ürün performansı değildir. Dosya içeriği gönderilmedi; işletim sistemi düzeyinde ağ/dosya yalıtımı, gerçek belgeler, iptal ve arayüz denenmedi. Yeni ürün entegrasyonu yapılmadı; gerçek dosya açma için güvenli çalıştırma sınırı kanıtlanacak.
+
 ## Aşama 15: eski uygulamanın kaldırılması
 
 15.1–15.5 eski uygulaması bu sürümden kaldırıldı. Yeni geliştirme başlamadı. Geri dönüş etiketi `rollback/stage15-before-removal-20261223` → `022b337`. Aşağıdaki geçmiş kayıtlar ve `a113038`, `6f1ae1e`, `d2b908f` korundu.
