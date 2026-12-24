@@ -23,6 +23,10 @@ from .request import Request, RequestOrigin, RequestSource, require_identifier, 
 from .runtime import Correlation, GoalIdentity, GoalLifecycle
 
 
+_DESKTOP_RESOURCE = ("windows:desktop",)
+_DEFAULT_STEP_DEADLINE_S = 60
+
+
 class _PlanStartRejected(GoalConflict):
     """A current, scoped Core snapshot proves this driver cannot start."""
 
@@ -143,6 +147,12 @@ class ReservationBook:
                 or correlation.step_id is None or correlation.attempt_id is None):
             raise ValueError("planned attempt correlation required")
         return self._reserve(correlation, exclusive, demands, capacity, ttl_s, deadline_s)
+
+    def reserve_desktop(self, trace, duration):
+        if (not isinstance(trace, Correlation) or trace.goal is not None
+                or trace.attempt_id is None or trace.request_id is None):
+            raise ValueError("a short desktop attempt requires request correlation")
+        return self._reserve(trace, _DESKTOP_RESOURCE, (), (), duration, duration)
 
     def reserve_model(self, correlation, *, endpoint, demands, capacity, duration):
         if (not isinstance(correlation, Correlation) or correlation.goal is not None
@@ -322,7 +332,7 @@ class CanonicalScheduler:
 
     async def run_step(self, candidate, request, conversation_id, *,
                             origin, catalog, workers, verifiers=None, exclusive=(), demands=(),
-                            capacity=None, deadline_s=60, allow_local_change=False, heartbeat_ttl_s=None):
+                            capacity=None, deadline_s=_DEFAULT_STEP_DEADLINE_S, allow_local_change=False, heartbeat_ttl_s=None):
         try:
             authorization = await self._authorize(candidate, request, conversation_id,
                                                   origin=origin, catalog=catalog,
@@ -425,13 +435,48 @@ class CanonicalScheduler:
         admitted = asyncio.Event()
         task = asyncio.create_task(self._run_owned(candidate, lease, authorization,
                     conversation_id, origin, catalog, workers, verifiers, admitted, heartbeat_ttl_s))
+        self._own(task)
+        return task, admitted
+
+    def _own(self, task):
         self._tasks.add(task)
+
         def done(finished):
             self._tasks.discard(finished)
             if not finished.cancelled():
                 finished.exception()  # consume exception even if UI disconnected
         task.add_done_callback(done)
-        return task, admitted
+
+    async def run_desktop(self, request, dispatch, can_apply):
+        # Share the plan reservation without turning a short call into a plan.
+        book = self.reservations
+        trace = Correlation.from_request(request, attempt_id=uuid4().hex)
+        until = monotonic() + _DEFAULT_STEP_DEADLINE_S
+        while can_apply() and (remaining := until - monotonic()) > 0:
+            lease = book.reserve_desktop(trace, remaining)
+            if lease is None:
+                if not self._tasks:
+                    return None
+                done, _ = await asyncio.wait(tuple(self._tasks), timeout=remaining,
+                                             return_when=asyncio.FIRST_COMPLETED)
+                if not done:
+                    return None
+                continue
+
+            async def run():
+                try:
+                    return await dispatch(lambda: book.valid(lease) and can_apply())
+                finally:
+                    book.release_after_exit(lease)
+
+            task = asyncio.create_task(run())
+            self._own(task)
+            try:
+                return await asyncio.shield(task)
+            except asyncio.CancelledError:
+                book.revoke(lease)
+                raise
+        return None
 
     async def _run_owned(self, candidate, lease, authorization, conversation_id,
                          origin, catalog, workers, verifiers, admitted, heartbeat_ttl_s):
@@ -692,6 +737,18 @@ class SchedulerSession:
         self._capture_active = False
         self._closing = False
 
+    async def run_desktop(self, request, dispatch, can_apply):
+        def current():
+            return not self._closing and (can_apply is None or can_apply())
+
+        with self._plan_lock:
+            if not current():
+                return None
+            self._start()
+            owned = asyncio.run_coroutine_threadsafe(
+                self._scheduler.run_desktop(request, dispatch, current), self._loop)
+        return await asyncio.wrap_future(owned)
+
     async def acquire_model_load(self, request, timeout, *, working_bytes, cpu_threads=1):
         """Admit a verified (RAM, VRAM) demand through the same resource book."""
         if (type(working_bytes) is not tuple or len(working_bytes) != 2
@@ -933,7 +990,7 @@ class SchedulerSession:
             if capability == "pc.set_volume":
                 return ("windows:output-volume",), ()
             if capability in (SAVE_NEW_TEXT, OPEN_SAVED_NOTEPAD):
-                return ("windows:desktop",), ()
+                return _DESKTOP_RESOURCE, ()
             return (), ()
 
         drive = self._scheduler.run_ready if allowed else self._scheduler.run_ready_reads

@@ -762,6 +762,180 @@ with profile_owner(profile):
         request, state = self.plan("fixture.local")
         return request, state
 
+    async def test_contended_short_desktop_shares_plan_reservation(self):
+        for short_first in (False, True):
+            request, plan = self.plan("read_a")
+            short_request = self.origin.create(uuid4().hex, datetime.now(timezone.utc), text="Local fixture")
+            entered, release = asyncio.Event(), asyncio.Event()
+            order = []
+            self.gate.set()
+
+            async def hold_or_write(label):
+                if not order:
+                    order.append(label)
+                    entered.set()
+                    await release.wait()
+                else:
+                    order.append(label)
+
+            class Planned:
+                async def run(self, auth, *, correlation):
+                    await hold_or_write("plan")
+                    return fixture_result(auth, correlation, "read_a")
+
+            async def planned():
+                return await self.scheduler.run_ready_reads(
+                    plan.identity, request, self.conv, origin=self.origin, catalog=self.catalog,
+                    workers={"read_a": Planned()}, verifiers=self.verifiers,
+                    requirements=lambda auth: (("windows:desktop",), ()))
+
+            async def short():
+                async def dispatch(live):
+                    self.assertTrue(live())
+                    await hold_or_write("short")
+                    return "finished"
+                return await self.scheduler.run_desktop(short_request, dispatch, lambda: True)
+
+            one, two = (short, planned) if short_first else (planned, short)
+            first = asyncio.create_task(one())
+            second = None
+            try:
+                await asyncio.wait_for(entered.wait(), 2)
+                second = asyncio.create_task(two())
+                # Give the competing plan time to run its real SQLite authorization.
+                with self.assertRaises(TimeoutError):
+                    await asyncio.wait_for(asyncio.shield(second), 0.20)
+                self.assertEqual(len(order), 1)
+            finally:
+                release.set()
+                await first
+                if second is not None:
+                    await second
+            self.assertEqual(order, ["short", "plan"] if short_first else ["plan", "short"])
+            self.assertEqual(self.current(request, plan).lifecycle, GoalLifecycle.SUCCEEDED)
+
+    async def test_short_desktop_keeps_lease_after_cancel_until_native_exit(self):
+        first_req, _ = self.plan("read_a")
+        second_req, _ = self.plan("read_a")
+        entered, release, successor = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        admitted = []
+
+        async def worker(live):
+            entered.set()
+            await release.wait()
+            admitted.append(live())
+
+        async def next_worker(live):
+            self.assertTrue(live())
+            successor.set()
+            return "finished"
+
+        one = asyncio.create_task(self.scheduler.run_desktop(first_req, worker, lambda: True))
+        two = None
+        try:
+            await asyncio.wait_for(entered.wait(), 2)
+            one.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await one
+            two = asyncio.create_task(self.scheduler.run_desktop(second_req, next_worker, lambda: True))
+            with self.assertRaises(TimeoutError):
+                await asyncio.wait_for(successor.wait(), 0.10)
+        finally:
+            release.set()
+            if two is not None:
+                self.assertEqual(await asyncio.wait_for(two, 2), "finished")
+        self.assertEqual(admitted, [False])
+
+    async def test_short_desktop_cancelled_waiter_and_failed_worker_release_next(self):
+        first_req, _ = self.plan("read_a")
+        second_req, _ = self.plan("read_a")
+        third_req, _ = self.plan("read_a")
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def worker(live):
+            entered.set()
+            await release.wait()
+            raise RuntimeError("fixture failure")
+
+        async def uninvoked(live):
+            self.fail("cancelled waiting operation acquired desktop")
+
+        allowed = True
+        one = asyncio.create_task(self.scheduler.run_desktop(first_req, worker, lambda: True))
+        two = None
+        try:
+            await asyncio.wait_for(entered.wait(), 2)
+            two = asyncio.create_task(self.scheduler.run_desktop(second_req, uninvoked, lambda: allowed))
+            await asyncio.sleep(0)
+            self.assertFalse(two.done())
+            allowed = False
+        finally:
+            release.set()
+            with self.assertRaisesRegex(RuntimeError, "fixture failure"):
+                await one
+
+        async def next_worker(live):
+            return live()
+
+        self.assertIsNone(await two)
+        self.assertTrue(await self.scheduler.run_desktop(third_req, next_worker, lambda: True))
+
+    async def test_short_windows_effect_waits_before_core_claim_and_never_replays(self):
+        from unittest.mock import Mock
+        from jarvis.__main__ import control_proposal, run_windows_step
+        from jarvis.core import Receipt, TrustedScope, authorize
+        from jarvis.request import UIInput
+        from jarvis.windows_device import WindowsDevice
+        from jarvis.windows_worker import WindowsWorker
+
+        device = Mock(spec=WindowsDevice)
+        worker = WindowsWorker(device)
+        key = "pc.minimize_window"
+        origin = replace(self.origin, source=RequestSource.UI)
+        request = origin.create(uuid4().hex, datetime.now(timezone.utc), ui=UIInput(key))
+        action = control_proposal(key, "notepad|1000.101." + "a" * 64)
+        scope = TrustedScope(request.profile_id, request.session_id, request.owner_id, request.request_id)
+        verdict = authorize(Instruction(request, action), worker.typed_catalog, scope)
+        entered, release = Event(), Event()
+
+        def minimize(binding, minimizing, *, admit):
+            self.assertTrue(admit("fixture-window"))
+            self.assertFalse(admit("fixture-window"))
+            return "fixture-window"
+
+        device.set_packaged_window_state.side_effect = minimize
+        plans = SchedulerSession(self.core, catalog=worker.typed_catalog, workers=worker.registry,
+                                 verifiers=worker.verifiers, report=lambda _: None)
+        self.addAsyncCleanup(asyncio.to_thread, plans.close)
+
+        async def occupying(live):
+            self.assertTrue(live())
+            entered.set()
+            self.assertTrue(await asyncio.to_thread(release.wait, 5))
+
+        async def effect():
+            return await run_windows_step(verdict, worker.registry, worker.verifiers, scope,
+                                          direct=(self.core, self.conv, origin), plans=plans)
+
+        first = asyncio.create_task(plans.run_desktop(request, occupying, None))
+        second = None
+        try:
+            self.assertTrue(await asyncio.to_thread(entered.wait, 2))
+            second = asyncio.create_task(effect())
+            with self.assertRaises(TimeoutError):
+                await asyncio.wait_for(asyncio.shield(second), 0.10)
+            device.set_packaged_window_state.assert_not_called()
+            self.assertFalse(self.core.pending_results(self.conv))
+        finally:
+            release.set()
+            await first
+        receipt, _, _, state = await second
+        self.assertIsInstance(receipt, Receipt)
+        self.assertEqual(state.lifecycle, GoalLifecycle.SUCCEEDED)
+        with self.assertRaisesRegex(GoalConflict, "duplicate_request"):
+            await effect()
+        device.set_packaged_window_state.assert_called_once()
+
     async def test_direct_volume_waits_for_plan_in_another_worker_instance(self):
         from jarvis.__main__ import run_windows_step
         from jarvis.core import authorize, TrustedScope

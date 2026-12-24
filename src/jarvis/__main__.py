@@ -50,7 +50,7 @@ from .conversation_view import FIND_VISIBLE_TEXT
 from .desktop_session import (DesktopCalculatorRead, DesktopNewText, DesktopSavedNotepad,
                               DesktopTargetControl, DesktopWindowReturn)
 from .windows_device import WindowsDevice
-from .windows_worker import (CALCULATOR_DOCUMENT_SCOPE, FOREGROUND_FORM, FOREGROUND_INVOKE, FOREGROUND_SELECT, FOREGROUND_WRITE,
+from .windows_worker import (CALCULATOR_DOCUMENT_SCOPE, DESKTOP_OPERATIONS, FOREGROUND_FORM, FOREGROUND_INVOKE, FOREGROUND_SELECT, FOREGROUND_WRITE,
                              FORM_PREVIEW, MENU_EXPAND, MENU_PREVIEW,
                              INVOKE_CALCULATOR_DIGIT, OPEN_SAVED_NOTEPAD, READ_CALCULATOR_RESULT, SAVE_NEW_TEXT, SWITCH_FOCUS_REQUIRED,
                              VERIFY_CALCULATOR_DISPLAY, VERIFY_TEXT_FILE, WINDOW_ACTIVATE, WindowsWorker)
@@ -127,37 +127,55 @@ def core_reason(verdict) -> str:
 
 
 async def run_windows_step(verdict, workers, verifiers, scope, *, direct=None, request_only=False,
-                           can_apply=None, level_card=None):
+                           can_apply=None, level_card=None, plans=None):
     # This timer only presents progress. It neither retries nor changes the effect.
     timer = asyncio.get_running_loop().call_later(
         _WINDOWS_WAIT_NOTICE_SECONDS,
         lambda: print("JARVIS: Windows yanıtını bekliyorum.", flush=True))
     started = perf_counter()
-    try:
+    stopped = Mismatch("Masaüstü işlemi başlamadı veya sonucu artık geçerli değil.")
+
+    async def dispatch(reservation=None):
+        if reservation is not None and not reservation():
+            return stopped, None
         if direct is None:
             if verdict.capability.effect_kind is not EffectKind.READ_ONLY:
                 raise GoalConflict("effect_intent_required")
-            step = await execute(verdict, workers, scope, verifiers=verifiers)
-            return step, started, perf_counter(), None
+            outcome = await execute(verdict, workers, scope, verifiers=verifiers)
+            return (stopped if reservation is not None and not reservation() else outcome), None
         core, conversation_id, origin = direct
         bound = core.begin_direct(verdict, conversation_id, origin=origin, request_only=request_only,
                                   level_card=level_card)
-        def admit(target):
-            return ((can_apply is None or can_apply())
-                    and core.admit_direct(bound, conversation_id, target)
-                    and (can_apply is None or can_apply()))
 
-        step = await execute(bound, workers, scope, verifiers=verifiers,
-                             revalidate_plan=lambda auth: core.direct_current(auth, conversation_id),
-                             admit_local=admit)
-        state = core.finish_direct(bound, conversation_id, step)
+        def valid():
+            return ((reservation is None or reservation()) and (can_apply is None or can_apply()))
+
+        def admit(target):
+            return valid() and core.admit_direct(bound, conversation_id, target) and valid()
+
+        def current(auth):
+            return (reservation is None or reservation()) and core.direct_current(auth, conversation_id)
+
+        outcome = await execute(bound, workers, scope, verifiers=verifiers,
+                                revalidate_plan=current, admit_local=admit)
+        if reservation is not None and not reservation():
+            outcome = stopped
+        return outcome, core.finish_direct(bound, conversation_id, outcome)
+
+    try:
+        if (plans is not None and verdict.request.source is not RequestSource.VOICE
+                and verdict.capability.capability_id in DESKTOP_OPERATIONS):
+            result = await plans.run_desktop(verdict.request, dispatch, can_apply)
+            step, state = (stopped, None) if result is None else result
+        else:
+            step, state = await dispatch()
         return step, started, perf_counter(), state
     finally:
         timer.cancel()
 
 
 def report_core_verdict(log, decision, catalog, scope, received, *, workers, verifiers, instruction=None,
-                        on_working=None, direct=None, can_apply=None, request_only=False, level_card=None):
+                        on_working=None, direct=None, can_apply=None, request_only=False, level_card=None, plans=None):
     verdict = permission_apply(decision, catalog, scope, instruction=instruction)
     record(log, decision.request.session_id, "core.verdict", "ok", received,
            request=decision.request, error_code=core_reason(verdict))
@@ -171,7 +189,7 @@ def report_core_verdict(log, decision, catalog, scope, received, *, workers, ver
                 on_working(True)
             step, started, finished, state = asyncio.run(run_windows_step(
                 verdict, workers, verifiers, scope, direct=direct, request_only=request_only or isinstance(decision, Instruction),
-                can_apply=can_apply, level_card=level_card))
+                can_apply=can_apply, level_card=level_card, plans=plans))
         except KeyboardInterrupt:
             record(log, decision.request.session_id, "worker.cancelled", "cancelled",
                    waiting_started, request=decision.request)
@@ -387,7 +405,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
         response, receipt, recorded = report_core_verdict(
             log, Instruction(request, proposal), direct_catalog, scope, received,
             workers=worker.registry, verifiers=worker.verifiers, on_working=on_working,
-            direct=direct, can_apply=can_apply)
+            direct=direct, can_apply=can_apply, plans=plans)
         publish(request, success if receipt is not None and success is not None else response,
                 receipt, speak=speak)
         if recorded is not None:
@@ -567,7 +585,8 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                         proposal = control_proposal(READ_CALCULATOR_RESULT, "calculator")
                         _, receipt, _ = report_core_verdict(
                             log, Instruction(request, proposal), worker.typed_catalog, scope, received,
-                            workers=worker.registry, verifiers=worker.verifiers, on_working=on_working)
+                            workers=worker.registry, verifiers=worker.verifiers, on_working=on_working,
+                            can_apply=desktop.local_effect_allowed, plans=plans)
                         desktop.calculator_result(None if receipt is None else receipt.observed)
                         continue
                     if type(item) is DesktopTargetControl:
@@ -783,7 +802,7 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
                             direct=(None if local_display or analysis_display or (browser_check and not browser_effect)
                                     else (goal_core, conversation_id, goal_origin)),
                             can_apply=desktop.local_effect_allowed if browser_effect else None,
-                            request_only=browser_effect,
+                            request_only=browser_effect, plans=plans,
                         )
                         if analysis_display:
                             message = "Hesap için tüm ölçütleri, ağırlıkları ve her seçeneğin puanlarını yaz."
