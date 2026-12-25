@@ -1,7 +1,7 @@
 """Bind the PDF worker to one current, held, read-only source."""
 
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from hashlib import file_digest
 import os
 from pathlib import Path
@@ -11,9 +11,9 @@ from .windows_device import WindowsDevice
 
 @dataclass(frozen=True, slots=True)
 class PdfInput:
-    path: Path
-    file_identity: str
-    content_sha256: str
+    path: Path = field(repr=False)
+    file_identity: str = field(repr=False)
+    content_sha256: str = field(repr=False)
 
 
 @contextmanager

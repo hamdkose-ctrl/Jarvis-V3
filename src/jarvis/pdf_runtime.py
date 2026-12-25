@@ -10,6 +10,7 @@ from pathlib import Path
 from shutil import rmtree
 from subprocess import DEVNULL, PIPE, Popen, TimeoutExpired
 from tempfile import mkdtemp
+from threading import Event
 from time import monotonic
 
 from .pdf_input import open_pdf_input
@@ -19,6 +20,7 @@ from .pdf_protocol import read_response, write_request
 RUNTIME_FILES = frozenset(("PdfWebViewHost.exe", "Microsoft.Web.WebView2.Core.dll",
     "Microsoft.Web.WebView2.WinForms.dll", "WebView2Loader.dll", "index.browser.js", "pdfium.wasm"))
 _MIB = 1 << 20
+_DRAIN_UNVERIFIED = Event()
 
 
 class PdfRuntimeUnavailable(OSError):
@@ -126,6 +128,8 @@ def run_pdf(directory, path, command, *, expected, budget, stop):
         raise OSError("PDF operation cancelled")
     if os.name != "nt":
         raise PdfRuntimeUnavailable("protected Windows PDF runtime unavailable")
+    if _DRAIN_UNVERIFIED.is_set():
+        raise PdfRuntimeUnavailable("previous PDF browser drain unverified")
     executable = verified_executable(directory)
     with open_pdf_input(path, expected=expected, max_bytes=budget.input_bytes) as (source, stream):
         if stop.is_set():
@@ -134,6 +138,8 @@ def run_pdf(directory, path, command, *, expected, budget, stop):
         code, result = _invoke(executable, profile, stream, command, budget, stop)
         # The native host explicitly waits for BrowserProcessExited before
         # returning 0 or 2. Unknown exit never triggers unsafe profile cleanup.
+        if code == 3:
+            _DRAIN_UNVERIFIED.set()
         if code in (0, 2):
             rmtree(profile)
         if code != 0 or result is None or stop.is_set():

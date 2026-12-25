@@ -749,6 +749,9 @@ class SchedulerSession:
                 self._scheduler.run_desktop(request, dispatch, current), self._loop)
         return await asyncio.wrap_future(owned)
 
+    async def pdf_ram_available(self):
+        return _quantities(await self._scheduler.capacity_now()).get("ram_bytes")
+
     async def acquire_model_load(self, request, timeout, *, working_bytes, cpu_threads=1):
         """Admit a verified (RAM, VRAM) demand through the same resource book."""
         if (type(working_bytes) is not tuple or len(working_bytes) != 2

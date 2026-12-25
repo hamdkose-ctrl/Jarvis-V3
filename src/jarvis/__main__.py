@@ -27,6 +27,7 @@ from jarvis.web.research_meaning import propose_meaning
 from jarvis.web.research_sources import render_sources
 from jarvis.web.youtube import canonical_video_url
 from .paths import ProfilePaths, development_profile
+from .pdf_desktop import DesktopPdfInput, handle_pdf_control
 from jarvis.recall.memory import Memory
 from .brain import decide as brain_decide, task_preview
 from .datapolicy import contains_secret
@@ -489,6 +490,10 @@ def text_session(profile: ProfilePaths, started: float, *, hub, route=None,
             del pending_results
             for item in requests:
                 received = perf_counter()
+                if desktop is not None and type(item) is DesktopPdfInput:
+                    handle_pdf_control(item, desktop=desktop, worker=worker, scope=scope, received=received,
+                        log=log, on_working=on_working, plans=plans, report=report_core_verdict)
+                    continue
                 captured = type(item) is FinalSpeech and voice_model_dir is not None
                 desktop_control = desktop is not None and type(item) in (
                     DesktopCalculatorRead, DesktopNewText, DesktopSavedNotepad,

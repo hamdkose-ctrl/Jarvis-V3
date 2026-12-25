@@ -149,10 +149,16 @@ class ConversationView:
                  open_saved_notepad: Callable[[], bool] | None = None,
                  inspect_target: Callable[[str], bool] | None = None,
                  confirm_target: Callable[[], bool] | None = None,
-                 cancel_target: Callable[[], None] | None = None):
+                 cancel_target: Callable[[], None] | None = None,
+                 open_pdf: Callable[[], bool] | None = None):
         self.binding = ViewBinding(profile_id, session_id)
         self._submit, self._control, self._save_new_text = submit, control, save_new_text
         controls = self._build_conversation(parent, return_to_notepad, open_saved_notepad, save_new_text)
+        self.pdf = None
+        if open_pdf is not None:
+            from tkinter import ttk
+            self.pdf = ttk.Button(self.frame, text="Yerel PDF", command=open_pdf, state="disabled")
+            self.pdf.grid(row=0, column=0, sticky="e")
         self._build_calculator(controls, read_calculator_result)
         self._build_screen_targets(inspect_target, confirm_target, cancel_target)
         self.entry.state(['disabled'])
@@ -375,6 +381,8 @@ class ConversationView:
         self.entry.state(['!disabled'])
         availability = ['!disabled'] if request_available(snapshot) else ['disabled']
         self.send.state(availability)
+        if self.pdf is not None:
+            self.pdf.state(availability)
         if self.target is not None:
             self.target.state(availability)
             self.target_menu.state(availability)

@@ -12,6 +12,7 @@ from .catalog import Catalog, CatalogEntry
 from .core import Authorization, Instruction, effect_target
 from .decision import ActionProposal, Argument
 from .datapolicy import contains_secret
+from .pdf_desktop import PDF_CAPABILITY, PDF_DOCUMENT
 from .request import ContextReference, RequestSource
 from .runtime import Correlation, EffectState, ResultStatus, RuntimeProblem, WorkerResult
 from .windows_device import (APPLICATIONS, PACKAGED_APPLICATIONS, ForegroundSwitchDeclined,
@@ -55,10 +56,10 @@ _TYPED_OBSERVATIONS = frozenset((_FOREGROUND_IDENTIFY, _FIELD_IDENTIFY, _MENU_ID
 _TYPED_EFFECTS = frozenset((FOREGROUND_SELECT, FOREGROUND_WRITE, FOREGROUND_FORM, _FIELD_COPY, MENU_EXPAND, _BOX_CHECK, FOREGROUND_INVOKE, INVOKE_CALCULATOR_DIGIT, SAVE_NEW_TEXT, OPEN_SAVED_NOTEPAD, _WINDOW_MINIMIZE, _WINDOW_RESTORE, WINDOW_ACTIVATE, _RENAME_TEXT_FILE))
 _TYPED_ONLY = _TYPED_OBSERVATIONS | _TYPED_EFFECTS | {VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY,
                                                       _VERIFY_PACKAGED_FOREGROUND, _WINDOW_IDENTIFY, _WINDOW_SWITCH_IDENTIFY,
-                                                      READ_CALCULATOR_RESULT, VERIFY_NOTEPAD_TAB_PATH}
+                                                      READ_CALCULATOR_RESULT, VERIFY_NOTEPAD_TAB_PATH, PDF_DOCUMENT}
 DESKTOP_OPERATIONS = _TYPED_EFFECTS | {"pc.open_app", "pc.close_app", READ_CALCULATOR_RESULT, VERIFY_NOTEPAD_TAB_PATH}
 # Foreground observation shares the in-process resource without changing the native mutex.
-DESKTOP_RESOURCE_OPERATIONS = DESKTOP_OPERATIONS | {_FOREGROUND_READ}
+DESKTOP_RESOURCE_OPERATIONS = DESKTOP_OPERATIONS | {_FOREGROUND_READ, PDF_DOCUMENT}
 _READ_ONLY = _TYPED_OBSERVATIONS | {"clock.read", "date.read", _FOREGROUND_READ,
                                     VERIFY_TEXT_FILE, VERIFY_CALCULATOR_DISPLAY, _VERIFY_PACKAGED_FOREGROUND, _WINDOW_IDENTIFY,
                                     _WINDOW_SWITCH_IDENTIFY, READ_CALCULATOR_RESULT, VERIFY_NOTEPAD_TAB_PATH}
@@ -260,13 +261,14 @@ class WindowsWorker:
     desktop_plan_catalog = _catalog(tuple(
         c for c in _CAPABILITIES if c.capability_id not in _TYPED_ONLY
         or c.capability_id in (SAVE_NEW_TEXT, OPEN_SAVED_NOTEPAD)))
-    typed_catalog = _catalog(_CAPABILITIES)
+    typed_catalog = _catalog(_CAPABILITIES + (PDF_CAPABILITY,))
 
     def __init__(self, device: WindowsDevice):
         self.device = device
         self._document_lock = Lock()
         self._document_inputs = {}
-        self.registry = {c.capability_id: self for c in self.typed_catalog.hub.capabilities}
+        self.registry = {c.capability_id: self for c in self.typed_catalog.hub.capabilities
+                         if c.capability_id != PDF_DOCUMENT}
         self.verifiers = dict.fromkeys(self.registry, _verify)
 
     @contextmanager
