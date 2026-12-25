@@ -66,6 +66,8 @@
 
 - **Aralık kabul örneği:** Aynı 200 sayfalık yük testinde yalnız fiziksel s.198–200 okundu (4,91 sn, indirme ve hazırlık hariç); `130×75 cm` s.200, yanlış `130×76 cm` boş. S.1–197 okunmadı. Geçici klasörler kaldırıldı; kalıcı kurulum veya ürün değişikliği yok. Beş dakika ve 150 DPI deney ayarıdır, ürün sınırı değildir. 200 benzersiz sayfa, düşük donanım genellemesi, Jarvis ekranı/Durdur ve ağ yalıtımı henüz kabul edilmedi.
 
+**Aşama 15 — dosya kimliği ve PDF kaynak bütçesi (25 Aralık, ev Windows 11, ürün dışı):** Geçici dosya aynı ad, içerik, boyut ve değiştirme zamanı ile değiştirilince mevcut `WindowsDevice._saved_file_identity` farklı kimlik verdi. Aynı nesnede içerik değişince kimlik tek başına değişmedi. Sonuç açılırken kimlik ve içerik birlikte doğrulanmalı. PDFium 5.16.0 aynı açık dosya nesnesinden ilk/son sayfaları okudu. 94,5 MiB atlas için SHA-256, 1 MiB tamponla 56 ms; ilk/son sayfaya PDFium 0,89 MiB erişim istedi. 49,95 MiB tek sayfalık haritada tek okuma isteği 46,39 MiB, sayfa nesnesi 247.601; ayrı süreçlerin tepe çalışma belleği haritada 649,3 MiB, atlasın ilk/son sayfasında 36,9 MiB. `022b337` tarihî Windows Job aracıyla atlas 256 MiB deney bütçesinde okundu; harita 256 ve 512 MiB'de okuma hatası verdi, 1.024 MiB'de okundu. Rakamlar yalnız deney bütçesidir; ürün için sabit sınır değildir. AppContainer ve ağ yalıtımı bu ölçümde sınanmadı; ürün kodu, kurulum ve güvenlik ayarları değişmedi.
+
 ## Aşama 15: eski uygulamanın kaldırılması
 
 15.1–15.5 eski uygulaması bu sürümden kaldırıldı. Yeni geliştirme başlamadı. Geri dönüş etiketi `rollback/stage15-before-removal-20261223` → `022b337`. Aşağıdaki geçmiş kayıtlar ve `a113038`, `6f1ae1e`, `d2b908f` korundu.
