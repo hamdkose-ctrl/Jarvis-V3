@@ -52,6 +52,8 @@
 
 - **Kabul senaryosu:** İlk/son sayfa aralığını ve fiziksel sayfa numaralarını doğrula; yedi gerçek eşleşmeyi ayrı göster, olmayan kod için sayfa uydurma. Sonuç yoksa “okunabilen metinde eşleşme yok” de; kapak harflerini tahminle düzeltme ve sessizce OCR’a geçme. Bozuk metinli sayfayı ayrıca değerlendir; genel bozuk metin algılaması doğrulanmadı. Jarvis ekranı, Windows 10 iş PC’si, düşük donanım, RAM, iptal ve ağ yalıtımı bu ölçümle kabul edilmiş değildir. Sanal makine kurulumu sürdürülmedi; ana Windows’un güvenlik ayarları bu denemede değiştirilmedi. Ürün kodu, PR, Actions, push ve birleştirme yok.
 
+**Aşama 15 — DSİ PDF arama kabul örneği (25 Aralık, ev Windows 11):** Kapaktaki doğru ifade “TEKNİK ŞARTNAMESİ”. PDFium kapakta `TEKNĠK ġARTNAMESĠ` çıkarıyor; aynı ifade fiziksel s.3 ve 8’de tam eşleşiyor. Fiziksel s.2 metin ve form nesneleri içeriyor ama çıkarılan tek karakter `2`; sayfa bütünüyle taranmış görüntü değil. “Teknik şartname” bu okuyucunun dizininde sonuç vermedi; bu, ifadenin belgede olmadığı anlamına gelmez. Kabulde kapak, s.2, s.3 ve s.8’i ayrı doğrula; kaynak sayfayı aç. Sonuç yoksa “okunabilen metinde eşleşme yok” de. Ürün ekranı ve genel eksik metin tespiti henüz doğrulanmadı. Sanal Windows kurulumu daha sonra tamamlandı ve interneti doğrulandı; bu, AppContainer ağ yalıtımının kanıtı değildir (5157 doğrulanmadı).
+
 ## Aşama 15: eski uygulamanın kaldırılması
 
 15.1–15.5 eski uygulaması bu sürümden kaldırıldı. Yeni geliştirme başlamadı. Geri dönüş etiketi `rollback/stage15-before-removal-20261223` → `022b337`. Aşağıdaki geçmiş kayıtlar ve `a113038`, `6f1ae1e`, `d2b908f` korundu.
