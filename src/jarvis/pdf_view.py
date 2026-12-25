@@ -60,8 +60,18 @@ class PdfPanel:
         scroll = ttk.Scrollbar(body, command=self.text.yview)
         scroll.grid(row=0, column=1, sticky="ns")
         self.text.configure(yscrollcommand=scroll.set)
-        self.preview = ttk.Label(body)
-        self.preview.grid(row=1, column=0, sticky="w")
+        self._preview_frame = ttk.Frame(body)
+        self._preview_frame.columnconfigure(0, weight=1)
+        self._preview_frame.rowconfigure(0, weight=1)
+        self.preview = tk.Canvas(self._preview_frame, width=1, height=1, highlightthickness=0)
+        self.preview.grid(row=0, column=0, sticky="nsew")
+        vertical = ttk.Scrollbar(self._preview_frame, command=self.preview.yview)
+        horizontal = ttk.Scrollbar(self._preview_frame, orient="horizontal", command=self.preview.xview)
+        vertical.grid(row=0, column=1, sticky="ns")
+        horizontal.grid(row=1, column=0, sticky="ew")
+        self.preview.configure(xscrollcommand=horizontal.set, yscrollcommand=vertical.set)
+        self._page_image = self.preview.create_image(0, 0, anchor="nw")
+        self.preview.bind("<MouseWheel>", lambda event: self.preview.yview_scroll(-int(event.delta / 120), "units"))
 
     def stop(self):
         if self._pending is not None:
@@ -128,6 +138,9 @@ class PdfPanel:
         indices = self.pages.curselection()
         if indices:
             number, text = self._rows[indices[0]]
+            if self._preview_frame.winfo_ismapped():
+                self._hide_preview()
+                self.status.configure(text=f"Metin: fiziksel sayfa {number}")
             self._set_text(f"Fiziksel sayfa {number}\n\n{text}" if text else
                            f"Fiziksel sayfa {number}: çıkarılabilir metin yok.")
 
@@ -141,7 +154,11 @@ class PdfPanel:
         self.pages.delete(0, "end")
         self._rows = ()
         self._set_text("")
-        self.preview.configure(image="")
+        self._hide_preview()
+
+    def _hide_preview(self):
+        self._preview_frame.place_forget()
+        self.preview.itemconfigure(self._page_image, image="")
         self._image = None
 
     def complete(self, stop, presentation, problem):
@@ -163,7 +180,11 @@ class PdfPanel:
         elif isinstance(value, PdfPreview):
             ppm = f"P6\n{value.width} {value.height}\n255\n".encode("ascii") + value.rgb
             self._image = tk.PhotoImage(master=self.window, data=ppm, format="PPM")
-            self.preview.configure(image=self._image)
+            self.preview.itemconfigure(self._page_image, image=self._image)
+            self.preview.configure(scrollregion=(0, 0, value.width, value.height))
+            self.preview.xview_moveto(0)
+            self.preview.yview_moveto(0)
+            self._preview_frame.place(relwidth=1, relheight=1)
             self.status.configure(text=f"Kaynak: fiziksel sayfa {value.page}/{value.page_count}")
         else:
             self.clear_output()

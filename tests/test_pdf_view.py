@@ -1,7 +1,11 @@
 import tkinter as tk
 import unittest
+from pathlib import Path
+from threading import Event
+from types import SimpleNamespace
 
 from jarvis.desktop_session import DesktopSession
+from jarvis.pdf_protocol import PdfPreview
 from tkinter import ttk
 
 
@@ -29,3 +33,29 @@ class PdfViewTests(unittest.TestCase):
         self.assertEqual(chat.winfo_manager(), "pack")
         self.assertTrue(self.session._open_pdf())
         self.assertIsNot(self.session._pdf_panel, panel)
+
+    def test_large_source_preview_scrolls_without_resizing_the_window(self):
+        self.assertTrue(self.session._open_pdf())
+        panel = self.session._pdf_panel
+        self.root.update()
+        original_size = self.root.winfo_width(), self.root.winfo_height()
+        stop = panel._pending = Event()
+        page = PdfPreview(2, 1, 1000, 1000, bytes(3 * 1000 * 1000))
+        panel.complete(stop, (SimpleNamespace(path=Path("test.pdf")), page), None)
+        self.root.update()
+        self.assertEqual((self.root.winfo_width(), self.root.winfo_height()), original_size)
+        panel.preview.xview_moveto(1)
+        panel.preview.yview_moveto(1)
+        self.assertGreater(panel.preview.xview()[0], 0)
+        self.assertEqual(panel.preview.xview()[1], 1)
+        self.assertGreater(panel.preview.yview()[0], 0)
+        self.assertEqual(panel.preview.yview()[1], 1)
+        panel.pages.insert("end", "1")
+        panel.pages.selection_set(0)
+        panel._rows = ((1, "Source text"),)
+        panel.show_text()
+        self.root.update()
+        self.assertIn("Source text", panel.text.get("1.0", "end"))
+        self.assertFalse(panel.preview.winfo_ismapped())
+        self.assertIsNone(panel._image)
+        self.assertEqual(panel.status.cget("text"), "Metin: fiziksel sayfa 1")
