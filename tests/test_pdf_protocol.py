@@ -4,7 +4,6 @@ import importlib
 from io import BytesIO
 import json
 import struct
-from types import SimpleNamespace
 import unittest
 
 
@@ -21,7 +20,6 @@ class PdfProtocolTests(unittest.TestCase):
 
     def test_request_contains_no_path_and_preserves_literal_query(self):
         command = self.protocol.PdfCommand("find", phrase="YÜKLENİCİ %_%")
-        source = SimpleNamespace(path=r"C:\Private\confidential.pdf")
         target = BytesIO()
         self.protocol.write_request(target, command, BytesIO(b"exact"), source_size=5,
                                     max_input_bytes=5)
@@ -31,7 +29,7 @@ class PdfProtocolTests(unittest.TestCase):
                          {"kind": "find", "first": None, "last": None, "phrase": "YÜKLENİCİ %_%",
                           "sourceBytes": 5})
         self.assertEqual(raw[4+n:], b"exact")
-        self.assertNotIn(str(source.path).encode(), raw)
+        self.assertNotIn(b"confidential", raw)
 
     def test_refuses_input_over_budget_without_writing_anything(self):
         target = BytesIO()
@@ -54,12 +52,13 @@ class PdfProtocolTests(unittest.TestCase):
 
     def test_search_proof_distinguishes_partial_scan_and_false_match(self):
         command = self.protocol.PdfCommand("find", phrase="YÜKLENİCİ")
-        good = response(pageCount=6, coveredThrough=4, matches=[[2, "yüklenici işi"]], unread=[3])
+        good = response(pageCount=6, coveredThrough=4, matches=[[2, "yüklenici işi"]], unread=[3], noText=[4])
         result = self.protocol.read_response(good, command, max_result_bytes=500, max_pixels=0)
         self.assertEqual(result.covered_through, 4)
         self.assertEqual(result.matches, ((2, "yüklenici işi"),))
         self.assertFalse(result.complete)
-        bad = response(pageCount=6, coveredThrough=4, matches=[[2, "yuklenici işi"]], unread=[])
+        self.assertEqual(result.no_text, (4,))
+        bad = response(pageCount=6, coveredThrough=4, matches=[[2, "yuklenici işi"]], unread=[], noText=[])
         with self.assertRaises(ValueError):
             self.protocol.read_response(bad, command, max_result_bytes=500, max_pixels=0)
 
@@ -79,7 +78,7 @@ class PdfProtocolTests(unittest.TestCase):
     def test_truncated_oversized_and_extra_fields_are_rejected(self):
         command = self.protocol.PdfCommand("find", phrase="metin")
         for frame in (BytesIO(struct.pack("<I", 2**31)), BytesIO(struct.pack("<I", 3) + b"{"),
-                      response(pageCount=3, matches=[], unread=[], coveredThrough=3,
+                      response(pageCount=3, matches=[], unread=[], noText=[], coveredThrough=3,
                                url="file:///private.pdf")):
             with self.assertRaises(ValueError):
                 self.protocol.read_response(frame, command, max_result_bytes=100, max_pixels=0)

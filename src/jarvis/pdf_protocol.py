@@ -35,6 +35,7 @@ class PdfText:
     pages: tuple[tuple[int, str], ...] = field(default=(), repr=False)
     matches: tuple[tuple[int, str], ...] = field(default=(), repr=False)
     unread: tuple[int, ...] = ()
+    no_text: tuple[int, ...] = ()
 
     @property
     def complete(self):
@@ -120,16 +121,18 @@ def _literal(value):
 
 def _text(value, command, count):
     if command.kind == "find":
-        _complete_keys(value, "matches", "unread", "coveredThrough")
+        _complete_keys(value, "matches", "unread", "noText", "coveredThrough")
         covered = value["coveredThrough"]
         if type(covered) is not int or not 0 <= covered <= count:
             raise ValueError("invalid PDF search coverage")
         matches, found = _pages(value["matches"], 1, covered, text=True)
         unread, missed = _pages(value["unread"], 1, covered)
+        no_text, empty = _pages(value["noText"], 1, covered)
         needle = _literal(command.phrase)
-        if found & missed or any(needle not in _literal(text) for _, text in matches):
+        if (found & (missed | empty) or missed & empty
+                or any(needle not in _literal(text) for _, text in matches)):
             raise ValueError("PDF result does not support the literal match")
-        return PdfText(count, covered, matches=matches, unread=unread)
+        return PdfText(count, covered, matches=matches, unread=unread, no_text=no_text)
     _complete_keys(value, "pages", "unread")
     pages, found = _pages(value["pages"], command.first, command.last, text=True)
     unread, missed = _pages(value["unread"], command.first, command.last)
