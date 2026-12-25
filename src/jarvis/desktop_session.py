@@ -185,9 +185,10 @@ class DesktopSession:
         if self._closed.is_set() or self._busy:
             return False
         if self._pdf_panel is None or not self._pdf_panel.window.winfo_exists():
-            self._pdf_panel = PdfPanel(self.root, self._submit_pdf)
-        else:
-            self._pdf_panel.window.lift()
+            self._pdf_panel = PdfPanel(self.root, self._submit_pdf,
+                                       lambda: self.view.frame.pack(fill="both", expand=True))
+            self.view.frame.pack_forget()
+            self._pdf_panel.window.pack(fill="both", expand=True)
         return True
 
     def _submit_pdf(self, path, expected, command, stop):

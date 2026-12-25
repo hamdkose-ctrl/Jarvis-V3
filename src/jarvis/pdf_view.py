@@ -7,19 +7,19 @@ from .pdf_protocol import PdfCommand, PdfPreview
 
 
 class PdfPanel:
-    def __init__(self, root, submit):
+    def __init__(self, root, submit, return_to_chat):
         import tkinter as tk
         from tkinter import ttk
 
         self._submit, self._source, self._pending, self._image = submit, None, None, None
         self._rows = ()
-        self.window = tk.Toplevel(root)
-        self.window.title("JARVIS · Yerel PDF")
-        self.window.protocol("WM_DELETE_WINDOW", self.close)
+        self.window = ttk.Frame(root)
+        self._return_to_chat = return_to_chat
         self.window.columnconfigure(0, weight=1)
         self.window.rowconfigure(4, weight=1)
         controls = ttk.Frame(self.window, padding=8)
         controls.grid(row=0, column=0, sticky="w")
+        ttk.Button(controls, text="Sohbete dön", command=self.close).pack(side="left", padx=3)
         ttk.Button(controls, text="PDF seç", command=self.choose).pack(side="left", padx=3)
         self.cancel = ttk.Button(controls, text="İptal", command=self.stop, state="disabled")
         self.cancel.pack(side="left", padx=3)
@@ -71,10 +71,12 @@ class PdfPanel:
     def close(self):
         self.stop()
         self.window.destroy()
+        self._return_to_chat()
 
     def choose(self):
         from tkinter import filedialog
         path = filedialog.askopenfilename(parent=self.window, title="Yerel PDF seç",
+                                          initialdir=self._source.path.parent if self._source else Path.cwd(),
                                           filetypes=[("PDF dosyası", "*.pdf")])
         if path and self._start(str(Path(path)), None, None):
             self._source = None
