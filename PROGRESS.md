@@ -1,14 +1,21 @@
 # JARVIS — İlerleme ve devir
 
-**24 Aralık 2026.** Bu kod tabanı eski Aşama 15 uygulamasını içermez. Bağımsız denetimde onaylanan temizlik tamamlandı; yeni Aşama 15 geliştirmesi başlamadı.
+**25 Aralık 2026.** Bu kod tabanı eski Aşama 15 uygulamasını içermez. Bağımsız denetimde onaylanan temizlik tamamlandı. Yeni Aşama 15 için ilk PDF dilimi onaylandı; ürün entegrasyonu güvenli çalıştırıcı kanıtını bekliyor.
 
 | Durum | Kapsam |
 |---|---|
 | Son kabul edilen aşama | **14.1–14.4** (14.5 zamanlı dış kaynak takibi → 17.4). |
 | Eski Aşama 15 | **15.1–15.5 pilot uygulaması kaldırıldı.** Geçmiş pilot ölçümleri ve kabul kayıtları aşağıda saklanıyor. |
-| Sıradaki aşama | **Yeni Aşama 15 başlamadı; Aşama 16 ana dala alınmadı.** `codex/stage16-gmail-readonly` üzerindeki `b994847` ayrı hazırlık; canlı hesap/gönderim kabulü yok. |
+| Sıradaki aşama | **Yeni Aşama 15: ilk PDF dilimi onaylı; ürün entegrasyonu yok. Aşama 16 ana dala alınmadı.** `codex/stage16-gmail-readonly` üzerindeki `b994847` ayrı hazırlık; canlı hesap/gönderim kabulü yok. |
 
 [ROADMAP.md](ROADMAP.md) iş sırasının, [ARCHITECTURE.md](ARCHITECTURE.md) sahiplik ve güvenliğin, [AGENTS.md](AGENTS.md) çalışma usulünün kaynağıdır. Bu dosya canlı durum ve kanıt dizinidir; tarihî kayıtlardaki “açık”, “incelemede” ve ölçüm ifadeleri yazıldıkları SHA’ya aittir.
+
+**Aktif kart — 15.1/15.2, ilk PDF dilimi (25 Aralık; yerel inceleme dalı):** Kullanıcı seçili metinli PDF’de sayfa aralığı okuma, verdiği ifadeyi arama ve sonucu kaynak sayfada açmayı onayladı. OCR, özet, Office, klasör arama, PR, Actions, push ve birleştirme bu adımda yok. Ürün kodu/bağımlılığı değişmedi.
+
+- **Deney kanıtı ve sınırı:** Test VM’sinde 25 Aralık 20:35:17 TSİ’de normal yerel bağlantı önce ve sonra çalıştı, AppContainer denemesi zaman aşımına uğradı. Windows 5157 olayında aynı zaman ve test hedef portu, gelen bağlantı/Al-Kabul Et katmanı ve AppContainer Loopback filtre kökeni eşleşti. Bu, o yerel bağlantının engellendiğinin kanıtı; dış ağ, üretim dosya sınırı veya Jarvis ürün kabulü değil. VM denetim ilkesi değiştirilmedi. AppContainer ürüne eklenmeyecek.
+- **Üretim engeli:** ROADMAP 15 güvenli açma koşulunu karşılayan etkin ürün çalıştırıcısı yok. Mevcut Windows dosya tutamacı hedef kimliğini ve dosya erişimini, Scheduler kaynak sırasını korur; ikisi de PDFium işçisini ağdan ve diğer dosyalardan yalıtmaz. Yalıtımsız alt süreç, işletim sisteminin varsayılan PDF görüntüleyicisi ve girdi dosyasını HTTPS girişine eklemek güvenli yedek yol değildir. Yalıtım yoksa okuyucu çalıştırılmaz ve ürün başarılı açıldı demez.
+- **Kabul sırası:** Önce hazır okuyucunun ağ erişimi olmadan yalnız doğrulanmış girdi ve ayrı geçici çıktıyla çalışması, iptalde kapanması ve yalıtım yoksa başlamaması Windows 10/11 üzerinde doğrulanacak. Sonra tek Core/Scheduler/Worker yolu üzerinden geçerli/geçersiz aralık, birden çok gerçek literal eşleşme ve metni çıkarılamayan ya da eksik sayfa ayrımı, değişen/değiştirilen dosyanın eski arama sonucunu geçersiz kılması, kaynak sayfanın aynı korumalı okuyucuyla açılması ve içeriğin bulut/sohbet/hafıza kayıtlarına taşınmaması test edilecek. Uçtan uca 198 sayfalık DSİ örneğinde s.1/2 ve s.3/8 ayrı sınanacak; ilk/son sayfa, süre ve tepe RAM ev ve düşük kapasiteli iş PC’sinde ölçülecek. Henüz ürün testi çalıştırılmadı. Sıradaki iş, AppContainer kullanmayan mevcut/uygun hazır yalıtım mekanizmasını ayrı test ortamında kanıtlamak; kabul yöntemi değişirse önce kullanıcıya sunmak.
+
 
 **Yeni Aşama 15 — PDF okuyucu ön denemesi (24 Aralık, `46972f8` planı):** [pypdfium2 5.16.0](https://pypi.org/project/pypdfium2/5.16.0/), PDFium 161.0.8216.0, Windows x64 wheel SHA-256 `20b6c37a2e88c2f8a446f4c64fa782fb55851202026bff743583be7ea7be47dc`. İki PC’de Python 3.14.11, aynı doğrulanmış wheel, yalnız geçici klasöre `--no-index --no-deps` kurulumu; paket üçüncü taraf bildirimleri içeriyor ve motor V8/XFA bayrağı bildirmedi. 200 sayfalık 12,55 MiB sentetik PDF’de ilk/son sayfa metni ve görüntü boyutu doğrulandı; dosyadan yalnız 246.896 bayt okundu. Tüm 200 sayfanın sentetik metni ev Windows 11’de 18,9 ms / 47,88 MiB tepe çalışma belleği, iş Windows 10’da 25,0 ms / 44,77 MiB; süre tam metin okuma döngüsüne, bellek Python + okuyucu sürecine aittir. Bunlar sıcak işletim sistemi önbelleği ve basit yapay içerik ölçümleridir, ürün performansı değildir. Dosya içeriği gönderilmedi; işletim sistemi düzeyinde ağ/dosya yalıtımı, gerçek belgeler, iptal ve arayüz denenmedi. Yeni ürün entegrasyonu yapılmadı; gerçek dosya açma için güvenli çalıştırma sınırı kanıtlanacak.
 
