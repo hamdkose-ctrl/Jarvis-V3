@@ -1783,24 +1783,32 @@ class WindowsDevice:
         button, observed_result, expires_at = self._bound_form_fields(bindings, first_pattern="invoke")
         return _uia_apply(button, admit, expires_at=expires_at, peer=observed_result, peer_text=expected)
 
+    @classmethod
+    def _local_text_path(cls, value):
+        return cls._local_document_path(value, ".txt")
+
     @staticmethod
-    def _local_text_path(value):
-        """Accept only a literal, absolute Windows text-file path."""
+    def _local_document_path(value, suffix):
+        """Accept only a literal, absolute Windows document path."""
         if type(value) is not str or not value.isprintable():
             raise ValueError("one explicit local file required")
         path = Path(value)
         if (not path.is_absolute() or len(path.drive) != 2 or not path.drive[0].isascii()
                 or not path.drive[0].isalpha() or path.drive[1] != ":"
-                or path.suffix.casefold() != ".txt" or ".." in path.parts
+                or path.suffix.casefold() != suffix or ".." in path.parts
                 or any(os.path.isreserved(part) for part in path.parts[1:])):
-            raise ValueError("only an absolute local text document is supported")
+            raise ValueError("only an absolute local document is supported")
         return path
 
     @classmethod
-    @contextmanager
     def _pinned_text_path(cls, value):
+        return cls._pinned_local_path(value, ".txt")
+
+    @classmethod
+    @contextmanager
+    def _pinned_local_path(cls, value, suffix):
         """Validate the path and keep its local parent chain in place."""
-        path = cls._local_text_path(value)
+        path = cls._local_document_path(value, suffix)
         kernel = ct.windll.kernel32
         drive_type = _signature(kernel, "GetDriveTypeW", wt.UINT, wt.LPCWSTR)
         if drive_type(path.anchor) != 3:  # DRIVE_FIXED
@@ -1936,14 +1944,26 @@ class WindowsDevice:
 
     @contextmanager
     def _checked_text_file(self, value, expected, *, saved_identity=None):
-        """Pin ancestors and hold an exact read-only file without write/delete sharing."""
-        import msvcrt
+        """Compare the exact held file against the previously saved text."""
         expected_bytes = self._document_bytes(expected)
-        with self._pinned_text_path(value) as path:
+        with self._checked_local_file(value, ".txt") as (path, fd, opened):
+            if saved_identity is not None and self._saved_file_identity(opened) != saved_identity:
+                raise OSError("saved document was replaced")
+            if opened.st_size != len(expected_bytes) or os.read(fd, len(expected_bytes) + 1) != expected_bytes:
+                raise OSError("document content did not match")
+            self._verify_file_entry(path, opened)
+            yield path, opened
+
+    @classmethod
+    @contextmanager
+    def _checked_local_file(cls, value, suffix):
+        """Hold an ordinary fixed-drive file and its ancestors without write/delete sharing."""
+        import msvcrt
+        with cls._pinned_local_path(value, suffix) as path:
             entry = path.lstat()
             if (not stat.S_ISREG(entry.st_mode)
                     or entry.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
-                raise OSError("not an ordinary text file")
+                raise OSError("not an ordinary local file")
             kernel = ct.windll.kernel32
             open_file = _signature(kernel, "CreateFileW", wt.HANDLE, wt.LPCWSTR, wt.DWORD,
                                    wt.DWORD, wt.LPVOID, wt.DWORD, wt.DWORD, wt.HANDLE)
@@ -1960,17 +1980,17 @@ class WindowsDevice:
                 opened = os.fstat(fd)
                 if not os.path.samestat(entry, opened):
                     raise OSError("document changed before reading")
-                if saved_identity is not None and self._saved_file_identity(opened) != saved_identity:
-                    raise OSError("saved document was replaced")
-                if opened.st_size != len(expected_bytes) or os.read(fd, len(expected_bytes) + 1) != expected_bytes:
-                    raise OSError("document content did not match")
-                current = path.lstat()
-                if (not os.path.samestat(opened, current)
-                        or current.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
-                    raise OSError("document changed while reading")
-                yield path, opened
+                cls._verify_file_entry(path, opened)
+                yield path, fd, opened
             finally:
                 os.close(fd)
+
+    @staticmethod
+    def _verify_file_entry(path, opened):
+        current = path.lstat()
+        if (not os.path.samestat(opened, current)
+                or current.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise OSError("document changed while reading")
 
     def rename_text_file(self, binding, *, admit):
         """Rename the exact open file without replacement, within its pinned folder."""
