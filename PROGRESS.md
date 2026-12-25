@@ -60,6 +60,12 @@
 
 - **Sonraki doğrulama:** PDFium ve FTS5, metinli PDF adayı olarak kalır. OCR önce seçili sayfalarda denenir; boş sayfa kuralı, bozuk kapak ve yalnız numara veren sayfayı kaçırır. Windows için [MSYS2 UCRT64 Tesseract](https://packages.msys2.org/packages/mingw-w64-ucrt-x86_64-tesseract-ocr?repo=ucrt64) ve [Türkçe dil paketi](https://packages.msys2.org/packages/mingw-w64-ucrt-x86_64-tesseract-data-tur) mevcut; [paket imzası](https://www.msys2.org/wiki/Signing-packages/) ve bağımlılıkları doğrulama bir sonraki lab adayı, Windows dosya imzasıyla aynı değil ve güvenlik uyarıları atlanmayacak. Windows 10/11 OCR, düşük donanım, ağ yalıtımı ve Jarvis ekranı açık. Ürün kodu veya kurulum değişikliği yok.
 
+**Aşama 15 — Türkçe OCR, iki gerçek Windows PC (25 Aralık, ürün dışı):** MSYS2 Tesseract 5.5.6 ve Türkçe veri; resmi anahtarla 50 kaynak arşivin imzası ve SHA-256 kontrol edildi. İki PC'de 35 arşivden yalnız 42 çalışma dosyası geçici klasörde açıldı. Aynı dört sayfalık İstanbul Üniversitesi taraması (`fde678c73615ecb9d322758c62dd07e74b4df4a44fd8a922ebd72fb3f1811b40`); ev Windows 11 4,28 sn, iş Windows 10 Pro 22H2 / Python 3.14.11 14,97 sn. İki cihazda 7/7: dört kaynak sayfası doğru, üç yanlış sorgu sonuçsuz.
+
+**İş PC kaynak ve iptal ölçümleri:** Aynı dört görüntüde ayrı OCR 13,58 sn, tek toplu işlem 18,71 sn; metin eşit (tek karşılaştırma). Sayfa sayfa OCR'da tek iş parçacığı 7,18/7,32 sn, iki iş parçacığı 14,69/17,33 sn; dört sayfanın metni aynı. Kamuya açık tarama sayfaları tekrarlanarak oluşturulan 200 sayfada 150 DPI ve tek iş parçacığıyla beş dakikada 162 sayfa tamamlandı; aktif OCR kapatıldı, s.200 hedefi doğrulanmadı. Ayrı otomatik iptalde s.4'te işlem 4 ms'de kapandı, sonraki sayfalar başlamadı.
+
+- **Aralık kabul örneği:** Aynı 200 sayfalık yük testinde yalnız fiziksel s.198–200 okundu (4,91 sn, indirme ve hazırlık hariç); `130×75 cm` s.200, yanlış `130×76 cm` boş. S.1–197 okunmadı. Geçici klasörler kaldırıldı; kalıcı kurulum veya ürün değişikliği yok. Beş dakika ve 150 DPI deney ayarıdır, ürün sınırı değildir. 200 benzersiz sayfa, düşük donanım genellemesi, Jarvis ekranı/Durdur ve ağ yalıtımı henüz kabul edilmedi.
+
 ## Aşama 15: eski uygulamanın kaldırılması
 
 15.1–15.5 eski uygulaması bu sürümden kaldırıldı. Yeni geliştirme başlamadı. Geri dönüş etiketi `rollback/stage15-before-removal-20261223` → `022b337`. Aşağıdaki geçmiş kayıtlar ve `a113038`, `6f1ae1e`, `d2b908f` korundu.
