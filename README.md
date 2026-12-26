@@ -2,7 +2,7 @@
 
 Windows için Türkçe, ses ve yazı destekli kişisel asistan. Tek Brain isteği yorumlar; Core yetkiyi doğrular, Scheduler işi yönetir, Worker gerçek işlemi yapar. Başarı ancak doğrulanmış sonuçla bildirilir.
 
-**Durum:** Son kabul edilen kapsam 14.1–14.4’tür. Eski Aşama 15 belge pilotu bu kod tabanından kaldırıldı. Yeni Aşama 15 başlamadı; Aşama 16 ana dala alınmadı. Güncel kanıt ve açık işler [PROGRESS.md](PROGRESS.md) dosyasında.
+**Durum:** Son kabul edilen kapsam 14.1–14.4’tür. Eski Aşama 15 belge pilotu bu kod tabanından kaldırıldı. Yeni Aşama 15’in yerel PDF okuma ve arama pilotu #77 ile ana dalda; Aşama 15 tamamlanmadı, Aşama 16 ana dala alınmadı. Güncel kanıt ve açık işler [PROGRESS.md](PROGRESS.md) dosyasında.
 
 ## Geliştirme ve açılış
 
@@ -28,6 +28,27 @@ if ($LASTEXITCODE -ne 0) { throw 'Locked environment setup failed' }
 - **Yerel ses:** `uv sync --locked --extra voice --no-python-downloads`. Pencereye `--voice-model-dir <SEDA-dizini>` ve `--speech-model-dir <SEDA-TTS-dizini>` ekle. **Konuşmayı bitir** tek son metni yollar; mikrofon sesi yerelde çözümlenir. Uzak oturumda son metin ve ilgili etkin bağlam seçili sağlayıcıya gidebilir. Otomatik kesme ve fiziksel ses kabulü 21.6’da açık. SEDA eğitim sesi: Ahenk TTS, CC BY 4.0.
 - **Yerel model:** `--local-only` (pencerede `--desktop --local-only`) önceden kurulu, uygun GGUF ve sabit llama.cpp motoruyla çalışır. Aday yoksa buluta geçmez. Özel konuşmayı baştan yerel aç. Motor, seçim ve ortam değişkenleri için [sabitlenmiş ayrıntılar](https://github.com/hamdkose-ctrl/Jarvis-V3/blob/8845b8d30ab4be46ab89d36458a855a76e56a1bd/README.md#isteğe-bağlı-dinamik-yerel-model-windows).
 - **Özel API:** `python -m jarvis --configure-custom-api --help` veya `python -m jarvis --use-custom-api --help`. Açıkça seçilen tek yazılı istek için; ücret doğabilir. Varsayılan akış otomatik olarak ücretli API’ye geçmez.
+
+## Çevrimdışı Windows x64 PDF paketi
+
+PDF okuma ve arama pilotu ana dalda. Yukarıdaki `uv sync` geliştirici kurulumu PDF işçisini içermez. Son kullanıcı paketi, aynı işçiyi içeren tek Windows x64 wheel dosyasıdır. Açılışta indirme veya ayrı okuyucu kurulumu yapılmaz. Bu pilot Windows x64, mevcut CPython 3.14 (Tk ve pip ile) gerektirir.
+
+**Paket üretimi:** Temiz, commit edilmiş kaynak ve yerel girdiler kullanılır. Resmî pypdfium2 5.16.0 Windows x64 wheel dosyası ve CPython 3.14.11 Windows x64 embeddable ZIP dosyasının SHA-256 değerleri betikte doğrulanır. Yerel wheelhouse klasöründe Windows x64 uyumlu `uv_build==0.13.13`, `wheel==0.48.0` ve `packaging==26.4` wheel dosyaları bulunmalıdır.
+
+```powershell
+New-Item -ItemType Directory -Force dist | Out-Null
+py -3.14 -I -B scripts/build_pdf_wheel.py <pdfium-wheel> <python-embed-zip> <yerel-wheelhouse> dist
+```
+
+Betik commit SHA’sını ve üretilen dosyanın SHA-256 değerini yazar. Var olan paketin üzerine yazmaz. İndirilen paketin SHA-256 değerini yayımcının verdiği değerle karşılaştırdıktan sonra, yeni bir klasörde:
+
+```powershell
+py -3.14 -m venv .venv
+& .\.venv\Scripts\python.exe -m pip --isolated --disable-pip-version-check install --no-index --no-deps --no-compile .\jarvis_v3-0.1.0-py3-none-win_amd64.whl
+& .\.venv\Scripts\python.exe -m jarvis --desktop
+```
+
+Jarvis penceresindeki **Yerel PDF** düğmesiyle açılır. Mevcut Jarvis kurulumuna, kullanıcı verilerine veya Windows ağ ayarlarına dokunmak gerekmez. OCR, özet, Office ve imzalı genel dağıtım bu pilotun kapsamında değil.
 
 ## Kaynak düzeni ve test
 
