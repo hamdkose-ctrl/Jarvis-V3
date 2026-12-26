@@ -88,3 +88,18 @@ class PdfNativeWorkerTests(unittest.TestCase):
         self.assertEqual(_source_marks(engine, source, "kir", 10, 10, 512, 128), [])
         raw.FPDFText_GetCharIndexFromTextIndex = lambda text, index: index - 4
         self.assertEqual(_source_marks(engine, source, "kır", 10, 10, 512, 128), [])
+
+    def test_numbered_clause_crosses_page_only_with_observed_consecutive_boundaries(self):
+        from jarvis.pdf_native_worker import _numbered_clause
+
+        pages = [(23, "Madde 35 – Geçki koşulları\nÖn şartlar."),
+                 (24, "1600 m normal sınır. İstisnada 1,5 kat.\nMadde 36 – Sonraki konu.")]
+        self.assertEqual(_numbered_clause(pages, 24, "1600 m"), (35, 23, 24))
+        for sample, query in (
+            (pages[1:], "1600 m"),
+            ([(23, pages[0][1]), (24, pages[1][1].replace("36", "37"))], "1600 m"),
+            ([(23, pages[0][1]), (24, pages[1][1] + " 1600 m")], "1600 m"),
+            (pages, "eksik"),
+        ):
+            with self.subTest(sample=sample, query=query):
+                self.assertIsNone(_numbered_clause(sample, 24, query))

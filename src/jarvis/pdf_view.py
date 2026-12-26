@@ -14,6 +14,7 @@ class PdfPanel:
 
         self._submit, self._source, self._pending, self._image = submit, None, None, None
         self._command = None
+        self._clause = self._clause_page = self._clause_target = self._clause_hit = None
         self._rows = self._folder_matches = ()
         self._ocr_rows = False
         self._match_phrase = None
@@ -54,7 +55,14 @@ class PdfPanel:
         self.pages.grid(row=0, column=0, sticky="ew")
         self.pages.bind("<<ListboxSelect>>", self.show_text)
         self.pages.bind("<Double-Button-1>", self.render_source)
-        ttk.Button(results, text="Kaynak sayfayı göster", command=self.render_source).grid(row=0, column=1, padx=6)
+        actions = ttk.Frame(results)
+        actions.grid(row=0, column=1, padx=6)
+        ttk.Button(actions, text="Kaynak sayfayı göster", command=self.render_source).pack()
+        self._clause_nav = ttk.Frame(actions)
+        self._clause_previous = ttk.Button(self._clause_nav, text="Önceki", command=lambda: self.clause_page(-1))
+        self._clause_next = ttk.Button(self._clause_nav, text="Sonraki", command=lambda: self.clause_page(1))
+        for button in (self._clause_previous, self._clause_next):
+            button.pack(side="left")
 
         self.status = ttk.Label(self.window, text="Belge içeriği yalnız bu pencerede gösterilir.",
                                 padding=(8, 2), wraplength=590)
@@ -168,6 +176,34 @@ class PdfPanel:
             number = self._rows[indices[0]][0]
             self._operate(PdfCommand("render", number, number, self._match_phrase))
 
+    def clause_page(self, delta):
+        if self._clause is None or self._clause_page is None or self._source is None or delta not in (-1, 1):
+            return
+        _, first, last = self._clause
+        page = self._clause_page + delta
+        if first <= page <= last:
+            phrase = self._match_phrase if page == self._clause_hit else None
+            if self._start(str(self._source.path), self._source, PdfCommand("render", page, page, phrase)):
+                self._clause_target = page
+
+    def _clause_status(self, value):
+        if self._clause_target != value.page:
+            self._clause, self._clause_hit = value.clause, value.page
+        self._clause_target = None
+        self._clause_page = value.page
+        if self._clause is None:
+            self._clause_nav.pack_forget()
+            return ""
+        article, first, last = self._clause
+        if first != last:
+            self._clause_previous.configure(state="normal" if first < value.page else "disabled")
+            self._clause_next.configure(state="normal" if value.page < last else "disabled")
+            self._clause_nav.pack(pady=(3, 0))
+        else:
+            self._clause_nav.pack_forget()
+        pages = str(first) if first == last else f"{first}–{last}"
+        return f" | Madde {article} · kaynak {pages}"
+
     def show_text(self, event=None):
         indices = self.pages.curselection()
         if indices and self._folder_matches:
@@ -198,6 +234,8 @@ class PdfPanel:
 
     def _hide_preview(self):
         self._preview_frame.place_forget()
+        self._clause = self._clause_page = self._clause_target = self._clause_hit = None
+        self._clause_nav.pack_forget()
         self.preview.delete("pdf-match")
         self.preview.itemconfigure(self._page_image, image="")
         self._image = None
@@ -260,7 +298,7 @@ class PdfPanel:
             if self._command is not None and self._command.phrase is not None:
                 status += (" | İlk eşleşme işaretlendi." if value.marks
                            else " | Eşleşmenin görüntüdeki yeri doğrulanamadı.")
-            self.status.configure(text=status)
+            self.status.configure(text=status + self._clause_status(value))
         else:
             self._complete_text(value)
 
