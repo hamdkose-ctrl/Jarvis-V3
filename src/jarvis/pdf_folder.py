@@ -1,5 +1,5 @@
 """Read-only aggregation of the existing protected PDF search in one selected folder."""
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 import os
 from pathlib import Path
 import stat
@@ -8,6 +8,7 @@ from time import monotonic
 from .pdf_input import PdfInput
 from .pdf_protocol import PdfCommand
 from .pdf_runtime import PdfRuntimeUnavailable, run_pdf
+from .pdf_sandbox import PdfJobTimeout
 from .windows_device import WindowsDevice
 
 
@@ -57,12 +58,13 @@ def search_pdf_folder(bundle, selected, command, *, budget, stop):
                 if entry.is_dir(follow_symlinks=False):
                     continue
                 identity = _checked_entry(path)
-                seconds = deadline - monotonic()
-                if seconds <= 0:
-                    limited = True
-                    break
                 source, found = run_pdf(bundle, str(path), command, expected=None,
-                                        expected_identity=identity, budget=replace(budget, seconds=seconds), stop=stop)
+                                        expected_identity=identity, budget=budget, stop=stop, deadline=deadline)
+            except PdfJobTimeout:
+                _cancelled(stop)
+                issues.append((entry.name, "partial"))
+                limited = True
+                break
             except PdfRuntimeUnavailable:
                 raise
             except (OSError, ValueError):

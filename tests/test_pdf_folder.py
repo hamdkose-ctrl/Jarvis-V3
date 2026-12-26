@@ -25,7 +25,7 @@ class PdfFolderTests(unittest.TestCase):
             stop = Event()
             seen = []
 
-            def read(bundle, path, command, *, expected, expected_identity, budget, stop):
+            def read(bundle, path, command, *, expected, expected_identity, budget, stop, deadline):
                 self.assertEqual(Path(path).parent, folder)
                 self.assertIsNone(expected)
                 self.assertTrue(expected_identity)
@@ -64,3 +64,33 @@ class PdfFolderTests(unittest.TestCase):
                     search_pdf_folder(None, str(folder), PdfCommand("find", phrase="test"),
                                       budget=PdfBudget(4096, 4096, 100, 20, 8192), stop=stop)
             self.assertEqual(run.call_count, 1)
+
+    def test_timeout_keeps_verified_pages_but_isolation_failure_still_fails_closed(self):
+        from jarvis.pdf_runtime import PdfRuntimeUnavailable
+        from jarvis.pdf_sandbox import PdfJobTimeout
+
+        with TemporaryDirectory() as temp:
+            folder = Path(temp)
+            (folder / "A.pdf").touch()
+            (folder / "B.pdf").touch()
+            command = PdfCommand("find", phrase="test")
+            budget = PdfBudget(4096, 4096, 100, 20, 8192)
+            found = PdfText(2, 2, matches=((2, "test"),))
+            with patch("jarvis.pdf_folder.WindowsDevice._pinned_folder", return_value=nullcontext(folder)):
+                for failure in (PdfJobTimeout("time"), PdfRuntimeUnavailable("isolation")):
+                    calls = []
+                    def read(bundle, path, *_args, **_kwargs):
+                        calls.append(Path(path))
+                        if len(calls) > 1:
+                            raise failure
+                        return PdfInput(Path(path), "identity", "digest"), found
+                    with patch("jarvis.pdf_folder.run_pdf", side_effect=read):
+                        if isinstance(failure, PdfRuntimeUnavailable):
+                            with self.assertRaises(PdfRuntimeUnavailable):
+                                search_pdf_folder(None, str(folder), command, budget=budget, stop=Event())
+                        else:
+                            result = search_pdf_folder(None, str(folder), command, budget=budget, stop=Event())
+                            self.assertTrue(result.limited)
+                            self.assertEqual(result.scanned, 1)
+                            self.assertEqual([(source.path, page) for source, page in result.matches], [(calls[0], 2)])
+                            self.assertEqual(result.issues, ((calls[1].name, "partial"),))
