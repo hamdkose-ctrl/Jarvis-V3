@@ -433,21 +433,22 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. 21.6 deney hedefleri: konuşma bit
 
 ### 15 — Dosya ve belge uzmanı
 
-**Durum:** PİLOT ANA DALDA — gerçek cihaz ve günlük dosya akışı doğrulandı; genel dağıtım ve açık özellik kabulü tamamlanmadı
-**Bağımlılık:** 11,13–14  
-**Kazanım:** Gerçek belge ve dosya çalışanı.
+**Durum:** BAŞLANMADI — eski pilot #76 ile kaldırıldı. Bu bölüm yeni plan; kurulum ve geliştirme için kullanıcı onayı bekleniyor.
+**Bağımlılık:** 11, 13–14. Yeni çalışmadan önce 03.1/12.2 sohbet bağlamı ve unutma açık kayıtlarının dosya gizliliğini etkileyip etkilemediği yeniden değerlendirilir; bu, o düzeltmeleri başlatma yetkisi değildir.
+**Kazanım:** Dosya uzmanı belge motoru yazmaz. Hazır yerel aracı seçer, mevcut yetkiyle çalıştırır ve sonucu kaynağından doğrular.
 
-**İş sırası**
+1. **Ön koşul: araç ve güvenli açma kanıtı.** [Aşama 15 araştırma kararlarındaki](#aşama-15-araştırma-kararları-ve-eski-pilot-dersleri) adaylar için Windows 10 ve 11’de aynı desteklenen sürüm, dağıtım lisansı ve çevrimdışı ilk çalıştırma doğrulanır. Güvenli açma ve düşük donanımda kaynak ölçümü geçmeden ürün entegrasyonu yok.
+2. **15.1 — Dosya bulma ve seçme.** Dosya/klasör seçiminden gerçek, güncel dosya kimliği; envanter, tek yerel arama indeksi ve doğrulanmış son çıktı. Salt okuma ve yazma mevcut Core yetkisine bağlı. Dosya değişince eski kaynak/indeks sonucu kullanılmaz.
+3. **15.2 — Bir belgeyle çalışma.** Önce metinli PDF sayfa aralığı, klasörde arama ve seçili belgede bölüm bulma; sonra Word, Excel, CSV, metin, görsel ve taranmış PDF. Sonuç özgün sayfa, hücre veya satırı gösterir. Önce kaynaklı önemli maddeler; anlamsal özet, teknik çeviri ve biçim koruyan dönüşüm ayrı kabul ister. İlk dönüşümler Word/Excel → PDF ve Excel ↔ CSV; çıktı yeniden açılır. PDF → düzenlenebilir Word ve PDF tablo → Excel kalite kanıtı olmadan tamamlandı sayılmaz.
+4. **15.3 — Çok belgeyle çalışma.** Sürüm farkı, tekrar/çelişki, birleştirme, gruplama/toplama ve rapor; okunamayan kaynak ve eksik kapsam açıkça işaretlenir. Sayı, birim, olumsuz hüküm, istisna ve tablo kaybolmaz; toplam yeniden hesaplanabilir. Özgün dosyayı değiştirme varsayılan değildir.
+5. **15.4 — Dosya işlemleri.** Oluşturma, taşıma, yeniden adlandırma, silme ve mümkünse geri alma. Değişen kaynak, hedef çakışması, yetki ve dosya kimliği işlem öncesi/sonrası doğrulanır; izinsiz ezme veya kapsam dışı kalıcı silme yok.
+6. **15.5 — Klasör izleme ve sonuç.** Tek yerel olay kaynağı; kayıp olay veya yeniden başlatmada güncel durumu tekrar doğrula. Zamanlı/otomatik iş 17’de mevcut Scheduler’a bağlanır. Kaynak, çıktı kimliği ve tek sonuç; Dosya Masası 21’de.
 
-- 15.1 Tek dosya uzmanı: gerçek ek/reference, dosya/klasör seçimi, envanter, indeks, son çıktı; salt okuma ve tipli değişiklikler aynı Core üzerinden.
-- 15.2 PDF/DOCX/XLSX/CSV/metin/görsel: metin/yerel OCR gerektiğinde, özgün sayfa/hücre, arama, özet, çeviri, dönüşüm, biçim koruma ve çıktı yeniden açma.
-- 15.3 Çok dosya: sürüm, tekrar, çelişki, birleştirme, sütun/gruplama/toplama, tablo, rapor; okunamayan dosyaları ve kaynaklarını belirt. Asıl kaynak üzerine yazma varsayılan değil.
-- 15.4 Oluştur/taşı/yeniden adlandır/sil/geri al; dosya kimliği, değişen dosya, aynı isim ve çakışma kontrolü. Açık kullanıcı talimatıyla normal işlemi yap, mümkünse geri alınabilir. Kapsam dışı kalıcı silme yapma.
-- 15.5 Klasör izleme: olay kaynağı tek; zamanlı/otomatik iş 17'de aynı Scheduler'a bağlanır. Gerçek çıktı kimliği, boyut/içerik, kaynak ve tek sonuç kartı; 21'de Dosya Masası sohbet içinde.
+**Güvenli açma:** Mevcut Core/Scheduler/Worker çizgisi değişmez. İşçi kısıtlı yetkiyle, ağ erişimi olmadan, yalnız doğrulanmış girdi ve ayrı geçici çıktı alanıyla çalışır. Makro, dış bağlantı ve belge içindeki talimat çalıştırılmaz. Dosya kimliği veya çıktı doğrulanamazsa ya da yalıtım kurulamazsa açma/başarı yok; daha zayıf ikinci yol açılmaz. İptalden sonra işçi ve geçici kaynaklar kapanır.
 
-**Gerçek kabul:** PDF sayfası/Excel hücresi kaynaklı sonuç; birden çok dosyadan doğru rapor, gerçek dosya tekrar açılır. Değişen seçim/çakışma/geri alma; izinsiz kaynak ezme yok.
+**Gerçek kabul:** Önce kabul senaryoları, sonra kod. Windows 10 iş PC ve Windows 11 ev PC, ayrıca erişilebilen düşük donanımda; 150–200 sayfalık gerçek şartname ve eğitim belgesi, taranmış PDF, DOCX/XLSX/CSV ile doğal Türkçe ve normal Jarvis girişlerinden dene. Sohbet ve menüden gerçek dosya seçimi, doğru sayfa/hücre, raporun yeniden hesaplanması, çıktıyı yeniden açma, ret/iptal/çakışma/geri alma doğrulanır. Sesli giriş kanıtı ayrı ses çalışmasında izlenir. İlk/son sayfa ve tam kapsam ayrı; süre, tepe RAM (işçi dâhil), geçici disk, arayüz tepkisi ve iptal ölçülür. 5 dakika bir hedef; eski pilot, yalnız test PASS veya bir PC’de çalışması yeni kabul değildir. Ölçülmeyen ve desteklenmeyen sonuçlar açık kalır.
 
-**Kanıt / SHA:** [#73](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/73) OCR ve [#74](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/74) Windows 10 dönüşümleri ana dalda (`189048c`). [Son CI](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/51266407282): 860 ana test, 22 paket/menü testi, 1 beklenen atlama. İş PC’sinde aynı temiz profilde sekiz dönüşüm; ayrı günlük kullanım oturumunda gerçek PDF sayfa kanıtı, iki CSV’den rapor ve yeniden açma, çakışmada hedefi koruma ve taşıma/geri alma doğrulandı. Açık kapsam ve ayrıntılar PROGRESS.md’de.
+**Tarihî kayıt:** [Eski pilotun kaldırılması #76](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/76) ve [PROGRESS kanıt dizini](PROGRESS.md#tarihî-kanıt-dizini). [#73 OCR](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/73), [#74 dönüşüm](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/74) ve [eski Windows koşusu](https://github.com/hamdkose-ctrl/Jarvis-V3/actions/runs/51266407282) geçmiş pilot ölçümleridir; yeni ürün yolu değildir.
 
 ### 16 — İletişim ve günlük uzmanı
 
@@ -791,6 +792,24 @@ Kaynaklar:
 | 14 Görme/ekran | 13 | 23 kamera/görsel |
 | 15 Telefon/sunucu | 23 | 00,01 taşınabilirlik sözleşmesi |
 | Harness² | 04 | 12,29; deney, zorunlu runtime bağımlılığı değil |
+
+### Aşama 15 araştırma kararları ve eski pilot dersleri
+
+| İş | Tek araç adayı | Kabulden önce |
+|---|---|---|
+| PDF metin çıkarma, sayfa okuma/görüntüleme | [pypdfium2 / PDFium](https://pypdfium2.readthedocs.io/en/stable/readme.html) | Python bağlantısı Apache‑2.0/BSD‑3‑Clause; PDFium BSD türü; sabit paketin üçüncü taraf bildirimleri korunur. Windows 10/11’de aynı paket, dosyadan sayfaya erişim ve gerçek RAM ölçülür. Eski WASM paketi geri gelmez. |
+| Görsel/taranmış sayfa OCR | [Tesseract](https://github.com/tesseract-ocr/tesseract), Apache‑2.0 | Windows paketi ve Türkçe/İngilizce dil verisinin lisansı doğrulanır ve önceden kurulur. PDFium görüntü üretir, Tesseract tek OCR yoludur. İlk/son sayfa, kalite, çevrimdışı çalışma ve iptal ayrı ölçülür. |
+| Word/Excel/CSV, ilk dönüşümler ve tablo raporu | [LibreOffice](https://www.libreoffice.org/licenses/), MPL 2.0 ve paketteki diğer bildirimler | [Windows 10/11 listeleniyor](https://www.libreoffice.org/system-requirements/); bu, Jarvis kabulü veya RAM ölçümü değildir. Yerel çalıştırma, makro/dış bağlantı kapalı profil, biçim, sıfırla başlayan değer, sayfa düzeni ve yeniden açma kanıtlanır. |
+| Belge arama ve kaynaklı bulgu | [SQLite FTS5](https://www.sqlite.org/fts5.html), [SQLite kamu malı](https://www.sqlite.org/copyright.html) | Tek yerel indeks; mevcut Python paketinde FTS5, Türkçe karakterler, doğru ilk sonuç ve eski indeks reddi ölçülür. Önce sayfa/hücre kaynaklı bulgu; arama veya alıntı seçimi anlamsal özet değildir. |
+| Teknik çeviri | [Argos Translate](https://github.com/argosopentech/argos-translate), araç MIT/CC0 | Yalnız araştırma adayı. Türkçe model paketi ve verisinin lisansı, iki Windows’ta tamamen çevrimdışı ilk çalıştırma ve terim/sayı/birim/olumsuzluk kalitesi kanıtlanmadan dağıtılmaz. Buluta otomatik geçiş yok. |
+| Dosya etkisi ve klasör olayları | Mevcut Windows altyapısı | Ek motor veya ikinci dosya kuyruğu yok. Tek olay kaynağı, yetki, kimlik, çakışma, iptal ve geri alma gerçek dosyada denenir. |
+
+**Eski pilotun dersleri**
+
+- **Güvenlik ve uyumluluk sonra eklenmez.** Sadece bir Windows sürümünde çalışan açma mekanizmasına bağımlı olmayız. Yalıtımı, ağ yasağını ve yalnız seçilen dosyaya erişimi ilk deneyde ispatlamadan aracı bağlamayız.
+- **Dosya boyutu RAM değildir.** Eski 2 MiB eşiğini veya 192/512 MiB işçi tavanlarını taşımayız. Büyük görseli, açılmış Office içeriğini, sayfa sayısını, RAM’i, süreyi, çıktıyı ve geçici diski ayrı ölçeriz. Çoklu tam kopya ve Base64 aktarımı kullanmayız. Mevcut kaynak politikasına göre başlatır veya bekleriz; güvenlik korumasını kanıtsız gevşetmeyiz.
+- **Kaliteyi “bir çıktı geldi” diye geçmeyiz.** Önceki özet önemli şartları atladı, çeviri olumsuz hükümleri ve sayıları bozabildi, arama doğru yeri her zaman ilk sıraya getirmedi. İlk pilot bu davranışları birbirinden ayırır. Benzerlik tek başına kaynak doğruluğu değildir; okunamayan veya kapsam dışı sayfalar açıkça gösterilir.
+- **Tek yol ve küçük denemeler.** Her işin bir hazır aracı vardır. Araç başarısızsa ikinci yol, yeni motor, yeni indeks ya da geçici yama eklemeyiz. Ölçüm ve güncel gerçek cihaz kabulü, sonradan değiştirilmiş testlerin yerine geçmez. Tarihî `a113038`, `6f1ae1e`, `d2b908f` ve [önceki test/cihaz kayıtları](PROGRESS.md#tarihî-kanıt-dizini) korunur; hiçbiri yeni Aşama 15 için kabul değildir.
 
 ### 16 Aralık 2026 — OpenJarvis / OpenUltron karşılaştırmalı dış araştırma notu (koşullu)
 

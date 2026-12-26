@@ -13,6 +13,8 @@ from uuid import uuid4
 from .conversation_view import (
     FIND_VISIBLE_TEXT, Activity, Control, ConversationView, Message, Snapshot, Speaker, choose_new_text_path,
 )
+from .pdf_desktop import PDF_DOCUMENT, DesktopPdfInput
+from .pdf_view import PdfPanel
 from .request import Request, RequestSource, UIInput
 from .datapolicy import contains_secret
 from .windows_device import Window
@@ -100,6 +102,7 @@ class DesktopSession:
         self._saved_text = None
         self._saved_open_requested = False
         self._document_ticket = None
+        self._pdf_panel = self._pdf_stop = None
         self._target_stop = self._target_choice = None
         self._chat_target_request = None
         self._voice_origin = self._text_origin = None
@@ -177,6 +180,26 @@ class DesktopSession:
         self._busy = True
         self._requests.put(item)
         return True
+
+    def _open_pdf(self):
+        if self._closed.is_set() or self._busy:
+            return False
+        if self._pdf_panel is None or not self._pdf_panel.window.winfo_exists():
+            self._pdf_panel = PdfPanel(self.root, self._submit_pdf,
+                                       lambda: self.view.frame.pack(fill="both", expand=True))
+            self.view.frame.pack_forget()
+            self._pdf_panel.window.pack(fill="both", expand=True)
+        return True
+
+    def _submit_pdf(self, path, expected, command, stop):
+        if not self._submit_control(PDF_DOCUMENT, lambda request: DesktopPdfInput(
+                request, path, expected, command, stop)):
+            return False
+        self._pdf_stop = stop
+        return True
+
+    def pdf_result(self, stop, presentation, problem):
+        self._events.put(("pdf_result", (stop, presentation, problem)))
 
     def _return_to_notepad(self):
         return self._submit_control(WINDOW_ACTIVATE, lambda request: DesktopWindowReturn(
@@ -385,6 +408,8 @@ class DesktopSession:
                 decision.set_result(None if self._closed.is_set() else answer)
 
     def close(self):
+        if self._pdf_stop is not None:
+            self._pdf_stop.set()
         self._closed.set()
         if self._target_stop is not None:
             self._target_stop.set()
@@ -414,7 +439,7 @@ class DesktopSession:
                 save_new_text=self._save_new_text, read_calculator_result=self._read_calculator_result,
                 open_saved_notepad=self._open_saved_notepad,
                 inspect_target=self._inspect_target, confirm_target=self._confirm_target,
-                cancel_target=self._cancel_target,
+                cancel_target=self._cancel_target, open_pdf=self._open_pdf,
             )
             self.view.frame.pack(fill="both", expand=True)
         elif code == "history":
@@ -453,6 +478,13 @@ class DesktopSession:
             if value is self._target_stop and not self._closed.is_set():
                 self._target_stop = self._target_choice = None
                 self.view.offer_target("", cancellable=False)
+        elif code == "pdf_result":
+            stop, presentation, problem = value
+            if stop is self._pdf_stop:
+                self._pdf_stop = None
+                self._busy = False
+                if self._pdf_panel is not None and not self._closed.is_set():
+                    self._pdf_panel.complete(stop, presentation, problem)
         elif code == "calculator_result":
             self._busy = False
             if not self._closed.is_set() and self.view is not None:
