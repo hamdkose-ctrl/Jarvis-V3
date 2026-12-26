@@ -1,5 +1,7 @@
 # JARVIS — İlerleme ve devir
 
+**Aktif kart, 15.2 kaynakta kesin eşleşme (26 Aralık, yerel inceleme):** Taban `0d9a146` (#80 ana dal). Önce yalnız seçili metinli PDF'de doğrulanmış arama sonucundan kaynak sayfayı mevcut pencerede aç ve ilk eşleşmeyi işaretle. Mevcut PDFium kutuları ve fiziksel sayfa dönüşümü; `pdf_protocol.py`, `pdf_native_worker.py`, `pdf_view.py`. Eşleşme konumu doğrulanamazsa sayfayı işaretsiz aç ve belirt. OCR/klasör araması, yeni okuyucu/indeks ve güvenlik değişikliği yok. Önce protokol ve ekran regresyonu, sonra gerçek PDF ile yerel Windows doğrulaması; görünür kutuyu ve eski kaynak/iptal davranışlarını sınayacağız. PR ve birleştirme ayrı karar.
+
 **Güncel 15.2 OCR pilotu (26 Aralık, yalnız yerel inceleme dalı):** Klasörde metinli PDF araması [#79](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/79) ile ana dalda. 2d44d01 yalnız seçili tek PDF, fiziksel sayfa aralığı, çevrimdışı Türkçe OCR ve aynı pencerede kaynak sayfadır. PDFium ve mevcut AppContainer/Job, Core/Scheduler yolu korunur; ikinci okuyucu/indeks, OCR klasör araması, bulut, özet ve Office yok. Beş dakika bitirme şartı değildir; mevcut kaynak korumaları değişmedi.
 
 - **Araç ölçümü:** Tesseract 5.5.4, Türkçe best 4.1.0, 150 DPI. İş PC’de ürün dışı DSİ (görüntüden) 198/198: 331,0 sn, 113,4 MiB, iki kod ve üç birim eşleşmesi kaynak sayfalarında bulundu. Yeni TBMM taramasındaki bölüm örneğinde 14 hedefin 13’ü bulundu; kaçan kod nedeniyle yokluk kesinliği yok.

@@ -82,3 +82,18 @@ class PdfProtocolTests(unittest.TestCase):
                                url="file:///private.pdf")):
             with self.assertRaises(ValueError):
                 self.protocol.read_response(frame, command, max_result_bytes=100, max_pixels=0)
+
+    def test_source_mark_is_bound_to_phrase_and_bitmap_dimensions(self):
+        render = self.protocol.PdfCommand("render", 2, 2, "kır")
+        fields = dict(pageCount=6, page=2, width=2, height=2, rgb="////////////////")
+        result = self.protocol.read_response(
+            response(**fields, marks=[[0, 0, 1, 2]]), render, max_result_bytes=500, max_pixels=4)
+        self.assertEqual(result.marks, ((0, 0, 1, 2),))
+        for marks in ([[0, 0, 3, 2]], [[1, 0, 1, 2]], [[False, 0, 1, 2]], [[0, 0, 1, 2]] * 2):
+            with self.subTest(marks=marks), self.assertRaises(ValueError):
+                self.protocol.read_response(response(**fields, marks=marks), render,
+                                            max_result_bytes=500, max_pixels=4)
+        with self.assertRaises(ValueError):
+            self.protocol.read_response(response(**fields, marks=[[0, 0, 1, 2]]),
+                                        self.protocol.PdfCommand("render", 2, 2),
+                                        max_result_bytes=500, max_pixels=4)

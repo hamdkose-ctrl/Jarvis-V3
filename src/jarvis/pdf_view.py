@@ -13,8 +13,10 @@ class PdfPanel:
         from tkinter import ttk
 
         self._submit, self._source, self._pending, self._image = submit, None, None, None
+        self._command = None
         self._rows = self._folder_matches = ()
         self._ocr_rows = False
+        self._match_phrase = None
         self.window = ttk.Frame(root)
         self._return_to_chat = return_to_chat
         self.window.columnconfigure(0, weight=1)
@@ -164,7 +166,7 @@ class PdfPanel:
             self._start(str(source.path), source, PdfCommand("render", number, number))
         elif indices:
             number = self._rows[indices[0]][0]
-            self._operate(PdfCommand("render", number, number))
+            self._operate(PdfCommand("render", number, number, self._match_phrase))
 
     def show_text(self, event=None):
         indices = self.pages.curselection()
@@ -173,7 +175,7 @@ class PdfPanel:
         elif indices:
             number, text = self._rows[indices[0]]
             method = "OCR" if self._ocr_rows else "Metin"
-            if self._preview_frame.winfo_ismapped():
+            if self._preview_frame.winfo_manager() == "place":
                 self._hide_preview()
                 self.status.configure(text=f"{method}: fiziksel sayfa {number}")
             label = f"OCR · Fiziksel sayfa {number}" if self._ocr_rows else f"Fiziksel sayfa {number}"
@@ -190,11 +192,13 @@ class PdfPanel:
         self.pages.delete(0, "end")
         self._rows = self._folder_matches = ()
         self._ocr_rows = False
+        self._match_phrase = None
         self._set_text("")
         self._hide_preview()
 
     def _hide_preview(self):
         self._preview_frame.place_forget()
+        self.preview.delete("pdf-match")
         self.preview.itemconfigure(self._page_image, image="")
         self._image = None
 
@@ -242,11 +246,21 @@ class PdfPanel:
             self._image = tk.PhotoImage(master=self.window, data=ppm, format="PPM")
             self.preview.itemconfigure(self._page_image, image=self._image)
             self.preview.configure(scrollregion=(0, 0, value.width, value.height))
-            self.preview.xview_moveto(0)
-            self.preview.yview_moveto(0)
+            self.preview.delete("pdf-match")
+            for box in value.marks:
+                self.preview.create_rectangle(*box, fill="#ffd52a", stipple="gray50", outline="#b07900",
+                                              tags=("pdf-match",))
+            x, y = value.marks[0][:2] if value.marks else (0, 0)
+            self.preview.xview_moveto(max(0, x - 16) / value.width)
+            self.preview.yview_moveto(max(0, y - 24) / value.height)
             self._preview_frame.place(relwidth=1, relheight=1)
-            self.status.configure(text=f"Kaynak: fiziksel sayfa {value.page}/{value.page_count}"
-                                       + (f" | {source.path.name}" if self._folder_matches else ""))
+            status = f"Kaynak: fiziksel sayfa {value.page}/{value.page_count}"
+            if self._folder_matches:
+                status += f" | {source.path.name}"
+            if self._command is not None and self._command.phrase is not None:
+                status += (" | İlk eşleşme işaretlendi." if value.marks
+                           else " | Eşleşmenin görüntüdeki yeri doğrulanamadı.")
+            self.status.configure(text=status)
         else:
             self._complete_text(value)
 
@@ -255,6 +269,7 @@ class PdfPanel:
         self._rows = value.pages or value.matches
         kind = self._command.kind if self._command is not None else None
         ocr = self._ocr_rows = kind == "ocr_find"
+        self._match_phrase = self._command.phrase if kind == "find" else None
         for number, _ in self._rows:
             self.pages.insert("end", f"Fiziksel sayfa {number}")
         if ocr:
