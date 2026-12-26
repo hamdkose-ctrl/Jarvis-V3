@@ -80,7 +80,7 @@ def private_job(stage, request):
         output_file.touch(exist_ok=False)
         with temporary_profile() as (profile, principal):
             for path, mode in ((root, "(RX)"), (runtime, "(OI)(CI)(RX)"), (job, "(RX)"),
-                               (input_file, "(R)"), (output_file, "(W)")):
+                               (input_file, "(R)"), (output_file, "(GR,GW)")):
                 _grant(principal, path, mode)
             yield runtime, job, output_file, profile
     finally:
