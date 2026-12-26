@@ -1,5 +1,11 @@
 # JARVIS — İlerleme ve devir
 
+**Güncel 15.2 OCR pilotu (26 Aralık, yalnız yerel inceleme dalı):** Klasörde metinli PDF araması [#79](https://github.com/hamdkose-ctrl/Jarvis-V3/pull/79) ile ana dalda. 2d44d01 yalnız seçili tek PDF, fiziksel sayfa aralığı, çevrimdışı Türkçe OCR ve aynı pencerede kaynak sayfadır. PDFium ve mevcut AppContainer/Job, Core/Scheduler yolu korunur; ikinci okuyucu/indeks, OCR klasör araması, bulut, özet ve Office yok. Beş dakika bitirme şartı değildir; mevcut kaynak korumaları değişmedi.
+
+- **Araç ölçümü:** Tesseract 5.5.4, Türkçe best 4.1.0, 150 DPI. İş PC’de ürün dışı DSİ (görüntüden) 198/198: 331,0 sn, 113,4 MiB, iki kod ve üç birim eşleşmesi kaynak sayfalarında bulundu. Yeni TBMM taramasındaki bölüm örneğinde 14 hedefin 13’ü bulundu; kaçan kod nedeniyle yokluk kesinliği yok.
+- **Aday paket/ev PC:** 41 odaklı PDF testi, Python 3.14.7; gömülü işçi Python 3.14.11. Çevrimdışı x64 wheel SHA-256 8bf183d54e170880fda705dff04a1208648e92ebc9591472f7c72a44bf302cfe. Kamuya açık TBMM taramasında korumalı işçiden 98–99 aralığı, fiziksel s.99’da 1/527 (3,388 sn), kaynak görseli, eşleşmesiz sorgu, iptal ve geçici klasör temizliği otomatik geçti. Jarvis ekranı ve taze CI denenmedi.
+- **Açık iş PC engeli:** Aynı wheel ve Python 3.14.11, Windows 10’da aynı iki sayfalık korumalı görevde GetUTF8Text sırasında 0xC0000409; kullanıcıya doğrulanmamış sonuç verilmedi. Paket ve model yükleniyor; s.99 tek başına korumalı tanılamada geçti. [Tesseract kaynak çağrısı](https://github.com/tesseract-ocr/tesseract/blob/5.5.4/src/textord/strokewidth.cpp#L364) ve kontrollü tanılama, s.98’de tanılama akışı yazılırken kapanmayı işaret ediyor: mevcut özel sonuç dosyasına yönlendirilen yalnız tanılama koşusunda 98–99 geçti; boş aygıt tanılaması geçmedi. Bu yönlendirmeler ürün koduna girmedi. Güvenli, içerik saklamayan tanılama akışı ayrıca incelenecek. Pilot hazır değil; PR, push, Actions veya merge yok.
+
 **25 Aralık 2026.** Bu kod tabanı eski Aşama 15 uygulamasını içermez. Yeni Aşama 15'in ilk PDF dilimi yerel inceleme dalında; normal Jarvis ekranında ilk VM senaryosu geçti, genel kabul açık.
 
 | Durum | Kapsam |
