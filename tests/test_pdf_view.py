@@ -144,7 +144,7 @@ class PdfViewTests(unittest.TestCase):
         stop = panel._pending = Event()
         panel._command = PdfCommand("render", 24, 24, "1600 m")
         panel.complete(stop, (source, PdfPreview(198, 24, 10, 10, bytes(300),
-                                                ((1, 1, 4, 4),), (35, 23, 24))), None)
+                                                ((1, 1, 4, 4),), (35, 23, 24), 820)), None)
         self.assertIn("Madde 35", panel.status.cget("text"))
         self.assertIn("23–24", panel.status.cget("text"))
         with patch.object(panel, "_start", return_value=True) as start:
@@ -152,7 +152,10 @@ class PdfViewTests(unittest.TestCase):
             start.assert_called_once_with(str(source.path), source, PdfCommand("render", 23, 23))
         stop = panel._pending = Event()
         panel._command = start.call_args.args[2]
-        panel.complete(stop, (source, PdfPreview(198, 23, 10, 10, bytes(300))), None)
+        self.root.update()
+        panel.complete(stop, (source, PdfPreview(198, 23, 900, 1500, bytes(900 * 1500 * 3))), None)
+        self.root.update()
+        self.assertGreater(panel.preview.yview()[0], 0.50)
         self.assertIn("Madde 35", panel.status.cget("text"))
         self.assertEqual(panel.preview.find_withtag("pdf-match"), ())
         with patch.object(panel, "_start", return_value=True) as start:

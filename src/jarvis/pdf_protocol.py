@@ -7,6 +7,7 @@ from struct import pack, unpack
 from unicodedata import normalize
 
 OCR_DIAGNOSTICS = "ocr-diagnostics.tmp"
+PDF_HEADING_SCALE = 1000  # Relative vertical position, independent of preview size.
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +59,7 @@ class PdfPreview:
     rgb: bytes = field(repr=False)
     marks: tuple[tuple[int, int, int, int], ...] = ()
     clause: tuple[int, int, int] | None = None
+    heading_y: int | None = None
 
 
 def _write(target, data):
@@ -157,6 +159,8 @@ def _preview(value, command, count, max_pixels):
         keys += ("marks",)
         if "clause" in value:
             keys += ("clause",)
+            if "heading_y" in value:
+                keys += ("heading_y",)
     _complete_keys(value, *keys)
     width, height, page, rgb = (value[key] for key in ("width", "height", "page", "rgb"))
     if (type(width) is not int or type(height) is not int or type(page) is not int
@@ -188,7 +192,11 @@ def _preview(value, command, count, max_pixels):
                 or not max(1, page - 1) <= raw[1] <= page <= raw[2] <= min(count, page + 1)):
             raise ValueError("invalid numbered PDF source range")
         clause = tuple(raw)
-    return PdfPreview(count, page, width, height, data, tuple(map(tuple, marks)), clause)
+    heading_y = value.get("heading_y")
+    if "heading_y" in value and (clause is None or clause[1] >= page
+                                  or type(heading_y) is not int or not 0 <= heading_y < PDF_HEADING_SCALE):
+        raise ValueError("invalid PDF heading anchor")
+    return PdfPreview(count, page, width, height, data, tuple(map(tuple, marks)), clause, heading_y)
 
 
 def _object(pairs):

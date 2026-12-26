@@ -4,7 +4,7 @@ from pathlib import Path
 from threading import Event
 
 from .pdf_folder import PdfFolderResult
-from .pdf_protocol import PdfCommand, PdfPreview
+from .pdf_protocol import PDF_HEADING_SCALE, PdfCommand, PdfPreview
 
 
 class PdfPanel:
@@ -14,7 +14,7 @@ class PdfPanel:
 
         self._submit, self._source, self._pending, self._image = submit, None, None, None
         self._command = None
-        self._clause = self._clause_page = self._clause_target = self._clause_hit = None
+        self._clause = self._clause_page = self._clause_target = self._clause_hit = self._heading_y = None
         self._rows = self._folder_matches = ()
         self._ocr_rows = False
         self._match_phrase = None
@@ -188,7 +188,7 @@ class PdfPanel:
 
     def _clause_status(self, value):
         if self._clause_target != value.page:
-            self._clause, self._clause_hit = value.clause, value.page
+            self._clause, self._clause_hit, self._heading_y = value.clause, value.page, value.heading_y
         self._clause_target = None
         self._clause_page = value.page
         if self._clause is None:
@@ -234,7 +234,7 @@ class PdfPanel:
 
     def _hide_preview(self):
         self._preview_frame.place_forget()
-        self._clause = self._clause_page = self._clause_target = self._clause_hit = None
+        self._clause = self._clause_page = self._clause_target = self._clause_hit = self._heading_y = None
         self._clause_nav.pack_forget()
         self.preview.delete("pdf-match")
         self.preview.itemconfigure(self._page_image, image="")
@@ -288,17 +288,20 @@ class PdfPanel:
             for box in value.marks:
                 self.preview.create_rectangle(*box, fill="#ffd52a", stipple="gray50", outline="#b07900",
                                               tags=("pdf-match",))
+            clause_status = self._clause_status(value)
             x, y = value.marks[0][:2] if value.marks else (0, 0)
+            if not value.marks and self._heading_y is not None and value.page == self._clause[1]:
+                y = self._heading_y * value.height / PDF_HEADING_SCALE
+            self._preview_frame.place(relwidth=1, relheight=1)
             self.preview.xview_moveto(max(0, x - 16) / value.width)
             self.preview.yview_moveto(max(0, y - 24) / value.height)
-            self._preview_frame.place(relwidth=1, relheight=1)
             status = f"Kaynak: fiziksel sayfa {value.page}/{value.page_count}"
             if self._folder_matches:
                 status += f" | {source.path.name}"
             if self._command is not None and self._command.phrase is not None:
                 status += (" | İlk eşleşme işaretlendi." if value.marks
                            else " | Eşleşmenin görüntüdeki yeri doğrulanamadı.")
-            self.status.configure(text=status + self._clause_status(value))
+            self.status.configure(text=status + clause_status)
         else:
             self._complete_text(value)
 
