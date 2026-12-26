@@ -67,7 +67,7 @@ Açık kullanıcı talimatı ile yetkilendirme, teknik doğrulama ve gerçek son
 | 12 | Hafıza ve kişisel uyum | TAMAMLANDI | 03,08,11 | Kullanıcıyı tanıyan JARVIS. |
 | 13 | Windows masaüstü uzmanı | TAMAMLANDI | 06,10–11 | Gerçek bilgisayar kontrolü. |
 | 14 | Web, YouTube, araştırma ve analiz | TAMAMLANDI (14.1–14.4; 14.5 → 17) | 10–13 | Araştıran ve web kullanan asistan. |
-| 15 | Dosya ve belge uzmanı | BAŞLANMADI | 11,13–14 | Gerçek belge ve dosya çalışanı. |
+| 15 | Dosya ve belge uzmanı | SÜRÜYOR | 11,13–14 | Gerçek belge ve dosya çalışanı. |
 | 16 | İletişim ve günlük uzmanı | BAŞLANMADI | 11,12,14–15 | Günlük iletişim işleri. |
 | 17 | Zamanlama ve proaktif görev kontrolü | BAŞLANMADI | 08–11,14–16 | İlk planlı ve proaktif işler. |
 | 18 | Kalıcı devam ve kota yönetimi | BAŞLANMADI | 17 | Kalıcı kendi kendine devam. |
@@ -433,7 +433,7 @@ Silero VAD ve Sherpa-ONNX altyapı adayları. 21.6 deney hedefleri: konuşma bit
 
 ### 15 — Dosya ve belge uzmanı
 
-**Durum:** BAŞLANMADI — eski pilot #76 ile kaldırıldı. Bu bölüm yeni plan; kurulum ve geliştirme için kullanıcı onayı bekleniyor.
+**Durum:** SÜRÜYOR. Eski pilot #76 ile kaldırıldı. Yerel PDF okuma/arama pilotu #77, çevrimdışı paketleme #78 ile ana dalda. Seçili klasörde salt okunur PDF araması inceleme dilimidir; 15.1 ve 15.2 tamamlanmadı.
 **Bağımlılık:** 11, 13–14. Yeni çalışmadan önce 03.1/12.2 sohbet bağlamı ve unutma açık kayıtlarının dosya gizliliğini etkileyip etkilemediği yeniden değerlendirilir; bu, o düzeltmeleri başlatma yetkisi değildir.
 **Kazanım:** Dosya uzmanı belge motoru yazmaz. Hazır yerel aracı seçer, mevcut yetkiyle çalıştırır ve sonucu kaynağından doğrular.
 

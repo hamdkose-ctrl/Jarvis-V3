@@ -6,10 +6,11 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 from shutil import copytree
+from time import monotonic
 
 from .pdf_input import open_pdf_input
 from .pdf_protocol import read_response, write_request
-from .pdf_sandbox import PdfSandboxError, run_pdf_job
+from .pdf_sandbox import PdfJobTimeout, PdfSandboxError, run_pdf_job
 from .pdf_sandbox_workspace import private_job
 
 
@@ -85,14 +86,23 @@ def verified_executable(directory):
     return folder / "python.exe"
 
 
-def run_pdf(directory, path, command, *, expected, budget, stop):
+def _job_seconds(maximum, deadline):
+    remaining = maximum if deadline is None else min(maximum, deadline - monotonic())
+    if remaining <= 0:
+        raise PdfJobTimeout("PDF work did not finish within admission")
+    return remaining
+
+
+def run_pdf(directory, path, command, *, expected, budget, stop, expected_identity=None, deadline=None):
     if stop.is_set():
         raise OSError("PDF operation cancelled")
     if os.name != "nt":
         raise PdfRuntimeUnavailable("protected Windows PDF runtime unavailable")
+    _job_seconds(budget.seconds, deadline)
     root = verified_executable(directory).parent
     manifest = _digest(root / "hashes.json")
-    with open_pdf_input(path, expected=expected, max_bytes=budget.input_bytes) as (source, stream):
+    with open_pdf_input(path, expected=expected, expected_identity=expected_identity,
+                        max_bytes=budget.input_bytes) as (source, stream):
         def stage(runtime):
             copytree(root, runtime, dirs_exist_ok=True)
             verified_executable(runtime)
@@ -100,6 +110,7 @@ def run_pdf(directory, path, command, *, expected, budget, stop):
                 raise PdfRuntimeUnavailable("PDF runtime changed during staging")
 
         def request(target):
+            _job_seconds(budget.seconds, deadline)
             if stop.is_set():
                 raise OSError("PDF operation cancelled")
             write_request(target, command, stream, source_size=os.fstat(stream.fileno()).st_size,
@@ -110,7 +121,8 @@ def run_pdf(directory, path, command, *, expected, budget, stop):
                 arguments = ("-I", "-B", "-m", "jarvis.pdf_native_worker",
                              str(budget.input_bytes), str(budget.output_bytes), str(budget.pixels))
                 status = run_pdf_job(runtime / "python.exe", arguments, cwd=job,
-                                     memory_bytes=budget.memory_bytes, timeout_seconds=budget.seconds,
+                                     memory_bytes=budget.memory_bytes,
+                                     timeout_seconds=_job_seconds(budget.seconds, deadline),
                                      profile=profile, stop=stop.is_set)
                 if status != 0 or stop.is_set() or not 4 < output.stat().st_size <= budget.output_bytes + 4:
                     raise OSError("PDF result was not verified")

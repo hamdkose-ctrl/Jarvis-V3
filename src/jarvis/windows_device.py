@@ -1795,7 +1795,7 @@ class WindowsDevice:
         path = Path(value)
         if (not path.is_absolute() or len(path.drive) != 2 or not path.drive[0].isascii()
                 or not path.drive[0].isalpha() or path.drive[1] != ":"
-                or path.suffix.casefold() != suffix or ".." in path.parts
+                or (suffix is not None and path.suffix.casefold() != suffix) or ".." in path.parts
                 or any(os.path.isreserved(part) for part in path.parts[1:])):
             raise ValueError("only an absolute local document is supported")
         return path
@@ -1809,6 +1809,14 @@ class WindowsDevice:
     def _pinned_local_path(cls, value, suffix):
         """Validate the path and keep its local parent chain in place."""
         path = cls._local_document_path(value, suffix)
+        with cls._pinned_folder(str(path.parent)):
+            yield path
+
+    @classmethod
+    @contextmanager
+    def _pinned_folder(cls, value):
+        """Hold an explicitly selected local directory and its ancestors."""
+        path = cls._local_document_path(value, None)
         kernel = ct.windll.kernel32
         drive_type = _signature(kernel, "GetDriveTypeW", wt.UINT, wt.LPCWSTR)
         if drive_type(path.anchor) != 3:  # DRIVE_FIXED
@@ -1818,7 +1826,7 @@ class WindowsDevice:
         close = _signature(kernel, "CloseHandle", wt.BOOL, wt.HANDLE)
         pinned = []
         try:
-            for parent in reversed(path.parents):
+            for parent in (*reversed(path.parents), path):
                 # Hold ancestors without share-delete and never follow a reparse point.
                 handle = open_dir(str(parent), 0x80, 3, None, 3, 0x02200000, None)
                 if not handle or handle == ct.c_void_p(-1).value:
@@ -1828,7 +1836,7 @@ class WindowsDevice:
                 if (not stat.S_ISDIR(entry.st_mode)
                         or entry.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
                     raise OSError("document directory is redirected")
-            if path.parent.resolve(strict=True) != path.parent:
+            if path.resolve(strict=True) != path:
                 raise OSError("document directory changed")
             yield path
         finally:

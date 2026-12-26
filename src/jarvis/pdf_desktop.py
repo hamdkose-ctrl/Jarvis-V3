@@ -8,6 +8,7 @@ from threading import Event
 from .capability import ArgumentSpec, Capability, EffectKind, Support, ValueKind
 from .core import Instruction
 from .decision import ActionProposal, Argument
+from .pdf_folder import search_pdf_folder
 from .pdf_input import PdfInput, open_pdf_input
 from .pdf_protocol import PdfCommand
 from .pdf_runtime import PdfRuntimeUnavailable, RUNTIME_DIR, budget_for, run_pdf, verified_executable
@@ -33,11 +34,13 @@ class DesktopPdfInput:
     expected: PdfInput | None = field(repr=False)
     command: PdfCommand | None = field(repr=False)
     stop: Event = field(repr=False)
+    folder: bool = False
 
 
 def pdf_proposal(item):
     command = item.command
-    args = [Argument("path", item.path), Argument("operation", "select" if command is None else command.kind)]
+    operation = "find_folder" if item.folder else "select" if command is None else command.kind
+    args = [Argument("path", item.path), Argument("operation", operation)]
     if command is not None:
         if command.first is not None:
             args += [Argument("first", command.first), Argument("last", command.last)]
@@ -63,6 +66,10 @@ class PdfDesktopWorker:
         item = self._item
         if item.stop.is_set():
             raise OSError("cancelled")
+        if item.folder:
+            if item.expected is not None:
+                raise ValueError("folder search cannot reuse a single-file selection")
+            return search_pdf_folder(self._bundle, item.path, item.command, budget=budget, stop=item.stop)
         if item.command is None and item.expected is None:
             verified_executable(self._bundle)
             with open_pdf_input(item.path, max_bytes=budget.input_bytes) as (source, _):

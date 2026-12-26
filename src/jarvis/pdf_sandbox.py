@@ -243,6 +243,10 @@ def _drain(api, job, process, assigned):
         raise PdfSandboxError("PDF worker exit could not be verified")
 
 
+class PdfJobTimeout(TimeoutError):
+    """A verified PDF job exhausted its time allowance."""
+
+
 def run_pdf_job(executable, arguments, *, cwd, memory_bytes, timeout_seconds, profile, stop):
     """Launch only the dedicated zero-capability AppContainer; never fall back."""
     exe, root = Path(executable), Path(cwd)
@@ -282,8 +286,10 @@ def run_pdf_job(executable, arguments, *, cwd, memory_bytes, timeout_seconds, pr
             if result == 0:
                 finished = True
                 break
-            if result != 258 or stop() or monotonic() >= until:
+            if result != 258 or stop():
                 raise PdfSandboxError("PDF work did not finish within admission")
+            if monotonic() >= until:
+                raise PdfJobTimeout("PDF work did not finish within admission")
         status = W.DWORD()
         if stop() or not api.GetExitCodeProcess(process.hProcess, C.byref(status)):
             raise PdfSandboxError("PDF work not verified")
