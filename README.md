@@ -44,7 +44,7 @@ Betik commit SHA’sını ve üretilen dosyanın SHA-256 değerini yazar. Var ol
 
 ```powershell
 py -3.14 -m venv .venv
-& .\.venv\Scripts\python.exe -m pip --isolated --disable-pip-version-check install --no-index --no-deps .\jarvis_v3-0.1.0-py3-none-win_amd64.whl
+& .\.venv\Scripts\python.exe -m pip --isolated --disable-pip-version-check install --no-index --no-deps --no-compile .\jarvis_v3-0.1.0-py3-none-win_amd64.whl
 & .\.venv\Scripts\python.exe -m jarvis --desktop
 ```
 
