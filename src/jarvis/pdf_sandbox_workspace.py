@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from time import sleep
 from uuid import uuid4
 
+from .pdf_protocol import OCR_DIAGNOSTICS
 from .pdf_sandbox import PdfSandboxError
 
 
@@ -66,7 +67,7 @@ def temporary_profile():
 
 
 @contextmanager
-def private_job(stage, request):
+def private_job(stage, request, *, ocr_diagnostics=False):
     directory = TemporaryDirectory(prefix="Jarvis-pdf-job-")
     try:
         root = Path(directory.name).resolve(strict=True)
@@ -78,10 +79,15 @@ def private_job(stage, request):
         with input_file.open("xb") as stream:
             request(stream)
         output_file.touch(exist_ok=False)
+        diagnostics = job / OCR_DIAGNOSTICS
+        if ocr_diagnostics:
+            diagnostics.touch(exist_ok=False)
         with temporary_profile() as (profile, principal):
             for path, mode in ((root, "(RX)"), (runtime, "(OI)(CI)(RX)"), (job, "(RX)"),
                                (input_file, "(R)"), (output_file, "(GR,GW)")):
                 _grant(principal, path, mode)
+            if ocr_diagnostics:
+                _grant(principal, diagnostics, "(GW)")
             yield runtime, job, output_file, profile
     finally:
         for delay in (.1, .25, .5, None):

@@ -7,7 +7,7 @@ from json import dumps, loads
 from math import isfinite, sqrt
 from struct import pack, unpack
 
-from .pdf_protocol import PdfCommand, _literal, _object, _read_exact, _write
+from .pdf_protocol import OCR_DIAGNOSTICS, PdfCommand, _literal, _object, _read_exact, _write
 
 
 def read_control(stream, maximum):
@@ -69,11 +69,11 @@ def _json(value):
 
 
 def text_result(count, command, output_bytes, get_text):
-    find = command.kind == "find"
-    first, last = (1, count) if find else (command.first, command.last)
+    find = command.kind in ("find", "ocr_find")
+    first, last = (1, count) if command.kind == "find" else (command.first, command.last)
     if last > count:
         raise ValueError("PDF page outside document")
-    result = (dict(pageCount=count, coveredThrough=0, matches=[], unread=[], noText=[])
+    result = (dict(pageCount=count, coveredThrough=first - 1, matches=[], unread=[], noText=[])
               if find else dict(pageCount=count, pages=[], unread=[]))
     remaining = output_bytes - len(_json(result)) - (len(str(count)) if find else 0)
     needle = _literal(command.phrase) if find else None
@@ -142,6 +142,53 @@ def _render(engine, document, number, output_bytes, pixels):
                 rgb=b64encode(rgb).decode("ascii"))
 
 
+def _ocr_text(engine, document, recognizer, number, pixels):
+    # 150 DPI is the measured pilot configuration; never silently downsample.
+    dpi = 150
+    with closing(document[number - 1]) as page:
+        w, h = page.get_size()
+        if not (isfinite(w) and isfinite(h) and w > 0 and h > 0 and w <= pixels and h <= pixels):
+            return None
+        width, height = max(1, int(w * dpi / 72)), max(1, int(h * dpi / 72))
+        if width * height > pixels:
+            return None
+        api = engine.raw
+        with closing(engine.PdfBitmap.new_native(width, height, api.FPDFBitmap_Gray)) as bitmap:
+            bitmap.fill_rect((255, 255, 255, 255), 0, 0, width, height)
+            api.FPDF_RenderPageBitmap(bitmap, page, 0, 0, width, height, 0, 0)
+            image = bytes(bitmap.buffer)
+            recognizer.SetImageBytes(image, width, height, 1, bitmap.stride)
+        try:
+            recognizer.SetSourceResolution(dpi)
+            return " ".join(recognizer.GetUTF8Text().split())
+        finally:
+            recognizer.Clear()
+
+
+def _ocr_search(engine, document, command, output_bytes, pixels):
+    from os import environ
+    from pathlib import Path
+
+    environ["OMP_THREAD_LIMIT"] = "1"
+    import tesserocr
+
+    model = Path(__file__).resolve().parents[1] / "ocr-tessdata"
+    with tesserocr.PyTessBaseAPI(path=str(model), lang="tur",
+                                 oem=tesserocr.OEM.LSTM_ONLY, psm=tesserocr.PSM.AUTO) as recognizer:
+        # Tesseract cannot write to the detached stderr on some Windows 10 hosts.
+        # This fixed job-private sink is never included in the result or saved.
+        if not recognizer.SetVariable("debug_file", OCR_DIAGNOSTICS):
+            raise OSError("OCR diagnostics unavailable")
+
+        def page(number):
+            try:
+                return _ocr_text(engine, document, recognizer, number, pixels)
+            except engine.PdfiumError:
+                return None
+
+        return text_result(len(document), command, output_bytes, page)
+
+
 def native_response(stream, target, input_bytes, output_bytes, pixels):
     import pypdfium2 as engine
 
@@ -152,6 +199,8 @@ def native_response(stream, target, input_bytes, output_bytes, pixels):
             raise ValueError("unavailable PDF page")
         if command.kind == "render":
             result = _render(engine, document, command.first, output_bytes, pixels)
+        elif command.kind == "ocr_find":
+            result = _ocr_search(engine, document, command, output_bytes, pixels)
         else:
             result = text_result(count, command, output_bytes,
                                  lambda number: _page_text(engine, document, number, output_bytes))

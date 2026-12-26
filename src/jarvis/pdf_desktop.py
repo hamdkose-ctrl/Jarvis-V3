@@ -12,6 +12,7 @@ from .pdf_folder import search_pdf_folder
 from .pdf_input import PdfInput, open_pdf_input
 from .pdf_protocol import PdfCommand
 from .pdf_runtime import PdfRuntimeUnavailable, RUNTIME_DIR, budget_for, run_pdf, verified_executable
+from .pdf_sandbox import PdfJobTimeout
 from .request import ContextReference, Request, RequestSource
 from .runtime import EffectState, ResultStatus, RuntimeProblem, WorkerResult
 
@@ -89,8 +90,14 @@ class PdfDesktopWorker:
         try:
             budget = budget_for(await self._capacity())
             presentation = await asyncio.to_thread(self._execute, budget)
+        except PdfJobTimeout:
+            if item.command is not None and item.command.kind == "ocr_find":
+                self.problem = "OCR tamamlanamadı. Daha kısa bir fiziksel sayfa aralığı dene."
+            return failed
         except PdfRuntimeUnavailable:
-            self.problem = "Korumalı PDF okuyucu veya yeterli bellek hazır değil."
+            self.problem = ("Korumalı OCR paketi veya yeterli bellek hazır değil."
+                            if item.command is not None and item.command.kind == "ocr_find"
+                            else "Korumalı PDF okuyucu veya yeterli bellek hazır değil.")
             return failed
         except (OSError, ValueError):
             return failed

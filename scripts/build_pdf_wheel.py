@@ -52,10 +52,13 @@ def _snapshot(stage):
     return source, head
 
 
-def build_wheel(pdfium, embedded_python, wheelhouse, output):
+def build_wheel(pdfium, embedded_python, wheelhouse, output, *, ocr_wheel=None, ocr_model=None):
     if (name != "nt" or machine().upper() not in {"AMD64", "X86_64"} or sys.maxsize <= 2**32
             or sys.version_info[:2] != (3, 14) or sys.implementation.name != "cpython"):
         raise ValueError("build requires Windows x64 CPython 3.14")
+    if (ocr_wheel is None) != (ocr_model is None):
+        raise ValueError("use --ocr-wheel and --ocr-model together")
+    ocr = () if ocr_wheel is None else (str(ocr_wheel), str(ocr_model))
     pip = (sys.executable, "-I", "-B", "-m", "pip", "--isolated", "--disable-pip-version-check", "--no-cache-dir")
     offline = ("--no-index", "--only-binary=:all:", "--find-links", str(wheelhouse))
     with TemporaryDirectory(prefix=".jarvis-wheel-", dir=output) as directory:
@@ -63,7 +66,7 @@ def build_wheel(pdfium, embedded_python, wheelhouse, output):
         source, head = _snapshot(stage)
         app = source / "src" / "jarvis"
         _run(sys.executable, "-I", "-B", str(source / "scripts" / "build_pdf_runtime.py"),
-             str(pdfium), str(embedded_python), str(app))
+             str(pdfium), str(embedded_python), str(app), *ocr)
         tools, wheels = stage / "tools", stage / "wheels"
         _run(*pip, "install", *offline, "--no-compile", "--target", str(tools), "wheel==0.48.0", "packaging==26.4")
         _run(*pip, "wheel", *offline, "--no-deps", "--wheel-dir", str(wheels), str(source))
@@ -82,12 +85,17 @@ def main():
     parser = ArgumentParser(description=__doc__)
     for name in ("pdfium_wheel", "python_embed_zip", "wheelhouse", "output_directory"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--ocr-wheel", type=Path)
+    parser.add_argument("--ocr-model", type=Path)
     args = parser.parse_args()
     try:
-        paths = [p.resolve(strict=True) for p in vars(args).values()]
+        paths = [p.resolve(strict=True) for p in (args.pdfium_wheel, args.python_embed_zip,
+                                                  args.wheelhouse, args.output_directory)]
         if not all(p.is_dir() for p in paths[2:]):
             raise ValueError("wheelhouse and output must be existing directories")
-        head, target, digest = build_wheel(*paths)
+        head, target, digest = build_wheel(*paths,
+            ocr_wheel=args.ocr_wheel.resolve(strict=True) if args.ocr_wheel else None,
+            ocr_model=args.ocr_model.resolve(strict=True) if args.ocr_model else None)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         raise SystemExit(str(error)) from error
     print(f"Source: {head}\nWheel: {target.name}\nSHA-256: {digest}")

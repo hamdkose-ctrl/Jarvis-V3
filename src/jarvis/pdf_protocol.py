@@ -6,6 +6,8 @@ from json import loads, dumps
 from struct import pack, unpack
 from unicodedata import normalize
 
+OCR_DIAGNOSTICS = "ocr-diagnostics.tmp"
+
 
 @dataclass(frozen=True, slots=True)
 class PdfCommand:
@@ -15,10 +17,14 @@ class PdfCommand:
     phrase: str | None = field(default=None, repr=False)
 
     def __post_init__(self):
-        if self.kind == "find":
-            if (self.first is not None or self.last is not None or type(self.phrase) is not str
-                    or not self.phrase.strip() or not self.phrase.isprintable()):
+        if self.kind in ("find", "ocr_find"):
+            if type(self.phrase) is not str or not self.phrase.strip() or not self.phrase.isprintable():
                 raise ValueError("enter a literal search phrase")
+            if self.kind == "find" and (self.first is not None or self.last is not None):
+                raise ValueError("text search uses the whole PDF")
+            if self.kind == "ocr_find" and (type(self.first) is not int or type(self.last) is not int
+                                             or not 1 <= self.first <= self.last):
+                raise ValueError("enter a valid OCR page range")
         elif self.kind in ("read", "render"):
             if (self.phrase is not None or type(self.first) is not int or type(self.last) is not int
                     or not 1 <= self.first <= self.last
@@ -120,14 +126,15 @@ def _literal(value):
 
 
 def _text(value, command, count):
-    if command.kind == "find":
+    if command.kind in ("find", "ocr_find"):
         _complete_keys(value, "matches", "unread", "noText", "coveredThrough")
+        first, last = (1, count) if command.kind == "find" else (command.first, command.last)
         covered = value["coveredThrough"]
-        if type(covered) is not int or not 0 <= covered <= count:
+        if type(covered) is not int or not first - 1 <= covered <= last <= count:
             raise ValueError("invalid PDF search coverage")
-        matches, found = _pages(value["matches"], 1, covered, text=True)
-        unread, missed = _pages(value["unread"], 1, covered)
-        no_text, empty = _pages(value["noText"], 1, covered)
+        matches, found = _pages(value["matches"], first, covered, text=True)
+        unread, missed = _pages(value["unread"], first, covered)
+        no_text, empty = _pages(value["noText"], first, covered)
         needle = _literal(command.phrase)
         if (found & (missed | empty) or missed & empty
                 or any(needle not in _literal(text) for _, text in matches)):

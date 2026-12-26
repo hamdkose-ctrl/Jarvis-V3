@@ -14,6 +14,7 @@ class PdfPanel:
 
         self._submit, self._source, self._pending, self._image = submit, None, None, None
         self._rows = self._folder_matches = ()
+        self._ocr_rows = False
         self.window = ttk.Frame(root)
         self._return_to_chat = return_to_chat
         self.window.columnconfigure(0, weight=1)
@@ -41,6 +42,8 @@ class PdfPanel:
         ttk.Button(fields, text="İfadeyi ara", command=self.find).pack(side="left", padx=3)
 
         ttk.Button(fields, text="Klas\u00f6rde ara", command=self.find_folder).pack(side="left", padx=3)
+
+        ttk.Button(fields, text="Seçili sayfalarda OCR ara", command=self.find_ocr).pack(side="left", padx=3)
 
         results = ttk.Frame(self.window, padding=8)
         results.grid(row=2, column=0, sticky="ew")
@@ -131,6 +134,14 @@ class PdfPanel:
         else:
             self._operate(command)
 
+    def find_ocr(self):
+        try:
+            command = PdfCommand("ocr_find", int(self.first.get()), int(self.last.get()), self.phrase.get())
+        except ValueError:
+            self.status.configure(text="OCR için fiziksel sayfa aralığını ve aranacak ifadeyi gir.")
+        else:
+            self._operate(command)
+
     def find_folder(self):
         from tkinter import filedialog
         if self._pending is not None:
@@ -161,10 +172,12 @@ class PdfPanel:
             self._hide_preview()
         elif indices:
             number, text = self._rows[indices[0]]
+            method = "OCR" if self._ocr_rows else "Metin"
             if self._preview_frame.winfo_ismapped():
                 self._hide_preview()
-                self.status.configure(text=f"Metin: fiziksel sayfa {number}")
-            self._set_text(f"Fiziksel sayfa {number}\n\n{text}" if text else
+                self.status.configure(text=f"{method}: fiziksel sayfa {number}")
+            label = f"OCR · Fiziksel sayfa {number}" if self._ocr_rows else f"Fiziksel sayfa {number}"
+            self._set_text(f"{label}\n\n{text}" if text else
                            f"Fiziksel sayfa {number}: çıkarılabilir metin yok.")
 
     def _set_text(self, value):
@@ -176,6 +189,7 @@ class PdfPanel:
     def clear_output(self):
         self.pages.delete(0, "end")
         self._rows = self._folder_matches = ()
+        self._ocr_rows = False
         self._set_text("")
         self._hide_preview()
 
@@ -234,24 +248,34 @@ class PdfPanel:
             self.status.configure(text=f"Kaynak: fiziksel sayfa {value.page}/{value.page_count}"
                                        + (f" | {source.path.name}" if self._folder_matches else ""))
         else:
-            self.clear_output()
-            self._rows = value.pages or value.matches
-            for number, _ in self._rows:
-                self.pages.insert("end", f"Fiziksel sayfa {number}")
-            is_range = self._command is not None and self._command.kind == "read"
-            if is_range:
-                status = f"{len(value.pages)} sayfa okundu."
-            elif value.matches:
-                status = f"{len(value.matches)} eşleşen sayfa."
-            else:
-                status = "Okunabilen metinde eşleşme yok."
-            if value.unread:
-                status += f" Okunamayan: {len(value.unread)} sayfa."
-            if value.no_text:
-                status += f" Metinsiz: {len(value.no_text)} sayfa."
-            if not is_range and value.covered_through < value.page_count:
-                status += f" Tarama {value.covered_through}/{value.page_count} sayfada kaldı."
-            self.status.configure(text=status)
-            if self._rows:
-                self.pages.selection_set(0)
-                self.show_text()
+            self._complete_text(value)
+
+    def _complete_text(self, value):
+        self.clear_output()
+        self._rows = value.pages or value.matches
+        kind = self._command.kind if self._command is not None else None
+        ocr = self._ocr_rows = kind == "ocr_find"
+        for number, _ in self._rows:
+            self.pages.insert("end", f"Fiziksel sayfa {number}")
+        if ocr:
+            count = max(0, value.covered_through - self._command.first + 1)
+            total = self._command.last - self._command.first + 1
+            seen = (f"{len(value.matches)} eşleşen sayfa." if value.matches
+                    else "Taranan sayfalarda eşleşme görülmedi.")
+            status = f"OCR: {count}/{total} seçili sayfa değerlendirildi. {seen}"
+        elif kind == "read":
+            status = f"{len(value.pages)} sayfa okundu."
+        elif value.matches:
+            status = f"{len(value.matches)} eşleşen sayfa."
+        else:
+            status = "Okunabilen metinde eşleşme yok."
+        if value.unread:
+            status += f" Okunamayan: {len(value.unread)} sayfa."
+        if value.no_text:
+            status += f" Metinsiz: {len(value.no_text)} sayfa."
+        if not ocr and kind != "read" and value.covered_through < value.page_count:
+            status += f" Tarama {value.covered_through}/{value.page_count} sayfada kaldı."
+        self.status.configure(text=status)
+        if self._rows:
+            self.pages.selection_set(0)
+            self.show_text()
