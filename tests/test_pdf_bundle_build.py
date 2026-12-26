@@ -48,17 +48,21 @@ class OfflinePdfWheelTests(unittest.TestCase):
             runtime = root / "pdf-native-runtime"
             runtime.mkdir()
             (runtime / "payload.bin").write_bytes(b"verified bytes")
+            (runtime / "vendor.dist-info").mkdir()
+            (runtime / "vendor.dist-info" / "WHEEL").write_bytes(b"vendor metadata")
             wheel = root / "jarvis_v3-0.1.0-py3-none-win_amd64.whl"
             metadata = "jarvis_v3-0.1.0.dist-info/WHEEL"
             entry = "jarvis/pdf-native-runtime/payload.bin"
             with ZipFile(wheel, "w") as archive:
                 archive.writestr(metadata, "Wheel-Version: 1.0\nTag: py3-none-win_amd64\n")
                 archive.writestr(entry, b"verified bytes")
+                archive.writestr("jarvis/pdf-native-runtime/vendor.dist-info/WHEEL", b"vendor metadata")
             self.assertEqual(verify(wheel, runtime), sha256(wheel.read_bytes()).hexdigest())
 
             for contents in ({}, {entry: b"changed"}, {entry: b"verified bytes", entry + ".extra": b"extra"}):
                 with self.subTest(contents=contents), ZipFile(wheel, "w") as archive:
                     archive.writestr(metadata, "Wheel-Version: 1.0\nTag: py3-none-win_amd64\n")
+                    archive.writestr("jarvis/pdf-native-runtime/vendor.dist-info/WHEEL", b"vendor metadata")
                     for name, data in contents.items():
                         archive.writestr(name, data)
                 with self.assertRaisesRegex(ValueError, "runtime"):

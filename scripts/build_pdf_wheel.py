@@ -20,7 +20,7 @@ def verify_wheel(wheel, runtime):
         raise ValueError("expected a Windows x64 wheel")
     with ZipFile(wheel) as archive:
         names = archive.namelist()
-        metadata = [entry for entry in names if entry.endswith(".dist-info/WHEEL")]
+        metadata = [entry for entry in names if entry.count("/") == 1 and entry.endswith(".dist-info/WHEEL")]
         if len(metadata) != 1 or f"Tag: {TAG}" not in archive.read(metadata[0]).decode().splitlines():
             raise ValueError("expected Windows x64 wheel metadata")
         expected = {prefix + path.relative_to(runtime).as_posix(): path
