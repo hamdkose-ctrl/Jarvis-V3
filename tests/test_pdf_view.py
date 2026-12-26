@@ -79,3 +79,32 @@ class PdfViewTests(unittest.TestCase):
             panel.render_source()
         self.assertEqual(start.call_args.args[0:2], (str(source.path), source))
         self.assertEqual(start.call_args.args[2].first, 7)
+
+    def test_ocr_uses_selected_range_and_opens_same_bound_source(self):
+        from unittest.mock import patch
+        from jarvis.pdf_input import PdfInput
+        from jarvis.pdf_protocol import PdfCommand, PdfText
+
+        self.assertTrue(self.session._open_pdf())
+        panel = self.session._pdf_panel
+        source = panel._source = PdfInput(Path("C:/local/scan.pdf"), "identity", "digest")
+        for entry, number in ((panel.first, "8"), (panel.last, "9")):
+            entry.delete(0, "end")
+            entry.insert(0, number)
+        panel.phrase.insert(0, "örnek")
+        with patch.object(panel, "_start", return_value=True) as start:
+            panel.find_ocr()
+        command = PdfCommand("ocr_find", 8, 9, "örnek")
+        start.assert_called_once_with(str(source.path), source, command)
+        stop = panel._pending = Event()
+        panel._command = command
+        panel.complete(stop, (source, PdfText(99, 9, matches=((9, "örnek"),), unread=(8,))), None)
+        self.assertIn("2/2 seçili", panel.status.cget("text"))
+        self.assertIn("Okunamayan: 1", panel.status.cget("text"))
+        self.assertIn("OCR", panel.text.get("1.0", "end"))
+        with patch.object(panel, "_start") as start:
+            panel.render_source()
+        start.assert_called_once_with(str(source.path), source, PdfCommand("render", 9, 9))
+        stop = panel._pending = Event()
+        panel.complete(stop, (source, PdfText(99, 9)), None)
+        self.assertIn("Taranan sayfalarda eşleşme görülmedi", panel.status.cget("text"))

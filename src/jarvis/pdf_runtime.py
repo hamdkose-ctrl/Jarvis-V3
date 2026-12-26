@@ -18,6 +18,8 @@ RUNTIME_DIR = "pdf-native-runtime"
 RUNTIME_FILES = frozenset(("python.exe", "python314.dll", "python314.zip", "python314._pth",
     "pypdfium2_raw/pdfium.dll", "jarvis/pdf_native_worker.py", "jarvis/pdf_protocol.py"))
 _MIB = 1 << 20
+_NATIVE_RESERVE = 448 * _MIB
+_OCR_MODEL = "ocr-tessdata/tur.traineddata"
 
 
 class PdfRuntimeUnavailable(OSError):
@@ -32,12 +34,16 @@ class PdfBudget:
     seconds: int
     memory_bytes: int
 
+    @property
+    def ocr_pixels(self):
+        return max(0, (self.memory_bytes - _NATIVE_RESERVE) // 32)
+
 
 def budget_for(ram_bytes):
     """Reserve half the live available RAM and leave room for native PDF objects."""
     # Keep the measured pilot admission floor until native-worker measurements replace it.
     memory = ram_bytes // 2 if type(ram_bytes) is int else 0
-    remaining = memory - 448 * _MIB
+    remaining = memory - _NATIVE_RESERVE
     if remaining < _MIB:
         raise PdfRuntimeUnavailable("PDF worker capacity unavailable")
     return PdfBudget(min(remaining // 8, (1 << 31) - 1), min(remaining // 8, 8 * _MIB),
@@ -101,6 +107,11 @@ def run_pdf(directory, path, command, *, expected, budget, stop, expected_identi
     _job_seconds(budget.seconds, deadline)
     root = verified_executable(directory).parent
     manifest = _digest(root / "hashes.json")
+    pixels = budget.pixels
+    if command.kind == "ocr_find":
+        if not (root / _OCR_MODEL).is_file() or not budget.ocr_pixels:
+            raise PdfRuntimeUnavailable("protected OCR bundle or capacity unavailable")
+        pixels = budget.ocr_pixels
     with open_pdf_input(path, expected=expected, expected_identity=expected_identity,
                         max_bytes=budget.input_bytes) as (source, stream):
         def stage(runtime):
@@ -119,7 +130,7 @@ def run_pdf(directory, path, command, *, expected, budget, stop, expected_identi
         try:
             with private_job(stage, request) as (runtime, job, output, profile):
                 arguments = ("-I", "-B", "-m", "jarvis.pdf_native_worker",
-                             str(budget.input_bytes), str(budget.output_bytes), str(budget.pixels))
+                             str(budget.input_bytes), str(budget.output_bytes), str(pixels))
                 status = run_pdf_job(runtime / "python.exe", arguments, cwd=job,
                                      memory_bytes=budget.memory_bytes,
                                      timeout_seconds=_job_seconds(budget.seconds, deadline),
