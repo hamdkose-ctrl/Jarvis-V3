@@ -133,3 +133,35 @@ class PdfViewTests(unittest.TestCase):
         self.assertIn("İlk eşleşme", panel.status.cget("text"))
         panel.show_text()
         self.assertEqual(panel.preview.find_withtag("pdf-match"), ())
+
+    def test_clause_navigation_reuses_the_bound_source_without_another_search(self):
+        from unittest.mock import patch
+        from jarvis.pdf_protocol import PdfCommand
+
+        self.assertTrue(self.session._open_pdf())
+        panel = self.session._pdf_panel
+        source = SimpleNamespace(path=Path("test.pdf"))
+        stop = panel._pending = Event()
+        panel._command = PdfCommand("render", 24, 24, "1600 m")
+        panel.complete(stop, (source, PdfPreview(198, 24, 10, 10, bytes(300),
+                                                ((1, 1, 4, 4),), (35, 23, 24), 820)), None)
+        self.assertIn("Madde 35", panel.status.cget("text"))
+        self.assertIn("23–24", panel.status.cget("text"))
+        with patch.object(panel, "_start", return_value=True) as start:
+            panel.clause_page(-1)
+            start.assert_called_once_with(str(source.path), source, PdfCommand("render", 23, 23))
+        stop = panel._pending = Event()
+        panel._command = start.call_args.args[2]
+        self.root.update()
+        panel.complete(stop, (source, PdfPreview(198, 23, 900, 1500, bytes(900 * 1500 * 3))), None)
+        self.root.update()
+        self.assertGreater(panel.preview.yview()[0], 0.50)
+        self.assertIn("Madde 35", panel.status.cget("text"))
+        self.assertEqual(panel.preview.find_withtag("pdf-match"), ())
+        with patch.object(panel, "_start", return_value=True) as start:
+            panel.clause_page(-1)
+            start.assert_not_called()
+        panel.clear_output()
+        with patch.object(panel, "_start") as start:
+            panel.clause_page(1)
+            start.assert_not_called()

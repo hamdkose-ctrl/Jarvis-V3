@@ -97,3 +97,32 @@ class PdfProtocolTests(unittest.TestCase):
             self.protocol.read_response(response(**fields, marks=[[0, 0, 1, 2]]),
                                         self.protocol.PdfCommand("render", 2, 2),
                                         max_result_bytes=500, max_pixels=4)
+
+    def test_clause_preview_is_bound_to_a_mark_and_neighboring_physical_pages(self):
+        command = self.protocol.PdfCommand("render", 24, 24, "1600 m")
+        fields = dict(pageCount=198, page=24, width=1, height=1, rgb="////")
+        def read(clause, marks):
+            return self.protocol.read_response(response(**fields, marks=marks, clause=clause), command,
+                                               max_result_bytes=500, max_pixels=4)
+        self.assertEqual(read([35, 23, 24], [[0, 0, 1, 1]]).clause, (35, 23, 24))
+        for clause, marks in (([35, 23, 24], []), ([35, 22, 24], [[0, 0, 1, 1]]),
+                              ([35, 25, 25], [[0, 0, 1, 1]])):
+            with self.subTest(clause=clause, marks=marks), self.assertRaises(ValueError):
+                read(clause, marks)
+
+    def test_clause_heading_scroll_is_bounded_and_cannot_be_orphaned(self):
+        command = self.protocol.PdfCommand("render", 24, 24, "1600 m")
+
+        def read(anchor, clause=True):
+            fields = dict(pageCount=198, page=24, width=1, height=1, rgb="////",
+                          marks=[[0, 0, 1, 1]], heading_y=anchor)
+            if clause:
+                fields["clause"] = [35, 23, 24]
+            return self.protocol.read_response(response(**fields), command,
+                                               max_result_bytes=500, max_pixels=4)
+        self.assertEqual(read(820).heading_y, 820)
+        for anchor in (True, -1, 1000):
+            with self.subTest(anchor=anchor), self.assertRaises(ValueError):
+                read(anchor)
+        with self.assertRaises(ValueError):
+            read(820, clause=False)

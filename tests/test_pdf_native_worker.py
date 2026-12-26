@@ -88,3 +88,57 @@ class PdfNativeWorkerTests(unittest.TestCase):
         self.assertEqual(_source_marks(engine, source, "kir", 10, 10, 512, 128), [])
         raw.FPDFText_GetCharIndexFromTextIndex = lambda text, index: index - 4
         self.assertEqual(_source_marks(engine, source, "kır", 10, 10, 512, 128), [])
+
+    def test_numbered_clause_crosses_page_only_with_observed_consecutive_boundaries(self):
+        from jarvis.pdf_native_worker import _numbered_clause
+
+        pages = [(23, "Madde 35 – Geçki koşulları\nÖn şartlar."),
+                 (24, "1600 m normal sınır. İstisnada 1,5 kat.\nMadde 36 – Sonraki konu.")]
+        self.assertEqual(_numbered_clause(pages, 24, "1600 m"), (35, 23, 24))
+        for sample, query in (
+            (pages[1:], "1600 m"),
+            ([(23, pages[0][1]), (24, pages[1][1].replace("36", "37"))], "1600 m"),
+            ([(23, pages[0][1]), (24, pages[1][1] + " 1600 m")], "1600 m"),
+            (pages, "eksik"),
+        ):
+            with self.subTest(sample=sample, query=query):
+                self.assertIsNone(_numbered_clause(sample, 24, query))
+
+    def test_heading_mark_ignores_inline_reference_and_refuses_repeated_heading(self):
+        from types import SimpleNamespace
+        from jarvis.pdf_native_worker import _source_marks
+
+        class Text:
+            source = "Bkz. Madde 35.\r\n  Madde 35 – Koşullar"
+
+            def close(self):
+                pass
+
+            def count_chars(self):
+                return len(self.source)
+
+            def get_text_range(self, start, length, **kwargs):
+                return self.source[start:start + length]
+
+            def count_rects(self, start, length):
+                if start != self.source.rindex("Madde 35") or length != len("Madde 35"):
+                    raise AssertionError("inline reference chosen instead of heading")
+                return 1
+
+            def get_rect(self, index):
+                return 10, 15, 45, 25
+
+        def to_device(page, left, top, width, height, turn, x, y, out_x, out_y):
+            out_x._obj.value = int(x)
+            out_y._obj.value = height - int(y)
+            return True
+
+        text = Text()
+        source = SimpleNamespace(get_textpage=lambda: text)
+        raw = SimpleNamespace(FPDFText_GetCharIndexFromTextIndex=lambda t, n: n,
+                              FPDF_PageToDevice=to_device)
+        engine = SimpleNamespace(raw=raw)
+        self.assertEqual(_source_marks(engine, source, None, 100, 100, 1000, 200, heading=35),
+                         [(10, 75, 45, 85)])
+        text.source += "\r\nMadde 35 – İkinci başlık"
+        self.assertEqual(_source_marks(engine, source, None, 100, 100, 1000, 200, heading=35), [])

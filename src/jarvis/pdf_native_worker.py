@@ -6,9 +6,10 @@ from ctypes import byref, c_int
 from io import RawIOBase
 from json import dumps, loads
 from math import isfinite, sqrt
+from re import compile as re_compile, IGNORECASE, MULTILINE
 from struct import pack, unpack
 
-from .pdf_protocol import OCR_DIAGNOSTICS, PdfCommand, _literal, _object, _read_exact, _write
+from .pdf_protocol import OCR_DIAGNOSTICS, PDF_HEADING_SCALE, PdfCommand, _literal, _object, _read_exact, _write
 
 
 def read_control(stream, maximum):
@@ -116,20 +117,63 @@ def _page_text(engine, document, number, maximum):
         return None
 
 
-def _source_marks(engine, page, phrase, width, height, text_budget, mark_budget):
+# Only document structure is parsed here, never the user's intent.
+_CLAUSE_HEADING = re_compile(
+    r"^[^\S\r\n]*(Madde[^\S\r\n]+([0-9]{1,9}))(?=[^\S\r\n]*[-–—\uf02d][^\S\r\n]*\S)",
+    IGNORECASE | MULTILINE,
+)
+
+
+def _numbered_clause(pages, number, phrase):
+    """Find a locally bounded numbered article; the output is source pages, not a text excerpt."""
+    lines = [(n, line.strip()) for n, text in pages for line in text.splitlines()
+             if line.strip() and line.strip() != str(n)]
+    needle = _literal(phrase)
+    hits = [i for i, (n, line) in enumerate(lines) if n == number and needle in _literal(line)]
+    if len(hits) != 1 or _literal(lines[hits[0]][1]).count(needle) != 1:
+        return None
+    starts = [(i, int(match[2])) for i, (_, line) in enumerate(lines)
+              if (match := _CLAUSE_HEADING.match(line))]
+    for (start, article), (end, following) in zip(starts, starts[1:]):
+        if (0 < article and following == article + 1 and start <= hits[0] < end
+                and sum(n == article for _, n in starts) == 1
+                and sum(n == following for _, n in starts) == 1):
+            return article, lines[start][0], lines[end - 1][0]
+    return None
+
+
+def _clause_at(engine, document, number, phrase, budget):
+    pages = []
+    for n in range(max(1, number - 1), min(len(document), number + 1) + 1):
+        value = _page_text(engine, document, n, budget)
+        if not value:
+            return None
+        budget -= len(value.encode("utf-16-le"))
+        pages.append((n, value))
+    return _numbered_clause(pages, number, phrase)
+
+
+def _source_marks(engine, page, phrase, width, height, text_budget, mark_budget, *, heading=None):
     api = engine.raw
     with closing(page.get_textpage()) as text:
         count = text.count_chars()
         if count < 1 or 2 * (count + 1) > text_budget:
             return []
         source = text.get_text_range(0, count, errors="replace")
-        needle = _literal(phrase)
-        offset = _literal(source).find(needle)
-        end = offset + len(needle)
-        # Decline a mark if the normalized span cannot be mapped back exactly.
-        if (offset < 0 or len(_literal(source[:offset])) != offset
-                or _literal(source[offset:end]) != needle):
-            return []
+        if heading is not None:
+            spans = [m.span(1) for m in _CLAUSE_HEADING.finditer(source) if int(m[2]) == heading]
+            if len(spans) != 1:
+                return []
+            offset, end = spans[0]
+            needle = _literal(source[offset:end])
+        else:
+            needle = _literal(phrase)
+            offset = _literal(source).find(needle)
+            end = offset + len(needle)
+            # Decline a mark if normalized offsets cannot be mapped back exactly.
+            if (offset < 0 or len(_literal(source[:offset])) != offset
+                    or _literal(source[offset:end]) != needle):
+                return []
         start = len(source[:offset].encode("utf-16-le")) // 2
         tail = start + len(source[offset:end].encode("utf-16-le")) // 2 - 1
         first = api.FPDFText_GetCharIndexFromTextIndex(text, start)
@@ -157,6 +201,17 @@ def _source_marks(engine, page, phrase, width, height, text_budget, mark_budget)
                 return []
             marks.append(box)
         return list(dict.fromkeys(marks))
+
+
+def _heading_position(engine, document, clause, budget):
+    article, first, _ = clause
+    try:
+        with closing(document[first - 1]) as page:
+            boxes = _source_marks(engine, page, None, PDF_HEADING_SCALE, PDF_HEADING_SCALE,
+                                  budget, budget, heading=article)
+    except engine.PdfiumError:
+        return None
+    return boxes[0][1] if boxes else None
 
 
 def _render(engine, document, number, output_bytes, pixels, phrase):
@@ -193,6 +248,15 @@ def _render(engine, document, number, output_bytes, pixels, phrase):
                 marks = []
             if len(_json(marks)) <= space:
                 result["marks"] = marks
+    if result.get("marks"):
+        clause = _clause_at(engine, document, number, phrase, output_bytes)
+        if clause is not None and len(_json(result["marks"])) + len(_json(clause)) + len(',"clause":') <= space:
+            result["clause"] = clause
+            if clause[1] < number:
+                anchor = _heading_position(engine, document, clause, output_bytes)
+                if (anchor is not None and len(_json(result)) + 4 * ((len(rgb) + 2) // 3)
+                        + len(',"heading_y":') + len(str(anchor)) <= output_bytes):
+                    result["heading_y"] = anchor
     result["rgb"] = b64encode(rgb).decode("ascii")
     return result
 
