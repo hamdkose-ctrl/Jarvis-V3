@@ -1,0 +1,162 @@
+"""Native PDFium adapter for the existing bounded PDF request and result frames."""
+
+from base64 import b64encode
+from contextlib import closing
+from io import RawIOBase
+from json import dumps, loads
+from math import isfinite, sqrt
+from struct import pack, unpack
+
+from .pdf_protocol import PdfCommand, _literal, _object, _read_exact, _write
+
+
+def read_control(stream, maximum):
+    length, = unpack("<I", _read_exact(stream, 4))
+    if not 1 <= length <= 16384:
+        raise ValueError("invalid PDF control length")
+    fields = loads(_read_exact(stream, length), object_pairs_hook=_object)
+    if type(fields) is not dict or set(fields) != {"kind", "first", "last", "phrase", "sourceBytes"}:
+        raise ValueError("invalid PDF control")
+    size = fields.pop("sourceBytes")
+    if type(size) is not int or not 5 <= size <= maximum:
+        raise ValueError("invalid PDF source length")
+    offset = stream.tell()
+    if stream.seek(0, 2) != offset + size:
+        raise ValueError("PDF frame size mismatch")
+    stream.seek(offset)
+    if _read_exact(stream, 5) != b"%PDF-":
+        raise ValueError("invalid PDF header")
+    stream.seek(offset)
+    return PdfCommand(**fields), size
+
+
+class _PdfSlice(RawIOBase):
+    """Bound read-only PDFium source; the control header is never visible to it."""
+    def __init__(self, source, size):
+        self.source = source
+        self.offset = source.tell()
+        self.size = size
+        self.position = 0
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.position
+
+    def seek(self, offset, whence=0):
+        base = (0, self.position, self.size)
+        if whence not in (0, 1, 2) or not 0 <= base[whence] + offset <= self.size:
+            raise ValueError("PDF seek outside input")
+        self.position = base[whence] + offset
+        return self.position
+
+    def readinto(self, destination):
+        length = min(len(destination), self.size - self.position)
+        if not length:
+            return 0
+        self.source.seek(self.offset + self.position)
+        count = self.source.readinto(memoryview(destination)[:length])
+        self.position += count
+        return count
+
+
+def _json(value):
+    return dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def text_result(count, command, output_bytes, get_text):
+    find = command.kind == "find"
+    first, last = (1, count) if find else (command.first, command.last)
+    if last > count:
+        raise ValueError("PDF page outside document")
+    result = (dict(pageCount=count, coveredThrough=0, matches=[], unread=[], noText=[])
+              if find else dict(pageCount=count, pages=[], unread=[]))
+    remaining = output_bytes - len(_json(result)) - (len(str(count)) if find else 0)
+    needle = _literal(command.phrase) if find else None
+    for number in range(first, last + 1):
+        value = get_text(number)
+        key, row = "pages", [number, value]
+        if value is None:
+            key, row = "unread", number
+        elif find and not value:
+            key, row = "noText", number
+        elif find:
+            if needle not in _literal(value):
+                result["coveredThrough"] = number
+                continue
+            key = "matches"
+        cost = 1 + len(_json(row))
+        if not find and key == "pages" and cost > remaining:
+            key, row = "unread", number
+            cost = 1 + len(_json(row))
+        if cost > remaining:
+            if not find:
+                raise ValueError("PDF range exceeds result budget")
+            break
+        result[key].append(row)
+        remaining -= cost
+        if find:
+            result["coveredThrough"] = number
+    return result
+
+
+def _page_text(engine, document, number, maximum):
+    try:
+        with closing(document[number - 1]) as page, closing(page.get_textpage()) as text:
+            count = text.count_chars()
+            if not 0 <= count or 2 * (count + 1) > maximum:
+                return None
+            return text.get_text_range(0, count, errors="replace") if count else ""
+    except engine.PdfiumError:
+        return None
+
+
+def _render(engine, document, number, output_bytes, pixels):
+    api = engine.raw
+    limit = min(pixels, (output_bytes - 128) // 4)
+    if limit < 1:
+        raise ValueError("PDF preview budget unavailable")
+    with closing(document[number - 1]) as page:
+        w, h = page.get_size()
+        if not (isfinite(w) and isfinite(h) and w > 0 and h > 0):
+            raise ValueError("invalid PDF page dimensions")
+        scale = min(1, sqrt(limit) / sqrt(w) / sqrt(h), limit / w, limit / h)
+        width, height = max(1, int(w * scale)), max(1, int(h * scale))
+        if width * height > limit:
+            raise ValueError("PDF preview exceeds pixel budget")
+        with closing(engine.PdfBitmap.new_native(width, height, api.FPDFBitmap_BGR)) as bitmap:
+            bitmap.fill_rect((255, 255, 255, 255), 0, 0, width, height)
+            api.FPDF_RenderPageBitmap(bitmap, page, 0, 0, width, height, 0, 0)
+            rgb = bytearray(3 * width * height)
+            for y in range(height):
+                start = y * 3 * width
+                row = bytes(bitmap.buffer[y * bitmap.stride:y * bitmap.stride + 3 * width])
+                rgb[start:start + 3 * width:3] = row[2::3]
+                rgb[start + 1:start + 3 * width:3] = row[1::3]
+                rgb[start + 2:start + 3 * width:3] = row[0::3]
+    return dict(pageCount=len(document), page=number, width=width, height=height,
+                rgb=b64encode(rgb).decode("ascii"))
+
+
+def native_response(stream, target, input_bytes, output_bytes, pixels):
+    import pypdfium2 as engine
+
+    command, size = read_control(stream, input_bytes)
+    with closing(_PdfSlice(stream, size)) as source, closing(engine.PdfDocument(source)) as document:
+        count = len(document)
+        if count < 1 or (command.last is not None and command.last > count):
+            raise ValueError("unavailable PDF page")
+        if command.kind == "render":
+            result = _render(engine, document, command.first, output_bytes, pixels)
+        else:
+            result = text_result(count, command, output_bytes,
+                                 lambda number: _page_text(engine, document, number, output_bytes))
+    response = _json(result)
+    if not 0 < len(response) <= output_bytes:
+        raise ValueError("PDF result exceeds output budget")
+    _write(target, pack("<I", len(response)))
+    _write(target, response)
