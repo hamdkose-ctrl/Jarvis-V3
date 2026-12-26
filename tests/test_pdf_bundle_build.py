@@ -26,7 +26,7 @@ class PdfBundleBuildTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             root = Path(directory)
             app = root / "jarvis"
-            bundle = app / "pdf-webview-runtime"
+            bundle = app / "pdf-native-runtime"
             bundle.mkdir(parents=True)
             marker = bundle / "keep.txt"
             marker.write_bytes(b"existing installation")

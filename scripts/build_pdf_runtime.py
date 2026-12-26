@@ -1,104 +1,71 @@
-"""Build the existing PDF host offline for a fresh Windows x64 Jarvis staging tree."""
+"""Build the private Windows PDF runtime from pinned offline vendor packages."""
 
-from argparse import ArgumentParser
-from contextlib import closing
-from hashlib import sha256, sha512
-from io import BytesIO
+from hashlib import file_digest
 from json import dumps
-import os
-from pathlib import Path
-from subprocess import CalledProcessError, run
-from tarfile import open as open_tar
-from tempfile import TemporaryDirectory
+from pathlib import Path, PurePosixPath
+from shutil import rmtree
+from sys import argv
+from tempfile import mkdtemp
 from zipfile import ZipFile
 
 
-# EmbedPDF/PDFium 2.15.1 npm archive and Microsoft.Web.WebView2 1.0.3405.78 NuGet package.
-PDFIUM = "a831f88049064904f488cfb4ec7a66dcbcafa01ecf1056d6dd0ca4ebe2cf90460b2587c76a09073353b36250ead840ce849460bb291393374c393dffc36ef1e5"
-WEBVIEW2 = "2e2d520e5ebc91775ff93317df2471b718b3361ba8465850eb37003fc43e921d8a2de0e743c84f232825cef2b5626cbea600131091e4bb28d67a94fb22b9975f"
-SDK_DLLS = ("Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll")
+PYTHON = "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964"
+PDFIUM = "20b6c37a2e88c2f8a446f4c64fa782fb55851202026bff743583be7ea7be47dc"
+NAME = "pdf-native-runtime"
+PYTHON_FILES = frozenset(("python.exe", "python314.dll", "python3.dll", "vcruntime140.dll",
+                        "vcruntime140_1.dll", "python314.zip", "python314._pth", "LICENSE.txt",
+                        "_ctypes.pyd", "libffi-8.dll", "unicodedata.pyd", "_bz2.pyd",
+                        "_lzma.pyd", "_zstd.pyd", "select.pyd", "_socket.pyd", "_struct.pyd"))
+PDFIUM_PARTS = frozenset(("pypdfium2", "pypdfium2_raw", "pypdfium2_cfg", "pypdfium2-5.16.0.dist-info"))
 
 
-def verified_archive(path, expected, name):
-    with path.open("rb") as source:
-        data = source.read(16 << 20)
-        if source.read(1) or sha512(data).hexdigest() != expected:
-            raise ValueError(f"{name} archive hash mismatch")
-    return BytesIO(data)
+def _hash(path):
+    with path.open("rb") as stream:
+        return file_digest(stream, "sha256").hexdigest()
 
 
-def read_pdfium(data):
-    assets = {}
-    with open_tar(fileobj=data, mode="r:gz") as package:
-        for member, output in (
-            ("package/dist/index.browser.js", "index.browser.js"),
-            ("package/dist/pdfium.wasm", "pdfium.wasm"),
-            ("package/LICENSE", "EmbedPDF-LICENSE.txt"),
-            ("package/LICENSE.pdfium", "PDFium-LICENSE.txt"),
-        ):
-            info = package.getmember(member)
-            if not info.isfile():
-                raise ValueError(f"not a regular archive member: {member}")
-            with closing(package.extractfile(info)) as source:
-                assets[output] = source.read()
-    return assets
+def _copy_package(file, destination, wanted):
+    with ZipFile(file) as archive:
+        for name in archive.namelist():
+            path = PurePosixPath(name)
+            if name.endswith("/") or not wanted(path):
+                continue
+            if path.is_absolute() or any(p == ".." or ":" in p or "\\" in p for p in path.parts):
+                raise ValueError("invalid vendor package entry")
+            target = destination.joinpath(*path.parts)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(name) as source, target.open("xb") as stream:
+                while block := source.read(1 << 20):
+                    stream.write(block)
 
 
-def read_webview(data):
-    with ZipFile(data) as package:
-        assets = {name: package.read(f"lib/net462/{name}") for name in SDK_DLLS}
-        assets["WebView2Loader.dll"] = package.read("build/native/x64/WebView2Loader.dll")
-        assets.update({f"WebView2-{name}": package.read(name) for name in ("LICENSE.txt", "NOTICE.txt")})
-    return assets
-
-
-def compile_host(app, bundle):
-    compiler = Path(os.environ["SystemRoot"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
-    source = app / "PdfWebViewHost.cs"
-    bridge = app / "pdf_webview_bridge.js"
-    worker = app / "pdf_webview_worker.mjs"
-    executable = bundle / "PdfWebViewHost.exe"
-    run([str(compiler), "/nologo", "/target:exe", "/platform:x64", "/optimize+",
-         f"/out:{executable}", "/reference:System.Web.Extensions.dll",
-         *(f"/reference:{bundle / name}" for name in SDK_DLLS),
-         f"/resource:{bridge},jarvis.pdf.bridge", f"/resource:{worker},jarvis.pdf.worker",
-         str(source)], check=True)
-    return executable
-
-
-def build(pdfium, webview, app):
-    app = app.resolve(strict=True)
-    target = app / "pdf-webview-runtime"
+def build(pdfium, python, app):
+    target = app / NAME
     if target.exists() or target.is_symlink():
-        raise ValueError("runtime destination already exists; use a fresh staging tree")
-    assets = read_pdfium(verified_archive(pdfium, PDFIUM, "PDFium"))
-    assets.update(read_webview(verified_archive(webview, WEBVIEW2, "WebView2")))
-    if os.name != "nt":
-        raise ValueError("Windows x64 build host required")
-    with TemporaryDirectory(prefix=".build-pdf-", dir=app) as work:
-        bundle = Path(work) / target.name
-        bundle.mkdir()
-        for name, contents in assets.items():
-            (bundle / name).write_bytes(contents)
-        executable = compile_host(app, bundle)
-        runtime = (*(name for name in assets if not name.endswith(".txt")), executable.name)
-        hashes = {name: sha256((bundle / name).read_bytes()).hexdigest() for name in runtime}
-        (bundle / "hashes.json").write_text(dumps(hashes, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        bundle.rename(target)
-    return target
-
-
-def main():
-    parser = ArgumentParser(description=__doc__)
-    parser.add_argument("pdfium", type=Path, help="local EmbedPDF 2.15.1 .tgz")
-    parser.add_argument("webview", type=Path, help="local Microsoft WebView2 SDK 1.0.3405.78 .nupkg")
-    parser.add_argument("app", type=Path, help="fresh staging tree's src/jarvis directory")
-    args = parser.parse_args()
+        raise ValueError("runtime destination already exists")
+    for file, expected, name in ((pdfium, PDFIUM, "PDFium"), (python, PYTHON, "Python")):
+        if _hash(file) != expected:
+            raise ValueError(f"{name} archive hash mismatch")
+    stage = Path(mkdtemp(prefix=".jarvis-pdf-build-", dir=app))
     try:
-        print(build(args.pdfium, args.webview, args.app))
-    except (OSError, ValueError, CalledProcessError) as error:
-        parser.exit(1, f"{error}\n")
+        _copy_package(python, stage, lambda path: path.as_posix() in PYTHON_FILES)
+        _copy_package(pdfium, stage, lambda path: path.parts[0] in PDFIUM_PARTS)
+        guest = stage / "jarvis"
+        guest.mkdir()
+        for name in ("__init__.py", "pdf_native_worker.py", "pdf_protocol.py"):
+            (guest / name).write_bytes((app / name).read_bytes())
+        hashes = {p.relative_to(stage).as_posix(): _hash(p) for p in stage.rglob("*") if p.is_file()}
+        (stage / "hashes.json").write_text(dumps(hashes, sort_keys=True), encoding="utf-8")
+        stage.rename(target)
+    finally:
+        if stage.exists():
+            rmtree(stage)
 
 
 if __name__ == "__main__":
-    main()
+    if len(argv) != 4:
+        raise SystemExit("usage: build_pdf_runtime.py PDFIUM_WHEEL PYTHON_EMBED_ZIP APP_DIRECTORY")
+    try:
+        build(*(Path(value).absolute() for value in argv[1:3]), Path(argv[3]).resolve(strict=True))
+    except (OSError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc

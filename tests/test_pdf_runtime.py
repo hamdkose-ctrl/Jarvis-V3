@@ -20,11 +20,12 @@ class PdfRuntimeTests(unittest.TestCase):
                 self.runtime.verified_executable(path)
             files = {name: name.encode() for name in self.runtime.RUNTIME_FILES}
             for name, contents in files.items():
+                (path / name).parent.mkdir(parents=True, exist_ok=True)
                 (path / name).write_bytes(contents)
             (path / "hashes.json").write_text(dumps({
                 name: sha256(contents).hexdigest() for name, contents in files.items()}))
-            self.assertEqual(self.runtime.verified_executable(path), path / "PdfWebViewHost.exe")
-            (path / "WebView2Loader.dll").write_bytes(b"changed")
+            self.assertEqual(self.runtime.verified_executable(path), path / "python.exe")
+            (path / "pypdfium2_raw/pdfium.dll").write_bytes(b"changed")
             with self.assertRaises(self.runtime.PdfRuntimeUnavailable):
                 self.runtime.verified_executable(path)
 

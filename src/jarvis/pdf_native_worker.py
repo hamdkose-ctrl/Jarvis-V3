@@ -160,3 +160,25 @@ def native_response(stream, target, input_bytes, output_bytes, pixels):
         raise ValueError("PDF result exceeds output budget")
     _write(target, pack("<I", len(response)))
     _write(target, response)
+
+
+def main():
+    from pathlib import Path
+    from sys import argv
+
+    if len(argv) != 4:
+        return 2
+    try:
+        limits = tuple(int(x) for x in argv[1:])
+        if not all(limit >= 1 for limit in limits):
+            return 2
+        with Path("request.bin").open("rb") as source, Path("result.bin").open("wb") as output:
+            native_response(source, output, *limits)
+        return 0
+    except Exception:
+        # The guest never emits document content as diagnostic output.
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

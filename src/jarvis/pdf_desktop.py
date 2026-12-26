@@ -10,7 +10,7 @@ from .core import Instruction
 from .decision import ActionProposal, Argument
 from .pdf_input import PdfInput, open_pdf_input
 from .pdf_protocol import PdfCommand
-from .pdf_runtime import PdfRuntimeUnavailable, budget_for, run_pdf, verified_executable
+from .pdf_runtime import PdfRuntimeUnavailable, RUNTIME_DIR, budget_for, run_pdf, verified_executable
 from .request import ContextReference, Request, RequestSource
 from .runtime import EffectState, ResultStatus, RuntimeProblem, WorkerResult
 
@@ -53,7 +53,7 @@ class PdfDesktopWorker:
     def __init__(self, item, capacity):
         self._item = item
         self._capacity = capacity
-        self._bundle = Path(__file__).with_name("pdf-webview-runtime").absolute()
+        self._bundle = Path(__file__).with_name(RUNTIME_DIR).absolute()
         self._proposal = pdf_proposal(item)
         self._receipt = None
         self.presentation = None
