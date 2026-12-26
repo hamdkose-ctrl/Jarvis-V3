@@ -50,45 +50,41 @@ class PdfNativeWorkerTests(unittest.TestCase):
         self.assertEqual(result["coveredThrough"], 1)
         self.assertEqual(result["matches"], [[1, "a"]])
 
-    def test_real_pdf_marks_first_literal_only_in_render_coordinates(self):
-        try:
-            import pypdfium2
-        except ImportError:
-            self.skipTest("Packaged PDFium unavailable")
+    def test_source_mark_uses_verified_literal_span_and_clips_to_bitmap(self):
+        from types import SimpleNamespace
+        from jarvis.pdf_native_worker import _source_marks
 
-        from jarvis.pdf_native_worker import native_response
-        from jarvis.pdf_protocol import read_response
+        class TextPage:
+            source = "KAR KIR"
 
-        # One decoy and two matches on distinct lines in a real PDF.
-        drawing = b"BT /F1 18 Tf 20 150 Td (KIR) Tj 0 -45 Td (KAR) Tj 0 -45 Td (KIR) Tj ET"
-        parts = [
-            b"<< /Type /Catalog /Pages 2 0 R >>",
-            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources "
-            b"<< /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
-            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-            b"<< /Length %d >>\nstream\n" % len(drawing) + drawing + b"\nendstream",
-        ]
-        pdf, offsets = bytearray(b"%PDF-1.4\n"), []
-        for i, part in enumerate(parts, 1):
-            offsets.append(len(pdf))
-            pdf.extend(b"%d 0 obj\n" % i + part + b"\nendobj\n")
-        xref = len(pdf)
-        pdf.extend(b"xref\n0 6\n0000000000 65535 f \n")
-        pdf.extend(b"".join(b"%010d 00000 n \n" % number for number in offsets))
-        pdf.extend(b"trailer\n<< /Root 1 0 R /Size 6 >>\nstartxref\n%d\n%%%%EOF\n" % xref)
-        for phrase in ("kır", "kir", None):
-            with self.subTest(phrase=phrase):
-                request, reply = io.BytesIO(), io.BytesIO()
-                command = PdfCommand("render", 1, 1, phrase)
-                write_request(request, command, io.BytesIO(pdf), source_size=len(pdf), max_input_bytes=2000)
-                request.seek(0)
-                native_response(request, reply, 2000, 200000, 40000)
-                reply.seek(0)
-                preview = read_response(reply, command, max_result_bytes=200000, max_pixels=40000)
-                if phrase == "kır":
-                    self.assertEqual(len(preview.marks), 1)
-                    x0, y0, x1, y1 = preview.marks[0]
-                    self.assertTrue(18 <= x0 < x1 <= 55 and 30 <= y0 < y1 <= 55, preview.marks)
-                else:
-                    self.assertEqual(preview.marks, ())
+            def close(self):
+                return None
+
+            def count_chars(self):
+                return len(self.source)
+
+            def get_text_range(self, start, size, **_):
+                return self.source[start:start + size]
+
+            def count_rects(self, start, size):
+                if (start, size) != (4, 3):
+                    raise AssertionError(f"Wrong source span: {(start, size)}")
+                return 1
+
+            def get_rect(self, _):
+                return -2, 4, 12, 13
+
+        def to_device(page, left, top, width, height, turn, x, y, out_x, out_y):
+            self.assertEqual((page, left, top, width, height, turn), (source, 0, 0, 10, 10, 0))
+            out_x._obj.value = int(x)
+            out_y._obj.value = height - int(y)
+            return True
+
+        source = SimpleNamespace(get_textpage=TextPage)
+        raw = SimpleNamespace(FPDFText_GetCharIndexFromTextIndex=lambda text, index: index,
+                              FPDF_PageToDevice=to_device)
+        engine = SimpleNamespace(raw=raw)
+        self.assertEqual(_source_marks(engine, source, "kır", 10, 10, 512, 128), [(0, 0, 10, 6)])
+        self.assertEqual(_source_marks(engine, source, "kir", 10, 10, 512, 128), [])
+        raw.FPDFText_GetCharIndexFromTextIndex = lambda text, index: index - 4
+        self.assertEqual(_source_marks(engine, source, "kır", 10, 10, 512, 128), [])
