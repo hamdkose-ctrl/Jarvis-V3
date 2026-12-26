@@ -17,16 +17,17 @@ class PdfCommand:
     phrase: str | None = field(default=None, repr=False)
 
     def __post_init__(self):
-        if self.kind in ("find", "ocr_find"):
+        if self.kind in ("find", "ocr_find") or (self.kind == "render" and self.phrase is not None):
             if type(self.phrase) is not str or not self.phrase.strip() or not self.phrase.isprintable():
                 raise ValueError("enter a literal search phrase")
+        if self.kind in ("find", "ocr_find"):
             if self.kind == "find" and (self.first is not None or self.last is not None):
                 raise ValueError("text search uses the whole PDF")
             if self.kind == "ocr_find" and (type(self.first) is not int or type(self.last) is not int
                                              or not 1 <= self.first <= self.last):
                 raise ValueError("enter a valid OCR page range")
         elif self.kind in ("read", "render"):
-            if (self.phrase is not None or type(self.first) is not int or type(self.last) is not int
+            if ((self.kind == "read" and self.phrase is not None) or type(self.first) is not int or type(self.last) is not int
                     or not 1 <= self.first <= self.last
                     or (self.kind == "render" and self.first != self.last)):
                 raise ValueError("enter one physical PDF page or a valid range")
@@ -55,6 +56,7 @@ class PdfPreview:
     width: int
     height: int
     rgb: bytes = field(repr=False)
+    marks: tuple[tuple[int, int, int, int], ...] = ()
 
 
 def _write(target, data):
@@ -149,7 +151,8 @@ def _text(value, command, count):
 
 
 def _preview(value, command, count, max_pixels):
-    _complete_keys(value, "page", "width", "height", "rgb")
+    keys = ("page", "width", "height", "rgb")
+    _complete_keys(value, *keys, *(("marks",) if command.phrase is not None else ()))
     width, height, page, rgb = (value[key] for key in ("width", "height", "page", "rgb"))
     if (type(width) is not int or type(height) is not int or type(page) is not int
             or not 1 <= page <= count or page != command.first
@@ -161,7 +164,18 @@ def _preview(value, command, count, max_pixels):
     data = b64decode(rgb, validate=True)
     if len(data) != expected:
         raise ValueError("invalid PDF bitmap length")
-    return PdfPreview(count, page, width, height, data)
+    marks = value.get("marks", [])
+    if type(marks) is not list:
+        raise ValueError("invalid PDF source marks")
+    checked = set()
+    for box in marks:
+        if type(box) is not list or len(box) != 4 or any(type(n) is not int for n in box):
+            raise ValueError("invalid PDF source mark coordinates")
+        x0, y0, x1, y1 = box
+        if not (0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height) or tuple(box) in checked:
+            raise ValueError("duplicate or out-of-page PDF source mark")
+        checked.add(tuple(box))
+    return PdfPreview(count, page, width, height, data, tuple(map(tuple, marks)))
 
 
 def _object(pairs):

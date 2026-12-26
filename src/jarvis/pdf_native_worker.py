@@ -2,6 +2,7 @@
 
 from base64 import b64encode
 from contextlib import closing
+from ctypes import byref, c_int
 from io import RawIOBase
 from json import dumps, loads
 from math import isfinite, sqrt
@@ -115,7 +116,50 @@ def _page_text(engine, document, number, maximum):
         return None
 
 
-def _render(engine, document, number, output_bytes, pixels):
+def _source_marks(engine, page, phrase, width, height, text_budget, mark_budget):
+    api = engine.raw
+    with closing(page.get_textpage()) as text:
+        count = text.count_chars()
+        if count < 1 or 2 * (count + 1) > text_budget:
+            return []
+        source = text.get_text_range(0, count, errors="replace")
+        needle = _literal(phrase)
+        offset = _literal(source).find(needle)
+        end = offset + len(needle)
+        # Decline a mark if the normalized span cannot be mapped back exactly.
+        if (offset < 0 or len(_literal(source[:offset])) != offset
+                or _literal(source[offset:end]) != needle):
+            return []
+        start = len(source[:offset].encode("utf-16-le")) // 2
+        tail = start + len(source[offset:end].encode("utf-16-le")) // 2 - 1
+        first = api.FPDFText_GetCharIndexFromTextIndex(text, start)
+        last = api.FPDFText_GetCharIndexFromTextIndex(text, tail)
+        length = last - first + 1
+        if not 0 <= first <= last < count or _literal(text.get_text_range(first, length)) != needle:
+            return []
+        rect_count = text.count_rects(first, length)
+        if not 0 < rect_count <= mark_budget // len("[0,0,1,1],"):
+            return []
+        marks = []
+        for n in range(rect_count):
+            left, bottom, right, top = text.get_rect(n)
+            if not all(map(isfinite, (left, bottom, right, top))):
+                return []
+            points = []
+            for x, y in ((left, bottom), (right, top)):
+                px, py = c_int(), c_int()
+                if not api.FPDF_PageToDevice(page, 0, 0, width, height, 0, x, y, byref(px), byref(py)):
+                    return []
+                points.append((min(width, max(0, px.value)), min(height, max(0, py.value))))
+            xs, ys = zip(*points)
+            box = (min(xs), min(ys), max(xs), max(ys))
+            if box[0] == box[2] or box[1] == box[3]:
+                return []
+            marks.append(box)
+        return list(dict.fromkeys(marks))
+
+
+def _render(engine, document, number, output_bytes, pixels, phrase):
     api = engine.raw
     limit = min(pixels, (output_bytes - 128) // 4)
     if limit < 1:
@@ -138,8 +182,19 @@ def _render(engine, document, number, output_bytes, pixels):
                 rgb[start:start + 3 * width:3] = row[2::3]
                 rgb[start + 1:start + 3 * width:3] = row[1::3]
                 rgb[start + 2:start + 3 * width:3] = row[0::3]
-    return dict(pageCount=len(document), page=number, width=width, height=height,
-                rgb=b64encode(rgb).decode("ascii"))
+        result = dict(pageCount=len(document), page=number, width=width, height=height,
+                      rgb="")
+        if phrase is not None:
+            result["marks"] = []
+            space = output_bytes - len(_json(result)) - 4 * ((len(rgb) + 2) // 3) + 2
+            try:
+                marks = _source_marks(engine, page, phrase, width, height, output_bytes, space)
+            except engine.PdfiumError:
+                marks = []
+            if len(_json(marks)) <= space:
+                result["marks"] = marks
+    result["rgb"] = b64encode(rgb).decode("ascii")
+    return result
 
 
 def _ocr_text(engine, document, recognizer, number, pixels):
@@ -198,7 +253,7 @@ def native_response(stream, target, input_bytes, output_bytes, pixels):
         if count < 1 or (command.last is not None and command.last > count):
             raise ValueError("unavailable PDF page")
         if command.kind == "render":
-            result = _render(engine, document, command.first, output_bytes, pixels)
+            result = _render(engine, document, command.first, output_bytes, pixels, command.phrase)
         elif command.kind == "ocr_find":
             result = _ocr_search(engine, document, command, output_bytes, pixels)
         else:

@@ -49,3 +49,42 @@ class PdfNativeWorkerTests(unittest.TestCase):
         result = text_result(3, PdfCommand("find", phrase="a"), 128, pages.get)
         self.assertEqual(result["coveredThrough"], 1)
         self.assertEqual(result["matches"], [[1, "a"]])
+
+    def test_source_mark_uses_verified_literal_span_and_clips_to_bitmap(self):
+        from types import SimpleNamespace
+        from jarvis.pdf_native_worker import _source_marks
+
+        class TextPage:
+            source = "KAR KIR"
+
+            def close(self):
+                return None
+
+            def count_chars(self):
+                return len(self.source)
+
+            def get_text_range(self, start, size, **_):
+                return self.source[start:start + size]
+
+            def count_rects(self, start, size):
+                if (start, size) != (4, 3):
+                    raise AssertionError(f"Wrong source span: {(start, size)}")
+                return 1
+
+            def get_rect(self, _):
+                return -2, 4, 12, 13
+
+        def to_device(page, left, top, width, height, turn, x, y, out_x, out_y):
+            self.assertEqual((page, left, top, width, height, turn), (source, 0, 0, 10, 10, 0))
+            out_x._obj.value = int(x)
+            out_y._obj.value = height - int(y)
+            return True
+
+        source = SimpleNamespace(get_textpage=TextPage)
+        raw = SimpleNamespace(FPDFText_GetCharIndexFromTextIndex=lambda text, index: index,
+                              FPDF_PageToDevice=to_device)
+        engine = SimpleNamespace(raw=raw)
+        self.assertEqual(_source_marks(engine, source, "kır", 10, 10, 512, 128), [(0, 0, 10, 6)])
+        self.assertEqual(_source_marks(engine, source, "kir", 10, 10, 512, 128), [])
+        raw.FPDFText_GetCharIndexFromTextIndex = lambda text, index: index - 4
+        self.assertEqual(_source_marks(engine, source, "kır", 10, 10, 512, 128), [])

@@ -108,3 +108,28 @@ class PdfViewTests(unittest.TestCase):
         stop = panel._pending = Event()
         panel.complete(stop, (source, PdfText(99, 9)), None)
         self.assertIn("Taranan sayfalarda eşleşme görülmedi", panel.status.cget("text"))
+
+    def test_search_source_keeps_original_phrase_and_marks_inside_the_view(self):
+        from unittest.mock import patch
+        from jarvis.pdf_protocol import PdfCommand, PdfText
+
+        self.assertTrue(self.session._open_pdf())
+        panel = self.session._pdf_panel
+        source = SimpleNamespace(path=Path("test.pdf"))
+        stop = panel._pending = Event()
+        panel._command = PdfCommand("find", phrase="kır")
+        panel.complete(stop, (source, PdfText(2, 2, matches=((2, "KIR"),))), None)
+        panel.phrase.insert(0, "different")
+        with patch.object(panel, "_start") as start:
+            panel.render_source()
+        start.assert_called_once_with(str(source.path), source, PdfCommand("render", 2, 2, "kır"))
+        stop = panel._pending = Event()
+        panel._command = start.call_args.args[2]
+        page = PdfPreview(2, 2, 10, 10, bytes(300), ((1, 2, 8, 8),))
+        panel.complete(stop, (source, page), None)
+        marks = panel.preview.find_withtag("pdf-match")
+        self.assertEqual(len(marks), 1)
+        self.assertEqual(panel.preview.coords(marks[0]), [1, 2, 8, 8])
+        self.assertIn("İlk eşleşme", panel.status.cget("text"))
+        panel.show_text()
+        self.assertEqual(panel.preview.find_withtag("pdf-match"), ())
