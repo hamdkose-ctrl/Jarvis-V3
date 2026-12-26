@@ -65,3 +65,16 @@ class PdfInputTests(unittest.TestCase):
         with self.assertRaises(OSError):
             with self.open_pdf_input(str(self.source), max_bytes=8):
                 self.fail("a worker with insufficient capacity must receive no bytes")
+
+    def test_folder_inventory_identity_is_checked_before_content_handoff(self):
+        from jarvis.windows_device import WindowsDevice
+
+        initial = WindowsDevice._saved_file_identity(self.source.lstat())
+        with self.open_pdf_input(str(self.source), expected_identity=initial) as (identity, _):
+            self.assertEqual(identity.file_identity, initial)
+        original = self.source.with_suffix(".bak")
+        self.source.rename(original)
+        self.source.write_bytes(original.read_bytes())
+        with self.assertRaisesRegex(OSError, "folder entry was replaced"):
+            with self.open_pdf_input(str(self.source), expected_identity=initial):
+                self.fail("changed inventory entry must not reach PDFium")

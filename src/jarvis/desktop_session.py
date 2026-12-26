@@ -191,9 +191,9 @@ class DesktopSession:
             self._pdf_panel.window.pack(fill="both", expand=True)
         return True
 
-    def _submit_pdf(self, path, expected, command, stop):
+    def _submit_pdf(self, path, expected, command, stop, *, folder=False):
         if not self._submit_control(PDF_DOCUMENT, lambda request: DesktopPdfInput(
-                request, path, expected, command, stop)):
+                request, path, expected, command, stop, folder=folder)):
             return False
         self._pdf_stop = stop
         return True

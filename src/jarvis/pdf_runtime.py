@@ -85,14 +85,15 @@ def verified_executable(directory):
     return folder / "python.exe"
 
 
-def run_pdf(directory, path, command, *, expected, budget, stop):
+def run_pdf(directory, path, command, *, expected, budget, stop, expected_identity=None):
     if stop.is_set():
         raise OSError("PDF operation cancelled")
     if os.name != "nt":
         raise PdfRuntimeUnavailable("protected Windows PDF runtime unavailable")
     root = verified_executable(directory).parent
     manifest = _digest(root / "hashes.json")
-    with open_pdf_input(path, expected=expected, max_bytes=budget.input_bytes) as (source, stream):
+    with open_pdf_input(path, expected=expected, expected_identity=expected_identity,
+                        max_bytes=budget.input_bytes) as (source, stream):
         def stage(runtime):
             copytree(root, runtime, dirs_exist_ok=True)
             verified_executable(runtime)

@@ -3,6 +3,7 @@
 from pathlib import Path
 from threading import Event
 
+from .pdf_folder import PdfFolderResult
 from .pdf_protocol import PdfCommand, PdfPreview
 
 
@@ -12,7 +13,7 @@ class PdfPanel:
         from tkinter import ttk
 
         self._submit, self._source, self._pending, self._image = submit, None, None, None
-        self._rows = ()
+        self._rows = self._folder_matches = ()
         self.window = ttk.Frame(root)
         self._return_to_chat = return_to_chat
         self.window.columnconfigure(0, weight=1)
@@ -38,6 +39,8 @@ class PdfPanel:
         self.phrase = ttk.Entry(fields, width=24)
         self.phrase.pack(side="left", padx=(10, 3))
         ttk.Button(fields, text="İfadeyi ara", command=self.find).pack(side="left", padx=3)
+
+        ttk.Button(fields, text="Klas\u00f6rde ara", command=self.find_folder).pack(side="left", padx=3)
 
         results = ttk.Frame(self.window, padding=8)
         results.grid(row=2, column=0, sticky="ew")
@@ -93,11 +96,11 @@ class PdfPanel:
             self.clear_output()
             self.source_label.configure(text="Kaynak doğrulanıyor")
 
-    def _start(self, path, proof, command):
+    def _start(self, path, proof, command, *, folder=False):
         if self._pending is not None:
             return False
         stop = Event()
-        if not self._submit(path, proof, command, stop):
+        if not self._submit(path, proof, command, stop, folder=folder):
             self.status.configure(text="Başka bir işlem sürüyor.")
             return False
         self._pending = stop
@@ -128,15 +131,35 @@ class PdfPanel:
         else:
             self._operate(command)
 
+    def find_folder(self):
+        from tkinter import filedialog
+        if self._pending is not None:
+            return
+        try:
+            command = PdfCommand("find", phrase=self.phrase.get())
+        except ValueError:
+            self.status.configure(text="Aranacak ifadeyi yaz.")
+            return
+        path = filedialog.askdirectory(parent=self.window, title="PDF aranacak klasör", mustexist=True)
+        if path and self._start(str(Path(path)), None, command, folder=True):
+            self._source = None
+            self.clear_output()
+            self.source_label.configure(text=Path(path).name or str(path))
+
     def render_source(self, event=None):
         indices = self.pages.curselection()
-        if indices:
+        if indices and self._folder_matches:
+            source, number = self._folder_matches[indices[0]]
+            self._start(str(source.path), source, PdfCommand("render", number, number))
+        elif indices:
             number = self._rows[indices[0]][0]
             self._operate(PdfCommand("render", number, number))
 
     def show_text(self, event=None):
         indices = self.pages.curselection()
-        if indices:
+        if indices and self._folder_matches:
+            self._hide_preview()
+        elif indices:
             number, text = self._rows[indices[0]]
             if self._preview_frame.winfo_ismapped():
                 self._hide_preview()
@@ -152,7 +175,7 @@ class PdfPanel:
 
     def clear_output(self):
         self.pages.delete(0, "end")
-        self._rows = ()
+        self._rows = self._folder_matches = ()
         self._set_text("")
         self._hide_preview()
 
@@ -160,6 +183,24 @@ class PdfPanel:
         self._preview_frame.place_forget()
         self.preview.itemconfigure(self._page_image, image="")
         self._image = None
+
+    def _complete_folder(self, result):
+        self._source = None
+        self.clear_output()
+        self._folder_matches = result.matches
+        self.source_label.configure(text=result.path.name or result.path.anchor)
+        for source, number in result.matches:
+            self.pages.insert("end", f"{source.path.name} | fiziksel sayfa {number}")
+        if result.matches:
+            self.pages.selection_set(0)
+        status = f"{result.scanned} PDF işlendi, {len(result.matches)} eşleşen sayfa."
+        if result.issues:
+            status += f" Tam okunamayan veya metinsiz: {len(result.issues)} dosya."
+        if result.limited:
+            status += " Tarama bütçe nedeniyle tamamlanmadı."
+        self.status.configure(text=status)
+        labels = {"unread": "Okunamadı", "partial": "Kısmi metin", "no_text": "Metinsiz"}
+        self._set_text("\n".join(f"{name}: {labels[issue]}" for name, issue in result.issues))
 
     def complete(self, stop, presentation, problem):
         import tkinter as tk
@@ -173,8 +214,13 @@ class PdfPanel:
             self.source_label.configure(text="Dosya seçilmedi")
             self.status.configure(text=problem)
             return
-        self._source, value = presentation
-        self.source_label.configure(text=self._source.path.name)
+        if isinstance(presentation, PdfFolderResult):
+            self._complete_folder(presentation)
+            return
+        source, value = presentation
+        if not self._folder_matches:
+            self._source = source
+            self.source_label.configure(text=source.path.name)
         if value is None:
             self.status.configure(text="PDF seçildi. Sayfa oku veya ifadeyi ara.")
         elif isinstance(value, PdfPreview):
@@ -185,7 +231,8 @@ class PdfPanel:
             self.preview.xview_moveto(0)
             self.preview.yview_moveto(0)
             self._preview_frame.place(relwidth=1, relheight=1)
-            self.status.configure(text=f"Kaynak: fiziksel sayfa {value.page}/{value.page_count}")
+            self.status.configure(text=f"Kaynak: fiziksel sayfa {value.page}/{value.page_count}"
+                                       + (f" | {source.path.name}" if self._folder_matches else ""))
         else:
             self.clear_output()
             self._rows = value.pages or value.matches

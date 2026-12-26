@@ -17,7 +17,7 @@ class PdfInput:
 
 
 @contextmanager
-def open_pdf_input(value, *, expected=None, max_bytes=None):
+def open_pdf_input(value, *, expected=None, expected_identity=None, max_bytes=None):
     """Yield only a fixed-drive source; do not decode or launch a document."""
     if expected is not None and type(expected) is not PdfInput:
         raise ValueError("invalid PDF source proof")
@@ -27,6 +27,8 @@ def open_pdf_input(value, *, expected=None, max_bytes=None):
         if max_bytes is not None and opened.st_size > max_bytes:
             raise OSError("PDF exceeds current worker capacity")
         file_identity = WindowsDevice._saved_file_identity(opened)
+        if expected_identity is not None and file_identity != expected_identity:
+            raise OSError("PDF folder entry was replaced")
         if expected is not None and (path != expected.path or file_identity != expected.file_identity):
             raise OSError("PDF source was replaced")
         with os.fdopen(fd, "rb", closefd=False) as stream:

@@ -58,3 +58,15 @@ class PdfDesktopTests(unittest.TestCase):
             self.assertNotIsInstance(self._execute(worker, self.pdf.pdf_proposal(self.item)), Receipt)
         run.assert_not_called()
         self.assertIsNone(worker.presentation)
+
+    def test_folder_search_uses_the_exact_folder_and_existing_authority(self):
+        command = PdfCommand("find", phrase="test")
+        item = replace(self.item, path=str(self.source.path.parent), expected=None, command=command, folder=True)
+        worker = self.pdf.PdfDesktopWorker(item, self._capacity)
+        with patch.object(self.pdf, "search_pdf_folder", return_value=object()) as search:
+            other = replace(item, path="C:/other")
+            self.assertNotIsInstance(self._execute(worker, self.pdf.pdf_proposal(other)), Receipt)
+            proposal = self.pdf.pdf_proposal(item)
+            self.assertIn(("operation", "find_folder"), [(a.name, a.value) for a in proposal.arguments])
+            self.assertIsInstance(self._execute(worker, proposal), Receipt)
+        self.assertEqual(search.call_args.args[1:3], (item.path, command))

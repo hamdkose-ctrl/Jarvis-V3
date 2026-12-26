@@ -59,3 +59,23 @@ class PdfViewTests(unittest.TestCase):
         self.assertFalse(panel.preview.winfo_ismapped())
         self.assertIsNone(panel._image)
         self.assertEqual(panel.status.cget("text"), "Metin: fiziksel sayfa 1")
+
+    def test_folder_result_uses_file_and_physical_page_for_source(self):
+        from unittest.mock import patch
+        from jarvis.pdf_folder import PdfFolderResult
+        from jarvis.pdf_input import PdfInput
+
+        self.assertTrue(self.session._open_pdf())
+        panel = self.session._pdf_panel
+        source = PdfInput(Path("C:/local/second.pdf"), "identity", "digest")
+        stop = panel._pending = Event()
+        panel.complete(stop, PdfFolderResult(source.path.parent, ((source, 7),),
+                                             (("broken.pdf", "unread"),), 2, False), None)
+        self.assertIn("second.pdf", panel.pages.get(0))
+        self.assertIn("7", panel.pages.get(0))
+        self.assertIn("broken.pdf", panel.text.get("1.0", "end"))
+        with patch.object(panel, "_start") as start:
+            panel.pages.selection_set(0)
+            panel.render_source()
+        self.assertEqual(start.call_args.args[0:2], (str(source.path), source))
+        self.assertEqual(start.call_args.args[2].first, 7)
