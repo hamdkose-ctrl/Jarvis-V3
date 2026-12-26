@@ -7,7 +7,7 @@ from json import dumps, loads
 from math import isfinite, sqrt
 from struct import pack, unpack
 
-from .pdf_protocol import PdfCommand, _literal, _object, _read_exact, _write
+from .pdf_protocol import OCR_DIAGNOSTICS, PdfCommand, _literal, _object, _read_exact, _write
 
 
 def read_control(stream, maximum):
@@ -175,6 +175,11 @@ def _ocr_search(engine, document, command, output_bytes, pixels):
     model = Path(__file__).resolve().parents[1] / "ocr-tessdata"
     with tesserocr.PyTessBaseAPI(path=str(model), lang="tur",
                                  oem=tesserocr.OEM.LSTM_ONLY, psm=tesserocr.PSM.AUTO) as recognizer:
+        # Tesseract cannot write to the detached stderr on some Windows 10 hosts.
+        # This fixed job-private sink is never included in the result or saved.
+        if not recognizer.SetVariable("debug_file", OCR_DIAGNOSTICS):
+            raise OSError("OCR diagnostics unavailable")
+
         def page(number):
             try:
                 return _ocr_text(engine, document, recognizer, number, pixels)

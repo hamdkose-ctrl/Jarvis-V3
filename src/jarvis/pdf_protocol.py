@@ -6,6 +6,8 @@ from json import loads, dumps
 from struct import pack, unpack
 from unicodedata import normalize
 
+OCR_DIAGNOSTICS = "ocr-diagnostics.tmp"
+
 
 @dataclass(frozen=True, slots=True)
 class PdfCommand:

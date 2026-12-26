@@ -61,3 +61,20 @@ class PdfOcrTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Tesseract"):
                 validate(bad, bad)
 
+
+    def test_limits_combined_frames_and_never_needs_diagnostic_text(self):
+        from threading import Event
+        from jarvis.pdf_runtime import _ocr_output_limit
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            result, diagnostics = root / "result.bin", root / "worker.tmp"
+            result.write_bytes(b"x" * 7)
+            diagnostics.write_bytes(b"\xff" * 9)
+            stop = Event()
+            self.assertFalse(_ocr_output_limit(result, diagnostics, 16, stop))
+            with self.assertRaisesRegex(OSError, "capacity"):
+                _ocr_output_limit(result, diagnostics, 15, stop)
+            stop.set()
+            self.assertTrue(_ocr_output_limit(result, diagnostics, 15, stop))
+

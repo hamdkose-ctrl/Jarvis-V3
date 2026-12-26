@@ -9,7 +9,7 @@ from shutil import copytree
 from time import monotonic
 
 from .pdf_input import open_pdf_input
-from .pdf_protocol import read_response, write_request
+from .pdf_protocol import OCR_DIAGNOSTICS, read_response, write_request
 from .pdf_sandbox import PdfJobTimeout, PdfSandboxError, run_pdf_job
 from .pdf_sandbox_workspace import private_job
 
@@ -99,6 +99,14 @@ def _job_seconds(maximum, deadline):
     return remaining
 
 
+def _ocr_output_limit(output, diagnostics, maximum, stop):
+    if stop.is_set():
+        return True
+    if output.stat().st_size + diagnostics.stat().st_size > maximum:
+        raise OSError("PDF worker output exceeds current capacity")
+    return False
+
+
 def run_pdf(directory, path, command, *, expected, budget, stop, expected_identity=None, deadline=None):
     if stop.is_set():
         raise OSError("PDF operation cancelled")
@@ -108,7 +116,8 @@ def run_pdf(directory, path, command, *, expected, budget, stop, expected_identi
     root = verified_executable(directory).parent
     manifest = _digest(root / "hashes.json")
     pixels = budget.pixels
-    if command.kind == "ocr_find":
+    ocr = command.kind == "ocr_find"
+    if ocr:
         if not (root / _OCR_MODEL).is_file() or not budget.ocr_pixels:
             raise PdfRuntimeUnavailable("protected OCR bundle or capacity unavailable")
         pixels = budget.ocr_pixels
@@ -128,14 +137,18 @@ def run_pdf(directory, path, command, *, expected, budget, stop, expected_identi
                           max_input_bytes=budget.input_bytes)
 
         try:
-            with private_job(stage, request) as (runtime, job, output, profile):
+            with private_job(stage, request, ocr_diagnostics=ocr) as (runtime, job, output, profile):
+                def stopping():
+                    return (_ocr_output_limit(output, job / OCR_DIAGNOSTICS, budget.output_bytes + 4, stop)
+                            if ocr else stop.is_set())
+
                 arguments = ("-I", "-B", "-m", "jarvis.pdf_native_worker",
                              str(budget.input_bytes), str(budget.output_bytes), str(pixels))
                 status = run_pdf_job(runtime / "python.exe", arguments, cwd=job,
                                      memory_bytes=budget.memory_bytes,
                                      timeout_seconds=_job_seconds(budget.seconds, deadline),
-                                     profile=profile, stop=stop.is_set)
-                if status != 0 or stop.is_set() or not 4 < output.stat().st_size <= budget.output_bytes + 4:
+                                     profile=profile, stop=stopping)
+                if status != 0 or stopping() or not 4 < output.stat().st_size <= budget.output_bytes + 4:
                     raise OSError("PDF result was not verified")
                 with output.open("rb") as reply:
                     result = read_response(reply, command, max_result_bytes=budget.output_bytes,
