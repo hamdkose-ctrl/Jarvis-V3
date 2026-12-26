@@ -77,4 +77,3 @@ class PdfOcrTests(unittest.TestCase):
                 _ocr_output_limit(result, diagnostics, 15, stop)
             stop.set()
             self.assertTrue(_ocr_output_limit(result, diagnostics, 15, stop))
-
